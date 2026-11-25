@@ -144,6 +144,15 @@ take effect, and reload activates the revised operation.
 | `get_finding_traffic`, `bind_finding_traffic` | `sentinel_finding_traffic_links` lists attachments for the selected revision, narrowed to the assigned asset for leased workers. The same read tool pages reviewed payloads by exact finding and link ID. `sentinel_attach_finding_traffic` is the leased-worker path. Authenticated operators can use `operator_runs finding_traffic_candidates` and `attach_finding_traffic` with explicit confirmation. It requires an authorized exact receipt read in the current turn and checks the finding or recheck, assignment, evidence revision, and report version. Tidepool and CLI provenance exports retain the exact revision links. [Authenticated gateway workflow](../tests/gateway/sentinel_finding_traffic_test.ts), [journal and revision export tests](../tests/sentinel/finding_traffic_links_test.ts). |
 
 
+Leased workers can select one exact remediation recheck in
+`sentinel_finding_traffic_links`. The owner can use the same selector in
+`operator_runs finding_traffic`. Listing and exact payload pages keep the
+finding's full evidence version, and recovery retains the recheck selector.
+The gateway fixture binds traffic to a passing recheck, rejects stale
+version and digest writes, pages the exact payload, and verifies the saved
+attachment in Tidepool.
+[Recheck traffic gateway fixture](../tests/gateway/sentinel_finding_traffic_test.ts).
+
 The local audit reran 38 tests across isolated agents, asset discovery, fact
 satisfaction, intermediate observations, approved workflow reads, formal goals,
 configured capture, host triage, and rule export. These fixtures exercise local
@@ -2389,6 +2398,12 @@ fixture reopens the exact removal evidence. Effective policy and live
 collection require deployment verification.
 [AWS update reference](https://docs.aws.amazon.com/IAM/latest/APIReference/API_UpdateAccountPasswordPolicy.html)
 and [AWS removal reference](https://docs.aws.amazon.com/IAM/latest/APIReference/API_DeleteAccountPasswordPolicy.html).
+
+Successful IAM MFA device deactivation now has its own check. The
+adapter excludes failed operations and other service sources. The gateway
+archive fixture proves exact event-reference readback. Current device
+registration and live collection require deployment verification.
+[AWS MFA event reference](https://docs.aws.amazon.com/IAM/latest/APIReference/API_DeactivateMFADevice.html).
 
 The same CloudTrail feed reports account-level S3 Block Public Access
 writes and removals separately from bucket-level removals. The coverage
