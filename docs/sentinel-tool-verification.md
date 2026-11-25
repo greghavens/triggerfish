@@ -36,6 +36,17 @@ routes. [Model registration and dispatch](../src/gateway/sentinel_agent.ts),
 | `create_skill`, `update_skill_file`, `create_custom_tool`, `update_custom_tool`, `create_mcp`, `update_mcp` | Sentinel model roles cannot modify the tool catalog or add a connector. Operator-configured live GitHub workflow reads use a fixed connector and destination with policy verification. Extending that approach would require one typed connector and policy per approved operation. [Approved and denied read fixture](../tests/sentinel/live_workflow_planning_test.ts). |
 
 
+The ordinary owner agent can update two settings on one configured
+MCP connector through `mcp_manage update`, the tool-call timeout and
+retry count. Root dispatch checks the owner session, shows the exact
+change for confirmation, and rechecks the config and owner before
+writing. The gateway fixture covers denial, stale confirmation,
+duplicate requests, response classification, and destination policy.
+The settings are read on daemon restart. The update accepts these two
+runtime settings and preserves connector transport, command, credentials,
+and classification. [Owner gateway fixture](../tests/gateway/tools/mcp_manage_update_test.ts).
+
+
 ## Graph, inventory, and findings
 
 | Workflow | Sentinel verification |
