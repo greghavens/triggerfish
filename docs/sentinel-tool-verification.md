@@ -58,6 +58,14 @@ remain outside portable transfer.
 | `create_skill`, `update_skill_file`, `create_custom_tool`, `update_custom_tool`, `create_mcp`, `update_mcp` | The ordinary owner agent can create a pending reviewed skill and stage an exact revision. Plugin scan, install and reload reuse Triggerfish's configured execution grant. MCP discovery, runtime settings, enable, disable, removal and creation from an exact operator-staged proposal use `mcp_manage`. Sentinel planner and worker bindings expose scoped investigation operations. [Skill gateway](../tests/gateway/skill_approval_gateway_test.ts), [plugin gateway](../tests/plugin/integration_test.ts), [MCP gateway](../tests/gateway/tools/mcp_manage_reload_test.ts). |
 
 
+The ordinary owner can submit ordered replacements to `edit_file` using
+its `edits` array. The existing sandbox validates the full sequence
+before writing one file. This covers the file-level `MultiEdit`
+behavior in the owner role. The gateway fixture verifies a later failed
+replacement leaves the original file intact and exercises pre-call,
+response, and output policy through the same root tool.
+[Owner file-edit gateway fixture](../tests/gateway/edit_file_gateway_test.ts).
+
 The ordinary owner agent can update two settings on one configured
 MCP connector through `mcp_manage update`, the tool-call timeout and
 retry count. Root dispatch checks the owner session, shows the exact
