@@ -53,7 +53,7 @@ routes. [Model registration and dispatch](../src/gateway/sentinel_agent.ts),
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `traffic_search`, `traffic_get` | `sentinel_traffic_search` pages sanitized HTTP/DNS receipts. `sentinel_traffic_get` reopens the exact evidence ID and digest. The Sentinel chat agent can read the selected case and saved revision. Leased workers read only their assigned asset at their pinned revision. [Root dispatch and scope tests](../tests/gateway/sentinel_traffic_tool_test.ts). |
 | `traffic_blob` | Current ingestion retains structured metadata. The exact receipt reader therefore covers that metadata, with no raw transaction bodies, headers, or packet payloads available to page. [Receipt retention tests](../tests/sentinel/traffic_receipts_test.ts). |
-| `get_finding_traffic`, `bind_finding_traffic` | `sentinel_finding_traffic_links` lists attachments for the selected revision, narrowed to the assigned asset for leased workers. `sentinel_attach_finding_traffic` is leased-worker only. It requires an authorized exact receipt read in the current turn and checks the finding or recheck, assignment, evidence revision, and report version. Tidepool and CLI provenance exports retain the exact revision links. [Authenticated gateway workflow](../tests/gateway/sentinel_finding_traffic_test.ts), [journal and revision export tests](../tests/sentinel/finding_traffic_links_test.ts). |
+| `get_finding_traffic`, `bind_finding_traffic` | `sentinel_finding_traffic_links` lists attachments for the selected revision, narrowed to the assigned asset for leased workers. `sentinel_attach_finding_traffic` is the leased-worker path. Authenticated operators can use `operator_runs finding_traffic_candidates` and `attach_finding_traffic` with explicit confirmation. It requires an authorized exact receipt read in the current turn and checks the finding or recheck, assignment, evidence revision, and report version. Tidepool and CLI provenance exports retain the exact revision links. [Authenticated gateway workflow](../tests/gateway/sentinel_finding_traffic_test.ts), [journal and revision export tests](../tests/sentinel/finding_traffic_links_test.ts). |
 
 
 The local audit reran 38 tests across isolated agents, asset discovery, fact
@@ -372,3 +372,9 @@ and receipt under the case lock and records operator authority. The
 [operator gateway fixture](../tests/gateway/operator_run_tool_test.ts)
 covers pre-call denial, operator decline, duplicate receipt reuse, a report
 amendment during confirmation, and attachment to the updated recheck.
+
+Authenticated operator agents can use `operator_runs finding_traffic_candidates`
+to discover sanitized receipts for the finding's exact asset and selected
+case revision. The [operator gateway fixture](../tests/gateway/operator_run_tool_test.ts)
+uses a discovered digest in an approved attachment and verifies paging,
+filter-bound cursors, cross-case rejection, and response withholding.
