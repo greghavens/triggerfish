@@ -28,6 +28,16 @@ routes. [Model registration and dispatch](../src/gateway/sentinel_agent.ts),
 | `get_task_worker_trace`, `list_task_worker_traces`, `search_task_worker_traces` | The owner agent can call `operator_runs traces` for either a Sentinel case or an admitted workflow. Sentinel uses exact case/revision/task and optional query or step indices. Workflows use the exact run ID, classification and configured plan fingerprint, with bounded pages and exact sequence lookup after restart. Workflow timelines retain typed step and lifecycle events. The authenticated owner can discover delegated, cron, trigger, and verified webhook runs with `operator_runs execution_traces`. The same root tool pages durable metadata and reopens one exact step using the admitted role and run ID. Its INTERNAL ceiling applies to the whole run. Receipts contain tool names, classifications, and outcomes. Verified webhook recovery retains the original step receipt without recording a second dispatch when the checkpoint is reused. Owners can reopen approved GitHub Actions status projections by exact role, run and step through `operator_runs execution_trace_payload`. Reopen checks the current root tool policy, credential access, classification, and immutable repository ID. It uses a permission check without repeating the saved listing. Additional approved payload families remain open. [Historical access fixture](../tests/gateway/execution_trace_payload_authorizer_test.ts). [Webhook recovery fixture](../tests/scheduler/webhook_recovery_test.ts). [Delegated fixture](../tests/gateway/root_hook_roles_test.ts), [scheduler fixture](../tests/scheduler/execution_traces_test.ts). Links between runs confer no evidence access. [Authenticated gateway fixture](../tests/gateway/operator_run_tool_test.ts), [workflow durability and scoping](../tests/gateway/operator_workflow_runs_test.ts), [Sentinel agent fixture](../tests/sentinel/agent_test.ts). |
 
 
+In ordinary chat, delegated subagents, and scheduled agents, `todo_read`
+returns a durable list revision. `todo_write` can require that revision
+and applies the update atomically. The gateway fixture exercises each
+agent entry, rejects malformed and stale lists, and checks that only one
+of two competing writers can commit against the same revision. Existing
+unconditional callers retain their write behavior. Sentinel uses its
+separate case-revision-bound planner task list.
+[Shared task list gateway fixture](../tests/gateway/root_hook_roles_test.ts)
+and [Sentinel planner fixture](../tests/gateway/sentinel_planner_todo_test.ts).
+
 ## Host tools and extensions
 
 | Workflow | Sentinel verification |
