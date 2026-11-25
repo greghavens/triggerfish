@@ -1339,14 +1339,7 @@ Chinese, and Japanese. Select a language in Tidepool’s export menu or pass
 `--language=en|es|ko|zh|ja` to `sentinel assess-export`. Evidence and notes
 keep their original text.
 
-## Feature parity verification
-
-The [Sentinel tool verification checklist](./sentinel-tool-verification.md) maps the
-source-level role bindings to Triggerfish's callable tools, operator
-entry points, and acceptance tests.
-
-This checklist tracks Sentinel dashboard, coordination, graph, reporting,
-settings, operator, and containment workflows.
+## Verification
 
 ### Deployment verification
 
@@ -1359,19 +1352,7 @@ settings, operator, and containment workflows.
 | Findings, reporting, and operator activity  | Tidepool exposes findings, task activity, and saved-revision exports. A Chromium download verified worker history escapes embedded text-direction controls and markup. Active cases can opt in to INTERNAL incident count notifications.                                                  | Verified delivery through a running gateway to authenticated Tidepool with synthetic alerts. Verify external channels in a configured deployment.                                                                                                                                                                                                   |
 | Containment                                 | A gateway-backed worker rejected an unlisted tool call from a loopback model stub. Authenticated WebSocket tests cover access denial. Web-fetch enforcement covers URL hosts and redirect targets.                                                                                        | With isolated DNS and HTTP, a quarantine applied in authenticated Tidepool blocked the next configured fetch to a hostname resolving to that IP. The server received requests before quarantine and after release only. A separate check verified redirect enforcement. Production DNS and other deployment egress controls remain open.            |
 
-### Capability gap audit
-
-The matrix below tracks product behavior. The deployment checks above require
-evidence from the environments where Sentinel will run.
-
-Sentinel checks each registered criterion against the exact
-current case revision and applies the configured completion policy. A local
-planner fixture cites a completed worker's observation. Other fixtures cover
-open criteria, stale revisions, operator confirmation, and recovery of a
-saved decision. Goal decomposition and adding new formal goals through
-human-facing model chat are separate capabilities. Evidence of those would
-require an authenticated operator request, a persisted goal change, and a
-planner round that uses the new goal.
+### Capability verification
 
 | Capability                                | Sentinel behavior and verification                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Remaining gap and evidence needed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
