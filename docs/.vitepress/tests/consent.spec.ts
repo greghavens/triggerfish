@@ -9,7 +9,8 @@ test('decline, opt in, and revoke across pages and open tabs', async ({ context,
     loads.push(route.request().frame().url())
     await route.fulfill({
       contentType: 'text/javascript',
-      body: "window.addEventListener('pagehide', () => navigator.sendBeacon('/test-unload-report', 'metrics'))",
+      body: `window.addEventListener('pagehide', () => navigator.sendBeacon('/test-unload-report', 'metrics'))
+             window.testBeaconReady = true`,
     })
   })
   await context.route('**/test-unload-report', async route => {
@@ -47,11 +48,15 @@ test('decline, opt in, and revoke across pages and open tabs', async ({ context,
   await expect.poll(() => loads.length).toBe(2)
 
   // A hard navigation with saved consent loads once in the new document.
+  await policy.waitForFunction(() => Reflect.get(window, 'testBeaconReady'))
   await policy.reload()
   await expect.poll(() => loads.length).toBe(3)
   await expect.poll(() => reports.length).toBe(1)
   await policyControl.click()
   await expect(optional).toBeChecked()
+  await Promise.all([page, policy].map(tab =>
+    tab.waitForFunction(() => Reflect.get(window, 'testBeaconReady'))
+  ))
   await optional.uncheck()
   await Promise.all([
     page.waitForEvent('load'),
