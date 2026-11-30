@@ -5,9 +5,11 @@
   "scripts": {
     "docs:dev": "vitepress dev",
     "docs:build": "vitepress build",
-    "docs:preview": "vitepress preview"
+    "docs:preview": "vitepress preview",
+    "test:consent": "playwright test --config .vitepress/tests/playwright.config.ts"
   },
   "devDependencies": {
+    "@playwright/test": "1.59.1",
     "vitepress": "^1.6.4"
   },
   "overrides": {

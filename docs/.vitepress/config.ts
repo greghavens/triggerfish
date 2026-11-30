@@ -174,18 +174,7 @@ export default defineConfig({
       name: "twitter:image:alt",
       content: "Triggerfish — secure AI agent platform",
     }],
-
-    // Termly consent banner (must be after meta tags to avoid blocking crawlers)
-    ["script", {
-      src: "https://app.termly.io/resource-blocker/00bdb41e-67d7-4026-a802-0edd02329f10?autoBlock=on",
-    }],
   ],
-
-  transformHtml(code, id) {
-    // Skip Cloudflare Web Analytics on /admin/ pages
-    if (id.startsWith("admin/")) return;
-    return code + `\n<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "57b92f80b76a4bbab40b46e7ca0019dd"}'></script>`;
-  },
 
   locales: {
     root: {
