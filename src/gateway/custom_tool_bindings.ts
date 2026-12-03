@@ -213,6 +213,7 @@ export function createCustomToolBindings(baseDir: string) {
     return {
       binding: proposal.binding,
       revision,
+      draftDigest: createHash("sha256").update(proposal.source).digest("hex"),
       replacing: current?.retired === false,
     };
   }

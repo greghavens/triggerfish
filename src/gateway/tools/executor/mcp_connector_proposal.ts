@@ -136,6 +136,20 @@ function parseProposal(
   };
 }
 
+/** Validate the same draft format for the authenticated operator editor. */
+export function validMcpConnectorProposalSource(
+  source: string,
+  serverId: string,
+): boolean {
+  try {
+    return connectorPattern.test(serverId) &&
+      new TextEncoder().encode(source).byteLength <= maxProposalBytes &&
+      parseProposal(source, serverId) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 export function readMcpConnectorProposal(
   configPath: string,
   serverId: string,

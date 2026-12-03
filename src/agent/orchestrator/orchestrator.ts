@@ -308,5 +308,8 @@ export function createOrchestrator(config: OrchestratorConfig) {
       }
       return output.ok ? { ok: true as const, value: text } : output;
     },
+    listRegisteredTools() {
+      return resolveActiveToolList(state);
+    },
   };
 }

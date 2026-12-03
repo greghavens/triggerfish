@@ -1786,7 +1786,7 @@ export const operatorRunTool: ToolDefinition = {
     trafficFilters: {
       type: "object",
       description:
-        "Optional saved traffic filters: method, status, statusClass (1 through 5), urlContains, bodyContains, and headerContains. The content filters search reviewed routes, bodies, and headers. Use the same filters when reopening a match.",
+        "Optional saved traffic filters: method, status, statusClass (1 through 5), minResponseBytes, maxResponseBytes, urlContains, bodyContains, and headerContains. Content filters search reviewed routes, bodies, and headers. Use the same filters when reopening a match.",
     },
     scopes: {
       type: "array",
@@ -4900,8 +4900,25 @@ ${
       if (action === "list") {
         const filter = kind(args.kind);
         if (args.kind !== undefined && !filter) return unavailable;
-        const listed = (await controller.list(filter)).slice(0, 20);
-        if (!canReadRunCategories) return safeProjection({ runs: listed });
+        const { offset = 0, limit = 20 } = args;
+        if (
+          typeof offset !== "number" || !Number.isSafeInteger(offset) ||
+          offset < 0 ||
+          typeof limit !== "number" || !Number.isSafeInteger(limit) ||
+          limit < 1 || limit > 20
+        ) return unavailable;
+        const available = await controller.list(filter);
+        const listed = available.slice(offset, offset + limit);
+        const page = args.offset !== undefined || args.limit !== undefined
+          ? {
+            nextOffset: offset + listed.length < available.length
+              ? offset + listed.length
+              : null,
+          }
+          : {};
+        if (!canReadRunCategories) {
+          return safeProjection({ runs: listed, ...page });
+        }
         const origins = (await controller.listLinks()).filter(({ origin }) =>
           origin === "spawn"
         );
@@ -4972,6 +4989,13 @@ ${
               ...run.details,
               ...(discovery?.goal &&
                 { goal: redactCredentialText(discovery.goal).slice(0, 300) }),
+              ...(kind === "sentinel" && discovery &&
+                args.limit !== undefined && {
+                runId,
+                description: redactCredentialText(
+                  providers.sentinel.childDescription(run.ref) ?? "",
+                ).slice(0, 500),
+              }),
               ...(discovery && {
                 modelProfile: profile
                   ? {
@@ -4991,7 +5015,7 @@ ${
             },
           };
         }));
-        return safeProjection({ runs });
+        return safeProjection({ runs, ...page });
       }
       if (action === "finding_asset_tree") {
         const { findingIds, id, revision } = args;

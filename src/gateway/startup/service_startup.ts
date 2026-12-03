@@ -99,6 +99,12 @@ import {
   wrapChatSessionForTidepool,
 } from "./services/chat_session.ts";
 import { registerTidepoolTopicHandlers } from "./services/tidepool_topics.ts";
+import {
+  createTidepoolManagementHandler,
+  currentManagementConfirmation,
+  managementUsesConfirmation,
+  withManagementConfirmation,
+} from "./services/tidepool_management.ts";
 
 function configuredNotificationChannels(
   bootstrap: BootstrapResult,
@@ -214,7 +220,9 @@ export function buildMainChatSession(
           : undefined,
       authorizeExecutionTracePayload: authorizeExecutionEvidence,
       workflows,
-      confirm: (request) => toolInfra.state.activeConfirmPrompt(request),
+      confirm: (request) =>
+        (currentManagementConfirmation() ??
+          toolInfra.state.activeConfirmPrompt)(request),
       webContainmentConfigured:
         bootstrap.config.web?.domains?.sentinel_containment === true,
       liveModelRoutes: liveRouteAllowlist
@@ -406,6 +414,38 @@ export async function launchTidepoolService(
     chatSession.runSavedWorkflow,
     chatSession.readSentinelCaseEvidence,
   );
+  const management = chatSession.runTidepoolManagement;
+  if (management) {
+    tidepoolHost.registerTopicHandler(
+      "management",
+      createTidepoolManagementHandler(
+        (call, signal, sendEvent) =>
+          management(call, signal, async (execute) => {
+            if (!managementUsesConfirmation(call)) return await execute();
+            let nonce: string | undefined;
+            const confirm = chatSession.createTidepoolConfirmPrompt((event) => {
+              if (event.type === "confirm_prompt") nonce = event.nonce;
+              sendEvent(event);
+            });
+            const cancel = () => {
+              if (nonce) chatSession.handleConfirmPromptResponse(nonce, false);
+            };
+            const prompt = (message: string) =>
+              signal.aborted ? Promise.resolve(false) : confirm(message);
+            signal.addEventListener("abort", cancel, { once: true });
+            try {
+              return await withManagementConfirmation(prompt, execute);
+            } finally {
+              cancel();
+              signal.removeEventListener("abort", cancel);
+            }
+          }),
+        chatSession.approvalInbox,
+        chatSession.readTidepoolToolCatalog,
+        bootstrap.baseDir,
+      ),
+    );
+  }
 
   return tidepoolHost;
 }

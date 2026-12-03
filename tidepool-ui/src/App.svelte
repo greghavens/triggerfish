@@ -6,6 +6,7 @@
   import WorkflowsScreen from "./screens/Workflows/WorkflowsScreen.svelte";
   import HealthScreen from "./screens/Health/HealthScreen.svelte";
   import SettingsScreen from "./screens/Settings/SettingsScreen.svelte";
+  import ManagementScreen from "./screens/Management/ManagementScreen.svelte";
   import LogsScreen from "./screens/Logs/LogsScreen.svelte";
   import MemoryScreen from "./screens/Memory/MemoryScreen.svelte";
   import SecretPromptModal from "./SecretPromptModal.svelte";
@@ -34,6 +35,8 @@
     <HealthScreen />
   {:else if screen === "settings"}
     <SettingsScreen />
+  {:else if screen === "tools"}
+    <ManagementScreen />
   {:else if screen === "logs"}
     <LogsScreen />
   {:else if screen === "memory"}

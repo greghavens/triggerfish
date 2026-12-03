@@ -17,6 +17,7 @@ import type { ClassificationLevel } from "../../../core/types/classification.ts"
 import type { BootstrapResult } from "../bootstrap.ts";
 import type { CoreInfraResult } from "../infra/core_infra.ts";
 import { buildIntegrationExecutors } from "../services/integration_init.ts";
+import { currentManagementConfirmation } from "../services/tidepool_management.ts";
 import {
   assembleMainToolExecutor,
   resolveWorkspacePathForTaint,
@@ -213,7 +214,8 @@ export function buildCompositeToolExecutor(
     mcpManageExecutor: createMcpManageExecutor({
       configPath: resolveConfigPath(bootstrap.baseDir),
       listCredentialNames: () => integrations.mainKeychain.listSecrets(),
-      getConfirmPrompt: () => baseDeps.state.activeConfirmPrompt,
+      getConfirmPrompt: () =>
+        currentManagementConfirmation() ?? baseDeps.state.activeConfirmPrompt,
       getConnectorTools: integrations.mcpWiring?.getConnectorTools,
       prepareToolRefresh: integrations.mcpWiring?.prepareToolRefresh,
       withdrawConnectorTools: integrations.mcpWiring?.withdrawConnectorTools,

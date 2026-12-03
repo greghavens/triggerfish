@@ -26,7 +26,7 @@ const input = [
   {
     startedDateTime: "2026-06-02T00:00:00Z",
     request: { url: "https://safe.example/other", method: "POST" },
-    response: { status: 403 },
+    response: { status: 403, content: { size: 0 } },
   },
 ];
 
@@ -43,6 +43,14 @@ Deno.test("CLI traffic receipts reopen saved evidence with scoped search and no 
     for (const destination of [path, another]) {
       await ingestSentinelTraffic(
         lines(input),
+        "configured source",
+        destination,
+      );
+      await ingestSentinelTraffic(
+        lines([{
+          ...input[0],
+          response: { ...input[0].response, bodySize: 50 },
+        }]),
         "configured source",
         destination,
       );
@@ -91,6 +99,23 @@ Deno.test("CLI traffic receipts reopen saved evidence with scoped search and no 
     );
     assertEquals(
       readSentinelTrafficReceiptPage(path, revision, { statusClass: 0 }),
+      undefined,
+    );
+    assertEquals(
+      readSentinelTrafficReceiptPage(path, revision, {
+        minResponseBytes: 0,
+        maxResponseBytes: 0,
+      })
+        ?.receipts.map(({ observation }) =>
+          "status" in observation && observation.status
+        ),
+      [403],
+    );
+    assertEquals(
+      readSentinelTrafficReceiptPage(path, revision, {
+        minResponseBytes: 1,
+        maxResponseBytes: 0,
+      }),
       undefined,
     );
     assertEquals(

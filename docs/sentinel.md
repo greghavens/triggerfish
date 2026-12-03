@@ -49,11 +49,23 @@ dependencies. A SARIF or OSV-Scanner report adds findings. A HAR capture adds
 HTTP observations. See the [import format reference](/sentinel-reference#import-inventory-captured-evidence-and-indicators)
 for supported formats and examples.
 
+## Browse assessments and inventory
+
+Open **Case overview** to see assessment status. The **Saved assessment catalog**
+searches case IDs, names, goals, and descriptions. Use **Manage categories** to
+organize assessments, or **Archived assessments** to find an archive receipt by
+case, run, or archive ID.
+
+Open **Shared asset inventory**, then **Asset catalog** to browse published
+assets by type or company. Expand a result to see its source case and aliases.
+Use **Browse child assets** to follow that source's published hierarchy.
+
 ## Review a finding
 
 1. In the findings table, search by finding title or ID, or filter by severity,
    affected asset, or task status. Use **By task** or **By asset** to group
-   the filtered findings.
+   the filtered findings. In **By asset**, use the asset path to move between
+   a selected asset and its parent branches.
 2. Open a finding in the **Provenance graph**. Follow its links to the affected
    asset, the evidence that supports it, and the controls associated with it.
    Check the evidence before recording a decision.
@@ -76,8 +88,8 @@ another revision** to add a revision from the selected case or an approved
 linked case.
 
 For traffic, open **Traffic filters** to search by HTTP method, exact status
-code, status class, or reviewed content. Route, body, and header filters use the
-information retained with the case. Open a result to see its recorded metadata.
+code, status class, byte range, or reviewed content. A byte-range search uses
+the size recorded during import. Open a result to see its recorded metadata.
 
 ## Use Sentinel from chat
 

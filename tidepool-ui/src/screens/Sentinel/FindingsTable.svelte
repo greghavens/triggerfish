@@ -20,6 +20,7 @@
   type FindingRow = { finding: SentinelNode; assets: SentinelNode[]; tasks: SentinelNode[] };
   type FindingGroup = { id: string; label: string; rows: FindingRow[] };
   let view = $state<"all" | "tasks" | "assets">("all");
+  let selectedBranch = $state("");
   let openGroups = $state<Record<string, boolean>>({});
   let groupPages = $state<Record<string, number>>({});
   let search = $state("");
@@ -69,6 +70,28 @@
   const assets = $derived(uniqueNodes(rows.flatMap((row) => row.assets)));
   const tasks = $derived(uniqueNodes(rows.flatMap((row) => row.tasks)));
   const statuses = $derived([...new Set(tasks.flatMap((node) => node.status ?? []))].sort());
+  const hierarchy = $derived.by(() => {
+    const nodes = uniqueNodes((graph?.nodes ?? []).filter((node) => node.kind === "asset"));
+    const bySource = new Map(nodes.map((node) => [node.sourceId ?? node.id, node]));
+    const ancestry = (node: SentinelNode) => {
+      const path = [node];
+      const seen = new Set([node.id]);
+      while (node.parentId) {
+        const parent = bySource.get(node.parentId);
+        if (!parent || seen.has(parent.id)) break;
+        path.unshift(parent);
+        seen.add(parent.id);
+        node = parent;
+      }
+      return path;
+    };
+    const branch = nodes.find((node) => node.id === selectedBranch);
+    const children = nodes.filter((node) => branch
+      ? node.parentId !== undefined && bySource.get(node.parentId)?.id === branch.id
+      : !node.parentId || !bySource.has(node.parentId));
+    const inScope = branch ? new Set(nodes.filter((node) => ancestry(node).some(({ id }) => id === branch.id)).map(({ id }) => id)) : undefined;
+    return { branch, children, inScope, path: branch ? ancestry(branch) : [] };
+  });
   const query = $derived(search.trim().toLowerCase());
   const matching = $derived(rows.filter((row) =>
     (!query || [row.finding.label, row.finding.sourceId ?? row.finding.id]
@@ -76,6 +99,7 @@
     (!disposition || (byId.get(row.finding.sourceId ?? row.finding.id)?.[0]?.disposition ?? "open") === disposition) &&
     (!severity || row.finding.severity === severity) &&
     (!asset || row.assets.some((node) => node.id === asset)) &&
+    (view !== "assets" || !hierarchy.inScope || row.assets.some(({ id }) => hierarchy.inScope?.has(id))) &&
     ((!task && !status) || (status === "unassigned" ? !task && !row.tasks.length :
       row.tasks.some((node) => (!task || node.id === task) && (!status || node.status === status))))));
   const offset = $derived(Math.min(page, Math.max(0, Math.ceil(matching.length / size) - 1)) * size);
@@ -83,7 +107,7 @@
     if (view === "all") return [];
     const buckets = new Map<string, FindingGroup>();
     for (const row of matching) {
-      const related = view === "tasks" ? row.tasks : row.assets;
+      const related = view === "tasks" ? row.tasks : row.assets.filter(({ id }) => !hierarchy.inScope || hierarchy.inScope.has(id));
       const targets = related.length ? uniqueNodes(related).map((node) => ({
         id: node.id,
         label: view === "tasks" ? taskName(node) : node.label,
@@ -99,6 +123,12 @@
 
   function taskName(node: SentinelNode) {
     return `${t(humanize(node.label))} · ${node.sourceId ?? node.id}`;
+  }
+
+  function openBranch(id: string) {
+    selectedBranch = id;
+    groupPages = {};
+    openGroups = {};
   }
 </script>
 
@@ -181,6 +211,25 @@
         </select>
       </label>
     </div>
+    {#if view === "assets"}
+      <section class="asset-branches" aria-label={t("Asset hierarchy")}>
+        <nav aria-label={t("Asset path")}>
+          <button type="button" aria-current={hierarchy.branch ? undefined : "location"} onclick={() => openBranch("")}>{t("All assets")}</button>
+          {#each hierarchy.path as node (node.id)}
+            <span aria-hidden="true">/</span>
+            <button type="button" aria-current={hierarchy.branch?.id === node.id ? "location" : undefined}
+              onclick={() => openBranch(node.id)}>{node.label}</button>
+          {/each}
+        </nav>
+        {#if hierarchy.children.length}
+          <ul>
+            {#each hierarchy.children as node (node.id)}
+              <li><button type="button" onclick={() => openBranch(node.id)}>{node.label}</button>{node.assetType ? ` · ${t(humanize(node.assetType))}` : ""}</li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+    {/if}
     {#if !matching.length}
       <p role="status">{t("No matching findings")}</p>
     {:else if view === "all"}
@@ -253,6 +302,10 @@
   .table { overflow: auto; margin: 0.75rem 0; }
   .finding-group { margin-top: .75rem; }
   .finding-group summary { cursor: pointer; }
+  .asset-branches { margin-top: .75rem; padding: .65rem; }
+  .asset-branches nav { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+  .asset-branches ul { display: flex; flex-wrap: wrap; gap: .35rem 1rem; list-style: none; padding: 0; }
+  .asset-branches [aria-current] { color: var(--accent); }
   table { width: 100%; border-collapse: collapse; text-align: start; }
   th, td { text-align: start; padding: 0.45rem; vertical-align: top; border-bottom: 1px solid var(--border, #374151); }
   button { color: inherit; font: inherit; cursor: pointer; }

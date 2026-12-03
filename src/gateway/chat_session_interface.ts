@@ -16,6 +16,7 @@ import type { SideQuestionService } from "./side_question.ts";
 import type { ApprovalInboxSocketService } from "./approval_inbox_socket.ts";
 
 import type { ChannelRegistrationConfig } from "./chat_session_config.ts";
+import type { TidepoolManagementCall } from "./startup/services/tidepool_management.ts";
 
 /**
  * Wire-format chat history entry sent to clients on reconnect.
@@ -48,6 +49,14 @@ export interface SentinelTrafficDownloadPageRequest {
 
 /** Shared chat session that serializes access to the orchestrator. */
 export interface ChatSession {
+  readonly readTidepoolToolCatalog?: () =>
+    | readonly { name: string; description: string }[]
+    | undefined;
+  readonly runTidepoolManagement?: (
+    call: TidepoolManagementCall,
+    signal: AbortSignal,
+    withPrompt: (execute: () => Promise<unknown>) => Promise<unknown>,
+  ) => Promise<unknown>;
   /** Execute a saved workflow through the serialized owner session. */
   readonly runSavedWorkflow?: (
     name: string,

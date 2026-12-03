@@ -14,7 +14,7 @@
   };
   type Detail = { id: string; digest: string; record: Record<string, unknown> };
   type Pending = { id: number; scopes: Scope[]; digest?: string; history?: Scope[] };
-  type TrafficFilters = { method?: string; status?: number; statusClass?: number; urlContains?: string; bodyContains?: string; headerContains?: string };
+  type TrafficFilters = { method?: string; status?: number; statusClass?: number; minResponseBytes?: number; maxResponseBytes?: number; urlContains?: string; bodyContains?: string; headerContains?: string };
   const kinds = {
     finding: "Findings", fact: "Graph facts", traffic: "Traffic metadata",
     trace: "Worker traces", output: "Worker output",
@@ -34,6 +34,8 @@
   let trafficMethod = $state("");
   let trafficStatus = $state<number | null>(null);
   let trafficStatusClass = $state<number>();
+  let minResponseBytes = $state<number | null>(null);
+  let maxResponseBytes = $state<number | null>(null);
   let trafficRoute = $state("");
   let trafficBody = $state("");
   let trafficHeader = $state("");
@@ -99,12 +101,18 @@
   function search(event: SubmitEvent) {
     event.preventDefault();
     if (!online || pending) return;
+    if (evidenceKind === "traffic" && minResponseBytes !== null && maxResponseBytes !== null && minResponseBytes > maxResponseBytes) {
+      error = t("The minimum response size must not exceed the maximum.");
+      return;
+    }
     const scopes = [{ id: caseId, revision }, ...extraScopes.map((scope) => ({ ...scope }))];
     pageHistory = {};
     const trafficFilters = evidenceKind === "traffic" ? {
       ...(trafficMethod && { method: trafficMethod }),
       ...(trafficStatus !== null && { status: trafficStatus }),
       ...(trafficStatusClass !== undefined && { statusClass: trafficStatusClass }),
+      ...(minResponseBytes !== null && { minResponseBytes }),
+      ...(maxResponseBytes !== null && { maxResponseBytes }),
       ...(trafficRoute.trim() && { urlContains: trafficRoute.trim() }),
       ...(trafficBody.trim() && { bodyContains: trafficBody.trim() }),
       ...(trafficHeader.trim() && { headerContains: trafficHeader.trim() }),
@@ -227,6 +235,8 @@
               {#each [1, 2, 3, 4, 5] as statusClass}<option value={statusClass}>{statusClass}xx</option>{/each}
             </select>
           </label>
+          <label>{t("Minimum response bytes")}<input type="number" min="0" max="9007199254740991" step="1" bind:value={minResponseBytes} /></label>
+          <label>{t("Maximum response bytes")}<input type="number" min="0" max="9007199254740991" step="1" bind:value={maxResponseBytes} /></label>
           <label>{t("Route contains")}<input bind:value={trafficRoute} maxlength="128" /></label>
           <label>{t("Body contains")}<input bind:value={trafficBody} maxlength="128" /></label>
           <label>{t("Header contains")}<input bind:value={trafficHeader} maxlength="128" /></label>

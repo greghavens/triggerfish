@@ -85,6 +85,20 @@ output:
 - **No network access** -- The Tide Pool runtime cannot make network requests.
   All data flows through the agent and policy layer.
 
+## Tool and connector administration
+
+Open **Tools** to search registered tools and review custom diagnostic bindings.
+Choose a diagnostic component, enter a binding name beginning with `custom_`,
+and save the draft. Review the revision before requesting a test, activation,
+or retirement. The **Approval inbox** shows the requests from this workflow.
+
+Open **MCP connectors** to inspect configured servers and their registered tools,
+or save a connector YAML draft for review. Connector creation saves the server
+in the disabled state. You can review lifecycle changes, update timeouts and
+retry limits, and review a tool availability refresh. Apply saved connector
+configuration by restarting the gateway when the interface indicates one is
+required.
+
 ## Status Indicators
 
 The Tidepool web interface includes real-time status indicators:

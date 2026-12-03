@@ -23,6 +23,9 @@
   import ProvenanceGraph from "./ProvenanceGraph.svelte";
   import InventoryImport from "./InventoryImport.svelte";
   import CaseEvidenceSearch from "./CaseEvidenceSearch.svelte";
+  import AssessmentArchives from "./AssessmentArchives.svelte";
+  import AssessmentCatalog from "./AssessmentCatalog.svelte";
+  import AssetCatalog from "./AssetCatalog.svelte";
   import {
     humanize,
     type SentinelAdaptive,
@@ -688,7 +691,7 @@
   }
 
   function receive(message: Record<string, unknown>) {
-    if (message.operation === "case_evidence") return;
+    if (message.operation === "case_evidence" || message.operation === "asset_catalog") return;
     if (typeof message.caseId === "string" && message.caseId !== caseId) return;
     if (typeof message.requestId === "number") {
       const id = message.requestId;
@@ -1702,6 +1705,7 @@
       {/if}
       {#if sharedInventory}
         <section class="panel shared-assets" aria-label={t("Shared asset inventory")}>
+          <AssetCatalog {t} allocateRequestId={() => ++requestSequence} />
           <form class="manual-assignment" onsubmit={(event) => {
             event.preventDefault();
             requestedInventoryQuery = inventoryQuery;
@@ -1900,6 +1904,8 @@
           {:else}
             <p role="status">{t("No matching cases")}</p>
           {/if}
+          <AssessmentArchives {t} />
+          <AssessmentCatalog {t} openCase={selectCase} />
         </section>
       {/if}
       {#if newCaseOpen}

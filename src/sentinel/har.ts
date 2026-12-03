@@ -30,6 +30,7 @@ export interface SentinelHarObservation {
   readonly method: Method;
   /** HAR exporters can use 0 when no HTTP status was recorded. */
   readonly status: number;
+  readonly responseBytes?: number;
   readonly startedAt?: string;
   readonly reviewedRoute?: string;
 }
@@ -137,6 +138,13 @@ function checkedStatus(raw: unknown): number {
   throw new Error("Invalid HAR response status");
 }
 
+/** Capture exporters use negative values when the response size is unknown. */
+export function recordedHttpResponseBytes(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
 function checkedTimestamp(raw: unknown): string | undefined {
   if (raw === undefined) return;
   const match = typeof raw === "string" ? timestampPattern.exec(raw) : null;
@@ -198,7 +206,14 @@ export function importSentinelHar(
     const origin = checkedOrigin(request.url);
     if (origin === undefined) continue;
     const method = checkedMethod(request.method);
-    const status = checkedStatus(object(entry.response, "response").status);
+    const response = object(entry.response, "response");
+    const status = checkedStatus(response.status);
+    const content = response.content;
+    const responseBytes = recordedHttpResponseBytes(
+      content && typeof content === "object" && "size" in content
+        ? content.size
+        : undefined,
+    ) ?? recordedHttpResponseBytes(response.bodySize);
     const startedAt = checkedTimestamp(entry.startedDateTime);
     const assetId = stableId("asset", JSON.stringify([project, origin]));
     const route = reviewedRoute &&
@@ -234,6 +249,7 @@ export function importSentinelHar(
       origin,
       method,
       status,
+      ...(responseBytes !== undefined && { responseBytes }),
       ...(startedAt !== undefined && { startedAt }),
       ...(route && { reviewedRoute: route }),
     });
@@ -292,6 +308,9 @@ export function importSentinelZeekHttp(
     ["zeek-http", uid, trans_depth],
     uri,
     reviewedRoute,
+    recordedHttpResponseBytes(
+      (raw as Record<string, unknown>).response_body_len,
+    ),
   );
 }
 
@@ -348,6 +367,7 @@ export function importSentinelSuricataHttp(
     ],
     http.url,
     reviewedRoute,
+    recordedHttpResponseBytes(http.length),
   );
 }
 
@@ -361,6 +381,7 @@ function importSensorHttp(
   identity: readonly unknown[],
   target: unknown,
   reviewedRoute?: ReturnType<typeof parseReviewedHarRoute>,
+  responseBytes?: number,
 ) {
   if (
     typeof host !== "string" || host.length > 261 ||
@@ -406,6 +427,7 @@ function importSensorHttp(
     observation: {
       ...observation,
       evidenceId,
+      ...(responseBytes !== undefined && { responseBytes }),
       ...(route && { reviewedRoute: route }),
     },
   };

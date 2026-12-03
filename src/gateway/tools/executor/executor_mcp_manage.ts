@@ -8,7 +8,7 @@
  * @module
  */
 
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import {
@@ -471,6 +471,7 @@ async function executeCreationStatus(
       : {}),
     enabled: false,
     ...(replace && { proposal_action: "replace" }),
+    draft_digest: createHash("sha256").update(proposal.source).digest("hex"),
     lifecycle_revision: revisionFor(config.value, id, proposal.source),
     _classification: "INTERNAL",
   });

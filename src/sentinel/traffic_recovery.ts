@@ -40,6 +40,8 @@ const searchFields = [
   "method",
   "status",
   "statusClass",
+  "minResponseBytes",
+  "maxResponseBytes",
   "from",
   "until",
   "bodyContains",
@@ -64,7 +66,8 @@ export function sentinelTrafficSearchArgs(value: unknown) {
   }));
   if (
     Object.entries(filters).some(([key, value]) =>
-      key === "status" || key === "statusClass" || key === "limit"
+      ["status", "statusClass", "minResponseBytes", "maxResponseBytes", "limit"]
+          .includes(key)
         ? typeof value !== "number"
         : typeof value !== "string" || !value.trim()
     )

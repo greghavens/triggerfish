@@ -14,7 +14,11 @@ import {
   readSentinelRunIdForRevision,
 } from "./assessment_store.ts";
 import type { loadSentinelGraph } from "./graph.ts";
-import { isReviewedHarRoute, type SentinelHarObservation } from "./har.ts";
+import {
+  isReviewedHarRoute,
+  recordedHttpResponseBytes,
+  type SentinelHarObservation,
+} from "./har.ts";
 
 export const sentinelTrafficSources = [
   "har",
@@ -59,6 +63,8 @@ export interface SentinelTrafficReceiptQuery {
   readonly method?: string;
   readonly status?: number;
   readonly statusClass?: number;
+  readonly minResponseBytes?: number;
+  readonly maxResponseBytes?: number;
   readonly from?: string;
   readonly until?: string;
   readonly bodyContains?: string;
@@ -155,14 +161,23 @@ function safeObservation(
     if (!evidenceId.startsWith("har:") || !("origin" in observation)) {
       return undefined;
     }
-    const { assetId, origin, method, status, startedAt, reviewedRoute } =
-      observation;
+    const {
+      assetId,
+      origin,
+      method,
+      status,
+      startedAt,
+      reviewedRoute,
+      responseBytes,
+    } = observation;
     if (
       !ASSET_ID.test(assetId) || !assetId.startsWith("har:") ||
       !httpOrigin(origin) ||
       !METHODS.has(method) || !Number.isInteger(status) ||
       (status !== 0 && (status < 100 || status > 599)) ||
       (startedAt !== undefined && !timestamp(startedAt)) ||
+      (responseBytes !== undefined &&
+        recordedHttpResponseBytes(responseBytes) === undefined) ||
       (reviewedRoute !== undefined &&
         !isReviewedHarRoute(reviewedRoute))
     ) return undefined;
@@ -172,6 +187,7 @@ function safeObservation(
       origin,
       method,
       status,
+      ...(responseBytes !== undefined && { responseBytes }),
       ...(startedAt && { startedAt }),
       ...(reviewedRoute && { reviewedRoute }),
     };
@@ -391,12 +407,21 @@ export function recordSentinelTrafficReceipt(
       INSERT INTO traffic_receipts_v1 VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(evidenceId, family) DO NOTHING
     `).run(evidenceId, family, record, proof, new Date().toISOString());
-    if (
-      db.prepare(
-        "SELECT record FROM traffic_receipts_v1 WHERE evidenceId = ? AND family = ?",
-      )
-        .get(evidenceId, family)?.record !== record
-    ) {
+    const saved = db.prepare(
+      "SELECT record FROM traffic_receipts_v1 WHERE evidenceId = ? AND family = ?",
+    )
+      .get(evidenceId, family)?.record;
+    if (saved !== record) {
+      // A legacy receipt stays immutable. Reimporting the same source is idempotent.
+      if (
+        typeof saved === "string" && "origin" in observation &&
+        observation.responseBytes !== undefined
+      ) {
+        const { responseBytes: _bytes, ...legacyObservation } = observation;
+        const legacy = { ...payload, observation: legacyObservation };
+        const expected = { digest: hash([1, legacy, proof]), ...legacy };
+        if (saved === JSON.stringify(expected)) return expected;
+      }
       throw new Error(
         "Traffic evidence ID already has a different source receipt.",
       );
@@ -527,6 +552,8 @@ export function projectSentinelTrafficMetadata(
         origin: observation.origin,
         method: observation.method,
         status: observation.status,
+        ...(observation.responseBytes !== undefined &&
+          { responseBytes: observation.responseBytes }),
         ...(observation.startedAt && { startedAt: observation.startedAt }),
         ...(observation.reviewedRoute &&
           { reviewedRoute: observation.reviewedRoute }),
@@ -660,6 +687,8 @@ export function validSentinelTrafficReceiptQuery(
     method,
     status,
     statusClass,
+    minResponseBytes,
+    maxResponseBytes,
     from,
     until,
     bodyContains,
@@ -689,6 +718,12 @@ export function validSentinelTrafficReceiptQuery(
         (status !== 0 && (status < 100 || status > 599)))) ||
     (statusClass !== undefined &&
       (!Number.isInteger(statusClass) || statusClass < 1 || statusClass > 5)) ||
+    (minResponseBytes !== undefined &&
+      recordedHttpResponseBytes(minResponseBytes) === undefined) ||
+    (maxResponseBytes !== undefined &&
+      recordedHttpResponseBytes(maxResponseBytes) === undefined) ||
+    (minResponseBytes !== undefined && maxResponseBytes !== undefined &&
+      minResponseBytes > maxResponseBytes) ||
     (from !== undefined && !timestamp(from)) ||
     (until !== undefined && !timestamp(until)) ||
     (from !== undefined && until !== undefined && from >= until) ||
@@ -720,6 +755,8 @@ export function readSentinelTrafficReceiptPage(
     method,
     status,
     statusClass,
+    minResponseBytes,
+    maxResponseBytes,
     from,
     until,
     bodyContains,
@@ -773,6 +810,12 @@ export function readSentinelTrafficReceiptPage(
         (status === undefined || (http && observation.status === status)) &&
         (statusClass === undefined ||
           (http && Math.floor(observation.status / 100) === statusClass)) &&
+        (minResponseBytes === undefined ||
+          (http && observation.responseBytes !== undefined &&
+            observation.responseBytes >= minResponseBytes)) &&
+        (maxResponseBytes === undefined ||
+          (http && observation.responseBytes !== undefined &&
+            observation.responseBytes <= maxResponseBytes)) &&
         (from === undefined || (at !== undefined && at >= from)) &&
         (until === undefined || (at !== undefined && at < until)) &&
         (header === undefined ||
@@ -796,6 +839,9 @@ export function readSentinelTrafficReceiptPage(
     from,
     until,
     ...(statusClass === undefined ? [] : ["status-class", statusClass]),
+    ...(minResponseBytes === undefined && maxResponseBytes === undefined
+      ? []
+      : ["response-bytes", minResponseBytes, maxResponseBytes]),
     ...(metadataSubstring === undefined ? [] : ["metadata", metadataSubstring]),
     ...(phrase === undefined ? [] : ["reviewed-text", phrase]),
     ...(header === undefined ? [] : ["reviewed-header", header]),
@@ -815,6 +861,7 @@ export function readSentinelTrafficReceiptPage(
   return {
     revision,
     receipts,
+    total: results.length,
     nextCursor: offset + receipts.length < results.length
       ? `${binding}.${receipts.at(-1)!.digest}`
       : null,

@@ -15,6 +15,7 @@ import { isAgentProfileAction } from "./operator_agent_profiles.ts";
 import { namedModelProfileActions } from "./operator_model_profiles.ts";
 import { repositoryVisibilityDestinationMetadata } from "./sentinel_repository_visibility.ts";
 import { createHash } from "node:crypto";
+import { redactCredentialText } from "../core/logger/redactor.ts";
 import {
   checkpointOwnerCompaction,
   compactOwnerContext,
@@ -1633,6 +1634,49 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
   const archiveRecoveryBaseDir = config.operatorRunExecutor &&
     config.customToolsBaseDir;
   const session: ChatSession = {
+    readTidepoolToolCatalog() {
+      if (
+        !captureOwnerSocket()() ||
+        state.activeSessionId !== state.ownerSessionId
+      ) return;
+      return orchestrator.listRegisteredTools().map((
+        { name, description },
+      ) => ({
+        name,
+        description: redactCredentialText(description).slice(0, 600),
+      })).sort((a, b) => a.name.localeCompare(b.name));
+    },
+    async runTidepoolManagement(call, signal, withPrompt) {
+      const recipient = captureOwnerSocket();
+      const owner = getSession();
+      const current = () =>
+        recipient() && !signal.aborted &&
+        owner.id === state.ownerSessionId &&
+        owner.id === state.activeSessionId &&
+        getSession().id === owner.id;
+      if (!current()) throw new Error("Owner session unavailable.");
+      const release = await acquireTurnMutex(state, signal);
+      try {
+        if (!current()) throw new Error("Owner session changed.");
+        return await withPrompt(async () => {
+          const result = await orchestrator.executeOperatorTool(call, {
+            session: owner,
+            targetClassification: ownerTargetClassification,
+            suppressToolEvents: true,
+            signal,
+          });
+          if (!result.ok || !current()) {
+            throw new Error("Management action blocked.");
+          }
+          if (!result.value.startsWith("{")) {
+            throw new Error("Management result unavailable.");
+          }
+          return JSON.parse(result.value);
+        });
+      } finally {
+        release();
+      }
+    },
     async runSavedWorkflow(name, signal) {
       const release = await acquireTurnMutex(state, signal);
       try {

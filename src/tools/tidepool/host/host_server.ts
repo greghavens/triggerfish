@@ -124,7 +124,8 @@ function wireMessageListener(
       }
 
       if (
-        (topic === "sentinel" || topic === "workflows") &&
+        (topic === "sentinel" || topic === "workflows" ||
+          topic === "management") &&
         (!upgradeKey || !socketCurrent())
       ) {
         socket.send(JSON.stringify({
@@ -135,7 +136,9 @@ function wireMessageListener(
             : undefined,
           message: topic === "sentinel"
             ? "Sentinel requires authenticated operator access."
-            : "Workflows require authenticated operator access.",
+            : topic === "workflows"
+            ? "Workflows require authenticated operator access."
+            : "Management requires authenticated operator access.",
         }));
         return;
       }

@@ -12,6 +12,7 @@ export type ScreenId =
   | "sentinel"
   | "workflows"
   | "health"
+  | "tools"
   | "settings"
   | "logs"
   | "memory";

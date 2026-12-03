@@ -475,6 +475,8 @@ export function createTidepoolSentinelHandler(
         socket.send(JSON.stringify({
           requestId,
           ...(caseEvidence && { operation: "case_evidence" }),
+          ...(message.type === "shared_inventory_catalog" &&
+            { operation: "asset_catalog" }),
           ...event,
         }));
       }

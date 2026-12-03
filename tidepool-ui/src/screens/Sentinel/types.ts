@@ -58,6 +58,8 @@ export interface SentinelNode {
   readonly severity?: string;
   readonly sourceId?: string;
   readonly aliases?: readonly string[];
+  readonly assetType?: string;
+  readonly parentId?: string;
   readonly relationshipSources?: readonly {
     readonly caseId: string;
     readonly from: string;

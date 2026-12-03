@@ -48,6 +48,8 @@ type TrafficFilters = Pick<
   | "method"
   | "status"
   | "statusClass"
+  | "minResponseBytes"
+  | "maxResponseBytes"
   | "bodyContains"
   | "headerContains"
 >;
@@ -113,6 +115,8 @@ function parseTrafficFilters(raw: unknown): TrafficFilters | undefined {
         "method",
         "status",
         "statusClass",
+        "minResponseBytes",
+        "maxResponseBytes",
         "bodyContains",
         "headerContains",
       ]
@@ -213,6 +217,7 @@ function readPage(
     return page &&
       {
         runId,
+        total: page.total,
         nextCursor: page.nextCursor,
         rows: page.receipts.map((receipt) => {
           const record = projectSentinelTrafficMetadata(receipt);
@@ -347,7 +352,9 @@ function readWindow(
   if (!detail && verifiedTotal !== undefined && total !== page.rows.length) {
     const full = readPage(
       baseDir,
-      { ...scope, offset: 0 },
+      kind === "traffic"
+        ? { id: scope.id, revision: scope.revision }
+        : { ...scope, offset: 0 },
       kind,
       query,
       20,

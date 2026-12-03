@@ -84,6 +84,14 @@ export const sentinelTrafficSearchTool: ToolDefinition = {
       type: "integer",
       description: "HTTP status class from 1 to 5",
     },
+    minResponseBytes: {
+      type: "integer",
+      description: "Minimum recorded response bytes",
+    },
+    maxResponseBytes: {
+      type: "integer",
+      description: "Maximum recorded response bytes",
+    },
     from: {
       type: "string",
       description: "Inclusive UTC timestamp in ISO format with milliseconds",
@@ -335,15 +343,22 @@ export function readProjectedSentinelTrafficReceipt(
 }
 
 function searchArgs(args: Record<string, unknown>, onlyAsset?: string) {
-  const { revision: _revision, limit = 5, status, statusClass, ...text } = args;
+  const {
+    revision: _revision,
+    limit = 5,
+    status,
+    statusClass,
+    minResponseBytes,
+    maxResponseBytes,
+    ...text
+  } = args;
   if (
     typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 ||
     limit > 10 ||
-    (status !== undefined &&
-      (typeof status !== "number" || !Number.isSafeInteger(status))) ||
-    (statusClass !== undefined &&
-      (typeof statusClass !== "number" ||
-        !Number.isSafeInteger(statusClass))) ||
+    [status, statusClass, minResponseBytes, maxResponseBytes].some((value) =>
+      value !== undefined &&
+      (typeof value !== "number" || !Number.isSafeInteger(value))
+    ) ||
     Object.entries(text).some(([key, value]) =>
       !Object.hasOwn(sentinelTrafficSearchTool.parameters, key) ||
       (value !== undefined &&
@@ -354,6 +369,8 @@ function searchArgs(args: Record<string, unknown>, onlyAsset?: string) {
     ...text,
     status,
     statusClass,
+    minResponseBytes,
+    maxResponseBytes,
     limit,
     assetId: onlyAsset ?? text.assetId,
   } as SentinelTrafficReceiptQuery;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { onMount, type Snippet } from "svelte";
 
   interface Props {
     title: string;
@@ -8,9 +8,26 @@
   }
 
   let { title, onclose, children }: Props = $props();
+  let dialog: HTMLDivElement;
+
+  onMount(() => {
+    const previous = document.activeElement;
+    dialog.focus();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  });
 
   function handleKeydown(e: KeyboardEvent): void {
     if (e.key === "Escape") onclose();
+    if (e.key !== "Tab") return;
+    const focusable = [...dialog.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]")]
+      .filter((node) => node.getClientRects().length);
+    const first = focusable.at(0);
+    const last = focusable.at(-1);
+    const active = document.activeElement;
+    if (!dialog.contains(active) || (e.shiftKey && (active === first || active === dialog)) || (!e.shiftKey && active === last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first)?.focus();
+    }
   }
 </script>
 
@@ -21,10 +38,11 @@
 <div class="modal-overlay" onclick={onclose}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="modal-content glass" onclick={(e) => e.stopPropagation()}>
+  <div class="modal-content glass" role="dialog" aria-modal="true" aria-label={title} tabindex="-1"
+    bind:this={dialog} onclick={(e) => e.stopPropagation()}>
     <div class="modal-header">
       <h3>{title}</h3>
-      <button class="modal-close" onclick={onclose}>&times;</button>
+      <button class="modal-close" aria-label="Close" onclick={onclose}>&times;</button>
     </div>
     <div class="modal-body">
       {@render children()}
@@ -45,11 +63,11 @@
   }
 
   .modal-content {
-    min-width: 360px;
-    max-width: 480px;
+    width: min(480px, calc(100vw - 2rem));
+    max-height: calc(100vh - 2rem);
     padding: 0;
     border-radius: var(--radius-lg);
-    overflow: hidden;
+    overflow: auto;
   }
 
   .modal-header {
