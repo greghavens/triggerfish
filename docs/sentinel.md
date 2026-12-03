@@ -13,6 +13,19 @@ A case is an ongoing investigation or review. Each saved evidence revision
 records what the case contained at that point in time. Use the case name and
 revision when sharing a finding or handing off an investigation.
 
+## Choose how to start
+
+- **Terminal chat**. Run `triggerfish chat`, type `/sentinel`, then enter
+  `assessment start Review findings for the payments service` to start the
+  main case. [Chat commands](#use-sentinel-from-chat)
+- **CLI**. Run `triggerfish sentinel assess-start --case=payments --goal="Review findings for the payments service"`
+  on the gateway host. [CLI walkthrough](#run-the-same-review-from-the-cli)
+- **Tidepool**. Open **Sentinel**, select a case, and choose **Start assessment**.
+  [Tidepool walkthrough](#start-an-assessment-in-tidepool)
+
+The gateway runs the assessment. You can follow its progress in any of these
+interfaces. Select the same case when you switch between Tidepool and the CLI.
+
 ## Start an assessment in Tidepool
 
 Open **Sentinel** in Tidepool after connecting to the gateway.
@@ -54,8 +67,8 @@ piece of evidence is connected to the rest of the case.
 
 ## Use Sentinel from chat
 
-In Tidepool chat or a `triggerfish chat` session, type `/sentinel` to open a fresh Sentinel
-conversation. `/sentinel status` shows the current mode. Type `/sentinel`
+In Tidepool chat or a `triggerfish chat` session, type `/sentinel` to open a
+fresh Sentinel conversation. `/sentinel status` shows the current mode. Type `/sentinel`
 again to return to normal chat. Reconnecting starts a new chat mode session.
 Assessments run in the gateway, so they continue when you close chat.
 
