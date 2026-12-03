@@ -58,6 +58,7 @@ export interface SentinelTrafficReceiptQuery {
   readonly hostname?: string;
   readonly method?: string;
   readonly status?: number;
+  readonly statusClass?: number;
   readonly from?: string;
   readonly until?: string;
   readonly bodyContains?: string;
@@ -658,6 +659,7 @@ export function validSentinelTrafficReceiptQuery(
     metadataContains,
     method,
     status,
+    statusClass,
     from,
     until,
     bodyContains,
@@ -685,6 +687,8 @@ export function validSentinelTrafficReceiptQuery(
     (status !== undefined &&
       (!Number.isInteger(status) ||
         (status !== 0 && (status < 100 || status > 599)))) ||
+    (statusClass !== undefined &&
+      (!Number.isInteger(statusClass) || statusClass < 1 || statusClass > 5)) ||
     (from !== undefined && !timestamp(from)) ||
     (until !== undefined && !timestamp(until)) ||
     (from !== undefined && until !== undefined && from >= until) ||
@@ -715,6 +719,7 @@ export function readSentinelTrafficReceiptPage(
     metadataContains,
     method,
     status,
+    statusClass,
     from,
     until,
     bodyContains,
@@ -766,6 +771,8 @@ export function readSentinelTrafficReceiptPage(
             .toLowerCase().includes(urlSubstring))) &&
         (method === undefined || (http && observation.method === method)) &&
         (status === undefined || (http && observation.status === status)) &&
+        (statusClass === undefined ||
+          (http && Math.floor(observation.status / 100) === statusClass)) &&
         (from === undefined || (at !== undefined && at >= from)) &&
         (until === undefined || (at !== undefined && at < until)) &&
         (header === undefined ||
@@ -788,6 +795,7 @@ export function readSentinelTrafficReceiptPage(
     status,
     from,
     until,
+    ...(statusClass === undefined ? [] : ["status-class", statusClass]),
     ...(metadataSubstring === undefined ? [] : ["metadata", metadataSubstring]),
     ...(phrase === undefined ? [] : ["reviewed-text", phrase]),
     ...(header === undefined ? [] : ["reviewed-header", header]),

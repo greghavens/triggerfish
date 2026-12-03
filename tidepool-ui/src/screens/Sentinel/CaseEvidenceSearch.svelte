@@ -14,7 +14,7 @@
   };
   type Detail = { id: string; digest: string; record: Record<string, unknown> };
   type Pending = { id: number; scopes: Scope[]; digest?: string; history?: Scope[] };
-  type TrafficFilters = { method?: string; status?: number; urlContains?: string; bodyContains?: string; headerContains?: string };
+  type TrafficFilters = { method?: string; status?: number; statusClass?: number; urlContains?: string; bodyContains?: string; headerContains?: string };
   const kinds = {
     finding: "Findings", fact: "Graph facts", traffic: "Traffic metadata",
     trace: "Worker traces", output: "Worker output",
@@ -32,7 +32,8 @@
   let query = $state("");
   let evidenceKind = $state<keyof typeof kinds>("finding");
   let trafficMethod = $state("");
-  let trafficStatus = $state<number>();
+  let trafficStatus = $state<number | null>(null);
+  let trafficStatusClass = $state<number>();
   let trafficRoute = $state("");
   let trafficBody = $state("");
   let trafficHeader = $state("");
@@ -102,7 +103,8 @@
     pageHistory = {};
     const trafficFilters = evidenceKind === "traffic" ? {
       ...(trafficMethod && { method: trafficMethod }),
-      ...(trafficStatus !== undefined && { status: trafficStatus }),
+      ...(trafficStatus !== null && { status: trafficStatus }),
+      ...(trafficStatusClass !== undefined && { statusClass: trafficStatusClass }),
       ...(trafficRoute.trim() && { urlContains: trafficRoute.trim() }),
       ...(trafficBody.trim() && { bodyContains: trafficBody.trim() }),
       ...(trafficHeader.trim() && { headerContains: trafficHeader.trim() }),
@@ -219,6 +221,12 @@
             </select>
           </label>
           <label>{t("HTTP status")}<input type="number" min="100" max="599" step="1" bind:value={trafficStatus} /></label>
+          <label>{t("HTTP status class")}
+            <select bind:value={trafficStatusClass}>
+              <option value={undefined}>{t("Any")}</option>
+              {#each [1, 2, 3, 4, 5] as statusClass}<option value={statusClass}>{statusClass}xx</option>{/each}
+            </select>
+          </label>
           <label>{t("Route contains")}<input bind:value={trafficRoute} maxlength="128" /></label>
           <label>{t("Body contains")}<input bind:value={trafficBody} maxlength="128" /></label>
           <label>{t("Header contains")}<input bind:value={trafficHeader} maxlength="128" /></label>

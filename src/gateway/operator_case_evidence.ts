@@ -44,7 +44,12 @@ export const caseEvidenceKinds = Object.keys(nativeTools);
 type Kind = keyof typeof nativeTools;
 type TrafficFilters = Pick<
   SentinelTrafficReceiptQuery,
-  "urlContains" | "method" | "status" | "bodyContains" | "headerContains"
+  | "urlContains"
+  | "method"
+  | "status"
+  | "statusClass"
+  | "bodyContains"
+  | "headerContains"
 >;
 type Selection = {
   id: string;
@@ -103,7 +108,14 @@ function parseTrafficFilters(raw: unknown): TrafficFilters | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
   if (
     Object.keys(raw).some((key) =>
-      !["urlContains", "method", "status", "bodyContains", "headerContains"]
+      ![
+        "urlContains",
+        "method",
+        "status",
+        "statusClass",
+        "bodyContains",
+        "headerContains",
+      ]
         .includes(key)
     )
   ) return;

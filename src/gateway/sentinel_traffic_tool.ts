@@ -80,6 +80,10 @@ export const sentinelTrafficSearchTool: ToolDefinition = {
     hostname: { type: "string", description: "Exact normalized DNS hostname" },
     method: { type: "string", description: "Exact normalized HTTP method" },
     status: { type: "integer", description: "Exact HTTP status" },
+    statusClass: {
+      type: "integer",
+      description: "HTTP status class from 1 to 5",
+    },
     from: {
       type: "string",
       description: "Inclusive UTC timestamp in ISO format with milliseconds",
@@ -331,12 +335,15 @@ export function readProjectedSentinelTrafficReceipt(
 }
 
 function searchArgs(args: Record<string, unknown>, onlyAsset?: string) {
-  const { revision: _revision, limit = 5, status, ...text } = args;
+  const { revision: _revision, limit = 5, status, statusClass, ...text } = args;
   if (
     typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 ||
     limit > 10 ||
     (status !== undefined &&
       (typeof status !== "number" || !Number.isSafeInteger(status))) ||
+    (statusClass !== undefined &&
+      (typeof statusClass !== "number" ||
+        !Number.isSafeInteger(statusClass))) ||
     Object.entries(text).some(([key, value]) =>
       !Object.hasOwn(sentinelTrafficSearchTool.parameters, key) ||
       (value !== undefined &&
@@ -346,6 +353,7 @@ function searchArgs(args: Record<string, unknown>, onlyAsset?: string) {
   return {
     ...text,
     status,
+    statusClass,
     limit,
     assetId: onlyAsset ?? text.assetId,
   } as SentinelTrafficReceiptQuery;

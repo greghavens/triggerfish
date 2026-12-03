@@ -39,6 +39,7 @@ const searchFields = [
   "hostname",
   "method",
   "status",
+  "statusClass",
   "from",
   "until",
   "bodyContains",
@@ -63,7 +64,7 @@ export function sentinelTrafficSearchArgs(value: unknown) {
   }));
   if (
     Object.entries(filters).some(([key, value]) =>
-      key === "status" || key === "limit"
+      key === "status" || key === "statusClass" || key === "limit"
         ? typeof value !== "number"
         : typeof value !== "string" || !value.trim()
     )

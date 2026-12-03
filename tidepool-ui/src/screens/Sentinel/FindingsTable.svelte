@@ -17,6 +17,11 @@
 
   const t = $derived(sentinelWorkspaceText(language));
   const size = 20;
+  type FindingRow = { finding: SentinelNode; assets: SentinelNode[]; tasks: SentinelNode[] };
+  type FindingGroup = { id: string; label: string; rows: FindingRow[] };
+  let view = $state<"all" | "tasks" | "assets">("all");
+  let openGroups = $state<Record<string, boolean>>({});
+  let groupPages = $state<Record<string, number>>({});
   let search = $state("");
   let severity = $state("");
   let asset = $state("");
@@ -38,11 +43,7 @@
 
   const rows = $derived.by(() => {
     const nodes = new Map(graph?.nodes.map((node) => [node.id, node]));
-    const byFinding = new Map<string, {
-      finding: SentinelNode;
-      assets: SentinelNode[];
-      tasks: SentinelNode[];
-    }>();
+    const byFinding = new Map<string, FindingRow>();
     for (const node of nodes.values()) {
       if (node.kind === "finding") byFinding.set(node.id, { finding: node, assets: [], tasks: [] });
     }
@@ -78,16 +79,73 @@
     ((!task && !status) || (status === "unassigned" ? !task && !row.tasks.length :
       row.tasks.some((node) => (!task || node.id === task) && (!status || node.status === status))))));
   const offset = $derived(Math.min(page, Math.max(0, Math.ceil(matching.length / size) - 1)) * size);
+  const groups = $derived.by(() => {
+    if (view === "all") return [];
+    const buckets = new Map<string, FindingGroup>();
+    for (const row of matching) {
+      const related = view === "tasks" ? row.tasks : row.assets;
+      const targets = related.length ? uniqueNodes(related).map((node) => ({
+        id: node.id,
+        label: view === "tasks" ? taskName(node) : node.label,
+      })) : [{ id: "", label: t(view === "tasks" ? "Unassigned" : "No affected asset") }];
+      for (const target of targets) {
+        const existing = buckets.get(target.id);
+        if (existing) existing.rows.push(row);
+        else buckets.set(target.id, { ...target, rows: [row] });
+      }
+    }
+    return [...buckets.values()].sort((a, b) => a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+  });
 
   function taskName(node: SentinelNode) {
     return `${t(humanize(node.label))} · ${node.sourceId ?? node.id}`;
   }
 </script>
 
+{#snippet findingTable(visibleRows: FindingRow[])}
+  <div class="table">
+    <table>
+      <thead><tr><th scope="col">{t("Finding")}</th><th scope="col">{t("Severity")}</th><th scope="col">{t("Affected asset")}</th><th scope="col">{t("Assigned task")}</th><th scope="col">{t("Finding disposition")}</th></tr></thead>
+      <tbody>
+        {#each visibleRows as { finding, assets, tasks } (finding.id)}
+          <tr>
+            <td><button type="button" onclick={() => onFocus(finding.id)}>{finding.label}</button></td>
+            <td>{finding.severity ? t(humanize(finding.severity)) : "—"}</td>
+            <td>{assets.map((node) => node.label).join(", ") || "—"}</td>
+            <td>{#each tasks as node (node.id)}
+              <div>{taskName(node)}{node.status ? ` · ${t(humanize(node.status))}` : ""}</div>
+            {:else}{t("Unassigned")}{/each}</td>
+            <td><button type="button" aria-pressed={reviewId === finding.id}
+              aria-label={`${t("Finding disposition")} · ${finding.label}`}
+              onclick={() => reviewId = reviewId === finding.id ? undefined : finding.id}>
+              {t(humanize(byId.get(finding.sourceId ?? finding.id)?.[0]?.disposition ?? "open"))}
+            </button></td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/snippet}
+
+{#snippet navigation(start: number, total: number, update: (value: number) => void)}
+  <div class="pagination">
+    <button type="button" disabled={start === 0} onclick={() => update(start / size - 1)}>{t("Previous page")}</button>
+    <span aria-live="polite">{start + 1}–{Math.min(total, start + size)} / {total}</span>
+    <button type="button" disabled={start + size >= total} onclick={() => update(start / size + 1)}>{t("Next page")}</button>
+  </div>
+{/snippet}
+
 {#if rows.length}
   <section aria-label={t("Findings")}>
     <h2>{t("Findings")}</h2>
     <div class="filters">
+      <label>{t("Findings view")}
+        <select bind:value={view} onchange={() => { page = 0; openGroups = {}; groupPages = {}; }}>
+          <option value="all">{t("All findings")}</option>
+          <option value="tasks">{t("By task")}</option>
+          <option value="assets">{t("By asset")}</option>
+        </select>
+      </label>
       <label>{t("Search findings")}
         <input type="search" bind:value={search} oninput={() => page = 0} />
       </label>
@@ -123,36 +181,23 @@
         </select>
       </label>
     </div>
-    {#if matching.length}
-      <div class="table">
-        <table>
-          <thead><tr><th scope="col">{t("Finding")}</th><th scope="col">{t("Severity")}</th><th scope="col">{t("Affected asset")}</th><th scope="col">{t("Assigned task")}</th><th scope="col">{t("Finding disposition")}</th></tr></thead>
-          <tbody>
-            {#each matching.slice(offset, offset + size) as { finding, assets, tasks } (finding.id)}
-              <tr>
-                <td><button type="button" onclick={() => onFocus(finding.id)}>{finding.label}</button></td>
-                <td>{finding.severity ? t(humanize(finding.severity)) : "—"}</td>
-                <td>{assets.map((node) => node.label).join(", ") || "—"}</td>
-                <td>{#each tasks as node (node.id)}
-                  <div>{taskName(node)}{node.status ? ` · ${t(humanize(node.status))}` : ""}</div>
-                {:else}{t("Unassigned")}{/each}</td>
-                <td><button type="button" aria-pressed={reviewId === finding.id}
-                  aria-label={`${t("Finding disposition")} · ${finding.label}`}
-                  onclick={() => reviewId = reviewId === finding.id ? undefined : finding.id}>
-                  {t(humanize(byId.get(finding.sourceId ?? finding.id)?.[0]?.disposition ?? "open"))}
-                </button></td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-      <div class="pagination">
-        <button type="button" disabled={offset === 0} onclick={() => page = offset / size - 1}>{t("Previous page")}</button>
-        <span aria-live="polite">{offset + 1}–{Math.min(matching.length, offset + size)} / {matching.length}</span>
-        <button type="button" disabled={offset + size >= matching.length} onclick={() => page = offset / size + 1}>{t("Next page")}</button>
-      </div>
-    {:else}
+    {#if !matching.length}
       <p role="status">{t("No matching findings")}</p>
+    {:else if view === "all"}
+      {@render findingTable(matching.slice(offset, offset + size))}
+      {@render navigation(offset, matching.length, (value) => page = value)}
+    {:else}
+      {#each groups as group (group.id)}
+        {@const start = Math.min(groupPages[group.id] ?? 0, Math.ceil(group.rows.length / size) - 1) * size}
+        <details class="finding-group" open={openGroups[group.id] ?? false}
+          ontoggle={(event) => openGroups[group.id] = event.currentTarget.open}>
+          <summary>{group.label} · {group.rows.length}</summary>
+          {#if openGroups[group.id]}
+            {@render findingTable(group.rows.slice(start, start + size))}
+            {@render navigation(start, group.rows.length, (value) => groupPages[group.id] = value)}
+          {/if}
+        </details>
+      {/each}
     {/if}
     {#if reviewed}
       <div class="review">
@@ -206,6 +251,8 @@
   .review { margin-top: 1rem; overflow-wrap: anywhere; }
   form { display: grid; gap: 0.5rem; justify-items: start; }
   .table { overflow: auto; margin: 0.75rem 0; }
+  .finding-group { margin-top: .75rem; }
+  .finding-group summary { cursor: pointer; }
   table { width: 100%; border-collapse: collapse; text-align: start; }
   th, td { text-align: start; padding: 0.45rem; vertical-align: top; border-bottom: 1px solid var(--border, #374151); }
   button { color: inherit; font: inherit; cursor: pointer; }

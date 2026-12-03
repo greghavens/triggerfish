@@ -76,6 +76,24 @@ Deno.test("CLI traffic receipts reopen saved evidence with scoped search and no 
     assertEquals(subsequent.nextCursor, null);
     assert(first.receipts[0].evidenceId !== subsequent.receipts[0].evidenceId);
     assertEquals(
+      readSentinelTrafficReceiptPage(path, revision, { statusClass: 4 })
+        ?.receipts.map(({ observation }) =>
+          "status" in observation && observation.status
+        ),
+      [403],
+    );
+    assertEquals(
+      readSentinelTrafficReceiptPage(path, revision, {
+        statusClass: 2,
+        status: 403,
+      })?.receipts,
+      [],
+    );
+    assertEquals(
+      readSentinelTrafficReceiptPage(path, revision, { statusClass: 0 }),
+      undefined,
+    );
+    assertEquals(
       readSentinelTrafficReceiptPage(another, revision, {
         family: "har",
         limit: 1,

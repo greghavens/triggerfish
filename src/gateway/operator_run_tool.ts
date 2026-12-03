@@ -1786,7 +1786,7 @@ export const operatorRunTool: ToolDefinition = {
     trafficFilters: {
       type: "object",
       description:
-        "Optional saved traffic filters: method, status, urlContains, bodyContains, and headerContains. The content filters search reviewed routes, bodies, and headers. Use the same filters when reopening a match.",
+        "Optional saved traffic filters: method, status, statusClass (1 through 5), urlContains, bodyContains, and headerContains. The content filters search reviewed routes, bodies, and headers. Use the same filters when reopening a match.",
     },
     scopes: {
       type: "array",

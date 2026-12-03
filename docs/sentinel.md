@@ -52,7 +52,8 @@ for supported formats and examples.
 ## Review a finding
 
 1. In the findings table, search by finding title or ID, or filter by severity,
-   affected asset, or task status.
+   affected asset, or task status. Use **By task** or **By asset** to group
+   the filtered findings.
 2. Open a finding in the **Provenance graph**. Follow its links to the affected
    asset, the evidence that supports it, and the controls associated with it.
    Check the evidence before recording a decision.
@@ -74,9 +75,9 @@ Select a result to read the saved record. To compare results, use **Include
 another revision** to add a revision from the selected case or an approved
 linked case.
 
-For traffic, open **Traffic filters** to search by HTTP method, status, or
-reviewed content. Route, body, and header filters use the information retained
-with the case. Open a matching result to see its recorded metadata.
+For traffic, open **Traffic filters** to search by HTTP method, exact status
+code, status class, or reviewed content. Route, body, and header filters use the
+information retained with the case. Open a result to see its recorded metadata.
 
 ## Use Sentinel from chat
 
