@@ -2,6 +2,8 @@
   import Icon from "../../lib/components/Icon.svelte";
   import { sendMessage, cancelGeneration, getThinking, getSentinelMode, getPendingImages, removePendingImage, addPendingImage } from "../../lib/stores/chat.svelte.js";
   import { getTaint } from "../../lib/stores/session.svelte.js";
+  import BrowserAnnotation from "./BrowserAnnotation.svelte";
+  import { getOwnerQuestion, replyToOwnerQuestion } from "../../lib/stores/chat.svelte.js";
   import { classificationColor } from "../../lib/types.js";
 
   let inputText = $state("");
@@ -57,6 +59,28 @@
 </script>
 
 <div class="input-area">
+  {#if getOwnerQuestion()}
+    {#key getOwnerQuestion()?.nonce}
+      {@const annotation = getOwnerQuestion()?.annotation}
+      {#if annotation}
+        <BrowserAnnotation image={annotation} reply={replyToOwnerQuestion} />
+        {#if getOwnerQuestion()?.error}<p role="alert">{getOwnerQuestion()?.error}</p>{/if}
+      {:else}
+      <form onsubmit={(event) => {
+        event.preventDefault();
+        const answer = new FormData(event.currentTarget).get("answer");
+        if (typeof answer === "string" && answer.trim()) replyToOwnerQuestion(answer.trim());
+      }}>
+        <label style="white-space: pre-wrap">Agent question{"\n"}{getOwnerQuestion()?.message}
+          <input name="answer" aria-label="Answer to the agent" maxlength="1000" required />
+        </label>
+        {#if getOwnerQuestion()?.error}<p role="alert">{getOwnerQuestion()?.error}</p>{/if}
+        <button type="submit">Send answer</button>
+        <button type="button" onclick={() => replyToOwnerQuestion(null)}>Skip</button>
+      </form>
+      {/if}
+    {/key}
+  {/if}
   {#if getPendingImages().length > 0}
     <div class="paste-indicator">
       {#each getPendingImages() as _, i}

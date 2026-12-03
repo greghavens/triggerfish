@@ -33,7 +33,11 @@ export async function executeRunShell(
         ? String(context.evaluate(shell.command))
         : shell.command;
 
-    const resultStr = await options.toolExecutor("run_command", { command });
+    const resultStr = await options.toolExecutor(
+      "run_command",
+      { command },
+      options.signal,
+    );
     const newContext = context.set(taskName, parseToolResult(resultStr));
     return { ok: true, value: { context: newContext } };
   } catch (e: unknown) {
@@ -61,7 +65,7 @@ export async function executeRunScript(
     const resultStr = await options.toolExecutor("run_command", {
       command: script.code,
       language: script.language,
-    });
+    }, options.signal);
     const newContext = context.set(taskName, parseToolResult(resultStr));
     return { ok: true, value: { context: newContext } };
   } catch (e: unknown) {
@@ -113,6 +117,9 @@ export async function executeRunSubWorkflow(
     toolExecutor: options.toolExecutor,
     getSessionTaint: options.getSessionTaint,
     resolveSubWorkflow: options.resolveSubWorkflow,
+    allowShellExecution: options.allowShellExecution,
+    signal: options.signal,
+    checkPause: options.checkPause,
     depth: (options.depth ?? 0) + 1,
   });
 
@@ -124,7 +131,7 @@ export async function executeRunSubWorkflow(
     };
   }
 
-  if (subResult.value.status === "failed") {
+  if (subResult.value.status !== "completed") {
     return {
       ok: false,
       error: `Task '${taskName}': sub-workflow '${wf.name}' failed: ${

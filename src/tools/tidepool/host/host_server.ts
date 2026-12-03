@@ -8,9 +8,11 @@
  * @module
  */
 
+import { withChatSocket } from "../../../core/owner_socket.ts";
 import type { ChatSession } from "../../../gateway/chat.ts";
 import { createSentinelSocketMode } from "../../../gateway/sentinel_socket_mode.ts";
 import { createSideQuestionSocket } from "../../../gateway/side_question.ts";
+import { createOwnerQuestionSocket } from "../../../gateway/owner_question.ts";
 import type { A2UIHostState } from "./host_types.ts";
 import { sendInitialClientState } from "./host_broadcast.ts";
 import {
@@ -69,6 +71,9 @@ function wireMessageListener(
   ref: AbortControllerRef,
   state: A2UIHostState,
 ): ChatDispatchContext["sentinelMode"] {
+  const upgradeKey = state.sessionKey;
+  const socketCurrent = () =>
+    socket.readyState === WebSocket.OPEN && state.sessionKey === upgradeKey;
   const sentinelMode = chatSession
     ? createSentinelSocketMode(
       state.sessionKey ? chatSession.sentinelSnapshotPath : undefined,
@@ -81,8 +86,10 @@ function wireMessageListener(
       },
     )
     : undefined;
+  ref.questions = state.sessionKey ? createOwnerQuestionSocket() : undefined;
   const chatContext: ChatDispatchContext | undefined = chatSession
     ? {
+      questions: ref.questions,
       socket,
       chatSession,
       ref,
@@ -104,18 +111,31 @@ function wireMessageListener(
 
       if (topic === "chat" || !parsed.topic) {
         // Legacy chat protocol — dispatch directly
-        if (chatContext) dispatchClientChatMessage(event.data, chatContext);
+        if (chatContext) {
+          withChatSocket(
+            chatContext.chatSession,
+            Boolean(upgradeKey),
+            socketCurrent,
+            () => dispatchClientChatMessage(event.data, chatContext),
+            socket,
+          );
+        }
         return;
       }
 
-      if (topic === "sentinel" && !state.sessionKey) {
+      if (
+        (topic === "sentinel" || topic === "workflows") &&
+        (!upgradeKey || !socketCurrent())
+      ) {
         socket.send(JSON.stringify({
           topic,
           type: "error",
           requestId: typeof parsed.requestId === "number"
             ? parsed.requestId
             : undefined,
-          message: "Sentinel requires authenticated operator access.",
+          message: topic === "sentinel"
+            ? "Sentinel requires authenticated operator access."
+            : "Workflows require authenticated operator access.",
         }));
         return;
       }
@@ -126,7 +146,13 @@ function wireMessageListener(
         ? handlers[topic]
         : undefined;
       if (handler) {
-        handler(parsed, socket);
+        withChatSocket(
+          chatSession ?? socket,
+          Boolean(upgradeKey),
+          socketCurrent,
+          () => handler(parsed, socket),
+          socket,
+        );
       }
     } catch (err) {
       log.debug("Tidepool WS message dispatch failed", { err });
@@ -146,6 +172,7 @@ function wireCleanupListeners(
     state.clients.delete(socket);
     ref.current?.abort("client_disconnected");
     ref.side?.reset();
+    ref.questions?.close();
     sentinelMode?.reset();
     for (const cb of state.socketCleanupCallbacks) {
       cb(socket);

@@ -35,6 +35,7 @@ const searchFields = [
   "evidenceId",
   "origin",
   "urlContains",
+  "metadataContains",
   "hostname",
   "method",
   "status",

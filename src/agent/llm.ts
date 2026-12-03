@@ -89,5 +89,8 @@ export function createProviderRegistry(): LlmProviderRegistry {
     getForClassification(level: ClassificationLevel): LlmProvider | undefined {
       return classificationOverrides.get(level) ?? this.getDefault();
     },
+    getClassificationOverride(level) {
+      return classificationOverrides.get(level);
+    },
   };
 }

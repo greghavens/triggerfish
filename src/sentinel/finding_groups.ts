@@ -5,6 +5,7 @@ import {
   matchesFindingFilter,
 } from "./assessment_export.ts";
 import {
+  readCurrentSentinelEvidenceConstraints,
   readSentinelAssessmentRevision,
   readSentinelFindingReviews,
   readSentinelOperatingConstraints,
@@ -20,6 +21,7 @@ import {
   hasSentinelWorkerFindingJournal,
   openSentinelWorkerFindingStore,
   readSentinelCaseFindingReceipts,
+  type SentinelWorkerFindingRecord,
 } from "./worker_finding_store.ts";
 
 function findingFacets(categoryOffset: number) {
@@ -119,6 +121,7 @@ export function readSentinelFindingGroup(
   filter?: FindingExportFilter,
   order?: SentinelFindingOrder,
   assetSubtreeId?: string,
+  allowWorkerFinding?: (finding: SentinelWorkerFindingRecord) => boolean,
 ) {
   const state = readSentinelAssessmentRevision(path, revision);
   if (!state) return;
@@ -148,8 +151,7 @@ export function readSentinelFindingGroup(
   try {
     const saved = readSentinelOperatingConstraints(path, runId, revision)
       ?.constraints;
-    const current = readSentinelOperatingConstraints(path, runId)
-      ?.constraints;
+    const current = readCurrentSentinelEvidenceConstraints(path, runId);
     const requiresScope = [saved, current].some((policy) =>
       policy && (
         policy.allowedAssetIds !== undefined ||
@@ -158,7 +160,8 @@ export function readSentinelFindingGroup(
       )
     );
     if (
-      requiresScope || filter || order || assetSubtreeId !== undefined ||
+      requiresScope || filter || order || allowWorkerFinding ||
+      assetSubtreeId !== undefined ||
       categoryOffset !== undefined
     ) {
       const allowed = (
@@ -245,6 +248,7 @@ export function readSentinelFindingGroup(
           report.finding.runId !== runId
         ) return;
         if (
+          (allowWorkerFinding && !allowWorkerFinding(report.finding)) ||
           !allowed("review_evidence", report.finding.targetId) ||
           (assetSubtreeId !== undefined &&
             !subtree.has(report.finding.targetId)) ||

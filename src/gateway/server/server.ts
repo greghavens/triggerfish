@@ -349,6 +349,7 @@ export function createGatewayServer(
     },
 
     async stop(): Promise<void> {
+      await chatSession?.closeTerminals?.();
       if (server) {
         await server.shutdown();
         server = null;

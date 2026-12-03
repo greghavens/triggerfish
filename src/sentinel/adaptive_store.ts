@@ -172,6 +172,18 @@ export const MAX_WORKER_NARRATIVES = MAX_ADAPTIVE_TASKS * 16;
 export const MAX_SENTINEL_DEPENDENCY_CONFIRMATION_CHARS = 8_000;
 const MAX_DEPENDENCY_REASON_CHARS = 300;
 const TERMINAL_MODEL_FAILURE_AVAILABLE_AT = Number.MAX_SAFE_INTEGER;
+export const workerScopeConflicts = [
+  "asset_outside_scope",
+  "evidence_outside_scope",
+  "action_outside_scope",
+  "scope_unclear",
+] as const;
+export type WorkerScopeConflict = typeof workerScopeConflicts[number];
+export function isWorkerScopeConflict(
+  value: unknown,
+): value is WorkerScopeConflict {
+  return workerScopeConflicts.some((reason) => reason === value);
+}
 export const MAX_ADAPTIVE_TASK_ATTEMPTS = 3;
 const MAX_OBSERVATION_BYTES = 1024 * 1024;
 const WORKFLOW_CHECKPOINT_TOOL = "sentinel_live_workflow_status";
@@ -4226,6 +4238,7 @@ export function querySentinelWorkerObservations(
       readonly query: string;
       readonly offset: number;
       readonly allowedTaskIds?: readonly string[];
+      readonly metadataOnly?: boolean;
       readonly saved?: { runId: string; ids: readonly string[] };
     },
 ) {
@@ -4288,9 +4301,13 @@ export function querySentinelWorkerObservations(
       if (observations.length !== request.saved.ids.length) return;
       return { observations, nextOffset: null };
     }
+    // Operator metadata search cannot infer raw observation contents through a match or cursor.
+    const searchable = request.metadataOnly
+      ? "id || ' ' || kind"
+      : "observation";
     const rows = db.prepare(`SELECT id, kind, substr(nodeId, 1, 100) AS nodeId,
       substr(json_extract(observation, '$.summary'), 1, 96) AS summary
-      ${lookup}${scopedFilter} AND (instr(lower(observation), lower(?)) > 0
+      ${lookup}${scopedFilter} AND (instr(lower(${searchable}), lower(?)) > 0
         OR instr(lower(COALESCE(nodeId, '')), lower(?)) > 0)
       ORDER BY rowid DESC LIMIT 6 OFFSET ?`)
       .all(revision, ...scope, request.query, request.query, request.offset);
@@ -11481,15 +11498,19 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
       ]));
     },
 
-    modelReviewStates(revision: string) {
+    modelReviewStates(revision: string, target?: string) {
       const active = activeRevision() === revision;
       const time = now();
       const archived = !!db.prepare(
         "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'adaptive_archived_worker_traces'",
       ).get();
-      return db.prepare(`
+      const rows = db.prepare(`
         SELECT review.taskId, review.attempts, review.token, review.availableAt,
           review.noteId, review.operatorRetry,
+          (SELECT activity.note FROM adaptive_events AS activity
+            WHERE activity.revision = task.revision AND activity.taskId = task.id
+              AND activity.attempt = review.attempts AND activity.event = 'model_review_failed'
+            ORDER BY activity.rowid DESC LIMIT 1) AS failureReason,
           (
             SELECT requestedAt FROM adaptive_worker_controls AS control
             WHERE control.revision = task.revision AND control.taskId = task.id
@@ -11530,10 +11551,14 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
             WHERE control.revision = task.revision AND control.taskId = task.id
               AND control.action = 'steer'
           )
-        WHERE task.revision = ?
-      `).all(revisionKey(revision)).map((row) => {
+        WHERE task.revision = ? AND (? IS NULL OR task.id = ?)
+      `).all(revisionKey(revision), target ?? null, target ?? null);
+      return rows.map((row) => {
         const attempts = Number(row.attempts);
-        const outcomeUncertain = mutationPending(revision, String(row.taskId));
+        const outcomeUncertain = mutationPending(
+          revision,
+          String(row.taskId),
+        );
         const hold = lastWorkerHold.get(revision, String(row.taskId));
         const paused = active && hold?.event === "model_review_paused";
         const status = typeof row.stoppedAt === "number"
@@ -11560,7 +11585,18 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
             pausedAt: new Date(Number(hold.at)).toISOString(),
             pausedAttempt: attempts + 1,
           }),
-          retryable: status === "exhausted" && row.operatorRetry === 0,
+          retryable: status === "exhausted" &&
+            (row.operatorRetry === 0 ||
+              isWorkerScopeConflict(row.failureReason)),
+          ...((status === "exhausted" ||
+            (!active && status === "interrupted")) &&
+            row.availableAt === TERMINAL_MODEL_FAILURE_AVAILABLE_AT &&
+            isWorkerScopeConflict(row.failureReason) && {
+            pendingScopeConflict: {
+              reason: row.failureReason,
+              attempt: attempts,
+            },
+          }),
           ...(status === "retry_pending" &&
             typeof row.authorizationWaitAt === "number" && {
             authorizationWaitAt: new Date(row.authorizationWaitAt)
@@ -11592,7 +11628,11 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
       });
     },
 
-    retryModelReview(revision: string, target: string): boolean {
+    retryModelReview(
+      revision: string,
+      target: string,
+      expectedConflictAttempt?: unknown,
+    ): boolean {
       return transaction(db, () => {
         if (
           activeRevision() !== revision ||
@@ -11600,10 +11640,17 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
         ) return false;
         const time = now();
         recordExpiredModelReviews(revision, time);
+        const review = this.modelReviewStates(revision, target)[0];
+        if (
+          !review?.retryable ||
+          review.pendingScopeConflict?.attempt !== expectedConflictAttempt
+        ) return false;
+        const conflict = review.pendingScopeConflict ? 1 : 0;
         const row = db.prepare(`
-          UPDATE adaptive_model_reviews SET operatorRetry = 1, availableAt = ?
+          UPDATE adaptive_model_reviews SET operatorRetry = CASE WHEN ?
+            THEN MAX(operatorRetry, attempts - 1) ELSE 1 END, availableAt = ?
           WHERE taskId = ? AND noteId IS NULL AND token IS NULL
-            AND (attempts = 2 OR availableAt = ?) AND operatorRetry = 0
+            AND (? OR ((attempts = 2 OR availableAt = ?) AND operatorRetry = 0))
             AND taskId IN (
               SELECT id FROM adaptive_tasks WHERE revision = ? AND status = 'completed'
             )
@@ -11614,8 +11661,10 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
               WHERE control.revision = ? AND control.taskId = adaptive_model_reviews.taskId AND control.action = 'stop')
           RETURNING attempts
         `).get(
+          conflict,
           time,
           taskId(target),
+          conflict,
           TERMINAL_MODEL_FAILURE_AVAILABLE_AT,
           revision,
           revision,
@@ -12431,7 +12480,10 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
         | "authorization_wait"
         | "interrupted"
         | "failed",
-      reason?: "missing_recheck_result" | "terminal_model_failure",
+      reason?:
+        | "missing_recheck_result"
+        | "terminal_model_failure"
+        | WorkerScopeConflict,
     ): boolean {
       return transaction(db, () => {
         if (activeRevision() !== revision) return false;
@@ -12443,6 +12495,12 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
           time,
         );
         if (attempts === undefined) return false;
+        const conflict = isWorkerScopeConflict(reason);
+        if (
+          conflict &&
+          (outcome !== "failed" || mutationPending(revision, target) ||
+            !this.activeModelReviewTask(revision, target, token))
+        ) return false;
         if (this.modelReviewControls(revision, target).stopped) {
           if (!assignmentLeases.release(target, token, attempts, time)) {
             return false;
@@ -12530,7 +12588,7 @@ export function openSentinelAdaptiveStore(path: string, now = Date.now) {
               ? attempts - 1
               : attempts,
             outcome === "failed"
-              ? reason === "terminal_model_failure"
+              ? reason === "terminal_model_failure" || conflict
                 ? TERMINAL_MODEL_FAILURE_AVAILABLE_AT
                 : time + 15_000
               : outcome === "authorization_wait"

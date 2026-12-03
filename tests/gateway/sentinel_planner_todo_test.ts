@@ -165,7 +165,12 @@ Deno.test("Sentinel planner todos persist through root policy and remain scoped 
     const first = await startCase("planner-todo-main");
     const other = await startCase("planner-todo-other");
     const denied = await runTodoTurn(first, "todo_write", { blockWrite: true });
-    assertEquals(denied.hooks, ["PRE_TOOL_CALL", "PRE_OUTPUT"]);
+    assertEquals(denied.hooks, [
+      "PRE_OUTPUT",
+      "PRE_TOOL_CALL",
+      "PRE_OUTPUT",
+      "PRE_OUTPUT",
+    ]);
     const empty = await runTodoTurn(first, "todo_read");
     assertEquals(JSON.parse(empty.frames[0]).todos, []);
 
@@ -174,8 +179,10 @@ Deno.test("Sentinel planner todos persist through root policy and remain scoped 
       written.offered.has("todo_write") && written.offered.has("todo_read"),
     );
     assertEquals(written.hooks, [
+      "PRE_OUTPUT",
       "PRE_TOOL_CALL",
       "POST_TOOL_RESPONSE",
+      "PRE_OUTPUT",
       "PRE_OUTPUT",
     ]);
     assertEquals(JSON.parse(written.frames[0]), {
@@ -191,6 +198,7 @@ Deno.test("Sentinel planner todos persist through root policy and remain scoped 
     assertEquals(withheld.hooks, [
       "PRE_TOOL_CALL",
       "POST_TOOL_RESPONSE",
+      "PRE_OUTPUT",
       "PRE_OUTPUT",
     ]);
     assertStringIncludes(withheld.frames[0], "withheld by policy");

@@ -48,6 +48,11 @@ export interface SentinelTrafficDownloadPageRequest {
 
 /** Shared chat session that serializes access to the orchestrator. */
 export interface ChatSession {
+  /** Execute a saved workflow through the serialized owner session. */
+  readonly runSavedWorkflow?: (
+    name: string,
+    signal?: AbortSignal,
+  ) => Promise<string>;
   readonly recoverRunArchivePurges?: () => Promise<void>;
   readonly approvalInbox?: ApprovalInboxSocketService;
   readonly sideQuestions?: SideQuestionService;
@@ -111,6 +116,8 @@ export interface ChatSession {
   ): Promise<void>;
   /** Clear conversation history and reset session state. */
   clear(): void;
+  /** Release every live PTY when the gateway stops. */
+  closeTerminals?(): Promise<void>;
   /** Force LLM-based summarization of conversation history. */
   compact(sendEvent: ChatEventSender): Promise<void>;
   /** The name of the default LLM provider. */

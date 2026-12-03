@@ -8,6 +8,33 @@ import { createSentinelEgressChecker } from "../../../sentinel/egress.ts";
 import { sentinelContainmentPath } from "../../../sentinel/paths.ts";
 import { createSentinelRepositoryVisibilityReader } from "../../sentinel_repository_visibility.ts";
 
+import type { DependencyReviewSource } from "../../operator_dependency_review.ts";
+
+export function configuredDependencyReview(
+  config: Pick<TriggerFishConfig, "github" | "sentinel">,
+  baseDir: string,
+  secretStore: () => SecretStore,
+): DependencyReviewSource | undefined {
+  const scopes = config.sentinel?.github_repository_visibility_reads;
+  const base = config.github?.base_url;
+  if (
+    !scopes?.some((entry) => entry.dependency_review) ||
+    (base && base !== "https://api.github.com" &&
+      base !== "https://api.github.com/")
+  ) return;
+  return {
+    scopes,
+    resolveToken: async () => {
+      const resolved = await resolveGitHubToken({ secretStore: secretStore() });
+      return resolved.ok ? resolved.value : undefined;
+    },
+    ssrfChecker: createSentinelEgressChecker(sentinelContainmentPath(baseDir)),
+    overrides: config.github?.classification_overrides as
+      | Readonly<Record<string, ClassificationLevel>>
+      | undefined,
+  };
+}
+
 const identityKey = "sentinel-github-visibility-credential-identity";
 
 export function resolveSentinelRepositoryCredential(store: () => SecretStore) {

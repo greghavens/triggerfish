@@ -46,6 +46,11 @@ export async function enforceBrowserNavigationPolicy(
   dnsCheck: DnsChecker,
   domainPolicy: DomainPolicy,
 ): Promise<Result<void, string>> {
+  const denied = {
+    ok: false as const,
+    error: `Navigation blocked by domain policy: ${url}`,
+  };
+  if (!domainPolicy.isAllowed(url)) return denied;
   const dnsResult = await dnsCheck(hostname);
   if (!dnsResult.ok) {
     log.warn("Browser navigation blocked by SSRF check", {
@@ -60,10 +65,7 @@ export async function enforceBrowserNavigationPolicy(
       operation: "enforceBrowserNavigationPolicy",
       hostname,
     });
-    return {
-      ok: false,
-      error: `Navigation blocked by domain policy: ${url}`,
-    };
+    return denied;
   }
   log.debug("Browser navigation policy checks passed", {
     operation: "enforceBrowserNavigationPolicy",
@@ -119,12 +121,14 @@ export async function revalidateFinalNavigationUrl(
 export async function navigateBrowserPage(
   page: Page,
   url: string,
+  bindLanded?: () => void,
 ): Promise<Result<NavigateResult, string>> {
   try {
     const response = await page.goto(url, {
       waitUntil: "domcontentloaded",
       timeout: 30000,
     });
+    bindLanded?.();
     return {
       ok: true,
       value: {

@@ -90,6 +90,7 @@ export function enableLiveProviderRoutes(
 ): LlmProviderRegistry {
   if (allowlists === undefined) return registry;
   const routeFile = join(baseDir, "data", "model-routes.json");
+  const live = liveProviderRouteSettings(registry, baseDir, allowlists);
   return {
     ...registry,
     snapshotForTurn(priorRouteIdentity) {
@@ -108,6 +109,11 @@ export function enableLiveProviderRoutes(
         Object.keys(selected).length !== classes.length
       ) throw new Error("Invalid model route classifications");
       const defaultProvider = registry.getDefault();
+      const explicit = new Map(
+        levels.map((level) =>
+          [level, registry.getClassificationOverride?.(level)] as const
+        ),
+      );
       const routes = new Map<ClassificationLevel, LlmProvider | undefined>(
         levels.map((level) => [level, registry.getForClassification(level)]),
       );
@@ -156,6 +162,26 @@ export function enableLiveProviderRoutes(
         modelRouteIdentity: identities.join(""),
         getDefault: () => defaultProvider,
         getForClassification: (level) => routes.get(level),
+        getClassificationOverride(level) {
+          if (classes.includes(level)) {
+            // The model turn stays pinned. A new transfer of image bytes must
+            // still have the operator's current grant for that exact provider.
+            const current = live.read(level);
+            const pinned = routes.get(level);
+            if (!current || !pinned) return;
+            const approved = selectedModelProvider(
+              registry,
+              current.effective,
+              level,
+              allowlists,
+            );
+            return approved === pinned ? pinned : undefined;
+          }
+          const pinned = explicit.get(level);
+          return registry.getClassificationOverride?.(level) === pinned
+            ? pinned
+            : undefined;
+        },
       };
     },
   };

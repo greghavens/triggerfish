@@ -64,6 +64,25 @@ Deno.test("Trace journal admits exact scoped roles and reopens metadata-only ste
     ]);
     assertEquals(first.inspect(scope, 1, "PUBLIC"), undefined);
     assertEquals(first.inspect(scope, 1, "INTERNAL"), initial);
+    const latest = first.list(scope, {
+      ceiling: "INTERNAL",
+      limit: 1,
+      newestFirst: true,
+    });
+    assert(latest?.nextCursor);
+    assertEquals(latest.steps, [next]);
+    assertEquals(
+      first.list(scope, {
+        ceiling: "INTERNAL",
+        cursor: latest.nextCursor,
+        newestFirst: true,
+      })?.steps,
+      [initial],
+    );
+    assertEquals(
+      first.list(scope, { ceiling: "INTERNAL", cursor: latest.nextCursor }),
+      undefined,
+    );
     const page = first.list(scope, { ceiling: "INTERNAL", limit: 1 });
     assert(page?.nextCursor);
     assertEquals(page.steps, [initial]);
@@ -79,6 +98,15 @@ Deno.test("Trace journal admits exact scoped roles and reopens metadata-only ste
       sourceId: "cron:job",
     };
     assert(first.admit(peer));
+    const lastPossible = first.append(peer, {
+      ...tool,
+      ordinal: Number.MAX_SAFE_INTEGER,
+    });
+    assert(lastPossible);
+    assertEquals(
+      first.list(peer, { ceiling: "INTERNAL", newestFirst: true })?.steps,
+      [lastPossible],
+    );
     assertEquals(
       first.list(peer, { ceiling: "INTERNAL", cursor: page.nextCursor }),
       undefined,

@@ -3,11 +3,14 @@
  * @module
  */
 
+import type { McpToolTarget } from "../core/types/tool.ts";
+import { encodeMcpToolName } from "../core/mcp_tool_binding.ts";
 import type { CallTask } from "./types.ts";
 import type { WorkflowContext } from "./context.ts";
 
 /** Result of mapping a call task to a tool invocation. */
 export interface DispatchTarget {
+  readonly mcpTarget?: McpToolTarget;
   readonly toolName: string;
   readonly input: Record<string, unknown>;
 }
@@ -211,14 +214,21 @@ function resolveMcpDispatch(
 ): DispatchTarget | DispatchError {
   const server = input.server as string | undefined;
   const tool = input.tool as string | undefined;
-  if (!server || !tool) {
+  if (
+    typeof server !== "string" || !server || typeof tool !== "string" || !tool
+  ) {
     return {
       error: "triggerfish:mcp requires 'server' and 'tool' fields",
     };
   }
 
+  const args = input.arguments === undefined ? {} : input.arguments;
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return { error: "triggerfish:mcp arguments must be an object" };
+  }
   return {
-    toolName: `mcp__${server}__${tool}`,
-    input: (input.arguments as Record<string, unknown>) ?? {},
+    toolName: encodeMcpToolName(server, tool),
+    mcpTarget: { serverId: server, toolName: tool },
+    input: args as Record<string, unknown>,
   };
 }

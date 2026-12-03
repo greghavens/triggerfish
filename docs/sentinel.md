@@ -303,6 +303,63 @@ change. Sentinel preserves the original graph under its source digest before
 publishing the change. Ambiguous host identities and changed publications
 require a new, exact preview.
 
+### Review a batch of inventory changes
+
+In authenticated owner chat, call `operator_runs` with `action: preview_inventory_batch`,
+`kind: sentinel`, the source case `id`, and its current `revision`.
+Supply one to eight pending `discoveryIds` to publish their verified claims,
+or one to eight exact `hosts` to withdraw assets from the published source
+graph. The preview shows each discovery’s task, evidence and source digest, or
+each host’s asset ID, removed edges and detached children. Its `references`
+identify matching current case memberships and finding IDs. Historical citations
+and membership grants are preserved.
+
+For `apply_inventory_batch`, repeat the selection with its `previewDigest` and
+a new UUID in `requestId`. The owner confirms the itemized preview. A changed
+source, affected membership or finding reference requires a fresh preview.
+Publication approves the selected pending claims atomically. Withdrawal retains
+the original source snapshot and publishes the entire replacement graph in one
+file operation. An owner can withdraw from an inactive assessment under the
+same exclusive source-publication lock used for single-host withdrawals. New
+worker discovery publications require an active source assessment. An incomplete
+peer assessment with an unavailable snapshot defers the preview until its
+membership and finding impact can be checked.
+
+If receipt delivery loses authorization after a commit, repeat the exact
+request once access returns. Recovery compares a pending withdrawal with the
+published graph under the lock. The expected replacement settles the receipt as
+succeeded, the original digest settles it as failed, and a different digest
+leaves the outcome pending. Replaying a receipt never repeats the withdrawal.
+
+### Find evidence across assessments
+
+In authenticated owner chat or the Sentinel console, use `operator_runs` with
+`action: search_case_evidence`. Select one to four cases by exact `id` and
+`revision`. Select one `evidenceKind` from `fact`, `finding`, `trace`,
+`traffic` or `output`. For example, to find a saved finding in revision 3:
+
+```json
+{
+  "action": "search_case_evidence",
+  "scopes": [{ "id": "web-assessment", "revision": 3 }],
+  "evidenceKind": "finding",
+  "query": "login"
+}
+```
+
+Each match includes its source case, revision, run and digest. To reopen one,
+use `case_evidence_detail` with its single source scope, match digest, and the
+same query, limit and source-page position. Access is checked again when
+reading the detail or a later page. The Sentinel console can search its
+selected case and linked revisions recorded on that case. Authenticated owner
+chat can also select other authorized cases explicitly.
+
+An evidence result stays available during the current turn while its grants
+remain valid. The agent can continue reading evidence in that turn. Writes
+and external sends require a separate turn. Chat checkpoints retain a marker
+instructing the agent to reopen the source. A durable workflow stops before
+writing a live evidence result to its journal.
+
 ### Export selected findings
 
 The authenticated Tidepool Sentinel `export` route accepts up to 16 exact
@@ -1266,14 +1323,59 @@ sentinel:
 Capture applies to successful direct `web_fetch` responses in owner turns that
 can flow to INTERNAL. Sentinel records the origin, GET method, status and start
 time in the main case. Native capture keeps a rolling window of up to 100
-observations per gateway process. Redirected responses are outside the capture
-scope. Captures become graph evidence when the case refreshes. To inspect an
+distinct observations across gateway restarts. Each publication retains only
+observations whose origins are still configured and eligible for INTERNAL.
+Existing case revisions preserve the evidence previously admitted to them.
+Redirected responses are outside the capture scope. Captures become graph evidence when the case refreshes. To inspect an
 exact capture, select its evidence ID in Tidepool’s graph. The record links
 to the observed origin. The native feed contains no URL paths, query values,
 credentials, headers, cookies, or bodies.
-Configured capture runs on Triggerfish's normal web-fetch path. A Sentinel
+Before saving metadata, Triggerfish checks the projected observation against
+output policy for the INTERNAL main case. Publication requires the fetch response
+to pass POST and the owner, resource classification and tool authority to remain
+current through the file replacement. A Sentinel
 worker sees a capture only after the capture has been saved in the worker's
 assigned assessment revision.
+
+### Assess dependency changes on GitHub
+
+In the authenticated Sentinel console, the model can call
+`operator_runs` with action `review_dependency_changes`, `kind: "sentinel"`,
+the selected case ID, active revision and published `assetId`. GitHub compares
+its dependency inventory at two commits and returns known vulnerabilities in
+added package versions. Removed versions contribute to the removal count.
+Unchanged dependencies are outside this comparison. ScopeSentry host scans
+remain operator-launched.
+
+To authorize a comparison, extend the exact repository grant in the gateway
+configuration and restart the gateway. Supply the numeric GitHub repository ID
+and two distinct full commit SHAs.
+
+```yaml
+sentinel:
+  allow_model_access: true
+  github_repository_visibility_reads:
+    - case: main
+      asset: application
+      owner: example
+      repo: service
+      repository_id: 12345
+      dependency_review:
+        base: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        head: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+```
+
+The gateway verifies the selected case, asset constraints, repository identity
+and live GitHub credential. The repository must classify as INTERNAL for the
+INTERNAL console, including any configured GitHub classification override.
+GitHub must support dependency review for the repository, and the credential
+needs Contents read access. Each HTTP read checks the existing outbound policy
+and Sentinel host/IP containment. The response includes the added and removed
+dependency counts, advisory match count, up to eight package/version/advisory
+examples and a flag for GitHub snapshot warnings. The gateway rejects oversized
+or paginated responses. Missing manifests or snapshot warnings can leave gaps
+in the comparison. It rechecks the source before showing the result again.
+[GitHub dependency review API](https://docs.github.com/en/rest/dependency-graph/dependency-review)
 
 ### Approved live GitHub Actions evidence
 
@@ -1459,6 +1561,13 @@ Use **Model review state** to find reviews that are running, awaiting a retry,
 exhausted, or completed. **Retry model review** queues one additional attempt
 for an exhausted review while keeping the completed investigation and its
 attempt history. The retry uses the case's existing model worker limit.
+An assigned worker can yield its own active review with
+`sentinel_yield_scope_conflict` when an asset, evidence, or an action falls
+outside its scope, or the scope is unclear. The operator's worker history
+shows the reason and attempt number under `pendingScopeConflict`. The worker
+stops at that attempt. The operator decides whether to retry or assign further
+work. Each retry of a scope conflict applies to the displayed attempt. If a
+later attempt yields again, it requires a fresh operator decision.
 Resolving or dismissing a finding or incident holds its automatic model
 reviews. Sentinel cancels an in-flight automatic review when it observes the
 decision and discards a late result. Explicit operator assignments can still
@@ -1625,7 +1734,7 @@ keep their original text.
 | Durable task list and analyst review      | Dependencies gate claims. Queue changes can be prioritized, held or sent for analyst approval. Lease recovery and stale-write rejection have store and runtime tests.                                                                                                                                                                                                                                                                                                                                                                | The gateway approval handler applied a model-generated prerequisite change, a new task, and a citation on an existing task together. A worker commit on the same evidence revision superseded the pending proposal and left all three unchanged. Tidepool displays the proposed citation before approval. A citation-only proposal inherits the cited task’s existing prerequisites when `dependsOn` is omitted. A gateway regression covers preserved prerequisites under approval and supersession. An existing worker-cited task can accept a supplemental upstream alert while retaining both provenance links. The regression verifies both links in the approved plan and confirms that a superseded proposal leaves the worker citation intact. A planner can create a new task citing both a completed worker observation and an exact upstream alert. A gateway and Tidepool regression verifies both links, the worker prerequisite, and simultaneous supplemental citations. Fact-driven reopening retries when the newer revision has derived the deterministic prerequisite. The regression also removes the supporting graph relationship and verifies that the dependent is not restored.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Detection rules, indicators, and coverage | Sentinel ingests sensor and identity events, correlates alerts, imports indicators and exports detection rules and an ATT&CK Navigator layer.                                                                                                                                                                                                                                                                                                                                                                                        | The four native correlations have field and blind-spot mappings and positive and benign replay fixtures. Forty-three exact upstream checks have adapter-to-coverage replay evidence. Navigator mappings can additionally filter by triggering action within an alert type. Splunk conversion exposed fixed buckets in the event pack. A separate export matches the four already-correlated native alerts and converted to four simple searches. Isolated OpenSearch executed four native alert selectors and six upstream source-action selectors against positive and benign fixtures. Authenticated Tidepool opened the exact saved alert from an upstream check; revision and Chromium fixtures covered paging across all exact matches, excluding a different action and opening a match outside the initial graph sample. Worker tests also paged exact source-action evidence from an archived assigned revision after newer alerts arrived. A running gateway with a local model stub retrieved the exact saved alert and persisted its check and alert IDs on a scoped follow-up. A gateway planner and Tidepool regression verifies the archived alert-to-task relationship after the live feed changes and rejects citations for a different check or asset. An isolated running gateway and a regression changed and removed an exact alert with inventory held constant. The affected task reopened, retained a valid citation, and recorded removal of the invalidated citation. Tidepool still resolved the original archived alert. A running gateway with a local model stub attached a second same-check alert to an existing task and preserved the prior revision. A regression verifies duplicate delivery, removal, and reopening each exact archived alert in Tidepool. A running gateway with a local model stub attached a second check to an existing task. A regression verifies independent removal and preservation and exact Tidepool drill-down for both archived citations. Broader upstream coverage remains open. Windows Security log clear events (1102) replayed through Winlogbeat normalization, exact coverage, and Sigma export. A running gateway with a local model stub retrieved and cited the replayed alert. An isolated Winlogbeat replay matched all 14 Exploit Protection actions, the Attack Surface Reduction block, two Controlled Folder Access actions, and the existing Network Protection block. Audit-only, wrong-provider, and non-blocking font controls were excluded, and the three new exact checks agreed with the generated Sigma export. A Winlogbeat replay and Sigma export verified separate checks for Defender malware detection, remediation failure, and real-time protection disablement. Previously normalized disablement records need source replay to gain their exact action. CloudTrail IAM policy changes and Kubernetes RBAC binding changes now have exact coverage and Sigma exports. Adapter fixtures cover all 14 IAM and 10 Kubernetes action selectors, and a CLI replay excludes denied, failed, and read-only requests. Kubernetes records normalized before the action was added require source replay. Entra replay verified all three supported active directory role grant actions, exact evidence references, and Sigma export. Failed and eligibility-only events were excluded. Entra grant evidence retains validated GUIDs from explicit role and administrative unit targets. Those IDs describe targets in the same audit record. An isolated running gateway returned them to the planner and authenticated Tidepool from the saved revision. Display names and unrelated target fields are omitted. The Entra adapter also reads the new values of `Role.ObjectID` and `Role.TemplateId` from each grantee’s modified properties and labels their source separately from explicit targets. Fixtures based on captured audit records verify canonical IDs, exclusion of old values and unrelated fields, and no leakage between grantees. Administrative scopes encoded only in modified properties still need a representative source record before an exact selector can be verified. Upstream citations now resolve unique inventory aliases using the saved graph. A gateway and Tidepool regression verifies exact archived lookup and withdrawal when a newer graph makes an alias ambiguous. Production SIEM routing remains a separate deployment check. Closure requires representative production events and confirmed routing, plus positive and benign replay fixtures for each additional check. |
 | Host triage                               | The standalone Linux host-triage CLI checked current process names from /proc without a collector. An isolated fixture matched the expected process indicator, skipped an unmatched rule, and returned evidence IDs.                                                                                                                                                                                                                                                                                                                 | Local process triage samples current process names. An isolated CLI fixture confirmed exact TCP listener matching and exclusion of established client sockets. The standalone CLI matched table names from a read-only SQLite snapshot and an operator-supplied PostgreSQL export. An isolated live PostgreSQL fixture verified Unix-socket collection under a restricted role. The CLI matched only the visible table while inherited connection overrides were present. Deployment visibility depends on the local role grants.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Evidence capture                          | Sentinel imports HTTP and DNS evidence. An isolated gateway web fetch verified opt-in metadata redaction before publication and excluded redirects, unlisted origins, and requests without opt-in. Authenticated Tidepool opened the exact saved record and its asset relationship.                                                                                                                                                                                                                                                  | The rolling feed retains up to 100 observations per gateway process. Broader retention and other capture paths remain separate scope.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Evidence capture                          | Sentinel imports HTTP and DNS evidence. An isolated gateway web fetch verified opt-in metadata redaction before publication and excluded redirects, unlisted origins, and requests without opt-in. Authenticated Tidepool opened the exact saved record and its asset relationship.                                                                                                                                                                                                                                                  | The rolling feed retains up to 100 distinct observations across gateway restarts. Broader retention and other capture paths remain separate scope.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Operator reporting and settings           | Tidepool offers authenticated case controls, live status, revision exports, notifications and localized Markdown reports.                                                                                                                                                                                                                                                                                                                                                                                                            | Chromium verified the case view and Markdown downloads in all five languages. Gateway regressions kept saved CSV and JSON exports byte-identical across language settings. Operator-confirmed goal completion is revision-bound, stops scheduling, and is retained in the archived report. The gateway handler verified stale-evidence rejection, and Chromium and the CLI verified completion. Case notification overrides are isolated and can inherit the gateway setting. A running gateway verified that a manually refreshed incident increase was queued without a recipient and that a later increase reached authenticated Tidepool. An isolated gateway restart verified that authenticated Tidepool reconnects retry eligible queued Sentinel receipts and save the final outcome. Concurrent reconnect tests cover duplicate suppression. Older queue entries without a Sentinel receipt remain in the regular notification workflow.                                                                                                                                                                     |
 
 ### Cross-worker and exact detection evidence

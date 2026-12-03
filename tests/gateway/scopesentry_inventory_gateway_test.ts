@@ -1,5 +1,19 @@
+import { createToolApprovalService } from "../../src/core/tool_approval_service.ts";
+import {
+  createDefaultRules,
+  createHookRunner,
+  createToolApprovalRules,
+} from "../../src/core/policy/hooks/hooks.ts";
+import { createPolicyEngine } from "../../src/core/policy/engine.ts";
+import { createOrchestrator } from "../../src/agent/orchestrator/orchestrator.ts";
 import { startScopesentryHttpsFixture } from "./fixtures/scopesentry_https.ts";
-import { fixtureInventoryCredential } from "./fixtures/scopesentry_inventory_responses.ts";
+import {
+  fixtureCompletedTaskId,
+  fixtureInventoryCredential,
+  fixtureRerunTaskId,
+  fixtureRunningTaskId,
+  fixtureSameNameTaskId,
+} from "./fixtures/scopesentry_inventory_responses.ts";
 import {
   assert,
   assertEquals,
@@ -7,6 +21,7 @@ import {
   assertStringIncludes,
 } from "@std/assert";
 import { join } from "@std/path";
+import { DatabaseSync } from "node:sqlite";
 import { createMemoryStorage } from "../../src/core/storage/memory.ts";
 import { createMemorySecretStore } from "../../src/core/secrets/mod.ts";
 import { createLineageStore } from "../../src/core/session/mod.ts";
@@ -26,6 +41,7 @@ import { createGatewayServer } from "../../src/gateway/server/server.ts";
 import {
   readSentinelAssessment,
   recordSentinelOperatingConstraints,
+  refreshSentinelAssessment,
   startSentinelAssessment,
 } from "../../src/sentinel/assessment_store.ts";
 import { resolveSentinelCaseMembership } from "../../src/sentinel/case_membership.ts";
@@ -223,6 +239,10 @@ async function verifyInventoryImport(transport: "stdio" | "native HTTPS") {
         ? {
           url: https.url,
           api_key_ref: "keychain:scopesentry-fixture",
+          additional_inventory_reads: ["count_assets", "get_task"],
+          inventory_write_requests: {
+            create_project: JSON.stringify({ name: "Reviewed metadata" }),
+          },
           classification: "INTERNAL",
         }
         : {
@@ -267,7 +287,102 @@ async function verifyInventoryImport(transport: "stdio" | "native HTTPS") {
         "notifications/initialized",
         "tools/list",
       ]);
+      const granted = mcp.getToolDefinitions().map(({ name }) => name);
+      assert(granted.includes("mcp_scopesentry_count_assets"));
+      assert(granted.includes("mcp_scopesentry_create_project"));
+      assert(!granted.includes("mcp_scopesentry_get_project"));
+      assert(!granted.includes("mcp_scopesentry_create_scan_task"));
+      const engine = createPolicyEngine();
+      for (const rule of createDefaultRules()) engine.addRule(rule);
+      const inbox = createToolApprovalService(
+        join(baseDir, "write-approvals.db"),
+      );
+      const writer = createOrchestrator({
+        providerRegistry: createProviderRegistry(),
+        hookRunner: { ...createHookRunner(engine), toolApprovalInbox: inbox },
+        isOwnerSession: () => true,
+        getExtraTools: mcp.getToolDefinitions,
+        toolExecutor: async (name, args, context) =>
+          (await mcp.executor!(name, args, context)) ?? "Error: unavailable",
+      });
+      const write = (name: string, signal: AbortSignal) =>
+        writer.executeOperatorTool({
+          name: "mcp_scopesentry_create_project",
+          args: { name },
+        }, {
+          session,
+          targetClassification: "INTERNAL",
+          requireActiveTool: true,
+          signal,
+        });
+      const tool = "mcp_scopesentry_create_project";
+      const callCount = () =>
+        https.operations.filter((op) => op === "tools/call").length;
+      const signal = () => AbortSignal.timeout(3000);
+      const conditions = [{
+        field: "tool_name",
+        operator: "equals" as const,
+        value: tool,
+      }];
+      assert(!(await write("Other", signal())).ok);
+      engine.addRule({
+        id: "block-metadata",
+        priority: 1000,
+        hook: "PRE_TOOL_CALL",
+        action: "BLOCK",
+        conditions,
+      });
+      assert(!(await write("Reviewed metadata", signal())).ok);
+      assertEquals(callCount(), 0);
+      engine.removeRule("block-metadata");
+
+      const withoutPrompt = await write("Reviewed metadata", signal());
+      assert(withoutPrompt.ok && !withoutPrompt.value.startsWith("Error:"));
+      assertEquals(inbox.list().records, []);
+      assertEquals(callCount(), 1);
+
+      engine.addRule({
+        id: "withhold-result",
+        priority: 1000,
+        hook: "POST_TOOL_RESPONSE",
+        action: "BLOCK",
+        conditions,
+      });
+      assert(!(await write("Reviewed metadata", signal())).ok);
+      assertEquals(callCount(), 2);
+      engine.removeRule("withhold-result");
+
+      for (const rule of createToolApprovalRules([tool])) {
+        engine.addRule(rule);
+      }
+      for (const decision of ["denied", "approved"] as const) {
+        const activity = signal();
+        const pending = write("Reviewed metadata", activity);
+        let request;
+        while (!request && !activity.aborted) {
+          request = inbox.list().records.find((record) =>
+            record.status === "pending"
+          );
+          if (!request) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+        }
+        assert(request);
+        assertEquals(callCount(), 2);
+        assert(inbox.decide(request.id, decision));
+        const result = await pending;
+        if (decision === "denied") assert(!result.ok);
+        else assert(result.ok && !result.value.startsWith("Error:"));
+      }
+      assertEquals(callCount(), 3);
+      const writes = (await Deno.readTextFile(callsPath)).trim().split("\n")
+        .map((line) => JSON.parse(line));
+      assertEquals(
+        writes,
+        Array.from({ length: 3 }, () => ({ name: "Reviewed metadata" })),
+      );
     }
+    const operationsBeforeImport = https?.operations.length;
     await Deno.writeTextFile(callsPath, "");
     await Deno.mkdir(dirname(path), { recursive: true, mode: 0o700 });
     const initial = JSON.stringify({
@@ -350,7 +465,7 @@ async function verifyInventoryImport(transport: "stdio" | "native HTTPS") {
           "scopesentry-fixture",
           fixtureInventoryCredential,
         );
-        assertEquals(https.operations.length, 3);
+        assertEquals(https.operations.length, operationsBeforeImport);
         assertEquals(await calls(), []);
       }
       deny = "pre";
@@ -591,6 +706,191 @@ async function verifyInventoryImport(transport: "stdio" | "native HTTPS") {
       );
       assertEquals(await calls(), approvedCalls);
       latest = readSentinelAssessment(path)!;
+      const completed = {
+        ...request,
+        revision: latest.revision,
+        sourceDimension: "completed_task",
+        sourceProjectId: request.sourceSelection,
+        sourceSelection: fixtureCompletedTaskId,
+        requestId: crypto.randomUUID(),
+      };
+      const beforeCompleted = await Deno.readTextFile(path);
+      for (
+        const change of [
+          { sourceProjectId: undefined },
+          { sourceProjectId: "abcdef0123456789abcdef01" },
+          { sourceSelection: fixtureRunningTaskId },
+          { sourceSelection: fixtureRerunTaskId },
+          { sourceSelection: fixtureSameNameTaskId },
+        ]
+      ) {
+        assertStringIncludes(
+          await turn({ ...completed, ...change }),
+          "unavailable",
+        );
+        assertEquals(await Deno.readTextFile(path), beforeCompleted);
+      }
+      const savedTasks = JSON.parse(
+        await turn({
+          action: "scopesentry_inventory_sources",
+          id: completed.id,
+          kind: completed.kind,
+          revision: latest.revision,
+          sourceDimension: "completed_task",
+          sourceProjectId: request.sourceSelection,
+        }),
+      );
+      assertEquals(savedTasks.sources, [{
+        id: fixtureCompletedTaskId,
+        name: "Fiber verification",
+      }]);
+      const beforeResultReads = (await calls()).length;
+      const finished = JSON.parse(await turn(completed));
+      assertEquals(finished.receipt.status, "succeeded");
+      assertEquals(finished.receipt.sourceProjectId, completed.sourceProjectId);
+      assertEquals(finished.receipt.sourceId, fixtureCompletedTaskId);
+      assertEquals(finished.receipt.classification, "INTERNAL");
+      assert(/^[a-f0-9]{64}$/.test(finished.receipt.completionDigest));
+      assertEquals(finished.imported, 2);
+      assertEquals(finished.receipt.sourceRecords, 2);
+      assertEquals(finished.receipt.newEvidenceRecords, 2);
+      assert(/^[a-f0-9]{64}$/.test(finished.receipt.sourcePagesDigest));
+      const published = await Deno.readTextFile(path);
+      assertStringIncludes(
+        published,
+        "completion " + finished.receipt.completionDigest,
+      );
+      assertStringIncludes(
+        published,
+        "reported medium · title sha256",
+      );
+      for (
+        const privateText of [
+          "private retained request",
+          "private retained response",
+          "Excluded report",
+          "Missing session expiry",
+          "excluded task metadata",
+          "untrusted website title",
+          "untrusted service text",
+          "untrusted product text",
+        ]
+      ) assert(!published.includes(privateText));
+      const afterCompletedCalls = await calls();
+      assertEquals(afterCompletedCalls.slice(beforeResultReads), [
+        { id: fixtureCompletedTaskId },
+        ...["subdomain", "asset", "vulnerability"].map((asset_type) => ({
+          asset_type,
+          filter: {
+            project: [request.sourceSelection],
+            task: ["Fiber verification"],
+          },
+          pageIndex: 1,
+          pageSize: 100,
+        })),
+        { id: fixtureCompletedTaskId },
+      ]);
+      assertEquals(JSON.parse(await turn(completed)).receipt, finished.receipt);
+      assertStringIncludes(
+        await turn({ ...completed, sourceSelection: fixtureSameNameTaskId }),
+        "unavailable",
+      );
+      assertEquals(
+        await calls(),
+        https
+          ? [...afterCompletedCalls, { id: fixtureCompletedTaskId }]
+          : afterCompletedCalls,
+      );
+      if (https) {
+        await secretStore.deleteSecret("scopesentry-fixture");
+        assertStringIncludes(await turn(completed), "unavailable");
+        await secretStore.setSecret(
+          "scopesentry-fixture",
+          fixtureInventoryCredential,
+        );
+        // Simulate process loss after publication but before journal settlement.
+        const receipts = new DatabaseSync(
+          join(baseDir, "data", "sentinel-inventory-scopesentry-receipts.db"),
+        );
+        try {
+          receipts.prepare(
+            "UPDATE inventory_scopesentry_imports SET status = 'pending', token = ? WHERE requestId = ?",
+          ).run(
+            crypto.randomUUID(),
+            completed.requestId,
+          );
+        } finally {
+          receipts.close();
+        }
+        const previousConnection = mcp.getConnectorTools("scopesentry");
+        mcp.manager.reconnectServer("scopesentry", secretStore);
+        const deadline = Date.now() + 5000;
+        while (
+          !mcp.getConnectorTools("scopesentry")?.tools.includes(connectorTool)
+        ) {
+          assert(
+            Date.now() < deadline,
+            "Retained HTTPS endpoint did not reconnect",
+          );
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        const restored = mcp.getConnectorTools("scopesentry");
+        assert(restored?.connectionId !== previousConnection?.connectionId);
+        assertEquals(
+          restored?.inventorySourceDigest,
+          previousConnection?.inventorySourceDigest,
+        );
+        await secretStore.deleteSecret("scopesentry-fixture");
+        assertStringIncludes(await turn(completed), "unavailable");
+        await secretStore.setSecret(
+          "scopesentry-fixture",
+          fixtureInventoryCredential,
+        );
+        const recovered = JSON.parse(await turn(completed)).receipt;
+        assertEquals(recovered.status, "succeeded");
+        assertEquals(recovered.nextDigest, finished.receipt.nextDigest);
+        assertEquals(
+          recovered.completionDigest,
+          finished.receipt.completionDigest,
+        );
+        assertEquals((await calls()).at(-1), { id: fixtureCompletedTaskId });
+      }
+      latest = readSentinelAssessment(path)!;
+      const duplicate = JSON.parse(
+        await turn({
+          ...completed,
+          revision: latest.revision,
+          requestId: crypto.randomUUID(),
+        }),
+      );
+      assertEquals(duplicate.receipt.sourceRecords, 2);
+      assertEquals(duplicate.receipt.newEvidenceRecords, 0);
+      const empty = JSON.parse(
+        await turn({
+          ...completed,
+          page: 2,
+          revision: latest.revision,
+          requestId: crypto.randomUUID(),
+        }),
+      );
+      assertEquals(empty.receipt.sourceRecords, 0);
+      assertEquals(empty.receipt.newEvidenceRecords, 0);
+      const withAnotherAsset = JSON.parse(await Deno.readTextFile(path));
+      withAnotherAsset.nodes.push({
+        kind: "asset",
+        assetType: "subdomain",
+        id: "another.safe.example",
+        label: "another.safe.example",
+        properties: { domain: ["another.safe.example"] },
+      });
+      await Deno.writeTextFile(path, JSON.stringify(withAnotherAsset));
+      refreshSentinelAssessment(path);
+      assertEquals(
+        JSON.parse(await turn(completed)).receipt.status,
+        "succeeded",
+      );
+      const replayedCallCount = (await calls()).length;
+      latest = readSentinelAssessment(path)!;
       const saved = await Deno.readTextFile(path);
       revoke = true;
       confirmations = 0;
@@ -601,7 +901,7 @@ async function verifyInventoryImport(transport: "stdio" | "native HTTPS") {
         sourceSelection: "Fiber verification",
         requestId: crypto.randomUUID(),
       })).includes("unavailable"));
-      assertEquals((await calls()).length, approvedCalls.length + 3);
+      assertEquals((await calls()).length, replayedCallCount + 3);
       assertEquals((await calls()).at(-1).filter, {
         task: ["Fiber verification"],
       });
@@ -617,7 +917,7 @@ async function verifyInventoryImport(transport: "stdio" | "native HTTPS") {
         }),
         "unavailable",
       );
-      assertEquals((await calls()).length, approvedCalls.length + 3);
+      assertEquals((await calls()).length, replayedCallCount + 3);
     });
   } finally {
     try {

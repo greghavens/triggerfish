@@ -2287,6 +2287,9 @@
                       {task.kind ? t(taskNames[task.kind] ?? humanize(task.kind)) : task.id} · {task.nodeId} · {t(humanize(task.status))}
                       {#if review}
                         <p class="muted">{t("Model review")} · {t(humanize(review.status))}{review.attempts ? ` · ${t("Attempt")} ${review.attempts}` : ""}</p>
+                        {#if review.pendingScopeConflict}
+                          <p>{t("Scope conflict")} · {t(humanize(review.pendingScopeConflict.reason))}</p>
+                        {/if}
                         {#if savedReviewNotes.has(task.id)}
                           {@render modelReviewLink(task.id, historical.revision)}
                         {:else if review.status === "completed"}
@@ -2860,6 +2863,9 @@
                     <strong>{taskName(task)}</strong>
                     {#if review}
                       <span>{t("Model review")} · {t(humanize(review.status))}{review.attempts ? ` · ${t("Attempt")} ${review.attempts}` : ""}</span>
+                      {#if review.pendingScopeConflict}
+                        <span>{t("Scope conflict")} · {t(humanize(review.pendingScopeConflict.reason))}</span>
+                      {/if}
                       {#if liveReviewNotes.has(task.id) && assessment}
                         {@render modelReviewLink(task.id, assessment.revision)}
                       {:else if review.status === "completed"}
@@ -2868,7 +2874,10 @@
                       {#if review.retryable && workerSettings && active && adaptive?.revision}
                         {@const revision = adaptive.revision}
                         <button type="button" class="focus-link" disabled={!online || !!pending}
-                          onclick={() => request("retry_model_review", { revision, taskId: task.id })}>
+                          onclick={() => request("retry_model_review", {
+                            revision, taskId: task.id,
+                            ...(review.pendingScopeConflict && { conflictAttempt: review.pendingScopeConflict.attempt }),
+                          })}>
                           {t("Retry model review")}
                         </button>
                       {/if}

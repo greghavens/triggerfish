@@ -59,10 +59,14 @@ const MAX_RECURSION_DEPTH = 5;
 export type WorkflowToolExecutor = (
   name: string,
   input: Record<string, unknown>,
+  signal?: AbortSignal,
+  mcpTarget?: import("../core/types/tool.ts").McpToolTarget,
 ) => Promise<string>;
 
 /** Options for executing a workflow. */
 export interface ExecuteWorkflowOptions {
+  /** Trusted ID shared with the live run registry and terminal receipt. */
+  readonly runId?: string;
   /** Parsed workflow definition. */
   readonly definition: WorkflowDefinition;
   /** Initial input data for the workflow context. */
@@ -120,7 +124,7 @@ export async function executeWorkflow(
     };
   }
 
-  const runId = crypto.randomUUID();
+  const runId = options.runId ?? crypto.randomUUID();
   const startedAt = new Date().toISOString();
   const workflowName = options.definition.document.name;
   const events: WorkflowEvent[] = [];
@@ -164,6 +168,7 @@ export async function executeWorkflow(
         if (options.checkPause) await options.checkPause();
       }
 
+      options.signal?.throwIfAborted();
       if (options.onTaskProgress) {
         options.onTaskProgress(taskIndex, entry.name);
       }
@@ -268,9 +273,9 @@ export async function executeWorkflow(
 
     if (status === "running") status = "completed";
   } catch (e: unknown) {
-    if (isWorkflowCancelled(e)) {
+    if (options.signal?.aborted || isWorkflowCancelled(e)) {
       status = "cancelled";
-      error = e.message;
+      error = "Workflow cancelled by user";
     } else {
       status = "failed";
       error = e instanceof Error ? e.message : String(e);

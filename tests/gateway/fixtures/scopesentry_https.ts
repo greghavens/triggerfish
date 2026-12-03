@@ -62,6 +62,25 @@ export async function startScopesentryHttpsFixture(callsPath: string) {
       true,
       retainedInventoryProtocolVersion,
     );
+    if (
+      method === "tools/list" && result && typeof result === "object" &&
+      "tools" in result && Array.isArray(result.tools)
+    ) {
+      for (
+        const name of [
+          "count_assets",
+          "get_project",
+          "create_project",
+          "create_scan_task",
+        ]
+      ) {
+        result.tools.push({
+          name,
+          description: "Inventory fixture",
+          inputSchema: { type: "object" },
+        });
+      }
+    }
     return Response.json({ jsonrpc: "2.0", id, result }, {
       headers: method === "initialize"
         ? { "Mcp-Session-Id": sessionId }

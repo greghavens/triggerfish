@@ -44,7 +44,10 @@ import {
 import { sentinelSnapshotPath } from "../../sentinel/paths.ts";
 import { createKeychain } from "../../core/secrets/keychain/keychain.ts";
 import { configuredSentinelWorkflowReader } from "./factory/sentinel_workflow_source.ts";
-import { configuredSentinelRepositoryVisibilityReader } from "./factory/sentinel_repository_visibility_source.ts";
+import {
+  configuredDependencyReview,
+  configuredSentinelRepositoryVisibilityReader,
+} from "./factory/sentinel_repository_visibility_source.ts";
 import { createOperatorRunToolExecutor } from "../operator_run_tool.ts";
 import { createOperatorWorkflowRuns } from "../operator_workflow_runs.ts";
 import {
@@ -182,6 +185,11 @@ export function buildMainChatSession(
       resumeScheduledExecution: coreInfra.schedulerService
         ?.resumeScheduledExecution,
       readLiveWorkflow,
+      dependencyReview: configuredDependencyReview(
+        bootstrap.config,
+        bootstrap.baseDir,
+        createKeychain,
+      ),
       scopeSentryConnector: toolInfra.mcpWiring?.executor
         ? {
           lookup: () => toolInfra.mcpWiring?.getConnectorTools("scopesentry"),
@@ -395,6 +403,7 @@ export async function launchTidepoolService(
     chatSession.readSentinelDiscoverySource,
     chatSession.readSentinelTrafficDownloadPage,
     chatSession.readSentinelWorkerNarrative,
+    chatSession.runSavedWorkflow,
   );
 
   return tidepoolHost;

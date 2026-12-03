@@ -92,6 +92,8 @@ export type OrchestratorEventCallback = (event: OrchestratorEvent) => void;
 
 /** A parsed tool call from LLM text output. */
 export interface ParsedToolCall {
+  /** Set only by trusted discovery when this method requires an exact owner grant. */
+  readonly exactOwnerGrant?: true;
   readonly name: string;
   readonly args: Record<string, unknown>;
   /** In-memory settings fence. It is never persisted or sent to a provider. */

@@ -21,10 +21,13 @@ export function bindModelCallScope(
   registry: LlmProviderRegistry,
   scope: ModelCallScope,
 ): LlmProviderRegistry {
+  const wrappers = new WeakMap<LlmProvider, LlmProvider>();
   const wrap = (provider: LlmProvider | undefined) => {
     if (!provider) return;
+    const cached = wrappers.get(provider);
+    if (cached) return cached;
     const stream = provider.stream;
-    return {
+    const scoped = {
       ...provider,
       complete(messages, tools, options) {
         return provider.complete(messages, tools, {
@@ -41,12 +44,18 @@ export function bindModelCallScope(
         },
       }),
     } satisfies LlmProvider;
+    wrappers.set(provider, scoped);
+    return scoped;
   };
   return {
     ...registry,
     get: (name) => wrap(registry.get(name)),
     getDefault: () => wrap(registry.getDefault()),
     getForClassification: (level) => wrap(registry.getForClassification(level)),
+    ...(registry.getClassificationOverride && {
+      getClassificationOverride: (level) =>
+        wrap(registry.getClassificationOverride!(level)),
+    }),
     ...(registry.snapshotForTurn && {
       snapshotForTurn: (prior) =>
         bindModelCallScope(registry.snapshotForTurn!(prior), scope),

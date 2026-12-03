@@ -32,6 +32,7 @@ import {
   callLlmAndRecordUsage,
   dispatchIterationOutcome,
 } from "./loop_iteration.ts";
+import { SourceBoundTurn } from "../dispatch/source_bound_turn.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 
 const log = createLogger("agent-loop");
@@ -88,6 +89,13 @@ function buildAgentLoopContext(opts: AgentLoopOptions): AgentLoopContext {
   const resume = opts.resume;
   return {
     ...opts,
+    state: {
+      ...opts.state,
+      sourceBoundTurn: new SourceBoundTurn(
+        !!(opts.toolPersistence ||
+          opts.beforeToolBatch || opts.onToolDispatchOutcome),
+      ),
+    },
     tokens: { ...(resume?.tokenUsage ?? { inputTokens: 0, outputTokens: 0 }) },
     nudge: {
       count: resume?.nudgeCount ?? 0,
@@ -139,6 +147,15 @@ async function executeIteration(
     return { done: true, forceTextOnly: true, deadline: true };
   }
   if (!llmResult.ok) return { done: true, result: llmResult.result };
+  if (
+    ctx.state.sourceBoundTurn?.active &&
+    !await ctx.state.sourceBoundTurn.authorize()
+  ) {
+    return {
+      done: true,
+      result: { ok: false, error: "The current tool source is unavailable." },
+    };
+  }
   if (ctx.workerBoundary) {
     const decision = await checkWorkerBoundary(ctx, "before_action");
     if (decision === "stopped") return { done: true, result: stoppedWorker };
@@ -213,6 +230,10 @@ async function forceTextOnlyResponse(
     const provider = registry.getForClassification(taint) ??
       (registry.requireExactClassification ? undefined : registry.getDefault());
     if (!provider) throw new Error("The approved model route is unavailable.");
+    if (
+      ctx.state.sourceBoundTurn?.active &&
+      !await ctx.state.sourceBoundTurn.authorize()
+    ) throw new Error("The current tool source is unavailable.");
     const messages = buildLlmMessages(ctx.systemPrompt, ctx.history);
     return await provider.complete(messages, [], {
       sessionId: ctx.sessionKey,
@@ -263,7 +284,10 @@ async function forceTextOnlyResponse(
     if (signal?.aborted) {
       return { ok: false, error: "Final response was interrupted" };
     }
-    if (!ctx.toolPersistence && !ctx.workerBoundary) throw error;
+    if (
+      !ctx.toolPersistence && !ctx.workerBoundary &&
+      !ctx.state.sourceBoundTurn?.active
+    ) throw error;
     return { ok: false, error: "The protected model call failed" };
   }
   if (signal?.aborted) {
@@ -279,7 +303,10 @@ async function forceTextOnlyResponse(
       inputTokens: ctx.tokens.inputTokens + completion.usage.inputTokens,
       outputTokens: ctx.tokens.outputTokens + completion.usage.outputTokens,
     };
-    if (ctx.toolPersistence || ctx.workerBoundary) {
+    if (
+      ctx.toolPersistence || ctx.workerBoundary ||
+      ctx.state.sourceBoundTurn?.active
+    ) {
       const guarded = await deliverFinalResponse(
         response,
         { content: response },

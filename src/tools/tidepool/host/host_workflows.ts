@@ -80,8 +80,8 @@ export function createTidepoolWorkflowsHandler(
     controlRun: (runId, action) =>
       dispatchControlAction(registry, runId, action),
     deleteWorkflow: (name) => deleteWorkflow(store, name),
-    startRun: (name, taint) =>
-      dispatchStartRun(store, workflowExecutor, name, taint),
+    startRun: (name, taint, signal) =>
+      dispatchStartRun(store, workflowExecutor, name, taint, signal),
     scheduleRun: (name, expr, cls) =>
       dispatchScheduleRun(cronManager, name, expr, cls),
     fetchRunDetail: (runId, taint, wfName) =>

@@ -54,8 +54,13 @@ Deno.test("Sentinel repository visibility configuration requires unique exact as
     check([grant, { ...grant, asset: "another-application" }]).ok,
     true,
   );
+  const pair = { base: "a".repeat(40), head: "b".repeat(40) };
+  assertEquals(check([{ ...grant, dependency_review: pair }]).ok, true);
   for (
     const invalid of [
+      [{ ...grant, dependency_review: { ...pair, base: "main" } }],
+      [{ ...grant, dependency_review: { ...pair, head: pair.base } }],
+      [{ ...grant, dependency_review: { ...pair, workflow: "other.yml" } }],
       [grant, { ...grant, repository_id: 18 }],
       [{ ...grant, repository_id: 0 }],
       [{ ...grant, repository_id: "17" }],

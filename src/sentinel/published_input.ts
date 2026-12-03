@@ -5,6 +5,7 @@ import { MAX_SNAPSHOT_BYTES } from "./chat_mode.ts";
 export async function publishSentinelInput(
   output: string,
   value: unknown,
+  authorizeCommit?: () => boolean | Promise<boolean>,
 ): Promise<void> {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   if (bytes.length > MAX_SNAPSHOT_BYTES) {
@@ -15,7 +16,15 @@ export async function publishSentinelInput(
   const temp = await Deno.makeTempFile({ dir, prefix: ".sentinel-" });
   try {
     await Deno.writeFile(temp, bytes);
-    await Deno.rename(temp, output);
+    if (authorizeCommit) {
+      const decision = authorizeCommit();
+      if (!(typeof decision === "boolean" ? decision : await decision)) {
+        throw new Error("The Sentinel publication authorization expired.");
+      }
+      Deno.renameSync(temp, output);
+    } else {
+      await Deno.rename(temp, output);
+    }
   } catch (error) {
     await Deno.remove(temp).catch(() => {});
     throw error;

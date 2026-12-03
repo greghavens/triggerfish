@@ -27,6 +27,7 @@ import {
   sentinelSourceSnapshotPath,
 } from "../../src/sentinel/shared_inventory.ts";
 import { loadSentinelGraph } from "../../src/sentinel/graph.ts";
+import { openSentinelInventoryPublicationReceipts } from "../../src/sentinel/inventory_publication_receipts.ts";
 import { openSentinelInventoryWithdrawalReceipts } from "../../src/sentinel/inventory_withdrawal_receipts.ts";
 
 const tool = "operator_runs";
@@ -55,6 +56,7 @@ function operatorGateway(
   confirm: () => Promise<boolean>,
   denyPreTool = () => false,
   probe?: {
+    denyArgs?: (args: Record<string, unknown>) => boolean;
     denyResponse?: () => boolean;
     denyOutput?: () => boolean;
     echo?: () => boolean;
@@ -106,7 +108,12 @@ function operatorGateway(
       providerRegistry: registry,
       hookRunner: {
         evaluateHook(hook, { input }) {
-          const blocked = denyPreTool() && hook === "PRE_TOOL_CALL" &&
+          const call = input.tool_call as
+            | { args?: Record<string, unknown> }
+            | undefined;
+          const blocked =
+            hook === "PRE_TOOL_CALL" && probe?.denyArgs?.(call?.args ?? {}) ||
+            denyPreTool() && hook === "PRE_TOOL_CALL" &&
               (input.tool_call as { name?: string })?.name === tool ||
             probe?.denyResponse?.() && hook === "POST_TOOL_RESPONSE" &&
               input.tool_name === tool ||
@@ -947,6 +954,312 @@ Deno.test("authenticated owner reviews exact inventory affiliation without expan
       );
       assertEquals(confirmations, 3);
     });
+  } finally {
+    await Deno.remove(baseDir, { recursive: true });
+  }
+});
+
+Deno.test("owner reviews exact discovery and host batches with membership, findings and durable provenance", async () => {
+  const dir = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(dir, sourceId);
+  const peer = resolveSentinelCasePath(dir, peerId);
+  let confirmations = 0;
+  let duringReview = () => Promise.resolve();
+  let deny = false;
+  let denyPeer = false;
+  const gateway = operatorGateway(
+    dir,
+    async () => {
+      confirmations++;
+      await duringReview();
+      return true;
+    },
+    () => deny,
+    {
+      denyArgs: (args) =>
+        denyPeer && args.id === peerId && args.action === "findings",
+    },
+  );
+  const graph = {
+    ...fixtureGraph,
+    nodes: [...fixtureGraph.nodes, {
+      id: "finding-a",
+      kind: "finding",
+      severity: "low",
+      label: "Restricted review",
+    }],
+    edges: [...fixtureGraph.edges, {
+      from: "finding-a",
+      to: host,
+      relation: "affects",
+    }],
+  };
+  try {
+    for (const file of [path, peer]) {
+      await Deno.mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      await Deno.writeTextFile(file, JSON.stringify(graph), { mode: 0o600 });
+      startSentinelAssessment(file);
+    }
+    const state = readSentinelAssessment(path)!;
+    const peerState = readSentinelAssessment(peer)!;
+    const membership = resolveSentinelCaseMembership(
+      peerState.result!.sharedGraph.snapshot,
+      {
+        caseId: peerId,
+        evidenceRevision: peerState.revision,
+        selector: { kind: "assets", assetIds: [host] },
+      },
+    )!;
+    const membershipReceipt = recordSentinelOperatingConstraints(peer, {
+      runId: peerState.plan.runId!,
+      evidenceRevision: peerState.revision,
+      expectedVersion: 0,
+      requestId: crypto.randomUUID(),
+      operatorScope: "fixture",
+      constraints: { allowedAssetIds: [host], deniedKinds: [] },
+      membership,
+    });
+    assert(membershipReceipt);
+    const store = openSentinelAssetDiscoveryStore(dir);
+    try {
+      const snap = state.result!.sharedGraph.snapshot!;
+      const sourceDigest = digestSentinelSnapshot(snap);
+      const discoveries = ["obs-a", "obs-b"].map((evidenceId) =>
+        store.propose({
+          sourceCaseId: sourceId,
+          evidenceRevision: state.revision,
+          sourceDigest,
+          taskId: "adaptive:" + "a".repeat(64),
+          claim: { kind: "asset", assetId: host, evidenceId },
+        })
+      );
+      const run = { kind: "sentinel", id: sourceId, revision: state.revision };
+      const select = { discoveryIds: discoveries.map((row) => row.id) };
+      await gateway(async (turn) => {
+        denyPeer = true;
+        const hidden = await turn({
+          ...run,
+          ...select,
+          action: "preview_inventory_batch",
+        });
+        assert(
+          hidden.startsWith("Error:") && !hidden.includes(peerId) &&
+            !hidden.includes("finding-a"),
+        );
+        denyPeer = false;
+        const preview = JSON.parse(
+          await turn({
+            ...run,
+            ...select,
+            action: "preview_inventory_batch",
+          }),
+        ).preview;
+        assertEquals(
+          preview.items.map((r: { id: string }) => r.id),
+          select.discoveryIds.toSorted(),
+        );
+        assert(
+          preview.references.some((
+            c: { caseId: string; membership?: { digest: string } },
+          ) =>
+            c.caseId === peerId &&
+            c.membership?.digest === membershipReceipt.digest
+          ),
+        );
+        assert(
+          preview.references.some((
+            c: { references: { findingIds: string[] }[] },
+          ) => c.references.some((r) => r.findingIds.includes("finding-a"))),
+        );
+        const apply = {
+          ...run,
+          ...select,
+          action: "apply_inventory_batch",
+          requestId: crypto.randomUUID(),
+          previewDigest: preview.previewDigest,
+        };
+        duringReview = () => {
+          deny = true;
+          return Promise.resolve();
+        };
+        assert((await turn(apply)).startsWith("Error:"));
+        assertEquals(store.get(discoveries[0].id)?.status, "pending");
+        deny = false;
+        duringReview = () => Promise.resolve();
+        const result = JSON.parse(await turn(apply));
+        assertEquals(result.receipt.approved.length, 2);
+        assert(
+          result.receipt.approved.every((
+            r: { sourceDigest: string; version: number },
+          ) => r.sourceDigest === sourceDigest && r.version === 2),
+        );
+        const count = confirmations;
+        assertEquals(JSON.parse(await turn(apply)), result);
+        assertEquals(confirmations, count);
+        assert(
+          (await turn({
+            ...apply,
+            discoveryIds: select.discoveryIds.slice(0, 1),
+          })).startsWith("Error:"),
+        );
+        assertEquals(readSentinelOperatingConstraints(peer), membershipReceipt);
+
+        const hosts = [host, "safe.example.evil"];
+        const inspect = { ...run, hosts, action: "preview_inventory_batch" };
+        const original = JSON.parse(await turn(inspect)).preview;
+        assertEquals(original.items.length, 2);
+        assert(
+          original.references.some((c: { caseId: string }) =>
+            c.caseId === peerId
+          ),
+        );
+        const drop = {
+          ...run,
+          hosts,
+          action: "apply_inventory_batch",
+          requestId: crypto.randomUUID(),
+          previewDigest: original.previewDigest,
+        };
+        const altered = {
+          ...graph,
+          nodes: [...graph.nodes, {
+            id: "independent",
+            kind: "asset",
+            label: "Independent record",
+          }],
+        };
+        duringReview = () => Deno.writeTextFile(path, JSON.stringify(altered));
+        assert((await turn(drop)).startsWith("Error:"));
+        assertEquals(JSON.parse(await Deno.readTextFile(path)), altered);
+        duringReview = () => Promise.resolve();
+        const fresh = JSON.parse(await turn(inspect)).preview;
+        const ask = { ...drop, previewDigest: fresh.previewDigest };
+        // A crash after admission has no live writer under the source lock.
+        const interrupted = { ...ask, requestId: crypto.randomUUID() };
+        const binding = {
+          requestId: interrupted.requestId,
+          sourceCaseId: sourceId,
+          revision: state.revision,
+          previewDigest: fresh.previewDigest,
+          hosts: [...hosts].sort(),
+          previousDigest: fresh.previousDigest,
+          nextDigest: fresh.nextDigest,
+          withdrawn: fresh.items.map((
+            { host, assetId }: { host: string; assetId: string },
+          ) => ({ host, assetId })),
+        };
+        const journal = openSentinelInventoryPublicationReceipts<
+          typeof binding
+        >(dir, "batch", (value) => value);
+        try {
+          assert(journal.admit(binding)?.admitted);
+        } finally {
+          journal.close();
+        }
+        await Deno.writeTextFile(path, JSON.stringify(graph));
+        assertEquals(
+          JSON.parse(await turn(interrupted)).receipt.status,
+          "pending",
+        );
+        await Deno.writeTextFile(path, JSON.stringify(altered));
+        assertEquals(
+          JSON.parse(await turn(interrupted)).receipt.status,
+          "failed",
+        );
+        assertEquals(JSON.parse(await Deno.readTextFile(path)), altered);
+        const receipt = JSON.parse(await turn(ask)).receipt;
+        assertEquals(receipt.withdrawn.length, 2);
+        assertEquals(receipt.status, "succeeded");
+        const actual = loadSentinelGraph(
+          JSON.parse(await Deno.readTextFile(path)),
+        ).snapshot();
+        assertEquals(digestSentinelSnapshot(actual), receipt.nextDigest);
+        assert(actual.nodes.some((r) => r.id === "finding-a"));
+        assertEquals(readSentinelOperatingConstraints(peer), membershipReceipt);
+        assertEquals(
+          readSentinelAssessmentRevision(path, state.revision)?.result
+            .sharedGraph.snapshot,
+          snap,
+        );
+        const archive = await readSentinelSourceSnapshotFile(
+          sentinelSourceSnapshotPath(dir, sourceId, receipt.previousDigest),
+          receipt.previousDigest,
+        );
+        assertEquals(archive, loadSentinelGraph(altered).snapshot());
+        assertEquals(JSON.parse(await turn(ask)).receipt, receipt);
+      });
+    } finally {
+      store.close();
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("retained inventory batch preview rechecks peer read grants and membership versions", async () => {
+  const baseDir = await Deno.makeTempDir();
+  try {
+    const path = resolveSentinelCasePath(baseDir, sourceId);
+    const peer = resolveSentinelCasePath(baseDir, peerId);
+    for (const file of [path, peer]) {
+      await Deno.mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      await Deno.writeTextFile(file, JSON.stringify(fixtureGraph), {
+        mode: 0o600,
+      });
+      startSentinelAssessment(file);
+    }
+    const req = {
+      action: "preview_inventory_batch",
+      kind: "sentinel",
+      id: sourceId,
+      revision: readSentinelAssessment(path)!.revision,
+      hosts: [host],
+    };
+    let allowPeer = true;
+    let valid: (() => boolean) | undefined;
+    let reauthorize: (() => Promise<boolean>) | undefined;
+    const execute = createOperatorRunToolExecutor({
+      baseDir,
+      confirm: () => Promise.resolve(false),
+    });
+    const receipt = await execute(req, {
+      ceiling: "INTERNAL",
+      inputClassification: "INTERNAL",
+      authenticatedOwnerSessionId: "owner",
+      authorizeOwnerRunCall: (args) =>
+        Promise.resolve(args.id !== peerId || allowPeer),
+      authorizeSavedCall: () => Promise.resolve(true),
+      authorizeSavedResponse: () => Promise.resolve(true),
+      bindResponseSource(check, checkSources) {
+        valid = check;
+        reauthorize = checkSources;
+      },
+    });
+    assert(JSON.parse(receipt).preview);
+    assert(valid?.() && await reauthorize?.());
+    allowPeer = false;
+    assertEquals(await reauthorize!(), false);
+    allowPeer = true;
+    const state = readSentinelAssessment(peer)!;
+    const membership = resolveSentinelCaseMembership(
+      state.result!.sharedGraph.snapshot,
+      {
+        caseId: peerId,
+        evidenceRevision: state.revision,
+        selector: { kind: "assets", assetIds: [host] },
+      },
+    )!;
+    assert(recordSentinelOperatingConstraints(peer, {
+      runId: state.plan.runId!,
+      evidenceRevision: state.revision,
+      expectedVersion: 0,
+      requestId: crypto.randomUUID(),
+      operatorScope: "fixture",
+      constraints: { deniedKinds: [], allowedAssetIds: [host] },
+      membership,
+    }));
+    assertEquals(valid!(), false);
+    assertEquals(await reauthorize!(), false);
   } finally {
     await Deno.remove(baseDir, { recursive: true });
   }

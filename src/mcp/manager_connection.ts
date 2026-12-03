@@ -18,9 +18,13 @@ import {
   retainedInventoryProtocolVersion,
 } from "./client/retained_inventory_http.ts";
 import {
+  isInventoryWrite,
   isRetainedInventoryOperation,
+  parseInventoryWriteRequests,
+  parseOptionalInventoryReads,
   parseRetainedInventoryEndpoint,
 } from "./retained_inventory.ts";
+import { fingerprintToolJson } from "../core/mcp_tool_binding.ts";
 import { createMcpClient } from "./client/protocol.ts";
 import type { McpClient } from "./client/protocol.ts";
 import { createMcpServerAdapter, resolveEnvVars } from "./manager_env.ts";
@@ -142,6 +146,7 @@ function assembleConnectedServer(
 ): ConnectedMcpServer {
   return {
     id: cfg.id,
+    connectionId: crypto.randomUUID(),
     classification: cfg.classification,
     tools: [],
     server: createMcpServerAdapter(
@@ -169,6 +174,15 @@ export async function connectOneMcpServer(
       cfg.apiKeyRef,
       cfg.classification,
     );
+  const reads = parseOptionalInventoryReads(cfg.additionalInventoryReads);
+  const writes = parseInventoryWriteRequests(cfg.inventoryWriteRequests);
+  if (
+    !reads || !writes ||
+    ((cfg.additionalInventoryReads !== undefined ||
+      cfg.inventoryWriteRequests !== undefined) && !retained)
+  ) {
+    throw new Error("Invalid retained inventory permissions.");
+  }
   if (
     cfg.apiKeyRef !== undefined &&
     (!retained || cfg.command || cfg.env || cfg.args || !ctx.secretStore)
@@ -216,6 +230,9 @@ export async function connectOneMcpServer(
         return key?.ok ? key.value : undefined;
       },
       cfg.toolCallTimeoutMs ?? 60_000,
+      undefined,
+      reads,
+      writes,
     )
     : createTransportForConfig(cfg, resolvedEnv);
   const client = createMcpClient(
@@ -229,7 +246,10 @@ export async function connectOneMcpServer(
     await client.initialize();
     const available = await client.listTools();
     tools = retained
-      ? available.filter((tool) => isRetainedInventoryOperation(tool?.name))
+      ? available.filter((tool) =>
+        isRetainedInventoryOperation(tool?.name, reads) ||
+        (isInventoryWrite(tool?.name) && Object.hasOwn(writes, tool.name))
+      )
       : available;
     signal?.throwIfAborted();
   } catch (error) {
@@ -241,7 +261,19 @@ export async function connectOneMcpServer(
     `MCP server '${cfg.id}' connected (${tools.length} tools)`,
   );
   const entry = assembleConnectedServer(cfg, client, transport);
-  return { ...entry, tools };
+  return {
+    ...entry,
+    tools,
+    ...(retained && {
+      inventoryWriteRequests: writes,
+      inventorySourceDigest: fingerprintToolJson({
+        id: cfg.id,
+        endpoint: retained.url,
+        credentialReference: retained.secretName,
+        classification: cfg.classification,
+      }),
+    }),
+  };
 }
 
 // ─── Bulk connect ────────────────────────────────────────────────────────────

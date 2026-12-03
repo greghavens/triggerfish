@@ -51,15 +51,16 @@ export async function initializeToolInfrastructure(
   );
   const { initializePlugins } = await import("./tool_infra_plugins.ts");
   const baseDeps = await initializeBaseToolDeps(bootstrap, coreInfra);
-  const sessionExecs = await buildSessionScopedExecutors(
-    bootstrap,
-    coreInfra,
-    baseDeps,
-  );
   const integrations = await buildIntegrationExecutors(
     bootstrap,
     coreInfra,
     { ...baseDeps, factory: coreInfra.factory },
+  );
+  const sessionExecs = await buildSessionScopedExecutors(
+    bootstrap,
+    coreInfra,
+    baseDeps,
+    () => integrations.skillContextTracker.getActive()?.networkDomains ?? null,
   );
   const workflowRunRegistry = createWorkflowRunRegistry();
   const pluginRegistry = await initializePlugins(

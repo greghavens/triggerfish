@@ -8,9 +8,11 @@
  * @module
  */
 
+import { withChatSocket } from "../../core/owner_socket.ts";
 import type { ChatClientMessage, ChatSession } from "../chat.ts";
 import { createSentinelSocketMode } from "../sentinel_socket_mode.ts";
 import { createSideQuestionSocket } from "../side_question.ts";
+import { createOwnerQuestionSocket } from "../owner_question.ts";
 import {
   type ApprovalInboxSocketService,
   routeApprovalInboxSocketRequest,
@@ -23,6 +25,7 @@ const log = createLogger("gateway");
 const MAX_CHAT_MESSAGE_BYTES = 256 * 1024;
 
 interface ChatConnectionState {
+  readonly questions?: ReturnType<typeof createOwnerQuestionSocket>;
   controller: AbortController | null;
   readonly sentinel: ReturnType<typeof createSentinelSocketMode>;
   readonly side: ReturnType<typeof createSideQuestionSocket>;
@@ -156,6 +159,10 @@ function handleControlMessage(
     chat.handleSecretPromptResponse(msg.nonce, msg.value);
     return true;
   }
+  if (msg.type === "owner_question_reply") {
+    abortRef.questions?.reply(msg.nonce, msg.answer);
+    return true;
+  }
   if (msg.type === "credential_prompt_response") {
     log.debug("Routing credential prompt response", {
       operation: "handleControlMessage",
@@ -227,7 +234,10 @@ function handleUserMessage(
   abortRef.sentinel.handle(msg.content, send, signal)
     .then(async (handled) => {
       if (!handled && !signal.aborted) {
-        await chat.executeAgentTurn(msg.content, send, signal);
+        const turn = () => chat.executeAgentTurn(msg.content, send, signal);
+        if (abortRef.questions && msg.supportsOwnerQuestions === true) {
+          await abortRef.questions.run(send, signal, turn);
+        } else await turn();
       }
     })
     .catch((error: unknown) => {
@@ -323,6 +333,7 @@ function handleChatSocketDisconnect(
   chatSockets.delete(socket);
   if (abortRef.disconnected) return;
   abortRef.disconnected = true;
+  abortRef.questions?.close();
   abortRef.side.reset();
   if (
     abortRef.controller && abortRef.inbox?.isWaiting(abortRef.controller.signal)
@@ -349,6 +360,7 @@ function attachChatSocketListeners(
     },
   );
   const abortRef: ChatConnectionState = {
+    questions: allowSentinel ? createOwnerQuestionSocket() : undefined,
     controller: null,
     disconnected: false,
     inbox: allowSentinel ? chat.approvalInbox : undefined,
@@ -368,7 +380,13 @@ function attachChatSocketListeners(
     });
   });
   socket.addEventListener("message", (event: MessageEvent) => {
-    handleChatSocketMessage(event, chat, socket, abortRef);
+    withChatSocket(
+      chat,
+      allowSentinel,
+      () => !abortRef.disconnected && socket.readyState === WebSocket.OPEN,
+      () => handleChatSocketMessage(event, chat, socket, abortRef),
+      socket,
+    );
   });
   socket.addEventListener("close", () => {
     handleChatSocketDisconnect(socket, chatSockets, abortRef);

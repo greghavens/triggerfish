@@ -67,6 +67,7 @@ export async function dispatchStartRun(
   workflowExecutor: WorkflowExecutorFn | undefined,
   name: string,
   sessionTaint: ClassificationLevel,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
   if (!workflowExecutor) {
     log.warn("Workflow start rejected: executor not available", {
@@ -106,13 +107,29 @@ export async function dispatchStartRun(
     operation: "startRun",
     workflow: name,
   });
-  workflowExecutor("workflow_run", { name }).catch((err: unknown) => {
+  try {
+    signal?.throwIfAborted();
+    const result = await workflowExecutor("workflow_run", { name }, signal);
+    if (
+      result === null || result.startsWith("Error:") ||
+      JSON.parse(result).status !== "completed"
+    ) {
+      throw new Error("Workflow execution unavailable.");
+    }
+  } catch (err) {
     log.warn("Workflow run failed", {
       operation: "startRun",
       workflow: name,
       err,
     });
-  });
+    return {
+      topic: "workflows",
+      type: "start_result",
+      name,
+      ok: false,
+      error: "Workflow execution unavailable.",
+    };
+  }
   return { topic: "workflows", type: "start_result", name, ok: true };
 }
 

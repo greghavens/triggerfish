@@ -29,6 +29,12 @@
     }
 
     var processing = false;
+    var ownerQuestionNonce = null;
+    var reviewImage = null;
+    function closeReviewImage() {
+      if (reviewImage) reviewImage.remove();
+      reviewImage = null;
+    }
     var currentAssistantEl = null;
     var currentAssistantText = "";
     var pendingImages = [];
@@ -43,6 +49,8 @@
           dot.className = "dot connected";
           sendBtn.disabled = false;
         } else if (msg.type === "ws_disconnected") {
+          closeReviewImage();
+          ownerQuestionNonce = null;
           dot.className = "dot disconnected";
           sendBtn.disabled = true;
           processing = false;
@@ -60,6 +68,24 @@
 
     function handleEvent(evt) {
       switch (evt.type) {
+        case "owner_question":
+          closeReviewImage();
+          ownerQuestionNonce = evt.nonce;
+          if (evt.annotation && typeof evt.annotation.png === "string") {
+            reviewImage = document.createElement("img");
+            reviewImage.src = "data:image/png;base64," + evt.annotation.png;
+            reviewImage.style.maxWidth = "100%";
+            reviewImage.alt = "Managed page for owner annotation";
+            messages.appendChild(reviewImage);
+          }
+          addSideMessage("Agent question\n" + evt.message + "\nUse /answer REPLY to respond or Stop to cancel the turn.");
+          break;
+        case "owner_question_invalid":
+          if (ownerQuestionNonce === evt.nonce) addSideMessage(evt.message);
+          break;
+        case "owner_question_closed":
+          if (ownerQuestionNonce === evt.nonce) { ownerQuestionNonce = null; closeReviewImage(); }
+          break;
         case "connected":
           providerInfo.textContent = evt.provider + ":" + evt.model;
           if (evt.taint) updateTaint(evt.taint);
@@ -622,6 +648,14 @@
 
     function sendMessage() {
       var text = input.value.trim();
+      if (/^\/answer(?:\s|$)/.test(text)) {
+        var answer = text.slice(7).trim();
+        if (ownerQuestionNonce && answer) {
+          window.tidepoolWs.send({type: "owner_question_reply", nonce: ownerQuestionNonce, answer: answer});
+          input.value = "";
+        } else addSideMessage(ownerQuestionNonce ? "Use /answer REPLY." : "There is no pending agent question.");
+        return;
+      }
       if (/^\/btw(?:\s|$)/.test(text) && window.tidepoolWs?.isConnected()) {
         window.tidepoolWs.send(text === "/btw cancel"
           ? { type: "side_cancel" }
@@ -665,7 +699,7 @@
       } else {
         content = text;
       }
-      window.tidepoolWs.send({ type: "message", content: content });
+      window.tidepoolWs.send({ type: "message", content: content, supportsOwnerQuestions: true });
       input.value = "";
       input.style.height = "auto";
       processing = true;
@@ -674,7 +708,7 @@
     }
 
     sendBtn.addEventListener("click", function () {
-      if (/^\/btw(?:\s|$)/.test(input.value.trim())) {
+      if (/^\/(?:btw|answer)(?:\s|$)/.test(input.value.trim())) {
         sendMessage();
         return;
       }

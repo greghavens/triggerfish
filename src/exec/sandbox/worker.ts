@@ -11,6 +11,7 @@
  * @module
  */
 
+import { readPinnedAttachment } from "./attachment_file.ts";
 import { applyFileEdits, parseFileEdits } from "./file_edits.ts";
 import {
   contentSearchArgs,
@@ -28,20 +29,7 @@ import {
 } from "./workspace_glob.ts";
 import { parentDir, resolveSafePath, toRelativePath } from "./worker_paths.ts";
 
-// ─── Inline types (must match protocol.ts) ──────────────────────────────────
-
-interface SandboxRequest {
-  readonly id: string;
-  readonly op: "read" | "write" | "list" | "search" | "edit" | "glob";
-  readonly args: Readonly<Record<string, unknown>>;
-}
-
-interface SandboxResponse {
-  readonly id: string;
-  readonly ok: boolean;
-  readonly result?: string;
-  readonly error?: string;
-}
+import type { SandboxRequest, SandboxResponse } from "./protocol.ts";
 
 // ─── Workspace root ─────────────────────────────────────────────────────────
 
@@ -222,6 +210,9 @@ async function dispatch(
   try {
     let result: string;
     switch (req.op) {
+      case "read_attachment":
+        result = readPinnedAttachment(workspaceRoot, req.args);
+        break;
       case "read":
         result = await handleRead(req.args);
         break;

@@ -458,6 +458,17 @@ async function executeCreationStatus(
     server_id: id,
     transport: proposal.transport,
     classification: proposal.classification,
+    ...(proposal.entry.additional_inventory_reads !== undefined && {
+      additional_inventory_reads: proposal.entry.additional_inventory_reads,
+    }),
+    ...(proposal.entry.inventory_write_requests &&
+        typeof proposal.entry.inventory_write_requests === "object"
+      ? {
+        inventory_write_operations: Object.keys(
+          proposal.entry.inventory_write_requests,
+        ),
+      }
+      : {}),
     enabled: false,
     ...(replace && { proposal_action: "replace" }),
     lifecycle_revision: revisionFor(config.value, id, proposal.source),

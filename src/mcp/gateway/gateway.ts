@@ -16,12 +16,17 @@ import type {
   Result,
 } from "../../core/types/classification.ts";
 import { maxClassification } from "../../core/types/classification.ts";
+import type { ToolExecutionContext } from "../../core/types/tool.ts";
 import type { SessionState } from "../../core/types/session.ts";
 import type { HookResult, HookRunner } from "../../core/policy/hooks/hooks.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 import type { McpToolResult } from "../client/protocol.ts";
 import type { ServerStatus } from "./classifier.ts";
 import type { LineageStore } from "../../core/session/lineage.ts";
+import {
+  isInventoryWrite,
+  retainedInventoryConnectorId,
+} from "../retained_inventory.ts";
 
 const log = createLogger("mcp-gateway");
 
@@ -31,6 +36,7 @@ export interface McpServer {
   callTool(
     name: string,
     args: Record<string, unknown>,
+    isCurrent?: () => boolean,
   ): Promise<Result<McpServerToolResult, string>>;
 }
 
@@ -55,6 +61,8 @@ export interface ServerClassification {
 
 /** Options for calling a tool through the gateway. */
 export interface GatewayCallOptions {
+  readonly afterApprovedResponse?:
+    ToolExecutionContext["afterApprovedResponse"];
   readonly serverUri: string;
   readonly toolName: string;
   readonly arguments: Record<string, unknown>;
@@ -229,6 +237,19 @@ async function executeMcpServerToolCall(
     callOptions.session,
   );
 
+  if (lineageStore && callOptions.afterApprovedResponse) {
+    callOptions.afterApprovedResponse(async (content) => {
+      await recordToolResponseLineage(
+        lineageStore,
+        { ...toolResult.value, content },
+        server,
+        callOptions.session,
+        callOptions.toolName,
+        baseResult,
+      );
+    });
+    return { ok: true, value: baseResult };
+  }
   if (lineageStore) {
     const enrichedResult = await recordToolResponseLineage(
       lineageStore,
@@ -300,7 +321,12 @@ export function createMcpGateway(options: GatewayOptions): McpGateway {
         server,
         toolName,
       );
-      if (!hookResult.allowed) {
+      const inventoryWrite =
+        server.uri === `mcp://${retainedInventoryConnectorId}` &&
+        isInventoryWrite(toolName);
+      if (
+        !hookResult.allowed || (inventoryWrite && hookResult.action !== "ALLOW")
+      ) {
         return rejectBlockedMcpToolCall({
           hookResult,
           session,

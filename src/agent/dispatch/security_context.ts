@@ -220,6 +220,7 @@ export function assembleSecurityContext(
   const hookInput: Record<string, unknown> = {
     tool_call: call,
     tool_name: call.name,
+    ...(call.exactOwnerGrant && { exact_owner_grant: true }),
     ...(lifecycle && { mcp_lifecycle_action: lifecycle.action }),
     ...(parseCustomToolMutation(call.name, call.args) &&
       { custom_tool_mutation: true }),

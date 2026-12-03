@@ -1,3 +1,4 @@
+export class ProtectedToolExecutionError extends Error {}
 import type { ToolExecutionContext } from "../../core/types/tool.ts";
 import { chatGoalMutation } from "../../core/chat_goal_intent.ts";
 import { resolve } from "@std/path";
@@ -299,19 +300,39 @@ export function wrapToolExecutorWithEnforcement(
     context?: ToolExecutionContext,
   ): Promise<string> => {
     const accessErr = enforceAccessControl(name, config);
-    if (accessErr) return accessErr;
+    const deny = (message: string) => {
+      context?.onDispatchDenied?.();
+      return message;
+    };
+    if (accessErr) return deny(accessErr);
 
     try {
-      // Durable checklist and goal text must remain the exact approved data.
+      // Keep approved text exact. Workflow steps resolve their own references
+      // after the harness authorizes the concrete tool and destination.
       const { resolved, error } =
         context?.todoAuthorization || name === "glob_files" ||
+          name === "workflow_run" || name === "workflow_save" ||
+          context?.preserveExactArguments ||
           chatGoalMutation(name, input)
           ? { resolved: input, error: null }
           : await resolveToolSecrets(input, config);
       if (error) {
-        return protectResolvedSecrets
-          ? "Error: Protected tool arguments could not be resolved."
-          : error;
+        return deny(
+          protectResolvedSecrets
+            ? "Error: Protected tool arguments could not be resolved."
+            : error,
+        );
+      }
+      if (
+        resolved !== input && context?.authorizeResolvedArguments &&
+        !await context.authorizeResolvedArguments(resolved)
+      ) {
+        return deny("Error: Resolved tool arguments were denied by policy.");
+      }
+      if (context?.isDispatchCurrent && !context.isDispatchCurrent()) {
+        return deny(
+          "Error: Tool is unavailable under the current configuration.",
+        );
       }
       const usedResolvedSecret = protectResolvedSecrets && resolved !== input;
       const result = await rawToolExecutor(
@@ -336,7 +357,7 @@ export function wrapToolExecutorWithEnforcement(
       return result;
     } catch (error) {
       if (!protectResolvedSecrets) throw error;
-      return "Error: The protected tool invocation failed.";
+      throw new ProtectedToolExecutionError();
     }
   };
 }

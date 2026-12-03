@@ -24,6 +24,85 @@ import {
 import { createChatSession } from "../../src/gateway/chat.ts";
 import { createGatewayServer } from "../../src/gateway/server/server.ts";
 
+Deno.test("browser description withholds bytes when an operator changes a pinned route during PRE_OUTPUT", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const data = join(dir, "data");
+    await Deno.mkdir(data, { mode: 0o700 });
+    const path = join(data, "model-routes.json");
+    const configure = (name: string) =>
+      Deno.writeTextFile(
+        path,
+        JSON.stringify({ INTERNAL: { provider: name, model: name } }),
+        { mode: 0o600 },
+      );
+    await configure("first");
+    const receives: string[] = [];
+    const registry = createProviderRegistry();
+    for (const name of ["first", "second"]) {
+      registry.register({
+        name,
+        model: name,
+        supportsStreaming: false,
+        complete() {
+          receives.push(name);
+          return Promise.resolve({
+            content: "Image received",
+            toolCalls: [],
+            usage: { inputTokens: 1, outputTokens: 1 },
+          });
+        },
+      });
+    }
+    const pinned = enableLiveProviderRoutes(registry, dir, {
+      INTERNAL: ["first", "second"],
+    }).snapshotForTurn!();
+    const hooks = createHookRunner(createPolicyEngine());
+    let changeDuringReview = true;
+    let reviews = 0;
+    const agent = createOrchestrator({
+      providerRegistry: pinned,
+      getSessionTaint: () => "INTERNAL",
+      tools: [{
+        name: "browser_describe",
+        description: "fixture",
+        parameters: {},
+      }],
+      hookRunner: {
+        async evaluateHook(hook, context) {
+          if (hook === "PRE_OUTPUT") {
+            assertEquals(context.input.destination, "first");
+            reviews++;
+            if (changeDuringReview) await configure("second");
+          }
+          return hooks.evaluateHook(hook, context);
+        },
+      },
+      toolExecutor(_name, _args, context) {
+        return context!.describeBrowserPage!("Describe", "fixture", () => true);
+      },
+    });
+    const tool = agent.getSessionTool(
+      "browser_describe",
+      createSession({
+        userId: "owner" as UserId,
+        channelId: "cli" as ChannelId,
+      }),
+    );
+    assert(tool);
+    assert((await tool.invoke({})).blocked);
+    assertEquals(receives, []);
+    assertEquals(reviews, 1);
+    assertEquals(pinned.getForClassification("INTERNAL")?.name, "first");
+    changeDuringReview = false;
+    await configure("first");
+    assertEquals((await tool.invoke({})).resultText, "Image received");
+    assertEquals(receives, ["first"]);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test("gateway pins approved classification routes for the entire model turn", async () => {
   const baseDir = await Deno.makeTempDir({
     dir: Deno.cwd(),
@@ -472,15 +551,29 @@ Deno.test("gateway pins approved classification routes for the entire model turn
     assertEquals(await turn("New turn after reset."), "Answered by first.");
     assertEquals(await change(reset), resetReceipt);
     assertEquals(reviews, 3);
+    const independentRegistry = registry();
+    independentRegistry.registerClassificationOverride(
+      "CONFIDENTIAL",
+      independentRegistry.get("second")!,
+    );
     const independent = enableLiveProviderRoutes(
-      registry(),
+      independentRegistry,
       baseDir,
       approvals,
     );
+    const pinned = independent.snapshotForTurn!();
+    assertEquals(pinned.getForClassification("INTERNAL")?.name, "first");
+    assertEquals(pinned.getClassificationOverride?.("INTERNAL")?.name, "first");
+    assertEquals(pinned.getClassificationOverride?.("RESTRICTED"), undefined);
     assertEquals(
-      independent.snapshotForTurn?.().getForClassification("INTERNAL")?.name,
-      "first",
+      pinned.getClassificationOverride?.("CONFIDENTIAL")?.name,
+      "second",
     );
+    independentRegistry.registerClassificationOverride(
+      "CONFIDENTIAL",
+      independentRegistry.get("first")!,
+    );
+    assertEquals(pinned.getClassificationOverride?.("CONFIDENTIAL"), undefined);
 
     const id = "fixture-named-profile";
     const createNamed = {

@@ -56,7 +56,11 @@ import {
   repositoryVisibilityDestinationMetadata,
   type SentinelRepositoryVisibilityDestination,
 } from "./sentinel_repository_visibility.ts";
-import { readAdaptiveRepositoryVisibility } from "../sentinel/adaptive_store.ts";
+import {
+  isWorkerScopeConflict,
+  readAdaptiveRepositoryVisibility,
+  workerScopeConflicts,
+} from "../sentinel/adaptive_store.ts";
 import {
   isWorkerNarrativeId,
   readWorkerNarrativeFactBatch,
@@ -354,6 +358,7 @@ import {
   reviewSentinelPlannerWorkerControl,
   SENTINEL_MAX_INPUT_CHARS,
   sentinelHintAssetsInScope,
+  yieldSentinelWorkerScopeConflict,
 } from "./sentinel_adaptive_runtime.ts";
 import {
   archivedSentinelInventoryAliases,
@@ -1075,6 +1080,20 @@ const assignedTargetTool: ToolDefinition = {
     "Read the exact graph target and directly linked records for this active background assignment.",
   parameters: {},
 };
+const workerYieldTool: ToolDefinition = {
+  name: "sentinel_yield_scope_conflict",
+  description:
+    "Yield your current assignment for operator review when a scope conflict prevents progress.",
+  parameters: {
+    reason: {
+      type: "string",
+      required: true,
+      enum: [...workerScopeConflicts],
+      description:
+        "Which scope boundary prevents completing the assigned review",
+    },
+  },
+};
 
 const priorAssignedEvidenceTool: ToolDefinition = {
   name: SENTINEL_PRIOR_ASSIGNED_EVIDENCE_READ,
@@ -1745,7 +1764,16 @@ interface ActiveTurn {
   modelFailure?: { readonly transient: boolean };
   readonly checkpointPromptSha256?: string;
   readonly leasedTraceCalls: Map<string, SentinelWorkerTraceSearchArgs>;
-  readonly approvedLeasedTraces: Map<string, SentinelWorkerTraceSearchArgs>;
+  restoringTracePages?: {
+    args: SentinelWorkerTraceSearchArgs;
+    response: string;
+    issued: boolean;
+  }[];
+  readonly approvedLeasedTraces: Map<string, {
+    args: SentinelWorkerTraceSearchArgs;
+    response: string;
+    restored: boolean;
+  }>;
   readonly incidentRecommendationPages: Map<number, IncidentRecommendationPage>;
   readonly controller: AbortController;
   readonly signal: AbortSignal;
@@ -4361,11 +4389,18 @@ function validateSavedWorkerTracePage(
   args: SentinelWorkerTraceSearchArgs,
   result: string,
   connector?: ReporterConnectorBinding,
+  requireCompleteFirstPage = false,
 ) {
   if (args.revision !== undefined && args.revision !== revision) return false;
   const retained = readAgentProvenance(options, revision);
   const saved = parseSavedWorkerTracePage(result, revision, args);
   if ("error" in retained || !saved) return false;
+  if (
+    requireCompleteFirstPage &&
+    (saved.offset !== 0 || saved.nextOffset !== null ||
+      !saved.steps.length || saved.totalSteps !== saved.steps.length ||
+      !liveProgressConsumer(options, revision))
+  ) return false;
   const consumer = args.liveProgress
     ? liveProgressConsumer(options, revision)
     : undefined;
@@ -4390,6 +4425,28 @@ function validateSavedWorkerTracePage(
     allowed.get(JSON.stringify([step.reviewId, step.index])) ===
       JSON.stringify(step)
   );
+}
+
+/** Only a checkpoint can retain a complete, still-authorized first page after reordering. */
+function allowsLeasedTracePage(
+  options: ProvenanceScope,
+  args: SentinelWorkerTraceSearchArgs,
+  response: string,
+  restored: boolean,
+  connector?: ReporterConnectorBinding,
+) {
+  const current = searchSentinelWorkerTraces(options, args, true, connector);
+  if (current === response) return true;
+  const revision = options.assessmentRevision;
+  return restored && current.startsWith("{") && revision !== undefined &&
+    validateSavedWorkerTracePage(
+      options,
+      revision,
+      args,
+      response,
+      connector,
+      true,
+    );
 }
 
 export function reopenSentinelWorkerTraceSearch(
@@ -5621,7 +5678,7 @@ function sentinelSession(
 }
 
 /** Canonical built-ins eligible for reviewed, subtractive configuration. */
-export function sentinelBuiltinToolDefinition(name: string) {
+export function sentinelBuiltinToolDefinitions(): readonly ToolDefinition[] {
   return [
     ...graphTools,
     graphOverviewTool,
@@ -5634,6 +5691,7 @@ export function sentinelBuiltinToolDefinition(name: string) {
     assessmentTool,
     workerTool,
     assignedTargetTool,
+    workerYieldTool,
     workerIncidentRecommendationTool,
     assignedExecutionEvidenceTool,
     sentinelReadGraphFact,
@@ -5660,7 +5718,13 @@ export function sentinelBuiltinToolDefinition(name: string) {
     plannerFindingReviewTool,
     plannerScopeRuleTool,
     caseExecutionEvidenceTool,
-  ].find((definition) => definition.name === name);
+  ];
+}
+
+export function sentinelBuiltinToolDefinition(name: string) {
+  return sentinelBuiltinToolDefinitions().find((definition) =>
+    definition.name === name
+  );
 }
 
 function plannerTodoTimestamp(value: string): boolean {
@@ -5681,6 +5745,7 @@ function createAgent(
     readonly fences: Map<string, SentinelTelemetryFence>;
   } | undefined;
   let mutex = Promise.resolve();
+  let yieldedForScope = false;
   const caseTools = options.snapshotOverride === undefined ||
       options.assessmentRevision !== undefined
     ? [
@@ -5808,6 +5873,7 @@ function createAgent(
     ? [
       ...tools,
       assignedTargetTool,
+      workerYieldTool,
       ...(options.hookRunner.toolApprovalInbox &&
           readAssignedModelReview(options)?.kind === "review_incident"
         ? [workerIncidentRecommendationTool]
@@ -5916,10 +5982,11 @@ function createAgent(
   const toolDefs = options.goalsOnly
     ? []
     : graphOnlyRetry
-    ? [assignedTargetTool]
+    ? [assignedTargetTool, workerYieldTool]
     : reporter
     ? availableTools.filter(({ name }) =>
       [
+        workerYieldTool.name,
         "sentinel_worker_findings",
         SENTINEL_WORKER_TRACE_SEARCH,
         "sentinel_finding_recheck_context",
@@ -5936,7 +6003,8 @@ function createAgent(
     )
     : findingFollowup
     ? availableTools.filter(({ name }) =>
-      name === assignedTargetTool.name || name === "sentinel_worker_findings" ||
+      name === assignedTargetTool.name || name === workerYieldTool.name ||
+      name === "sentinel_worker_findings" ||
       (nativeRepositoryRecheck &&
         [
           SENTINEL_LIVE_REPOSITORY_VISIBILITY,
@@ -6079,6 +6147,9 @@ function createAgent(
         async complete(messages, tools, callOptions) {
           const signal = active?.signal;
           signal?.throwIfAborted();
+          if (yieldedForScope) {
+            throw new Error("The assignment was yielded for operator review.");
+          }
           const result = await provider.complete(messages, tools, {
             ...callOptions,
             signal,
@@ -6676,6 +6747,7 @@ function createAgent(
             toolName === SENTINEL_WORKER_NARRATIVE_READ ||
             toolName === SENTINEL_WORKER_NARRATIVE_COMMIT ||
             toolName === proposeWorkerGoalTool.name ||
+            toolName === workerYieldTool.name ||
             toolName === proveWorkerGoalTool.name ||
             toolName === assignedExecutionEvidenceTool.name ||
             toolName === caseExecutionEvidenceTool.name ||
@@ -6761,6 +6833,7 @@ function createAgent(
                 incidentRecommendation ||
                 toolName === "todo_write" ||
                 toolName === proposeWorkerGoalTool.name ||
+                toolName === workerYieldTool.name ||
                 toolName === proveWorkerGoalTool.name ||
                 toolName === sentinelFindingTrafficAttachTool.name ||
                 toolName === sentinelPublishGraphFact.name ||
@@ -7273,21 +7346,42 @@ function createAgent(
             typeof response === "string" && response.startsWith("{")
           ) {
             const connector = await authorizeReporterConnectorSource(turn);
-            const args = [...turn.leasedTraceCalls.values()].find((args) =>
-              searchSentinelWorkerTraces(options, args, true, connector) ===
-                response
+            const checkpoint = turn.restoringTracePages?.shift();
+            if (
+              turn.restoringTracePages &&
+              (!checkpoint || checkpoint.response !== response ||
+                !turn.leasedTraceCalls.has(JSON.stringify(checkpoint.args)))
+            ) return { ...result, allowed: false, action: "BLOCK" };
+            const checked = checkpoint
+              ? [checkpoint.args]
+              : [...turn.leasedTraceCalls.values()];
+            const restored = checkpoint?.issued === true;
+            const args = checked.find((args) =>
+              allowsLeasedTracePage(
+                options,
+                args,
+                response,
+                restored,
+                connector,
+              )
             );
             if (!args) return { ...result, allowed: false, action: "BLOCK" };
             if (JSON.parse(response).steps.length) {
-              turn.approvedLeasedTraces.set(response, args);
+              const receipt = { args, response, restored };
+              turn.approvedLeasedTraces.set(JSON.stringify(receipt), receipt);
             }
           }
           if (name === "PRE_OUTPUT" && turn.approvedLeasedTraces.size) {
             const connector = await authorizeReporterConnectorSource(turn);
             if (
-              [...turn.approvedLeasedTraces].some(([approved, args]) =>
-                searchSentinelWorkerTraces(options, args, true, connector) !==
-                  approved
+              [...turn.approvedLeasedTraces.values()].some((receipt) =>
+                !allowsLeasedTracePage(
+                  options,
+                  receipt.args,
+                  receipt.response,
+                  receipt.restored,
+                  connector,
+                )
               )
             ) return { ...result, allowed: false, action: "BLOCK" };
           }
@@ -7383,11 +7477,51 @@ function createAgent(
     async toolExecutor(name, args, dispatch) {
       const turn = active;
       if (
-        !turn || turn.signal.aborted || !toolNames.has(name) ||
+        !turn || yieldedForScope || turn.signal.aborted ||
+        !toolNames.has(name) ||
         (turn.requiresLiveAssignment && !readAssignedModelReview(options)) ||
         (workerApprovalContext && !approvalIsCurrent(turn))
       ) {
         return "Error: This tool is unavailable in Sentinel.";
+      }
+      if (name === workerYieldTool.name) {
+        const { assignedTaskId, assignedTaskLeaseToken, assessmentRevision } =
+          options;
+        const { reason } = args;
+        if (
+          !assignedTaskId || !assignedTaskLeaseToken ||
+          assessmentRevision === undefined ||
+          Object.keys(args).length !== 1 || !isWorkerScopeConflict(reason) ||
+          !dispatch?.afterApprovedResponse || !readAssignedModelReview(options)
+        ) {
+          return "Error: The active assignment or scope conflict is unavailable.";
+        }
+        const receipt = boundResult({
+          _classification: "INTERNAL",
+          status: "pending_operator_review",
+          taskId: assignedTaskId,
+          evidenceRevision: assessmentRevision,
+          reason,
+        });
+        dispatch.afterApprovedResponse((approved) => {
+          if (
+            approved !== receipt || active !== turn || turn.signal.aborted ||
+            !yieldSentinelWorkerScopeConflict(
+              options.snapshotPath,
+              assessmentRevision,
+              assignedTaskId,
+              assignedTaskLeaseToken,
+              reason,
+            )
+          ) {
+            throw new Error(
+              "The assignment or its scope changed before the yield was recorded.",
+            );
+          }
+          yieldedForScope = true;
+          return Promise.resolve();
+        });
+        return receipt;
       }
       if (name === sentinelIncidentRecommendationToolName) {
         const draft = incidentRecommendationDraft(turn, args);
@@ -11214,6 +11348,40 @@ function createAgent(
         const savedCalls = resume?.history.flatMap(({ tool_calls }) =>
           parseNativeToolCalls(tool_calls ?? [], checkpointLog, true)
         );
+        if (resume && savedCalls && options.assignedTaskLeaseToken) {
+          const responses = resume.history.filter(({ role }) =>
+            role === "tool"
+          );
+          turn.restoringTracePages = [];
+          for (const [index, call] of savedCalls.entries()) {
+            if (call.name !== SENTINEL_WORKER_TRACE_SEARCH) continue;
+            const entry = responses[index];
+            const args = sentinelWorkerTraceSearchArgs(call.args);
+            if (
+              !args || !call.id || entry?.tool_call_id !== call.id ||
+              typeof entry.content !== "string"
+            ) {
+              send({
+                type: "error",
+                message: "Invalid Sentinel worker checkpoint.",
+              });
+              return;
+            }
+            if (entry.content.startsWith("{")) {
+              const step = retainedProgress?.[index];
+              const issued = step?.tool === call.name &&
+                step.outcome === "returned" &&
+                isDeepStrictEqual(step.workerTracePage?.args, args) &&
+                step.workerTracePage?.sha256 ===
+                  createHash("sha256").update(entry.content).digest("hex");
+              turn.restoringTracePages.push({
+                args,
+                response: entry.content,
+                issued,
+              });
+            }
+          }
+        }
         const hasLiveStatus = resume?.toolCallCounts.some(([key]) =>
           key.startsWith(`${liveWorkflowStatusTool.name}:`)
         );
@@ -11258,6 +11426,9 @@ function createAgent(
                 ) ?? false);
             },
             async authorizeResumeSources() {
+              // Saved response hooks have run. Fresh tool invocations always need a current page.
+              if (turn.restoringTracePages?.length) return false;
+              turn.restoringTracePages = undefined;
               if (signal.aborted || !checkpointCurrent()) return false;
               if (plannerCheckpointed) {
                 const retained = resume.history.filter(({ role }) =>
@@ -11337,6 +11508,33 @@ function createAgent(
                 onResumeAccepted?.();
                 return true;
               }
+              // Checkpoint validation may reopen a read, but cannot claim a new
+              // owner approval or publish its result as fresh worker evidence.
+              const validation = createOrchestrator({
+                ...config,
+                hookRunner: {
+                  evaluateHook: (hook, context) =>
+                    config.hookRunner.evaluateHook(hook, context),
+                },
+                onAuthorizedToolResponse: undefined,
+                isToolSessionCurrent: (id) =>
+                  id === turnSession.id && checkpointCurrent(),
+              });
+              const reopenRead = async (
+                name: string,
+                args: Record<string, unknown>,
+              ) => {
+                const read = validation.getSessionTool(
+                  name,
+                  turnSession,
+                  signal,
+                );
+                if (!read) return "";
+                const result = await read.invoke(args);
+                return result.blocked || !checkpointCurrent()
+                  ? ""
+                  : result.resultText;
+              };
               const results = new Map(
                 resume.history.flatMap((entry) =>
                   entry.role === "tool" &&
@@ -11392,7 +11590,7 @@ function createAgent(
                             assignment: task,
                           },
                         )
-                        : await config.toolExecutor!(call.name, args)) !==
+                        : await reopenRead(call.name, args)) !==
                       saved ||
                     signal.aborted || !readAssignedModelReview(options)
                   ) return false;
@@ -11433,7 +11631,7 @@ function createAgent(
                     if (signal.aborted || !readAssignedModelReview(options)) {
                       return;
                     }
-                    const raw = await config.toolExecutor!(call.name, {
+                    const raw = await reopenRead(call.name, {
                       receiptId,
                       ...(args.revision !== undefined &&
                         { revision: args.revision }),
@@ -11443,7 +11641,7 @@ function createAgent(
                       : undefined;
                   };
                   if (args.receiptId) {
-                    if (await config.toolExecutor!(call.name, args) !== saved) {
+                    if (await reopenRead(call.name, args) !== saved) {
                       return false;
                     }
                   } else {
@@ -11508,7 +11706,7 @@ function createAgent(
                     continue;
                   }
                   if (call.name === SENTINEL_SAVED_REPOSITORY_VISIBILITY) {
-                    const reopened = await config.toolExecutor!(
+                    const reopened = await reopenRead(
                       call.name,
                       call.args,
                     );
@@ -11650,8 +11848,24 @@ function createAgent(
                       (call.name === SENTINEL_PINNED_FINDING_READ &&
                         !matchesPinnedFindingRead(options, args) &&
                         !hasDiscoveredFinding(turn, args)) ||
-                      await config.toolExecutor!(call.name, args) !== saved ||
+                      await reopenRead(call.name, args) !== saved ||
                       signal.aborted || !readAssignedModelReview(options)
+                    ) return false;
+                    continue;
+                  }
+                  if (call.name === SENTINEL_SAVED_WORKFLOW_READ) {
+                    // The saved-call approval covers the retained bytes. Its POST
+                    // check already reauthorized the underlying workflow evidence.
+                    // Compare the current local receipt without executing a new tool.
+                    if (
+                      Object.keys(call.args).length ||
+                      redactCredentialText(saved) !== saved ||
+                      readSentinelPrerequisiteWorkflowReceipt(
+                          options.snapshotPath,
+                          revision,
+                          task,
+                        ) !== saved ||
+                      !checkpointCurrent() || !readAssignedModelReview(options)
                     ) return false;
                     continue;
                   }
@@ -11662,7 +11876,7 @@ function createAgent(
                     );
                     if (
                       !args || redactCredentialText(saved) !== saved ||
-                      await config.toolExecutor!(call.name, args) !== saved ||
+                      await reopenRead(call.name, args) !== saved ||
                       signal.aborted || !readAssignedModelReview(options)
                     ) return false;
                     continue;
@@ -12308,8 +12522,11 @@ function createAgent(
               settledMutations++;
             }
           }),
-          workerBoundary: workerBoundary &&
-            ((phase) => assignmentGuard.boundary(() => workerBoundary(phase))),
+          workerBoundary: workerBoundary
+            ? (phase) => assignmentGuard.boundary(() => workerBoundary(phase))
+            : options.assignedTaskLeaseToken
+            ? () => yieldedForScope ? { stop: true } : {}
+            : undefined,
           onToolBatchCheckpoint: onToolBatchCheckpoint &&
             ((checkpoint) =>
               assignmentGuard.checkpoint(async () => {

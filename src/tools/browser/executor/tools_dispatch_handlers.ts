@@ -7,22 +7,17 @@
  * @module
  */
 
-import type { LlmProvider } from "../../../core/types/llm.ts";
+import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import type { BrowserTools, ScrollDirection } from "../tools/tools.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 
 const log = createLogger("browser-tools");
 
-/** Options for vision-powered screenshot description. */
-export interface DescribeOptions {
-  readonly visionProvider?: LlmProvider;
-  readonly primaryProvider?: LlmProvider;
-}
-
 /** Handle browser_navigate: validate URL and navigate. */
 export async function dispatchNavigate(
   tools: BrowserTools,
   input: Record<string, unknown>,
+  context?: ToolExecutionContext,
 ): Promise<string> {
   const url = input.url;
   log.debug("browser_navigate", {
@@ -37,7 +32,7 @@ export async function dispatchNavigate(
     );
     return "Error: browser_navigate requires a non-empty 'url' argument.";
   }
-  const result = await tools.navigate(url);
+  const result = await tools.navigate(url, context);
   if (!result.ok) {
     log.warn("browser_navigate navigation error", result.error);
     return `Navigation error: ${result.error}`;
@@ -60,14 +55,12 @@ function formatSnapshotLinks(
   return `\n\n## Links on page\n${lines.join("\n")}`;
 }
 
-/** Handle browser_snapshot: capture screenshot + text + links. */
+/** Return main-document text and links. */
 export async function dispatchSnapshot(
   tools: BrowserTools,
-  lastScreenshotRef: { value: string | undefined },
 ): Promise<string> {
-  const result = await tools.snapshot();
+  const result = await tools.snapshot(false);
   if (!result.ok) return `Snapshot error: ${result.error}`;
-  lastScreenshotRef.value = result.value.screenshot;
   return result.value.textContent + formatSnapshotLinks(result.value.links);
 }
 
@@ -83,55 +76,32 @@ function buildDescribePrompt(input: Record<string, unknown>): string {
 export async function dispatchDescribe(
   tools: BrowserTools,
   input: Record<string, unknown>,
-  opts: DescribeOptions,
-  lastScreenshotRef: { value: string | undefined },
+  isCurrent: () => boolean,
+  describeBrowserPage?: ToolExecutionContext["describeBrowserPage"],
 ): Promise<string> {
-  const provider = opts.visionProvider ?? opts.primaryProvider;
-  if (!provider) {
-    return "No vision model available for screenshot description.";
+  if (!describeBrowserPage) {
+    return "Error: An authorized vision destination is required.";
   }
 
-  if (!lastScreenshotRef.value) {
-    const snap = await tools.snapshot();
-    if (!snap.ok) return `Snapshot error: ${snap.error}`;
-    lastScreenshotRef.value = snap.value.screenshot;
-  }
+  const snap = await tools.snapshot();
+  if (!snap.ok) return `Snapshot error: ${snap.error}`;
+  if (!isCurrent()) return "Error: Browser authority changed during capture.";
 
-  try {
-    // deno-lint-ignore no-explicit-any
-    const messages: any[] = [
-      {
-        role: "user",
-        content: [
-          {
-            type: "image",
-            source: {
-              type: "base64",
-              media_type: "image/png",
-              data: lastScreenshotRef.value,
-            },
-          },
-          { type: "text", text: buildDescribePrompt(input) },
-        ],
-      },
-    ];
-    const result = await provider.complete(messages, [], {});
-    return result.content;
-  } catch (err) {
-    return `Vision error: ${(err as Error).message}`;
-  }
+  const prompt = buildDescribePrompt(input);
+  return await describeBrowserPage(prompt, snap.value.screenshot, isCurrent);
 }
 
 /** Handle browser_click: validate selector and click. */
 export async function dispatchClick(
   tools: BrowserTools,
   input: Record<string, unknown>,
+  current?: () => boolean,
 ): Promise<string> {
   const selector = input.selector;
   if (typeof selector !== "string" || selector.trim().length === 0) {
     return "Error: browser_click requires a non-empty 'selector' argument.";
   }
-  const result = await tools.click(selector);
+  const result = await tools.click(selector, current);
   if (!result.ok) return `Click error: ${result.error}`;
   return `Clicked: ${selector}`;
 }
@@ -194,12 +164,13 @@ export async function dispatchScroll(
 export async function dispatchWait(
   tools: BrowserTools,
   input: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<string> {
   const selector = typeof input.selector === "string"
     ? input.selector
     : undefined;
   const timeout = typeof input.timeout === "number" ? input.timeout : undefined;
-  const result = await tools.wait(selector, timeout);
+  const result = await tools.wait(selector, timeout, signal);
   if (!result.ok) return `Wait error: ${result.error}`;
   return selector ? `Element found: ${selector}` : "Wait completed";
 }

@@ -8,7 +8,10 @@
  * @module
  */
 
-import type { ToolDefinition } from "../core/types/tool.ts";
+import type {
+  ToolDefinition,
+  ToolExecutionContext,
+} from "../core/types/tool.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";
 import type { WorkflowStore } from "./store.ts";
 import type { WorkflowToolExecutor } from "./engine.ts";
@@ -40,6 +43,9 @@ ${SELF_HEALING_SYSTEM_PROMPT}
 
 /** Context needed by the workflow tool executor. */
 export interface WorkflowToolContext {
+  readonly signal?: AbortSignal;
+  readonly afterApprovedResponse?:
+    ToolExecutionContext["afterApprovedResponse"];
   readonly store: WorkflowStore;
   readonly toolExecutor: WorkflowToolExecutor;
   readonly getSessionTaint: () => ClassificationLevel;
@@ -67,13 +73,26 @@ export function buildWorkflowToolDefinitions(): readonly ToolDefinition[] {
 
 /** Create the workflow subsystem executor. */
 export function createWorkflowToolExecutor(
-  ctx: WorkflowToolContext,
-): (name: string, input: Record<string, unknown>) => Promise<string | null> {
+  options: Omit<WorkflowToolContext, "toolExecutor"> & {
+    readonly toolExecutor?: WorkflowToolExecutor;
+  },
+): (
+  name: string,
+  input: Record<string, unknown>,
+  context?: ToolExecutionContext,
+) => Promise<string | null> {
+  const ctx: WorkflowToolContext = {
+    ...options,
+    toolExecutor: options.toolExecutor ??
+      (() =>
+        Promise.reject(
+          new Error("Workflow step requires an authorized dispatcher."),
+        )),
+  };
   const executors: Record<
     string,
     (input: Record<string, unknown>) => Promise<string>
   > = {
-    workflow_run: (input) => executeWorkflowRun(ctx, input),
     workflow_save: (input) => executeWorkflowSave(ctx, input),
     workflow_list: (input) => executeWorkflowList(ctx, input),
     workflow_get: (input) => executeWorkflowGet(ctx, input),
@@ -85,10 +104,18 @@ export function createWorkflowToolExecutor(
   return (
     name: string,
     input: Record<string, unknown>,
+    context?: ToolExecutionContext,
   ): Promise<string | null> => {
-    const handler = executors[name];
-    if (!handler) return Promise.resolve(null);
-    return handler(input);
+    if (name === "workflow_run") {
+      return executeWorkflowRun({
+        ...ctx,
+        toolExecutor: context?.dispatchWorkflowStep ?? ctx.toolExecutor,
+        signal: context?.signal,
+        afterApprovedResponse: context?.afterApprovedResponse,
+      }, input);
+    }
+    if (!Object.hasOwn(executors, name)) return Promise.resolve(null);
+    return executors[name](input);
   };
 }
 

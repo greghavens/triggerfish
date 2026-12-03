@@ -146,13 +146,16 @@ async function runLlmProviderCall(
     `iter${iterations} sending`,
     `${messages.length} msgs, sysPrompt=${ctx.systemPrompt.length}chars, history=${ctx.history.length} entries`,
   );
-  if (iterations === 1 && !ctx.toolPersistence) {
+  if (
+    iterations === 1 && !ctx.toolPersistence &&
+    !ctx.state.sourceBoundTurn?.active
+  ) {
     logFirstIterationDetails(ctx.state, ctx.systemPrompt, ctx.history);
   }
-  const tools = resolveActiveToolList(ctx.state);
-  const nativeTools = (tools.length > 0 && ctx.state.toolExecutor)
-    ? convertToolsToNativeFormat(tools)
+  const tools = ctx.state.toolExecutor
+    ? structuredClone(resolveActiveToolList(ctx.state))
     : [];
+  const nativeTools = convertToolsToNativeFormat(tools);
   const callOptions = {
     ...(ctx.signal ? { signal: ctx.signal } : {}),
     sessionId: ctx.sessionKey,
@@ -181,7 +184,8 @@ async function runLlmProviderCall(
         completion: {
           ...completion,
           ...attribution,
-          publishBufferedChunks: !(ctx.toolPersistence || ctx.workerBoundary),
+          publishBufferedChunks: !(ctx.toolPersistence || ctx.workerBoundary ||
+            ctx.state.sourceBoundTurn?.active),
         },
         tools,
       };
@@ -199,9 +203,13 @@ async function runLlmProviderCall(
       provider: provider.name,
       iteration: iterations,
       streaming: useStreaming,
-      ...(!ctx.toolPersistence && !ctx.workerBoundary && { err }),
+      ...(!ctx.toolPersistence && !ctx.workerBoundary &&
+        !ctx.state.sourceBoundTurn?.active && { err }),
     });
-    if (ctx.toolPersistence || ctx.workerBoundary) {
+    if (
+      ctx.toolPersistence || ctx.workerBoundary ||
+      ctx.state.sourceBoundTurn?.active
+    ) {
       if (!ctx.signal?.aborted) {
         ctx.state.config.onProtectedModelFailure?.(
           isTransientModelAvailabilityError(err),
@@ -225,6 +233,15 @@ export async function callLlmAndRecordUsage(
     iteration: iterations,
     maxIterations: maxIter,
   });
+  if (
+    ctx.state.sourceBoundTurn?.active &&
+    !await ctx.state.sourceBoundTurn.authorize()
+  ) {
+    return {
+      ok: false,
+      result: { ok: false, error: "The current tool source is unavailable." },
+    };
+  }
   const { completion, tools } = await runLlmProviderCall(ctx, iterations);
   accumulateTokenUsage(ctx, completion, iterations);
   if (ctx.signal?.aborted) return CANCELLED_RESULT;

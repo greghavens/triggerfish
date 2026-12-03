@@ -7,6 +7,7 @@ import { assertOperatorSourceDirectoryInfo } from "./source_snapshot_lock.ts";
 
 type InventoryPublicationNamespace =
   | "withdrawal"
+  | "batch"
   | "affiliation"
   | "scopesentry";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -86,11 +87,13 @@ export function openSentinelInventoryPublicationReceipts<
 ) {
   const applicationId = {
     withdrawal: 0x53495752,
+    batch: 0x53494252,
     affiliation: 0x53494152,
     scopesentry: 0x53495352,
   }[namespace];
   const table = {
     withdrawal: "inventory_withdrawals",
+    batch: "inventory_batch_withdrawals",
     affiliation: "inventory_affiliations",
     scopesentry: "inventory_scopesentry_imports",
   }[namespace];
@@ -169,15 +172,15 @@ export function openSentinelInventoryPublicationReceipts<
       return row && project<T>(row);
     },
 
-    /** Caller holds the publication lock and verified the exact committed graph digest. */
-    reconcilePublished(raw: T) {
+    /** Caller holds the publication lock and verified the committed or prior graph digest. */
+    reconcilePublished(raw: T, status: "succeeded" | "failed" = "succeeded") {
       const input = normalize(raw);
       if (!input) return undefined;
       const row = db.prepare(`
-        UPDATE ${table} SET status = 'succeeded', token = NULL, updatedAt = ?
+        UPDATE ${table} SET status = ?, token = NULL, updatedAt = ?
         WHERE requestId = ? AND binding = ? AND status = 'pending'
         RETURNING *
-      `).get(now(), input.requestId, JSON.stringify(input));
+      `).get(status, now(), input.requestId, JSON.stringify(input));
       return row && project<T>(row);
     },
 

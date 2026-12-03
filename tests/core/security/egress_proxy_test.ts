@@ -89,7 +89,9 @@ Deno.test("egress proxy: HTTPS preserves hostname verification through the check
     new URL("./fixtures/egress-server-key.pem", import.meta.url),
   );
   let requests = 0;
+  const shutdown = new AbortController();
   const server = Deno.serve({
+    signal: shutdown.signal,
     hostname: "127.0.0.1",
     port: 0,
     cert,
@@ -122,22 +124,32 @@ Deno.test("egress proxy: HTTPS preserves hostname verification through the check
   } finally {
     client.close();
     await proxy.value.close();
-    await server.shutdown();
+    shutdown.abort();
+    await server.finished;
   }
 });
 
 Deno.test("pinned fetch: cancellation closes a streaming tunnel", async () => {
-  let cancelled = false;
+  const cancelled = Promise.withResolvers<void>();
+  const shutdown = new AbortController();
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   const server = Deno.serve(
-    { hostname: "127.0.0.1", port: 0, onListen() {} },
+    { hostname: "127.0.0.1", port: 0, signal: shutdown.signal, onListen() {} },
     () =>
       new Response(
         new ReadableStream({
           start(controller) {
             controller.enqueue(new TextEncoder().encode("ready\n"));
+            // A pending write lets the server observe the consumer disconnect.
+            heartbeat = setInterval(
+              () => controller.enqueue(new Uint8Array([10])),
+              50,
+            );
           },
           cancel() {
-            cancelled = true;
+            clearInterval(heartbeat);
+            cancelled.resolve();
           },
         }),
       ),
@@ -155,10 +167,17 @@ Deno.test("pinned fetch: cancellation closes a streaming tunnel", async () => {
       "ready\n",
     );
     await reader.cancel();
+    timeout = setTimeout(
+      () => cancelled.reject(new Error("The upstream stayed connected")),
+      2000,
+    );
+    await cancelled.promise;
   } finally {
-    await server.shutdown();
+    clearInterval(heartbeat);
+    clearTimeout(timeout);
+    shutdown.abort();
+    await server.finished;
   }
-  assertEquals(cancelled, true);
 });
 
 Deno.test("pinned fetch: response consumption closes transport without truncation", async () => {
@@ -178,3 +197,55 @@ Deno.test("pinned fetch: response consumption closes transport without truncatio
     await server.shutdown();
   }
 });
+
+async function readProxyFrame(socket: Deno.Conn, length: number) {
+  const frame = new Uint8Array(length);
+  let offset = 0;
+  while (offset < length) {
+    const received = await socket.read(frame.subarray(offset));
+    if (received === null) break;
+    offset += received;
+  }
+  return [...frame.subarray(0, offset)];
+}
+
+for (const direction of ["outbound", "inbound"] as const) {
+  Deno.test(`browser egress: revocation stops ${direction} bytes on an established tunnel`, async () => {
+    const origin = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+    const port = origin.addr.port;
+    let authorized = true;
+    const proxy = createEgressProxy(
+      approveLocal,
+      (host, requestPort) =>
+        authorized && host === "127.0.0.1" && requestPort === port,
+    );
+    assert(proxy.ok);
+    const socket = await Deno.connect({
+      hostname: "127.0.0.1",
+      port: Number(new URL(proxy.value.url).port),
+    });
+    let peer: Deno.Conn | undefined;
+    try {
+      await socket.write(new Uint8Array([5, 1, 0]));
+      assertEquals(await readProxyFrame(socket, 2), [5, 0]);
+      await socket.write(
+        new Uint8Array([5, 1, 0, 1, 127, 0, 0, 1, port >> 8, port & 255]),
+      );
+      assertEquals((await readProxyFrame(socket, 10))[1], 0);
+      peer = await origin.accept();
+      const [sender, receiver] = direction === "outbound"
+        ? [socket, peer]
+        : [peer, socket];
+      await sender.write(new Uint8Array([1]));
+      assertEquals(await readProxyFrame(receiver, 1), [1]);
+      authorized = false;
+      await sender.write(new Uint8Array([2]));
+      assertEquals(await readProxyFrame(receiver, 1), []);
+    } finally {
+      peer?.close();
+      socket.close();
+      origin.close();
+      await proxy.value.close();
+    }
+  });
+}

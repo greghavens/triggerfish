@@ -1163,12 +1163,22 @@ export function readSentinelTaskQueue(
         snapshotPath,
         evidenceRevision,
       )
-        .map(({ taskId, status, attempts, retryable, outcomeUncertain }) => ({
+        .map((
+          {
+            taskId,
+            status,
+            attempts,
+            retryable,
+            outcomeUncertain,
+            pendingScopeConflict,
+          },
+        ) => ({
           taskId,
           status,
           attempts,
           retryable,
           outcomeUncertain,
+          ...(pendingScopeConflict && { pendingScopeConflict }),
         }))
       : [];
     const diagnostics = diagnosticTime === undefined ? undefined : {
@@ -4066,6 +4076,7 @@ export function controlSentinelTask(
   expectedQueueControl?: NonNullable<
     ReturnType<typeof previewSentinelQueueControl>
   >,
+  expectedConflictAttempt?: unknown,
 ): void {
   const state = withSentinelAssessmentWriteLock(snapshotPath, (state) => {
     if (
@@ -4116,7 +4127,7 @@ export function controlSentinelTask(
         : action === "retry_model_review"
         ? !!reviewTask &&
           decisionAllowsClaim(snapshotPath, state.revision)(reviewTask) &&
-          store.retryModelReview(revision, taskId)
+          store.retryModelReview(revision, taskId, expectedConflictAttempt)
         : action === "prioritize" || action === "withdraw_priority"
         ? store.prioritize(revision, taskId, action === "prioritize")
         : action === "cancel"
@@ -4723,6 +4734,31 @@ export function readAssignedSentinelModelReview(
   } finally {
     store.close();
   }
+}
+
+/** A worker may relinquish its current lease and request an operator decision. */
+export function yieldSentinelWorkerScopeConflict(
+  snapshotPath: string,
+  evidenceRevision: number,
+  taskId: string,
+  token: string,
+  reason: import("../sentinel/adaptive_store.ts").WorkerScopeConflict,
+) {
+  return withSentinelAssessmentWriteLock(snapshotPath, (state) => {
+    if (!state?.active || state.paused || state.revision !== evidenceRevision) {
+      return false;
+    }
+    const store = openSentinelAdaptiveStore(storePath(snapshotPath));
+    try {
+      const revision = revisionForStore(state, store);
+      const task = store.activeModelReviewTask(revision, taskId, token);
+      return !!task && permitsAssignmentLifecycle(state, task) &&
+        decisionAllowsClaim(snapshotPath, evidenceRevision)(task) &&
+        store.finishModelReview(revision, taskId, token, "failed", reason);
+    } finally {
+      store.close();
+    }
+  });
 }
 
 function modelReviewStates(

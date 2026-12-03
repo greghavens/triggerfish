@@ -89,7 +89,7 @@ function compatibleAssets(left: Asset, right: Asset) {
 }
 
 /** Prefer exact IDs and require every alias-based match to be one-to-one. */
-function destinationMatches(
+export function matchSentinelInventoryAssets(
   source: readonly Asset[],
   destination: readonly Asset[],
 ) {
@@ -143,7 +143,7 @@ export function matchSentinelAssetDiscoveryDestination(
   const sourceSnapshot = source.snapshot();
   if (!claim || !verifyClaim(sourceSnapshot, claim)) return undefined;
   const local = assetsOf(destination.snapshot());
-  const matches = destinationMatches(assetsOf(sourceSnapshot), local);
+  const matches = matchSentinelInventoryAssets(assetsOf(sourceSnapshot), local);
   const assetId = matches.get(claim.assetId);
   if (!assetId) return undefined;
   if (claim.kind !== "relationship") return { claim, assetId };

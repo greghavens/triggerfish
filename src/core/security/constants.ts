@@ -8,6 +8,7 @@
  * @module
  */
 
+import { BROWSER_PAGE_COMMANDS } from "./browser_page_commands.ts";
 import type { ClassificationLevel } from "../types/classification.ts";
 
 /** Tools that load or scan local plugin code as an operator. */
@@ -70,12 +71,17 @@ export const FILESYSTEM_WRITE_TOOLS: ReadonlySet<string> = new Set([
 
 /** Tools that access a URL (read operation — fetching content). */
 export const URL_READ_TOOLS: ReadonlySet<string> = new Set([
+  ...Object.entries(BROWSER_PAGE_COMMANDS).filter(([, kind]) => kind === "read")
+    .map(([name]) => name),
   "web_fetch",
   "browser_navigate",
 ]);
 
 /** Tools that submit data to a URL (write operation — posting/typing into forms). */
 export const URL_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  ...Object.entries(BROWSER_PAGE_COMMANDS).filter(([, kind]) =>
+    kind === "write"
+  ).map(([name]) => name),
   "browser_type",
 ]);
 

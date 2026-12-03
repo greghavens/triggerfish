@@ -20,6 +20,8 @@
  * @module
  */
 
+import { createSessionToolRegistry } from "../dispatch/session_tools.ts";
+import { resolveActiveToolList } from "../loop/loop_types.ts";
 import { orchestrateToolCallBatch } from "../dispatch/tool_dispatch.ts";
 import { evaluatePreOutputHook } from "../dispatch/response_handling.ts";
 import type {
@@ -84,6 +86,8 @@ export interface TokenAccumulator {
 
 /** Shared orchestrator state passed to extracted helpers. */
 export interface OrchestratorState {
+  readonly sourceBoundTurn?:
+    import("../dispatch/source_bound_turn.ts").SourceBoundTurn;
   readonly config: OrchestratorConfig;
   readonly baseTools: readonly ToolDefinition[];
   readonly getExtraTools: (() => readonly ToolDefinition[]) | undefined;
@@ -174,11 +178,20 @@ export function createOrchestrator(config: OrchestratorConfig) {
   const histories = new Map<string, HistoryEntry[]>();
   const compactor = initializeCompactor(config);
   const state = buildOrchestratorState(config, compactor, histories);
+  const toolLifetimes = new Map<SessionId, AbortController>();
+  function retireSessionTools(id: SessionId) {
+    toolLifetimes.get(id)?.abort();
+    toolLifetimes.delete(id);
+  }
 
   const orchestrator: Orchestrator = {
     executeAgentTurn: (options) => orchestrateAgentTurn(state, options),
     getHistory: (id) => histories.get(id as string) ?? [],
-    clearHistory: (id) => histories.delete(id as string),
+    clearHistory: (id) => {
+      retireSessionTools(id);
+      state.responseCache.clearSession(id);
+      histories.delete(id as string);
+    },
     compactHistory: (id) => {
       const taint = config.getSessionTaint?.() ?? "PUBLIC";
       const registry = config.providerRegistry;
@@ -193,9 +206,30 @@ export function createOrchestrator(config: OrchestratorConfig) {
   };
   return {
     ...orchestrator,
+    /** Resolve a model-facing tool for a trusted session. The handle exposes only policy-checked invocation. */
+    getSessionTool(
+      name: string,
+      session: ProcessMessageOptions["session"],
+      signal?: AbortSignal,
+    ) {
+      const lifetime = toolLifetimes.get(session.id) ?? new AbortController();
+      const tool = createSessionToolRegistry({
+        orchestratorState: state,
+        session,
+        sessionKey: session.id,
+        approvalTurnSignal: signal,
+        signal: signal
+          ? AbortSignal.any([signal, lifetime.signal])
+          : lifetime.signal,
+      }).get(name);
+      if (tool) toolLifetimes.set(session.id, lifetime);
+      return tool;
+    },
     /** Retain the verified prefix, or clear if later compaction replaced it. */
     retainHistoryPrefix(sessionId: SessionId, prefix: readonly HistoryEntry[]) {
+      retireSessionTools(sessionId);
       const key = sessionId as string;
+      state.responseCache.clearSession(key);
       const history = histories.get(key);
       if (history && prefix.every((entry, index) => history[index] === entry)) {
         histories.set(key, history.slice(0, prefix.length));
@@ -205,22 +239,54 @@ export function createOrchestrator(config: OrchestratorConfig) {
     },
     async executeOperatorTool(
       call: ParsedToolCall,
-      { session, targetClassification, signal, suppressToolEvents }:
+      {
+        session,
+        targetClassification,
+        signal,
+        suppressToolEvents,
+        requireActiveTool,
+      }:
         & Omit<
           ProcessMessageOptions,
           "message"
         >
-        & { readonly suppressToolEvents?: boolean },
+        & {
+          readonly suppressToolEvents?: boolean;
+          readonly requireActiveTool?: boolean;
+        },
     ) {
+      // The authenticated workflow UI consumes a structured run receipt. Its
+      // output hook must see the full authorized JSON before the UI reads status.
+      const controlState =
+        !requireActiveTool && config.isOwnerSession?.() === true &&
+          (call.name === "healthcheck" || call.name === "operator_runs")
+          ? { ...state, getActiveSkillContext: undefined }
+          : state;
+      const operatorState = suppressToolEvents
+        ? {
+          ...controlState,
+          emit: () => {},
+          config: requireActiveTool && call.name === "workflow_run"
+            ? { ...config, maxToolResponseChars: Number.MAX_SAFE_INTEGER }
+            : config,
+        }
+        : controlState;
       const result = await orchestrateToolCallBatch(
         [call],
-        suppressToolEvents ? { ...state, emit: () => {} } : state,
+        operatorState,
         session,
         session.id,
         targetClassification,
         signal,
+        undefined,
+        undefined,
+        undefined,
+        resolveActiveToolList(operatorState),
       );
       if (!result.ok) return result;
+      if (result.value.results[0].blocked) {
+        return { ok: false as const, error: "Tool execution was blocked." };
+      }
       const text = result.value.results[0].content;
       const taint = config.getSessionTaint?.() ?? session.taint;
       if (!canFlowTo(taint, targetClassification)) {
@@ -233,6 +299,13 @@ export function createOrchestrator(config: OrchestratorConfig) {
         targetClassification,
         true,
       );
+      const verify = result.value.results[0].reauthorize;
+      if (output.ok && verify && !await verify()) {
+        return {
+          ok: false as const,
+          error: "The tool source permission changed.",
+        };
+      }
       return output.ok ? { ok: true as const, value: text } : output;
     },
   };

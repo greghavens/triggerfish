@@ -30,7 +30,7 @@ export interface Transport {
   /** Disconnect from the MCP server. */
   disconnect(): Promise<void>;
   /** Send a JSON-RPC message string to the server. */
-  send(msg: string): Promise<void>;
+  send(msg: string, isCurrent?: () => boolean): Promise<void>;
   /** Register a handler for incoming messages from the server. */
   onMessage(handler: (msg: string) => void): void;
 }
@@ -119,9 +119,12 @@ export class StdioTransport implements Transport {
     }
   }
 
-  async send(msg: string): Promise<void> {
+  async send(msg: string, isCurrent?: () => boolean): Promise<void> {
     if (!this.#process) {
       throw new Error("Transport not connected");
+    }
+    if (isCurrent && !isCurrent()) {
+      throw new Error("MCP tool authority expired.");
     }
     const writer = this.#process.stdin.getWriter();
     const encoder = new TextEncoder();
@@ -378,7 +381,7 @@ export class SSETransport implements Transport {
     }
   }
 
-  async send(msg: string): Promise<void> {
+  async send(msg: string, isCurrent?: () => boolean): Promise<void> {
     const result = await safeFetchWithRedirects(
       this.#url,
       {
@@ -388,6 +391,7 @@ export class SSETransport implements Transport {
         body: msg,
       },
       this.#ssrfChecker,
+      { isUrlAllowed: isCurrent },
     );
     if (!result.ok) {
       log.warn("MCP SSE send blocked by per-hop SSRF check", {

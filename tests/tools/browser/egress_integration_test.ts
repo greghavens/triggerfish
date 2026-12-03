@@ -1,11 +1,91 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import type { Page } from "puppeteer-core";
 import { createBrowserManager } from "../../../src/tools/browser/manager/manager.ts";
+import { createBrowserTools } from "../../../src/tools/browser/tools/tools.ts";
 import { createDomainPolicy } from "../../../src/tools/browser/domains.ts";
 import { createMemoryStorage } from "../../../src/core/storage/memory.ts";
 import { buildTidepoolHtml } from "../../../src/tools/tidepool/ui.ts";
 
 const chromiumPath = Deno.env.get("TRIGGERFISH_TEST_CHROME");
+
+Deno.test({
+  name:
+    "real Chrome withholds new and cached captures when a loaded resource origin is revoked",
+  ignore: !chromiumPath,
+  sanitizeResources: false,
+  sanitizeOps: false,
+  async fn() {
+    const profileBaseDir = await Deno.makeTempDir();
+    const server = Deno.serve(
+      { hostname: "127.0.0.1", port: 0, onListen() {} },
+      (request) => {
+        const url = new URL(request.url);
+        if (url.hostname === "cdn.fixture.invalid") {
+          return new Response("body { background-color: rgb(1, 2, 3); }", {
+            headers: { "content-type": "text/css" },
+          });
+        }
+        return new Response(
+          `<link rel="stylesheet" href="http://cdn.fixture.invalid:${url.port}/style.css"><body>fixture`,
+          {
+            headers: { "content-type": "text/html" },
+          },
+        );
+      },
+    );
+    const url = `http://page.fixture.invalid:${server.addr.port}/`;
+    const allowed = new Set(["page.fixture.invalid", "cdn.fixture.invalid"]);
+    const domainPolicy = {
+      isAllowed: (url: string) => allowed.has(new URL(url).hostname),
+      getClassification: () => "PUBLIC" as const,
+    };
+    const manager = createBrowserManager({
+      chromiumPath,
+      profileBaseDir,
+      headless: true,
+      launchArgs: ["--no-sandbox"],
+      domainPolicy,
+      storage: createMemoryStorage(),
+      egressResolver: (host) =>
+        Promise.resolve(
+          allowed.has(host)
+            ? { ok: true, value: "127.0.0.1" }
+            : { ok: false, error: "unavailable" },
+        ),
+    });
+    try {
+      const launch = await manager.launch("retained-css", "PUBLIC");
+      assert(launch.ok);
+      const page = launch.value.page as Page;
+      const browser = createBrowserTools({
+        page,
+        domainPolicy,
+        getSessionTaint: () => "PUBLIC",
+        dnsChecker: () => Promise.resolve({ ok: true, value: "93.184.216.34" }),
+      });
+      assert((await browser.navigate(url)).ok);
+      await page.waitForFunction(() =>
+        getComputedStyle(document.body).backgroundColor === "rgb(1, 2, 3)"
+      );
+      const grants: (() => boolean)[] = [];
+      assert(
+        (await browser.runPageCommand!("browser_screenshot", { url }, {
+          bindResponseSource: (isCurrent) => grants.push(isCurrent),
+        })).ok,
+      );
+      assert(grants.length && grants.every((check) => check()));
+      allowed.delete("cdn.fixture.invalid");
+      assert(!grants.every((check) => check()));
+      assert(
+        !(await browser.runPageCommand!("browser_screenshot", { url })).ok,
+      );
+    } finally {
+      await manager.close("retained-css");
+      await server.shutdown();
+      await Deno.remove(profileBaseDir, { recursive: true });
+    }
+  },
+});
 
 Deno.test({
   name:

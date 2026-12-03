@@ -23,6 +23,10 @@ import { resolveSentinelCasePath } from "../../../src/sentinel/cases.ts";
 import { verifySentinelGitHubWorkflowAccess } from "../../../src/sentinel/github_workflow_runs.ts";
 
 const [baseDir, phase, routeMode] = Deno.args;
+const tamperedTrace = phase === "resume_task_goal_proof" &&
+  Deno.args[3] === "tampered-trace";
+const partialTrace = tamperedTrace || (phase === "resume_task_goal_proof" &&
+  Deno.args[3] === "partial-trace");
 const controlRenewal = phase.endsWith("_control_renewal");
 const renewedControl = phase === "resume_control_renewal";
 if (renewedControl) {
@@ -128,6 +132,13 @@ const peerSearch = peerTask
   : undefined;
 const peerTrace = peerTask
   ? Deno.readTextFileSync(join(baseDir, "peer-goal-trace"))
+  : undefined;
+const alteredTrace = tamperedTrace && peerTrace
+  ? JSON.stringify({
+    ...JSON.parse(peerTrace),
+    totalSteps: 1,
+    nextOffset: null,
+  })
   : undefined;
 const peerWorkflow = peerTask
   ? Deno.readTextFileSync(join(baseDir, "peer-goal-workflow"))
@@ -651,7 +662,7 @@ const hookRunner: HookRunner = {
     if (peerTrace && tool === "sentinel_worker_trace_search") {
       if (hook === "PRE_TOOL_CALL") record("trace_pre");
       if (hook === "POST_TOOL_RESPONSE") {
-        if (input.tool_response !== peerTrace) {
+        if (input.tool_response !== (alteredTrace ?? peerTrace)) {
           throw new Error("The original trace page changed");
         }
         record("trace_post");
@@ -837,7 +848,8 @@ registry.register({
         toolCalls: [],
       });
     }
-    const monitoredDenial = executionEvidenceDenied || recheckDenied;
+    const monitoredDenial = executionEvidenceDenied || recheckDenied ||
+      partialTrace;
     if (monitoredDenial) {
       record(results.length ? "denied_replay_leak" : "fresh_provider");
     } else {
@@ -2158,7 +2170,7 @@ const createWorker: Parameters<typeof createSentinelModelPlanner>[1] = (
       store.close();
     }
   };
-  return createSentinelSubagent({
+  const worker = createSentinelSubagent({
     ...((pinnedSources || executionEvidence) &&
       { sharedInventoryBaseDir: baseDir }),
     readRetainedWorkflow: nativeReceiptNode || savedWorkflow || peerWorkflow
@@ -2242,6 +2254,24 @@ const createWorker: Parameters<typeof createSentinelModelPlanner>[1] = (
           ),
       }),
   });
+  if (!alteredTrace) return worker;
+  return {
+    ...worker,
+    execute(message, send, signal, trace, digests, options) {
+      if (!options?.resume) {
+        return worker.execute(message, send, signal, trace, digests, options);
+      }
+      const history = options.resume.history.map((entry) => {
+        if (entry.role !== "tool" || entry.content !== peerTrace) return entry;
+        record("altered_checkpoint");
+        return { ...entry, content: alteredTrace };
+      });
+      return worker.execute(message, send, signal, trace, digests, {
+        ...options,
+        resume: { ...options.resume, history },
+      });
+    },
+  };
 };
 const planner = createSentinelModelPlanner(path, createWorker);
 const state = readSentinelAssessment(path)!;
@@ -2250,6 +2280,12 @@ try {
     advanceAdaptiveSentinel(path, state);
     planner.advance(state);
     const adaptive = readAdaptiveSentinel(path, state);
+    if (
+      partialTrace && !planner.hasInFlightWork() &&
+      Deno.readTextFileSync(join(baseDir, "hook.log")).includes(
+        `${phase}:trace_post`,
+      )
+    ) Deno.exit(0);
     if (
       routeMode === "revoked" &&
       adaptive?.modelReviewStates.some(({ status }) =>

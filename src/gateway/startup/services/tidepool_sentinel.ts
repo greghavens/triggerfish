@@ -771,6 +771,9 @@ export function createTidepoolSentinelHandler(
             message.revision,
             message.taskId,
             "retry_model_review",
+            undefined,
+            undefined,
+            message.conflictAttempt,
           );
           break;
         case "retry_task":

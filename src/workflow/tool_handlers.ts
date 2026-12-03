@@ -101,14 +101,20 @@ export async function executeWorkflowRun(
     taint: ctx.getSessionTaint(),
   });
 
+  const cancel = () => ctx.registry?.stopRun(runId);
+  ctx.signal?.addEventListener("abort", cancel, { once: true });
+  if (ctx.signal?.aborted) cancel();
   const result = await executeWorkflow({
+    runId,
     definition,
     input: workflowInput,
     toolExecutor: ctx.toolExecutor,
     getSessionTaint: ctx.getSessionTaint,
     resolveSubWorkflow,
     allowShellExecution: ctx.allowShellExecution,
-    signal: registration?.signal,
+    signal: registration && ctx.signal
+      ? AbortSignal.any([registration.signal, ctx.signal])
+      : registration?.signal ?? ctx.signal,
     checkPause: registration?.checkPause,
     onTaskProgress: ctx.registry
       ? (taskIndex, taskName) =>
@@ -118,12 +124,16 @@ export async function executeWorkflowRun(
           taint: ctx.getSessionTaint(),
         })
       : undefined,
-  });
+  }).finally(() => ctx.signal?.removeEventListener("abort", cancel));
 
   if (ctx.registry) {
     ctx.registry.completeRun(runId, {
       status: result.ok ? result.value.status : "failed",
-      error: result.ok ? result.value.error : result.error,
+      error: ctx.afterApprovedResponse
+        ? undefined
+        : result.ok
+        ? result.value.error
+        : result.error,
     });
   }
 
@@ -131,8 +141,31 @@ export async function executeWorkflowRun(
     return JSON.stringify({ error: result.error });
   }
 
-  await ctx.store.saveWorkflowRun(result.value);
-  return JSON.stringify(result.value);
+  const receipt = JSON.stringify(result.value);
+  if (ctx.afterApprovedResponse) {
+    // Steps may already have performed work. Preserve only trusted execution
+    // metadata at the highest classification until POST releases the receipt.
+    const { startedAt, completedAt, status } = result.value;
+    await ctx.store.saveWorkflowRun({
+      runId,
+      startedAt,
+      completedAt,
+      status,
+      classification: "RESTRICTED",
+      workflowName: "Withheld workflow",
+      output: {},
+      events: [],
+      taskCount: 0,
+    });
+    ctx.afterApprovedResponse(async (approved) => {
+      if (approved === receipt) {
+        await ctx.store.saveWorkflowRun(JSON.parse(approved));
+      }
+    });
+  } else {
+    await ctx.store.saveWorkflowRun(result.value);
+  }
+  return receipt;
 }
 
 /** Resolve a stored workflow definition by name and taint level. */

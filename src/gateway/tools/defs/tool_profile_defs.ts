@@ -49,6 +49,7 @@ export type ToolProfile = readonly ToolGroupName[];
 export const TOOL_PROFILES: Readonly<Record<string, ToolProfile>> = {
   /** Tidepool web UI — full tool access including canvas. */
   tidepool: [
+    "toolDiscovery",
     "exec_file",
     "exec_command",
     "todo",
@@ -92,6 +93,7 @@ export const TOOL_PROFILES: Readonly<Record<string, ToolProfile>> = {
   ],
   /** CLI chat — everything except tidepool canvas tools. */
   cli: [
+    "toolDiscovery",
     "exec_file",
     "exec_command",
     "todo",

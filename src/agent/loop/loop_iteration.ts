@@ -8,6 +8,7 @@
  * @module
  */
 
+import { SOURCE_READ_REQUIRED } from "../dispatch/source_bound_turn.ts";
 import type { Result } from "../../core/types/classification.ts";
 import { parseNativeToolCalls } from "../dispatch/tool_format.ts";
 import {
@@ -233,7 +234,7 @@ async function handleNoToolCallsIteration(
     ctx.history,
     ctx.targetClassification,
     ctx.tokens,
-    ctx.toolPersistence === undefined,
+    ctx.toolPersistence === undefined && !ctx.state.sourceBoundTurn?.active,
     ctx.signal,
   );
   if (result) return { action: "return", result };
@@ -276,7 +277,7 @@ async function persistAssistantToolCallTurn(
   content: string,
 ): Promise<void> {
   const store = ctx.state.config.messageStore;
-  if (!store) return;
+  if (!store || ctx.state.sourceBoundTurn?.active) return;
   if (ctx.toolPersistence) {
     const toolCalls = iter.parsedCalls.flatMap((call) => {
       if (call.argsParseError) return [];
@@ -444,6 +445,7 @@ async function handleToolCallsIteration(
       ctx.toolPersistence,
       ctx.workerBoundary,
       ctx.onToolDispatchOutcome,
+      iter.tools,
     );
   } catch (error) {
     if (!ctx.toolPersistence) throw error;
@@ -465,6 +467,35 @@ async function handleToolCallsIteration(
     return { ok: false, error: BUMPERS_BLOCKED_SENTINEL };
   }
 
+  const sessionHistory = ctx.state.histories.get(ctx.sessionKey);
+  const firstSourceBatch = ctx.state.sourceBoundTurn?.active &&
+    sessionHistory === ctx.history;
+  if (firstSourceBatch) {
+    // Keep the preceding conversation and matching tool frames. Authorized bytes
+    // and subsequent model-derived text live only in this turn's private copy.
+    ctx.history = [...sessionHistory];
+    const retained = batchResult.value.results.map((r) =>
+      r.reauthorize ? SOURCE_READ_REQUIRED : r.content
+    );
+    if (useNativeFormat) {
+      for (const [index, result] of batchResult.value.results.entries()) {
+        sessionHistory.push({
+          role: "tool",
+          content: retained[index],
+          tool_call_id: result.toolCallId,
+        });
+      }
+    } else {
+      sessionHistory.push({
+        role: "user",
+        content: batchResult.value.results.map((r, i) =>
+          `[TOOL_RESULT name="${r.toolName}"]
+${retained[i]}
+[/TOOL_RESULT]`
+        ).join("\n\n"),
+      });
+    }
+  }
   if (useNativeFormat) {
     // Native OpenAI format: one `role: "tool"` message per call, keyed
     // by tool_call_id. This is what Kimi K2.5 and other OpenAI-trained
@@ -488,7 +519,9 @@ async function handleToolCallsIteration(
     });
   }
 
-  await ctx.refreshCommittedHistory?.(batchResult.value.results);
+  if (!ctx.state.sourceBoundTurn?.active) {
+    await ctx.refreshCommittedHistory?.(batchResult.value.results);
+  }
 
   if (recordToolCallsAndDetectLoop(ctx.toolCallHistory, iter.parsedCalls)) {
     ctx.history.push({
@@ -500,7 +533,10 @@ async function handleToolCallsIteration(
   }
 
   injectSoftLimitWarning(ctx.history, iter.iteration, maxIter);
-  if (ctx.onToolBatchCheckpoint) {
+  if (
+    ctx.onToolBatchCheckpoint &&
+    (!ctx.state.sourceBoundTurn?.active || firstSourceBatch)
+  ) {
     if (ctx.signal?.aborted) {
       return { ok: false, error: "Operation cancelled by user" };
     }
@@ -508,12 +544,14 @@ async function handleToolCallsIteration(
       const { modelRouteIdentity } = ctx.state.config.providerRegistry;
       await ctx.onToolBatchCheckpoint({
         ...(modelRouteIdentity !== undefined && { modelRouteIdentity }),
-        history: structuredClone(ctx.history),
+        history: structuredClone(
+          firstSourceBatch ? sessionHistory! : ctx.history,
+        ),
         completedIterations: iter.iteration,
         tokenUsage: { ...ctx.tokens },
         nudgeCount: ctx.nudge.count,
         eosRetries: ctx.nudge.eosRetries,
-        toolCallCounts: [...ctx.toolCallHistory.calls],
+        toolCallCounts: firstSourceBatch ? [] : [...ctx.toolCallHistory.calls],
       });
     } catch {
       return {
@@ -553,7 +591,8 @@ export async function dispatchIterationOutcome(
     iter.completion,
     iter.tools,
     ctx.state,
-    ctx.toolPersistence !== undefined,
+    ctx.toolPersistence !== undefined ||
+      ctx.state.sourceBoundTurn?.active === true,
   );
   emitToolCallParseResult(ctx, parsedCalls, iter.iteration);
 

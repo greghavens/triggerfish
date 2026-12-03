@@ -60,10 +60,26 @@ function closeConnection(conn: Deno.Conn): void {
 async function forwardTunnel(
   client: Deno.Conn,
   upstream: Deno.Conn,
+  lifecycle: AbortController,
+  isCurrent?: () => boolean,
 ): Promise<void> {
   const forward = async (from: Deno.Conn, to: Deno.Conn) => {
     try {
-      await from.readable.pipeTo(to.writable);
+      const readable = isCurrent
+        ? from.readable.pipeThrough(
+          new TransformStream<Uint8Array, Uint8Array>({
+            transform(bytes, stream) {
+              if (!isCurrent()) {
+                lifecycle.abort();
+                return;
+              }
+              stream.enqueue(bytes);
+            },
+          }),
+          { signal: lifecycle.signal },
+        )
+        : from.readable;
+      await readable.pipeTo(to.writable, { signal: lifecycle.signal });
     } catch (err) {
       log.debug("Egress tunnel stream ended", {
         operation: "forwardTunnel",
@@ -82,13 +98,32 @@ async function connectApprovedTarget(
   conn: Deno.Conn,
   resolver: EgressResolver,
   signal: AbortSignal,
-): Promise<Deno.TcpConn | null> {
+  isAuthorized?: (hostname: string, port: number) => boolean,
+): Promise<{ socket: Deno.TcpConn; isCurrent?: () => boolean } | null> {
   const target = await readEgressTarget(conn);
   if (!target) {
     log.warn(
       "Egress request denied: unsupported or malformed SOCKSv5 request",
       { operation: "connectApprovedTarget" },
     );
+    return null;
+  }
+  let denied = false;
+  const isCurrent = isAuthorized
+    ? () => {
+      if (denied || signal.aborted) return false;
+      if (isAuthorized(target.hostname, target.port)) return true;
+      denied = true;
+      log.warn("Egress destination authorization denied", {
+        operation: "connectApprovedTarget",
+        hostname: target.hostname,
+        port: target.port,
+      });
+      return false;
+    }
+    : undefined;
+  if (isCurrent && !isCurrent()) {
+    await replyEgressTarget(conn, false);
     return null;
   }
   const resolved = await resolver(target.hostname, target.port);
@@ -105,14 +140,23 @@ async function connectApprovedTarget(
     await replyEgressTarget(conn, false);
     return null;
   }
+  if (isCurrent && !isCurrent()) {
+    await replyEgressTarget(conn, false);
+    return null;
+  }
   const upstream = await Deno.connect({
     hostname: address,
     port: target.port,
     signal,
   });
   try {
+    if (isCurrent && !isCurrent()) {
+      closeConnection(upstream);
+      await replyEgressTarget(conn, false);
+      return null;
+    }
     await replyEgressTarget(conn, true);
-    return upstream;
+    return { socket: upstream, isCurrent };
   } catch (err) {
     closeConnection(upstream);
     throw err;
@@ -122,6 +166,8 @@ async function connectApprovedTarget(
 /** Create an ephemeral loopback-only proxy with bounded handshakes and connection count. */
 export function createEgressProxy(
   resolver: EgressResolver = resolveAndCheck,
+  /** Recheck live browser authority on established connections without resolving DNS again. */
+  isAuthorized?: (hostname: string, port: number) => boolean,
 ): Result<EgressProxy, string> {
   let listener: Deno.TcpListener;
   try {
@@ -143,17 +189,27 @@ export function createEgressProxy(
   };
   const serve = async (client: Deno.TcpConn, controller: AbortController) => {
     const timeout = setTimeout(() => controller.abort(), HANDSHAKE_TIMEOUT_MS);
-    const abort = () => closeConnection(client);
-    controller.signal.addEventListener("abort", abort, { once: true });
     let upstream: Deno.TcpConn | null = null;
+    const abort = () => {
+      // Shutdown the write halves so both peers observe EOF even with outstanding reads.
+      void client.closeWrite().catch(() => {});
+      if (upstream) void upstream.closeWrite().catch(() => {});
+      closeConnection(client);
+      if (upstream) closeConnection(upstream);
+    };
+    controller.signal.addEventListener("abort", abort, { once: true });
     try {
-      upstream = await connectApprovedTarget(
+      const target = await connectApprovedTarget(
         client,
         resolver,
         controller.signal,
+        isAuthorized,
       );
       clearTimeout(timeout);
-      if (upstream) await forwardTunnel(client, upstream);
+      if (target) {
+        upstream = target.socket;
+        await forwardTunnel(client, upstream, controller, target.isCurrent);
+      }
     } catch (err) {
       if (controller.signal.aborted) {
         log.debug("Egress connection cancelled", {

@@ -241,15 +241,9 @@ export function assembleSchedulerToolExecutor(opts: {
       resolveWorkspacePathForTaint(getTaint(), workspacePaths),
   });
 
-  // Workflow executor needs the composite tool executor for dispatching
-  // call tasks. Use late-binding via mutable ref to break the circular dependency.
-  const compositeRef: {
-    current?: (name: string, input: Record<string, unknown>) => Promise<string>;
-  } = {};
   const workflowExecutor = storage
     ? createWorkflowToolExecutor({
       store: createWorkflowStore(storage),
-      toolExecutor: (name, input) => compositeRef.current!(name, input),
       getSessionTaint: getTaint,
       allowShellExecution: false,
     })
@@ -331,6 +325,5 @@ export function assembleSchedulerToolExecutor(opts: {
     }),
     workflowExecutor,
   });
-  compositeRef.current = toolExecutor;
   return toolExecutor;
 }

@@ -268,6 +268,32 @@ Deno.test("Owner publishes and revises one local diagnostic alias through exact 
       gateway.turn(admin, { action: "apply", name: alias, revision });
     const initial = await inspect();
     assertEquals(initial.replacing, false);
+    assertEquals(initial.previous, null);
+    const catalog = JSON.parse(
+      (await gateway.turn(admin, { action: "catalog" })).text,
+    );
+    assert(
+      catalog.operations.some((operation: { args: { components: string[] } }) =>
+        operation.args.components[0] === "skills"
+      ),
+    );
+    await stage("skills");
+    const skillPreview = await inspect();
+    assertEquals(skillPreview.binding.component, "skills");
+    const skillTest = gateway.turn(admin, {
+      action: "test",
+      name: alias,
+      revision: skillPreview.revision,
+    });
+    await gateway.approve(true, "test");
+    assertStringIncludes((await skillTest).text, "No skill loader available");
+    assertEquals(actual.pop(), ["skills"]);
+    await stage("skills", "some-job");
+    assertStringIncludes(
+      (await gateway.turn(admin, { action: "inspect", name: alias })).text,
+      "unavailable",
+    );
+    await stage("providers");
     const test = (revision: string) =>
       gateway.turn(admin, { action: "test", name: alias, revision });
     blocked = { hook: "PRE_TOOL_CALL", tool: admin };
@@ -374,6 +400,8 @@ Deno.test("Owner publishes and revises one local diagnostic alias through exact 
     await stage("config");
     const changed = await inspect();
     assertEquals(changed.replacing, true);
+    assertEquals(changed.previous.component, "providers");
+    assertEquals(changed.binding.component, "config");
     assertStringIncludes(
       (await gateway.turn(alias)).text,
       "[OK] providers: Default provider: custom-tool-fixture",
@@ -447,6 +475,19 @@ Deno.test("Owner publishes and revises one local diagnostic alias through exact 
     assertEquals(
       JSON.parse((await recreating).text).binding.component,
       "config",
+    );
+
+    await stage("skills");
+    const skillChange = await inspect();
+    const activatingSkills = apply(skillChange.revision);
+    await gateway.approve(true);
+    assertEquals(
+      JSON.parse((await activatingSkills).text).binding.component,
+      "skills",
+    );
+    assertStringIncludes(
+      (await gateway.turn(alias)).text,
+      "No skill loader available",
     );
 
     const jobs = createCronManager();

@@ -158,8 +158,13 @@ function dispatchStart(
   const name = payload.name as string;
   if (!name) return;
   const taint = sessionTaintProvider();
+  const lifetime = new AbortController();
+  const cancel = () => lifetime.abort();
+  socket.addEventListener("close", cancel);
+  socket.addEventListener("error", cancel);
+  if (socket.readyState !== WebSocket.OPEN) cancel();
   handler
-    .startRun(name, taint)
+    .startRun(name, taint, lifetime.signal)
     .then((data) => reply(socket, data))
     .catch((err: unknown) => {
       log.warn("Workflow start dispatch failed", {
@@ -174,6 +179,9 @@ function dispatchStart(
         ok: false,
         error: "Workflow start dispatch failed",
       });
+    }).finally(() => {
+      socket.removeEventListener("close", cancel);
+      socket.removeEventListener("error", cancel);
     });
 }
 

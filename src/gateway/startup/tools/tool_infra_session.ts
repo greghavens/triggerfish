@@ -189,6 +189,7 @@ export function buildMediaExecutors(
   storage: ReturnType<typeof createSqliteStorage>,
   state: MainSessionState,
   registry: ReturnType<typeof createProviderRegistry>,
+  getActiveSkillDomains?: () => readonly string[] | null,
 ) {
   const visionProvider = resolveVisionProvider(config.models as ModelsConfig);
   const browserHandle = initializeBrowserExecutor(
@@ -198,6 +199,7 @@ export function buildMediaExecutors(
     () => state.session.taint,
     visionProvider,
     registry.getDefault(),
+    getActiveSkillDomains,
   );
   // deno-lint-ignore prefer-const
   let tidepoolToolsRef: TidepoolToolsRef = { value: undefined };
@@ -240,6 +242,7 @@ export async function buildSessionScopedExecutors(
     mainWorkspace: Awaited<ReturnType<typeof createWorkspace>>;
     state: MainSessionState;
   },
+  getActiveSkillDomains?: () => readonly string[] | null,
 ) {
   const { state, mainWorkspace, registry } = toolInfra;
   const { memoryDb, memoryStore, memorySearchProvider, memoryExecutor } =
@@ -259,6 +262,7 @@ export async function buildSessionScopedExecutors(
     coreInfra.storage,
     state,
     registry,
+    getActiveSkillDomains,
   );
   const channels = buildSessionChannelExecutors(coreInfra, state);
   return {

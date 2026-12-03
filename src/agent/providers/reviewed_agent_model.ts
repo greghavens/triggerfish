@@ -62,6 +62,9 @@ export function withReviewedAgentModel(
         modelRouteIdentity: identity,
         requireExactClassification: true,
         getDefault: () => undefined,
+        getClassificationOverride(level) {
+          return this.getForClassification(level);
+        },
         getForClassification(level) {
           const pinned = resolved.get(level);
           const current = readProfile();

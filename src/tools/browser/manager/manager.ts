@@ -34,6 +34,7 @@ import {
 import type { ChromeDetection } from "./manager_detection.ts";
 import {
   applyStealthPatches,
+  closeOwnedBrowser,
   launchDirect,
   launchFlatpak,
 } from "./manager_launch.ts";
@@ -55,6 +56,8 @@ export {
   withTimeout,
 } from "./manager_detection.ts";
 
+import { eraseManagedProfile, profileEraseKey } from "./profile_cleanup.ts";
+
 const log = createLogger("browser-manager");
 
 // ─── Public types ────────────────────────────────────────────────────────────
@@ -75,6 +78,8 @@ export interface BrowserInstance {
 export interface BrowserManagerConfig {
   /** Internal launch transport, supplied by the manager after policy setup. */
   readonly egressProxyUrl?: string;
+  /** Live classification used when checking outbound browser connections. */
+  readonly getSessionTaint?: () => ClassificationLevel;
   /** Trusted resolver injection for transport integration tests. Not a YAML option. */
   readonly egressResolver?: EgressResolver;
   /** Path to Chromium executable. If not set, auto-detected. */
@@ -108,8 +113,24 @@ export interface BrowserManager {
   ): Promise<Result<BrowserInstance, string>>;
   /** Close the browser for a specific agent. */
   close(agentId: string): Promise<void>;
+  /** Native lifecycle actions operate only on this manager's configured agent. */
+  terminate?(
+    agentId: string,
+    taint: ClassificationLevel,
+    current: () => boolean,
+  ): Promise<void>;
+  eraseProfile?(
+    agentId: string,
+    taint: ClassificationLevel,
+    current: () => boolean,
+  ): Promise<void>;
   /** Check whether an agent currently has a running browser. */
   isRunning(agentId: string): boolean;
+  /** Observe one trusted agent's current session without launching a browser. */
+  observeSession(agentId: string): {
+    readonly id: string | null;
+    readonly current: (taint: ClassificationLevel) => boolean;
+  };
   /** Read the stored profile watermark for an agent (returns a Promise). */
   getProfileWatermark(agentId: string): Promise<ClassificationLevel | null>;
   /** The domain security policy. */
@@ -118,8 +139,16 @@ export interface BrowserManager {
 
 // ─── Internal types ──────────────────────────────────────────────────────────
 
+/** Last registered session, retained across close to invalidate an earlier empty list. */
+interface BrowserGeneration {
+  readonly id: string;
+  watermark: ClassificationLevel;
+}
+
 /** Internal state for a running browser instance. */
 interface RunningBrowser {
+  readonly direct: boolean;
+  readonly launchId: string;
   readonly browser: Browser;
   readonly page: Page;
   readonly instance: BrowserInstance;
@@ -169,15 +198,25 @@ async function finalizeBrowserLaunch(
   browser: Browser,
   page: Page,
   instances: Map<string, RunningBrowser>,
+  generations: Map<string, BrowserGeneration>,
   config: BrowserManagerConfig,
   strategy: string,
+  launchId: string,
   egressProxy: EgressProxy,
 ): Promise<BrowserInstance> {
   const vp = config.viewport ?? DEFAULT_VIEWPORT;
   await page.setViewport({ width: vp.width, height: vp.height });
   await applyStealthPatches(page);
   const instance: BrowserInstance = { agentId, profilePath, watermark, page };
-  instances.set(agentId, { browser, page, instance, egressProxy });
+  generations.set(agentId, { id: crypto.randomUUID(), watermark });
+  instances.set(agentId, {
+    browser,
+    page,
+    instance,
+    egressProxy,
+    direct: strategy === "direct",
+    launchId,
+  });
   browser.on("disconnected", () => {
     if (instances.get(agentId)?.browser === browser) instances.delete(agentId);
     void egressProxy.close().catch((err) =>
@@ -196,8 +235,27 @@ export function createBrowserManager(
   config: BrowserManagerConfig,
 ): BrowserManager {
   const instances = new Map<string, RunningBrowser>();
+  const generations = new Map<string, BrowserGeneration>();
 
-  return {
+  const launchKey = (id: string) => "browser:profile:" + id + ":process";
+  async function recordExit(
+    agent: string,
+    running: Pick<RunningBrowser, "launchId" | "direct">,
+    killedPid?: number,
+  ) {
+    if (!config.storage.compareAndSet) return;
+    if (
+      !await config.storage.compareAndSet(
+        launchKey(agent),
+        running.launchId,
+        JSON.stringify({
+          closed: true,
+          ...(killedPid && running.direct && { pid: killedPid }),
+        }),
+      )
+    ) throw new Error("Managed Chromium exit ownership changed");
+  }
+  const manager: BrowserManager = {
     get domainPolicy(): DomainPolicy {
       return config.domainPolicy;
     },
@@ -207,6 +265,14 @@ export function createBrowserManager(
       sessionTaint: ClassificationLevel,
     ): Promise<Result<BrowserInstance, string>> {
       log.debug("browser launch start", { agentId, sessionTaint });
+      const erase = await config.storage.get(profileEraseKey(agentId));
+      if (erase !== null && erase !== "complete") {
+        return {
+          ok: false,
+          error:
+            "Finish the pending managed profile deletion before launching Chromium.",
+        };
+      }
       const currentWatermark = await retrieveWatermark(config.storage, agentId);
       if (
         currentWatermark !== null &&
@@ -224,7 +290,13 @@ export function createBrowserManager(
         sessionTaint,
       );
       const existing = instances.get(agentId);
-      if (existing) return { ok: true, value: existing.instance };
+      if (existing) {
+        const generation = generations.get(agentId)!;
+        if (canAccessProfile(generation.watermark, watermark)) {
+          generation.watermark = watermark;
+        }
+        return { ok: true, value: existing.instance };
+      }
       const detection = await resolveChromeDetection(config);
       if (!detection) {
         return {
@@ -235,21 +307,37 @@ export function createBrowserManager(
       }
       const profilePath = `${config.profileBaseDir}/${agentId}/profile`;
       try {
-        await Deno.mkdir(profilePath, { recursive: true });
+        await Deno.mkdir(profilePath, { recursive: true, mode: 0o700 });
       } catch { /* may exist */ }
       const timeoutMs = config.launchTimeoutMs ?? DEFAULT_LAUNCH_TIMEOUT_MS;
-      const egress = createEgressProxy(async (hostname, port) => {
+      const permitted = (hostname: string, port: number) => {
         const host = hostname.includes(":") ? `[${hostname}]` : hostname;
         const url = `${port === 443 ? "https" : "http"}://${host}:${port}/`;
-        if (!config.domainPolicy.isAllowed(url)) {
-          return {
-            ok: false,
-            error: "Browser connection blocked by domain policy",
-          };
-        }
-        return await (config.egressResolver ?? resolveAndCheck)(hostname, port);
-      });
+        return config.domainPolicy.isAllowed(url) &&
+          (!config.getSessionTaint ||
+            config.domainPolicy.getClassification(url) ===
+              config.getSessionTaint());
+      };
+      const launchId = crypto.randomUUID();
+      const egress = createEgressProxy(async (hostname, port) => {
+        const blocked = {
+          ok: false as const,
+          error: "Browser connection blocked by domain policy",
+        };
+        if (!permitted(hostname, port)) return blocked;
+        const resolved = await (config.egressResolver ?? resolveAndCheck)(
+          hostname,
+          port,
+        );
+        return permitted(hostname, port) ? resolved : blocked;
+      }, permitted);
       if (!egress.ok) return egress;
+      try {
+        await config.storage.set(launchKey(agentId), launchId);
+      } catch (error) {
+        await egress.value.close();
+        throw error;
+      }
       const launchConfig = { ...config, egressProxyUrl: egress.value.url };
       const result = detection.kind === "flatpak"
         ? await launchFlatpak(launchConfig, detection, profilePath, timeoutMs)
@@ -271,8 +359,10 @@ export function createBrowserManager(
           result.value.browser,
           result.value.page,
           instances,
+          generations,
           config,
           detection.kind,
+          launchId,
           egress.value,
         );
         return { ok: true, value: instance };
@@ -283,7 +373,11 @@ export function createBrowserManager(
           err,
         });
         try {
-          await result.value.browser.close();
+          await closeOwnedBrowser(result.value.browser);
+          await recordExit(agentId, {
+            launchId,
+            direct: detection.kind === "direct",
+          }, result.value.browser.process()?.pid);
         } catch (closeError) {
           log.warn("Browser initialization cleanup failed", {
             operation: "launchBrowser",
@@ -301,22 +395,94 @@ export function createBrowserManager(
       if (!running) return;
 
       try {
-        await running.browser.close();
-      } catch (err) {
-        log.warn("Browser close failed", {
-          operation: "closeBrowser",
-          agentId,
-          err,
-        });
+        await closeOwnedBrowser(running.browser);
+        await recordExit(agentId, running, running.browser.process()?.pid);
       } finally {
         await running.egressProxy.close();
       }
 
-      instances.delete(agentId);
+      if (instances.get(agentId) === running) instances.delete(agentId);
     },
 
+    async terminate(agentId, taint, current) {
+      const running = instances.get(agentId);
+      const floor = await retrieveWatermark(config.storage, agentId);
+      if (
+        !current() || instances.get(agentId) !== running ||
+        (floor !== null && !canAccessProfile(floor, taint))
+      ) throw new Error("Browser authority changed");
+      if (!running) {
+        const state = await config.storage.get(launchKey(agentId));
+        if (state !== null && !state.startsWith("{")) {
+          throw new Error(
+            "No verified managed process exit; reopen and close the browser to recover",
+          );
+        }
+        return;
+      }
+      const child = running.browser.process();
+      if (
+        !floor || !child || child.exitCode !== null || child.signalCode !== null
+      ) {
+        throw new Error("Managed browser process is unavailable");
+      }
+      if (!current()) throw new Error("Browser authority changed");
+      await closeOwnedBrowser(running.browser, true);
+      await recordExit(agentId, running, child.pid);
+      await running.egressProxy.close();
+      if (instances.get(agentId) === running) instances.delete(agentId);
+    },
+    async eraseProfile(agentId, taint, current) {
+      const floor = await retrieveWatermark(config.storage, agentId);
+      if (
+        !floor || !canAccessProfile(floor, taint) || instances.has(agentId) ||
+        !current()
+      ) {
+        throw new Error(
+          "Close the authorized managed browser before erasing its profile",
+        );
+      }
+      const processState = await config.storage.get(launchKey(agentId));
+      // A failed launch may still be shutting down in Puppeteer. Only a
+      // verified owned process exit permits erasure. Relaunch/close recovers.
+      const exit = processState && processState.startsWith("{")
+        ? JSON.parse(processState)
+        : undefined;
+      if (processState !== null && exit?.closed !== true) {
+        throw new Error(
+          "Relaunch and close the managed browser to establish its exit before erasing",
+        );
+      }
+      await eraseManagedProfile(
+        config.profileBaseDir,
+        agentId,
+        current,
+        config.storage,
+        async () => {
+          const floor = await retrieveWatermark(config.storage, agentId);
+          return !!floor && canAccessProfile(floor, taint) && current() &&
+            await config.storage.get(launchKey(agentId)) === processState;
+        },
+        exit?.pid,
+      );
+      generations.set(agentId, { id: crypto.randomUUID(), watermark: floor });
+    },
     isRunning(agentId: string): boolean {
       return instances.has(agentId);
+    },
+
+    observeSession(agentId) {
+      const generation = generations.get(agentId);
+      const active = instances.has(agentId);
+      return {
+        id: active ? generation!.id : null,
+        current(taint) {
+          const live = instances.get(agentId);
+          return generations.get(agentId) === generation && !!live === active &&
+            (!live || live.browser.connected) &&
+            (!generation || canAccessProfile(generation.watermark, taint));
+        },
+      };
     },
 
     getProfileWatermark(
@@ -324,5 +490,29 @@ export function createBrowserManager(
     ): Promise<ClassificationLevel | null> {
       return retrieveWatermark(config.storage, agentId);
     },
+  };
+  // All mutation entry points share one queue per agent, including calls from
+  // another executor using this manager.
+  const pending = new Map<string, Promise<void>>();
+  function serialize<T>(
+    agent: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const task = (pending.get(agent) ?? Promise.resolve()).then(operation);
+    const settled = task.then(() => {}, () => {});
+    pending.set(agent, settled);
+    void settled.then(() => {
+      if (pending.get(agent) === settled) pending.delete(agent);
+    });
+    return task;
+  }
+  return {
+    ...manager,
+    launch: (id, level) => serialize(id, () => manager.launch(id, level)),
+    close: (id) => serialize(id, () => manager.close(id)),
+    terminate: (id, level, live) =>
+      serialize(id, () => manager.terminate!(id, level, live)),
+    eraseProfile: (id, level, live) =>
+      serialize(id, () => manager.eraseProfile!(id, level, live)),
   };
 }

@@ -282,6 +282,17 @@ Deno.test("Owner gateway steers and cancels a live scheduled model at real tool 
     await waitForStep(afterRead.promise, "the steered model's next tool call");
     assertEquals(effects, ["2"]);
     const directed = await controls();
+    const latest = JSON.parse(
+      await turn({
+        action: "execution_traces",
+        traceRole: "scheduled",
+        id,
+        newestFirst: true,
+        limit: 1,
+      }),
+    );
+    assertEquals(latest.run.scope.runId, id);
+    assertEquals(latest.page.steps.length, 1);
     assertEquals(directed.stopped, false);
     const applied = directed.steering.find((row: { requestId: string }) =>
       row.requestId === requestId

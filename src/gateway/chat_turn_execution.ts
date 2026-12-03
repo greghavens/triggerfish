@@ -130,6 +130,7 @@ export function assembleOrchestratorConfig(
     classifyGitHubRepo: config.classifyGitHubRepo,
     getSessionTaint,
     escalateTaint,
+    isToolSessionCurrent: (id) => state.activeSessionId === id,
     isOwnerSession: () => state.activeSessionId === state.ownerSessionId,
     getNonOwnerCeiling: () => state.activeNonOwnerCeiling,
     pathClassifier: config.pathClassifier,
@@ -150,14 +151,33 @@ export function assembleOrchestratorConfig(
 /** Acquire the promise-chain mutex, returning a release function. */
 export async function acquireTurnMutex(
   state: ChatSessionMutableState,
+  signal?: AbortSignal,
 ): Promise<() => void> {
+  signal?.throwIfAborted();
   const prev = state.mutex;
   let release: () => void;
   state.mutex = new Promise<void>((r) => {
     release = r;
   });
-  await prev;
-  return release!;
+  if (!signal) {
+    await prev;
+    return release!;
+  }
+  let abort!: () => void;
+  const cancellation = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    await Promise.race([prev, cancellation]);
+    return release!;
+  } catch (error) {
+    // Preserve queue ordering while releasing the canceled reservation.
+    void prev.then(release!);
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
 }
 
 // ─── Error helper ───────────────────────────────────────────────────────────

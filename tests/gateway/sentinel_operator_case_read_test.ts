@@ -195,8 +195,51 @@ Deno.test("Authenticated Sentinel chat reads exact approved cross-case graph fin
   let approveScopeRules = false;
   const scopeRuleReviews: string[] = [];
   let revokeDuringConfirmation = false;
+  let denyDependencyReview: "PRE_TOOL_CALL" | "POST_TOOL_RESPONSE" | undefined;
+  let dependencyRequests = 0;
+  const pair = { base: "a".repeat(40), head: "b".repeat(40) };
   const operator = createOperatorRunToolExecutor({
     baseDir,
+    dependencyReview: {
+      scopes: [{
+        case: "approved",
+        asset: "asset-a",
+        owner: "org",
+        repo: "service",
+        repository_id: 17,
+        dependency_review: pair,
+      }],
+      resolveToken: () => Promise.resolve("local-fixture"),
+      ssrfChecker: () =>
+        Promise.resolve({ ok: false, error: "unexpected live network" }),
+      request: (url, init, _checker, policy) => {
+        assertEquals(init?.method, "GET");
+        assertEquals(policy?.maxRedirects, 0);
+        assertEquals(policy?.isUrlAllowed?.("https://example.invalid"), false);
+        let body: unknown;
+        if (url === "https://api.github.com/repos/org/service") {
+          body = { id: 17, full_name: "org/service", visibility: "internal" };
+        } else {
+          assertEquals(
+            url,
+            "https://api.github.com/repos/org/service/dependency-graph/compare/" +
+              pair.base + "..." + pair.head,
+          );
+          dependencyRequests++;
+          body = [{
+            change_type: "added",
+            name: "library",
+            version: "1.2.3",
+            vulnerabilities: [{
+              severity: "critical",
+              advisory_ghsa_id: "GHSA-fqfj-cmh6-hj49",
+              advisory_summary: "untrusted-upstream-text",
+            }],
+          }];
+        }
+        return Promise.resolve({ ok: true, value: Response.json(body) });
+      },
+    },
     confirm(message) {
       if (message.startsWith("Approve this exact Sentinel case membership?")) {
         scopeRuleReviews.push(message);
@@ -271,6 +314,7 @@ Deno.test("Authenticated Sentinel chat reads exact approved cross-case graph fin
   let revokeAssessmentDuringResponse = false;
   let forensicGraph = false;
   let rejectExecutorCeiling = false;
+  let denyExactFinding = false;
   let dispatched = 0;
   let reject: "PRE_TOOL_CALL" | "POST_TOOL_RESPONSE" | "PRE_OUTPUT" | undefined;
   let revokeTelemetry: "POST_TOOL_RESPONSE" | "PRE_OUTPUT" | undefined;
@@ -410,6 +454,9 @@ Deno.test("Authenticated Sentinel chat reads exact approved cross-case graph fin
             "linked_findings",
             "linked_finding",
             "analyst_observation",
+            "review_dependency_changes",
+            "search_case_evidence",
+            "case_evidence_detail",
             "constraints",
             "narrow_constraints",
             "steer",
@@ -465,6 +512,17 @@ Deno.test("Authenticated Sentinel chat reads exact approved cross-case graph fin
       allowSentinelModelAccess: true,
       hookRunner: {
         async evaluateHook(hook, { input, auditInput }) {
+          if (
+            input.tool_name === "sentinel_dependency_review" &&
+            hook === denyDependencyReview
+          ) {
+            return {
+              allowed: false,
+              action: "BLOCK",
+              ruleId: null,
+              duration: 0,
+            };
+          }
           const selectsTool = input.tool_name === "operator_runs" ||
             input.tool_name === localTelemetry &&
               localTelemetry !== undefined ||
@@ -525,17 +583,19 @@ Deno.test("Authenticated Sentinel chat reads exact approved cross-case graph fin
               assert(!JSON.stringify(auditInput).includes(additionNote));
             }
           }
-          const blocked = hook === reject &&
-            (selectsTool || hook === "PRE_OUTPUT" &&
-                typeof input.content === "string" &&
-                [
-                  secretLabel,
-                  inventoryLabel,
-                  restrictionNote,
-                  additionNote,
-                  visibleAlert.subject,
-                ]
-                  .some((label) => String(input.content).includes(label)));
+          const blocked = denyExactFinding &&
+              input.tool_name === "sentinel_provenance_node" &&
+              hook === "POST_TOOL_RESPONSE" || hook === reject &&
+              (selectsTool || hook === "PRE_OUTPUT" &&
+                  typeof input.content === "string" &&
+                  [
+                    secretLabel,
+                    inventoryLabel,
+                    restrictionNote,
+                    additionNote,
+                    visibleAlert.subject,
+                  ]
+                    .some((label) => String(input.content).includes(label)));
           if (
             revokeBeforeContext && hook === "PRE_CONTEXT_INJECTION" &&
             input.content === revokeContextRequest
@@ -734,7 +794,97 @@ Deno.test("Authenticated Sentinel chat reads exact approved cross-case graph fin
     };
     await turn("Reject lineage outside the selected case", lineage);
     assertStringIncludes(result, "unavailable");
+    const review = {
+      ...exact,
+      action: "review_dependency_changes",
+      assetId: "asset-a",
+    };
+    await turn("Compare the other project's dependencies", review);
+    assertStringIncludes(result, "unavailable");
+    assertEquals(dependencyRequests, 0);
     await turn("/sentinel case approved");
+    denyDependencyReview = "PRE_TOOL_CALL";
+    await turn(
+      "Check whether the reviewed dependency comparison is allowed",
+      review,
+    );
+    assertStringIncludes(result, "unavailable");
+    assertEquals(dependencyRequests, 0);
+    denyDependencyReview = undefined;
+    await turn(
+      "Assess changed dependency versions in the approved inventory",
+      review,
+    );
+    assertEquals(JSON.parse(result).sample, [{
+      package: "library",
+      version: "1.2.3",
+      advisory: "GHSA-fqfj-cmh6-hj49",
+      severity: "critical",
+    }]);
+    assert(!result.includes("untrusted-upstream-text"));
+    assert(dependencyRequests > 0);
+    denyDependencyReview = "POST_TOOL_RESPONSE";
+    await turn("Repeat the comparison with source output restricted", review);
+    assertStringIncludes(result, "unavailable");
+    assert(!result.includes("GHSA-"));
+    denyDependencyReview = undefined;
+    const evidence = {
+      ...exact,
+      action: "search_case_evidence",
+      evidenceKind: "finding",
+      query: "finding",
+      scopes: [{ id: "main", revision: main.revision }, {
+        id: "approved",
+        revision: approved.revision,
+      }],
+    };
+    await turn(
+      "Reject a peer outside the selected case and its pinned sources",
+      evidence,
+    );
+    assertStringIncludes(result, "unavailable");
+    evidence.scopes = evidence.scopes.slice(1);
+    await turn("Find retained evidence in the approved revision", evidence);
+    const evidenceGroups = JSON.parse(result).groups;
+    assertEquals(
+      evidenceGroups.map((group: { caseId: string }) => group.caseId),
+      ["approved"],
+    );
+    const evidenceMatch = evidenceGroups[0].matches[0];
+    assertEquals(evidenceMatch.snippet, secretLabel);
+    assertEquals(evidenceMatch.revision, approved.revision);
+    assertEquals(evidenceMatch.runId, approved.state.plan.runId);
+    assertEquals(evidenceGroups[0].total, 1);
+    const detail = {
+      ...evidence,
+      action: "case_evidence_detail",
+      scopes: evidence.scopes,
+      digest: evidenceMatch.digest,
+    };
+    await turn("Reopen the retained finding by its exact receipt", detail);
+    assertEquals(JSON.parse(result).match.record.title, secretLabel);
+    await turn("Reject receipt copied to another case", {
+      ...detail,
+      scopes: [{ id: "main", revision: main.revision }],
+    });
+    assertStringIncludes(result, "unavailable");
+    await turn("Reject a second unauthorized source before returning a count", {
+      ...evidence,
+      scopes: [...evidence.scopes, {
+        id: "unregistered",
+        revision: hidden.revision,
+      }],
+    });
+    assertStringIncludes(result, "unavailable");
+    assert(!result.includes(secretLabel));
+    denyExactFinding = true;
+    await turn(
+      "Withhold the saved finding under its current native source policy",
+      detail,
+    );
+    assert(!result.includes(secretLabel));
+    assert(!result.includes('"record"'));
+    denyExactFinding = false;
     await turn("Open the exact selected finding lineage", lineage);
     const firstLineage = JSON.parse(result).page;
     assertEquals(firstLineage.findingId, "finding");

@@ -170,7 +170,10 @@ Deno.test("Bumpers force-end: blocked tool call ends turn with canned response",
   // LLM tries to call gmail_read (CONFIDENTIAL) → bumpers block → turn ends.
   // Second response should never be reached.
   const responses = [
-    toolResponse({ name: "gmail_read", args: { id: "msg-123" } }),
+    toolResponse(
+      { name: "gmail_read", args: { id: "msg-123" } },
+      { name: "echo", args: { text: "later in the same batch" } },
+    ),
     textResponse("I should never appear because the turn was force-ended."),
   ];
 
@@ -186,6 +189,8 @@ Deno.test("Bumpers force-end: blocked tool call ends turn with canned response",
   if (result.ok) {
     assertEquals(result.value.response, BUMPERS_BLOCK_USER_RESPONSE);
   }
+
+  assertEquals(harness.toolResults.map(({ name }) => name), ["gmail_read"]);
 
   // The tool_result event should show the block
   const gmailResult = harness.toolResults.find((r) => r.name === "gmail_read");

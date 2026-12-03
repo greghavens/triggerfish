@@ -53,6 +53,7 @@ export function registerTidepoolTopicHandlers(
   readDiscoverySource?: ChatSession["readSentinelDiscoverySource"],
   readTrafficDownloadPage?: ChatSession["readSentinelTrafficDownloadPage"],
   readWorkerNarrative?: ChatSession["readSentinelWorkerNarrative"],
+  runSavedWorkflow?: ChatSession["runSavedWorkflow"],
 ): void {
   tidepoolHost.registerTopicHandler(
     "sentinel",
@@ -69,7 +70,12 @@ export function registerTidepoolTopicHandlers(
   registerAgentsHandler(tidepoolHost, coreInfra, toolInfra);
   registerMemoryHandler(tidepoolHost, toolInfra);
   registerSettingsHandler(tidepoolHost, bootstrap);
-  registerWorkflowsHandler(tidepoolHost, coreInfra, toolInfra);
+  registerWorkflowsHandler(
+    tidepoolHost,
+    coreInfra,
+    toolInfra,
+    runSavedWorkflow,
+  );
 }
 
 /** Wire logs topic: create sink, register handler, pipe log file. */
@@ -181,13 +187,19 @@ function registerWorkflowsHandler(
   tidepoolHost: Awaited<ReturnType<typeof startTidepoolHost>>,
   coreInfra: CoreInfraResult,
   toolInfra: ToolInfraResult,
+  runSavedWorkflow?: ChatSession["runSavedWorkflow"],
 ): void {
   const store = createWorkflowStore(coreInfra.storage);
   const handler = createTidepoolWorkflowsHandler(
     store,
     toolInfra.workflowRunRegistry,
     {
-      workflowExecutor: toolInfra.toolExecutor,
+      workflowExecutor: runSavedWorkflow
+        ? (_tool, { name }, signal) =>
+          typeof name === "string"
+            ? runSavedWorkflow(name, signal)
+            : Promise.reject(new Error("Workflow name is required."))
+        : undefined,
       cronManager: coreInfra.cronManager,
       parseWorkflow: buildSimplifiedTasks,
     },

@@ -1,3 +1,9 @@
+import {
+  SOURCE_READ_REQUIRED,
+  SOURCE_RECOVERY_UNAVAILABLE,
+} from "./source_bound_turn.ts";
+import { isDeepStrictEqual } from "node:util";
+import type { ToolDefinition } from "../../core/types/tool.ts";
 import type { WorkerBoundary } from "../../core/types/orchestrator.ts";
 /**
  * Tool call dispatch pipeline.
@@ -20,25 +26,23 @@ import type {
   RecoveryToolPersistence,
   ToolDispatchOutcome,
 } from "../../core/types/orchestrator.ts";
-import type {
-  OrchestratorConfig,
-  ParsedToolCall,
-  ToolExecutor,
-} from "../orchestrator/orchestrator_types.ts";
+import type { ParsedToolCall } from "../orchestrator/orchestrator_types.ts";
 import type { OrchestratorState } from "../orchestrator/orchestrator.ts";
-import { buildPlanToolDefinitions } from "../plan/tools.ts";
-import { capToolResponse, readMoreFromCache } from "./response_cap.ts";
 import {
-  dispatchSecurityEnforcedToolCall,
-  invokePlanModeToolCall,
-} from "./security_pipeline.ts";
+  createSessionToolRegistry,
+  planToolNames,
+  prepareConfiguredToolCall,
+  toolIsAvailable,
+} from "./session_tools.ts";
+export { prepareConfiguredToolCall } from "./session_tools.ts";
+import { capToolResponse } from "./response_cap.ts";
 import {
   determineSourceType,
   recordToolCallLineageAndPersist,
 } from "./tool_lineage.ts";
+import { resolveActiveToolList } from "../loop/loop_types.ts";
 import { BUMPER_BLOCK_MESSAGE } from "../../core/session/bumpers.ts";
 import { evaluatePreOutputHook } from "./response_handling.ts";
-import { wrapToolExecutorWithEnforcement } from "./access_control.ts";
 
 /**
  * Canned response emitted to the user when bumpers block a tool call.
@@ -56,83 +60,9 @@ export const BUMPERS_BLOCK_USER_RESPONSE =
 // Re-export for consumers that import from this file
 export { determineSourceType, recordToolCallLineageAndPersist };
 
-const planToolNames = new Set(
-  buildPlanToolDefinitions().map(({ name }) => name),
-);
-
-/** Dispatch a single tool call (plan mode + security). */
-async function dispatchSingleToolCall(
-  call: ParsedToolCall,
-  orchestratorState: OrchestratorState,
-  config: OrchestratorConfig,
-  session: SessionState,
-  sessionKey: string,
-  projectedAuditArgs?: Record<string, unknown>,
-  signal?: AbortSignal,
-  beforeAuthorizedDispatch?: (
-    approvedRuleId?: string,
-  ) => ReturnType<
-    NonNullable<RecoveryToolPersistence["beforeAuthorizedDispatch"]>
-  >,
-  configuredCurrent?: () => boolean,
-): Promise<{ resultText: string; blocked: boolean }> {
-  const execute = (executor: ToolExecutor) =>
-    dispatchSecurityEnforcedToolCall(
-      call,
-      config,
-      session,
-      executor,
-      projectedAuditArgs,
-      signal,
-      sessionKey,
-      beforeAuthorizedDispatch,
-      configuredCurrent,
-    );
-  if (call.name === "read_more") {
-    const cacheId = typeof call.args.cache_id === "string"
-      ? call.args.cache_id
-      : undefined;
-    const offset = typeof call.args.offset === "number"
-      ? call.args.offset
-      : undefined;
-    if (!cacheId) {
-      return { resultText: "Error: cache_id is required", blocked: false };
-    }
-    return execute(() =>
-      Promise.resolve(
-        readMoreFromCache(orchestratorState.responseCache, cacheId, offset),
-      )
-    );
-  }
-
-  const planManager = orchestratorState.planManager;
-  if (planManager?.isToolBlocked(sessionKey, call.name, call.args)) {
-    const denied = await invokePlanModeToolCall(planManager, sessionKey, call);
-    return {
-      resultText: denied.resultText ?? "Error: Tool blocked in plan mode.",
-      blocked: true,
-    };
-  }
-  if (planManager && planToolNames.has(call.name)) {
-    return execute(async () => {
-      const result = await invokePlanModeToolCall(
-        planManager,
-        sessionKey,
-        call,
-      );
-      return result.resultText ?? "Error: Plan tool unavailable.";
-    });
-  }
-
-  return execute(
-    projectedAuditArgs && config.toolExecutor
-      ? wrapToolExecutorWithEnforcement(config.toolExecutor, config, true)
-      : orchestratorState.toolExecutor!,
-  );
-}
-
 /** Result of formatting a single tool call execution. */
 interface FormattedToolCallResult {
+  readonly reauthorize?: () => Promise<boolean>;
   readonly blocked?: boolean;
   readonly text: string;
   readonly toolCallId?: string;
@@ -185,35 +115,21 @@ async function emitToolResult(
   result: string,
   blocked: boolean,
   configurationIsCurrent?: () => boolean,
+  reauthorize?: () => Promise<boolean>,
 ) {
   const allowed = await authorizeToolEvent(
     state,
     session,
     targetClassification,
     result,
-  ) && (configurationIsCurrent?.() ?? true);
+  ) && (!reauthorize || await reauthorize()) &&
+    (configurationIsCurrent?.() ?? true);
   state.emit({
     type: "tool_result",
     name,
     result: allowed ? result : "Tool result withheld by the output policy.",
     blocked: blocked || !allowed,
   });
-}
-
-/** Freeze scalar defaults and the settings revision used for the effective call. */
-export function prepareConfiguredToolCall(
-  config: OrchestratorConfig,
-  call: ParsedToolCall,
-): ParsedToolCall {
-  if (call.argsParseError || call.configurationIsCurrent) return call;
-  const configured = config.configureToolCall?.(call.name, call.args);
-  return configured
-    ? {
-      ...call,
-      args: configured.args,
-      configurationIsCurrent: configured.isCurrent,
-    }
-    : call;
 }
 
 /** Execute a single tool call with event emission and format the result. */
@@ -226,8 +142,26 @@ async function executeAndFormatToolCall(
   persistence?: RecoveryToolPersistence,
   signal?: AbortSignal,
   trace?: (entry: ToolDispatchOutcome) => void,
+  offeredTools?: readonly ToolDefinition[],
+  workerBoundary?: WorkerBoundary,
 ): Promise<FormattedToolCallResult> {
   call = prepareConfiguredToolCall(orchestratorState.config, call);
+  const configured = call.configurationIsCurrent;
+  // Retain discovery's original identity even if a live definition is refreshed in place.
+  const originallyOffered = structuredClone(
+    offeredTools?.find((tool) => tool.name === call.name),
+  );
+  let verifyCachedApproval: ((ruleId: string) => Promise<boolean>) | undefined;
+  let resultIsCurrent: (() => boolean) | undefined;
+  let reauthorizeSources: (() => Promise<boolean>) | undefined;
+  const current = () =>
+    (!offeredTools ||
+      toolIsAvailable(
+        call.name,
+        originallyOffered ? [originallyOffered] : [],
+        resolveActiveToolList(orchestratorState),
+      )) &&
+    (configured?.() ?? true) && (resultIsCurrent?.() ?? true);
   function traceOutcome(
     outcome: ToolDispatchOutcome["outcome"],
     payload?: () => ToolDispatchOutcome["approvedPayload"],
@@ -275,15 +209,17 @@ async function executeAndFormatToolCall(
     }
     : call;
   const safeArgs = persistence ? persistence.projectCall(offered) : call.args;
-  const outboundArgs = safeArgs && Object.keys(safeArgs).length &&
+  const prior = orchestratorState.sourceBoundTurn;
+  const outboundArgs =
+    !prior?.active && safeArgs && Object.keys(safeArgs).length &&
       await authorizeToolEvent(
         orchestratorState,
         session,
         targetClassification,
         JSON.stringify(safeArgs),
-      )
-    ? safeArgs
-    : {};
+      ) && (!prior?.active || await prior.authorize())
+      ? safeArgs
+      : {};
   orchestratorState.emit({
     type: "tool_call",
     name: call.name,
@@ -291,7 +227,7 @@ async function executeAndFormatToolCall(
   });
   if (call.argsParseError) {
     traceOutcome("failed");
-    const errorText = persistence
+    const errorText = persistence || prior?.active
       ? "Error: Malformed tool arguments."
       : buildMalformedArgsResponse(call);
     await emitToolResult(
@@ -309,26 +245,53 @@ async function executeAndFormatToolCall(
       bumpersBlocked: false,
     };
   }
-  const dispatch = await dispatchSingleToolCall(
-    call,
+  let browserRecipient: object | undefined;
+  const tool = createSessionToolRegistry({
+    callId: call.id,
+    configurationIsCurrent: configured,
     orchestratorState,
-    orchestratorState.config,
     session,
     sessionKey,
-    persistence ? safeArgs ?? {} : undefined,
     signal,
-    persistence?.beforeAuthorizedDispatch &&
+    workerBoundary,
+    offeredTools,
+    projectedAuditArgs: persistence ? safeArgs ?? {} : undefined,
+    beforeAuthorizedDispatch: persistence?.beforeAuthorizedDispatch &&
       ((ruleId) => persistence.beforeAuthorizedDispatch!(offered, ruleId)),
-    call.configurationIsCurrent,
-  ).catch((error: unknown) => {
-    traceOutcome("failed");
-    throw error;
-  });
-  const settingsAreCurrent = call.configurationIsCurrent?.() ?? true;
+    configuredCurrent: current,
+    bindBrowserCacheRecipient(scope) {
+      browserRecipient = scope;
+    },
+    bindCachedApproval(verify) {
+      verifyCachedApproval = verify;
+    },
+    bindResultAuthority(verify, reauthorize) {
+      resultIsCurrent = verify;
+      reauthorizeSources = reauthorize;
+    },
+  }).get(call.name);
+  const dispatch = tool
+    ? await tool.invoke(call.args).catch((error: unknown) => {
+      traceOutcome("failed");
+      throw error;
+    })
+    : { resultText: "Error: Tool is unavailable in this role.", blocked: true };
+  const live = orchestratorState.sourceBoundTurn;
+  const verify = reauthorizeSources && !dispatch.blocked
+    ? async () =>
+      current() && await reauthorizeSources!().catch(() => false) && current()
+    : undefined;
+  const protectedResult = !!verify || live?.active === true;
+  // Checkpoint consumers can replay only serializable source receipts.
+  const withhold = protectedResult &&
+    (live?.recoverable === true || !!persistence);
+  if (verify && !withhold) live?.retain(verify);
+  const deliver = live?.active ? live.snapshot() : verify;
+  const settingsAreCurrent = current?.() ?? true;
   const resultText = settingsAreCurrent
-    ? dispatch.resultText
+    ? withhold ? SOURCE_RECOVERY_UNAVAILABLE : dispatch.resultText
     : "Error: Tool is unavailable under the current configuration.";
-  const blocked = dispatch.blocked || !settingsAreCurrent;
+  const blocked = dispatch.blocked || !settingsAreCurrent || withhold;
   const projected = persistence
     ? safeArgs &&
       persistence.projectResult(offered, { text: resultText, blocked })
@@ -339,7 +302,8 @@ async function executeAndFormatToolCall(
       : resultText.startsWith("Error:")
       ? "failed"
       : "returned",
-    !blocked && projected !== undefined && !resultText.startsWith("Error:")
+    !protectedResult && !blocked && projected !== undefined &&
+      !resultText.startsWith("Error:")
       ? () => persistence?.projectTracePayload?.(offered, projected)
       : undefined,
   );
@@ -351,6 +315,19 @@ async function executeAndFormatToolCall(
       visibleText,
       orchestratorState.responseCache,
       orchestratorState.config.maxToolResponseChars,
+      {
+        sessionKey,
+        ...(browserRecipient && { browserRecipient }),
+        classification: orchestratorState.config.getSessionTaint?.() ??
+          session.taint,
+        call: { name: call.name, args: structuredClone(call.args) },
+        acceptsApproval: async (source, rule) =>
+          !!verifyCachedApproval && source.name === call.name &&
+          isDeepStrictEqual(source.args, call.args) &&
+          await verifyCachedApproval(rule),
+        isCurrent: current,
+        reauthorizeSources: deliver,
+      },
     );
   const bumpersBlocked = blocked && resultText === BUMPER_BLOCK_MESSAGE;
   await emitToolResult(
@@ -360,14 +337,18 @@ async function executeAndFormatToolCall(
     call.name,
     cappedText,
     blocked,
-    call.configurationIsCurrent,
+    current,
+    deliver,
   );
 
-  const deliveryIsCurrent = call.configurationIsCurrent?.() ?? true;
-  if (deliveryIsCurrent && safeArgs && projected !== undefined) {
+  if (current() && safeArgs && projected !== undefined) {
     await recordToolCallLineageAndPersist(
-      persistence ? { ...call, args: safeArgs } : call,
-      projected,
+      protectedResult
+        ? { ...call, args: {} }
+        : persistence
+        ? { ...call, args: safeArgs }
+        : call,
+      protectedResult ? SOURCE_READ_REQUIRED : projected,
       blocked,
       orchestratorState.config,
       session,
@@ -375,7 +356,9 @@ async function executeAndFormatToolCall(
     );
   }
 
+  const deliveryIsCurrent = current() && (!deliver || await deliver());
   return {
+    ...(deliveryIsCurrent && !withhold && deliver && { reauthorize: deliver }),
     text: deliveryIsCurrent
       ? cappedText
       : "Error: Tool is unavailable under the current configuration.",
@@ -388,6 +371,7 @@ async function executeAndFormatToolCall(
 
 /** A single tool result, ready to be appended to history. */
 export interface ToolCallResult {
+  readonly reauthorize?: () => Promise<boolean>;
   readonly blocked?: boolean;
   /** The tool name (used for human-readable framing when no ID exists). */
   readonly toolName: string;
@@ -414,6 +398,7 @@ export async function orchestrateToolCallBatch(
   persistence?: RecoveryToolPersistence,
   workerBoundary?: WorkerBoundary,
   trace?: (entry: ToolDispatchOutcome) => void,
+  offeredTools?: readonly ToolDefinition[],
 ): Promise<Result<ToolCallBatchResult, string>> {
   const results: ToolCallResult[] = [];
   let bumpersBlocked = false;
@@ -439,14 +424,20 @@ export async function orchestrateToolCallBatch(
       persistence,
       signal,
       trace,
+      offeredTools,
+      workerBoundary,
     );
     results.push({
       toolName: formatted.toolName,
       ...(formatted.toolCallId ? { toolCallId: formatted.toolCallId } : {}),
       content: formatted.text,
+      ...(formatted.reauthorize && { reauthorize: formatted.reauthorize }),
       ...(formatted.blocked && { blocked: true }),
     });
-    if (formatted.bumpersBlocked) bumpersBlocked = true;
+    if (formatted.bumpersBlocked) {
+      bumpersBlocked = true;
+      break;
+    }
   }
   return { ok: true, value: { results, bumpersBlocked } };
 }

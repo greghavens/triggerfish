@@ -47,12 +47,14 @@ export interface McpWiringResult {
   readonly manager: McpServerManager;
   /** Tool executor for MCP tools (null-returning if tool doesn't match). */
   readonly executor:
-    | ((name: string, input: Record<string, unknown>) => Promise<string | null>)
+    | ReturnType<typeof createMcpExecutor>
     | undefined;
   /** Live getter for MCP tool definitions (for getExtraTools). */
   readonly getToolDefinitions: () => readonly ToolDefinition[];
   /** Exact live tool grants emitted for a configured, connected server. */
   readonly getConnectorTools: (id: string) => {
+    readonly connectionId?: string;
+    readonly inventorySourceDigest?: string;
     readonly classification?: ClassificationLevel;
     readonly tools: readonly string[];
   } | undefined;
@@ -120,6 +122,8 @@ export function wireMcpServers(
       env: serverCfg.env,
       url: serverCfg.url,
       apiKeyRef: serverCfg.api_key_ref,
+      additionalInventoryReads: serverCfg.additional_inventory_reads,
+      inventoryWriteRequests: serverCfg.inventory_write_requests,
       classification,
       enabled: serverCfg.enabled,
       toolCallTimeoutMs: validMcpSetting(
@@ -223,6 +227,8 @@ export function wireMcpServers(
       const connector = servers.find((server) => server.id === id);
       if (!connector) return undefined;
       return {
+        connectionId: connector.connectionId,
+        inventorySourceDigest: connector.inventorySourceDigest,
         classification: connector.classification,
         tools: getMcpToolDefinitions(servers, id, [...withdrawn]).map((
           { name },

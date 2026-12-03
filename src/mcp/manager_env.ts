@@ -79,6 +79,7 @@ function filterDefinedValues(
 
 /** Options for creating an MCP tool invocation. */
 interface McpToolInvocation {
+  readonly isCurrent?: () => boolean;
   readonly client: McpClient;
   readonly classification: ClassificationLevel | undefined;
   readonly classificationCeiling: ClassificationLevel | undefined;
@@ -96,8 +97,9 @@ export function createMcpServerAdapter(
   classificationCeiling?: ClassificationLevel,
 ): McpServer {
   return {
-    callTool: (name: string, args: Record<string, unknown>) =>
+    callTool: (name, args, isCurrent) =>
       invokeMcpTool({
+        isCurrent,
         client,
         classification,
         classificationCeiling,
@@ -115,6 +117,7 @@ async function invokeMcpTool(
     const result = await invocation.client.callTool(
       invocation.name,
       invocation.args,
+      invocation.isCurrent,
     );
     const declaredClassification: ClassificationLevel =
       invocation.classification ?? ("PUBLIC" as ClassificationLevel);

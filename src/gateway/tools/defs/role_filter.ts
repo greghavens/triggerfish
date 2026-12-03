@@ -10,7 +10,12 @@
  */
 
 import type { ToolDefinition } from "../../../core/types/tool.ts";
+import {
+  BROWSER_LIFECYCLE_ACTIONS,
+  BROWSER_PAGE_COMMANDS,
+} from "../../../core/security/browser_page_commands.ts";
 import { OWNER_PLUGIN_TOOLS } from "../../../core/security/constants.ts";
+import { TERMINAL_TOOL_NAMES } from "../../../core/terminal_tool.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 
 const log = createLogger("role-filter");
@@ -28,6 +33,8 @@ export const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "write_file",
   "edit_file",
   "run_command",
+  ...TERMINAL_TOOL_NAMES,
+  ...Object.keys(BROWSER_PAGE_COMMANDS),
   // Browser automation
   "browser_navigate",
   "browser_snapshot",
@@ -38,6 +45,8 @@ export const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "browser_wait",
   "browser_describe",
   "browser_close",
+  "browser_session_list",
+  ...BROWSER_LIFECYCLE_ACTIONS,
   // Memory mutations
   "memory_save",
   "memory_delete",
@@ -48,6 +57,8 @@ export const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "secret_delete",
   // Owner chat can wait. Isolated machine profiles declare this explicitly.
   "sleep",
+  "search_tools",
+  "ask_user_question",
   // Scheduling
   "cron",
   // Trigger management
@@ -109,7 +120,9 @@ export function filterToolsForRole(
   isOwner: boolean,
 ): readonly ToolDefinition[] {
   if (isOwner) return tools;
-  const filtered = tools.filter((t) => !OWNER_ONLY_TOOLS.has(t.name));
+  const filtered = tools.filter((t) =>
+    !OWNER_ONLY_TOOLS.has(t.name) && !t.mcpTarget?.exactArgumentsDigest
+  );
   const removedCount = tools.length - filtered.length;
   log.warn("Restricted tool list for non-owner session", {
     operation: "filterToolsForRole",

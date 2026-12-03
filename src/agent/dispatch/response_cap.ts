@@ -9,6 +9,8 @@
  * @module
  */
 
+import type { ClassificationLevel } from "../../core/types/classification.ts";
+import type { RecoveryToolCall } from "../../core/types/orchestrator.ts";
 import type { ToolDefinition } from "../../core/types/tool.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 
@@ -28,8 +30,23 @@ export const TOOL_RESPONSE_BUDGETS: ReadonlyMap<string, number> = new Map([
   ["run_command", 16_000],
 ]);
 
+/** Authorization captured when a session receives its first page. */
+export interface CachedResponseScope {
+  readonly browserRecipient?: object;
+  readonly acceptsApproval?: (
+    call: RecoveryToolCall,
+    ruleId: string,
+  ) => Promise<boolean>;
+  readonly sessionKey: string;
+  readonly classification: ClassificationLevel;
+  readonly call: RecoveryToolCall;
+  readonly isCurrent: () => boolean;
+  readonly reauthorizeSources?: () => Promise<boolean>;
+}
+
 /** A cached full-text tool response awaiting read_more retrieval. */
 export interface CachedToolResponse {
+  readonly scope?: CachedResponseScope;
   readonly fullText: string;
   readonly toolName: string;
   readonly budget: number;
@@ -69,6 +86,12 @@ export class ResponseCache {
   /** Retrieve a cached response by ID, or undefined if evicted/missing. */
   get(id: string): CachedToolResponse | undefined {
     return this.#entries.get(id);
+  }
+
+  clearSession(key: string): void {
+    for (const [id, entry] of this.#entries) {
+      if (entry.scope?.sessionKey === key) this.#entries.delete(id);
+    }
   }
 
   /** Number of entries currently cached. */
@@ -111,6 +134,7 @@ export function capToolResponse(
   text: string,
   cache: ResponseCache,
   configBudget?: number,
+  scope?: CachedResponseScope,
 ): string {
   const budget = resolveBudget(toolName, configBudget);
 
@@ -120,6 +144,7 @@ export function capToolResponse(
 
   const sliceEnd = truncateAtLineBoundary(text, budget);
   const entry: CachedToolResponse = {
+    scope,
     fullText: text,
     toolName,
     budget,

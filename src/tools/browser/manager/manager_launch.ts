@@ -8,7 +8,7 @@
  */
 
 import puppeteer from "puppeteer-core";
-import type { Browser, Page } from "puppeteer-core";
+import type { Browser, LaunchOptions, Page } from "puppeteer-core";
 import type { Result } from "../../../core/types/classification.ts";
 import type { BrowserManagerConfig } from "./manager.ts";
 import { withTimeout } from "./manager_detection.ts";
@@ -157,6 +157,54 @@ export async function applyStealthPatches(page: Page): Promise<void> {
   await patchHeadlessUserAgent(page);
 }
 
+/** Wait for the Puppeteer-owned process. No host PID is selected by name. */
+export async function closeOwnedBrowser(browser: Browser, force = false) {
+  const child = browser.process();
+  if (!child) throw new Error("Managed Chromium has no owned child process");
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  let finish: () => void = () => {};
+  const exited = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  child.once("exit", finish);
+  try {
+    if (!force) {
+      try {
+        await withTimeout(browser.close(), 5000, "Chromium close timed out");
+      } catch { /* force the same owned process below */ }
+    }
+    if (child.exitCode === null && child.signalCode === null) {
+      if (!child.kill("SIGKILL")) {
+        throw new Error("Managed Chromium could not be terminated");
+      }
+    }
+    await withTimeout(exited, 5000, "Managed Chromium did not exit");
+  } finally {
+    child.off("exit", finish);
+  }
+}
+
+async function launchOwnedPage(options: LaunchOptions, timeoutMs: number) {
+  // Native launch timeouts give Puppeteer responsibility for its child even
+  // when the CDP handshake fails. Racing the launch promise loses that handle.
+  const browser = await puppeteer.launch({
+    ...options,
+    timeout: timeoutMs,
+    protocolTimeout: timeoutMs,
+  });
+  try {
+    const page = await withTimeout(
+      browser.newPage(),
+      timeoutMs,
+      "Managed Chromium page initialization timed out",
+    );
+    return { browser, page };
+  } catch (err) {
+    await closeOwnedBrowser(browser, true);
+    throw err;
+  }
+}
+
 /** Launch Chrome via puppeteer.launch() for a direct binary, wrapped in a timeout. */
 export async function launchDirect(
   config: BrowserManagerConfig,
@@ -187,21 +235,14 @@ export async function launchDirect(
   });
 
   try {
-    const browser = await withTimeout(
-      puppeteer.launch({
-        executablePath: execPath,
-        pipe: usePipe,
-        headless,
-        userDataDir: profilePath,
-        args: [...baseChromeArgs(config), ...windowArgs],
-      }),
-      timeoutMs,
-      `Chrome launch timed out after ${timeoutMs}ms`,
-    );
-
-    const pages = await browser.pages();
-    const page = pages[0] ?? await browser.newPage();
-    return { ok: true, value: { browser, page } };
+    const value = await launchOwnedPage({
+      executablePath: execPath,
+      pipe: usePipe,
+      headless,
+      userDataDir: profilePath,
+      args: [...baseChromeArgs(config), ...windowArgs],
+    }, timeoutMs);
+    return { ok: true, value };
   } catch (err) {
     log.error("Direct Chrome process launch failed", {
       operation: "launchDirect",
@@ -261,25 +302,18 @@ export async function launchFlatpak(
   const vp = config.viewport ?? DEFAULT_VIEWPORT;
 
   try {
-    const browser = await withTimeout(
-      puppeteer.launch({
-        executablePath: wrapperPath,
-        pipe: true,
-        headless: config.headless !== false,
-        userDataDir: profilePath,
-        args: [
-          "--no-sandbox",
-          `--window-size=${vp.width},${vp.height}`,
-          ...baseChromeArgs(config),
-        ],
-      }),
-      timeoutMs,
-      `Flatpak Chrome did not start in time after ${timeoutMs}ms`,
-    );
-
-    const pages = await browser.pages();
-    const page = pages[0] ?? await browser.newPage();
-    return { ok: true, value: { browser, page } };
+    const value = await launchOwnedPage({
+      executablePath: wrapperPath,
+      pipe: true,
+      headless: config.headless !== false,
+      userDataDir: profilePath,
+      args: [
+        "--no-sandbox",
+        `--window-size=${vp.width},${vp.height}`,
+        ...baseChromeArgs(config),
+      ],
+    }, timeoutMs);
+    return { ok: true, value };
   } catch (err) {
     log.error("Flatpak Chrome process launch failed", {
       operation: "launchFlatpak",

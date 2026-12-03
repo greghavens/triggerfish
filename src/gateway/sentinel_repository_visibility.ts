@@ -29,6 +29,7 @@ export interface SentinelRepositoryVisibilityDestination {
   readonly repository: string;
   readonly repositoryId: number;
   readonly branch?: string;
+  readonly dependencyReview?: { readonly base: string; readonly head: string };
 }
 
 export function repositoryVisibilityDestinationMetadata(
@@ -38,7 +39,9 @@ export function repositoryVisibilityDestinationMetadata(
   replay: boolean,
 ) {
   return {
-    tool_name: destination.branch
+    tool_name: destination.dependencyReview
+      ? "sentinel_dependency_review"
+      : destination.branch
       ? SENTINEL_LIVE_BRANCH_PROTECTION
       : SENTINEL_LIVE_REPOSITORY_VISIBILITY,
     operation_type: "read",
@@ -48,10 +51,14 @@ export function repositoryVisibilityDestinationMetadata(
     url: destination.url,
     sentinel_case_id: destination.caseId,
     sentinel_evidence_revision: evidenceRevision,
-    sentinel_task_id: taskId,
+    ...(destination.dependencyReview
+      ? { sentinel_asset_id: taskId }
+      : { sentinel_task_id: taskId }),
     repository: destination.repository,
     repository_id: destination.repositoryId,
     ...(destination.branch && { branch: destination.branch }),
+    ...(destination.dependencyReview &&
+      { dependency_review: destination.dependencyReview }),
     replay,
   };
 }

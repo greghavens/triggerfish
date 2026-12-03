@@ -7,6 +7,11 @@
  * @module
  */
 
+import {
+  isBrowserLifecycleAction,
+  isBrowserPageCommand,
+} from "../../../core/security/browser_page_commands.ts";
+import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import type { LlmProvider } from "../../../core/types/llm.ts";
 import type { BrowserTools } from "../tools/tools.ts";
 import {
@@ -27,9 +32,9 @@ import {
 export interface BrowserToolExecutorOptions {
   /** BrowserTools instance, or undefined if browser is not connected. */
   readonly tools: BrowserTools | undefined;
-  /** Vision-capable LLM provider for describing screenshots. */
+  /** @deprecated Vision handoff requires the authorized execution context. */
   readonly visionProvider?: LlmProvider;
-  /** Primary LLM provider — fallback for screenshot description when no vision provider. */
+  /** @deprecated Vision handoff requires the authorized execution context. */
   readonly primaryProvider?: LlmProvider;
 }
 
@@ -37,6 +42,7 @@ export interface BrowserToolExecutorOptions {
 export type BrowserToolExecutorFn = (
   name: string,
   input: Record<string, unknown>,
+  context?: ToolExecutionContext,
 ) => Promise<string | null>;
 
 // ─── Input Normalisation ────────────────────────────────────────────────────
@@ -62,19 +68,23 @@ async function routeBrowserToolCall(
   name: string,
   input: Record<string, unknown>,
   tools: BrowserTools,
-  opts: BrowserToolExecutorOptions,
-  lastScreenshotRef: { value: string | undefined },
+  isCurrent: () => boolean,
+  context?: ToolExecutionContext,
 ): Promise<string | null> {
   switch (name) {
     case "browser_navigate":
-      lastScreenshotRef.value = undefined;
-      return dispatchNavigate(tools, input);
+      return dispatchNavigate(tools, input, context);
     case "browser_snapshot":
-      return dispatchSnapshot(tools, lastScreenshotRef);
+      return dispatchSnapshot(tools);
     case "browser_describe":
-      return dispatchDescribe(tools, input, opts, lastScreenshotRef);
+      return dispatchDescribe(
+        tools,
+        input,
+        isCurrent,
+        context?.describeBrowserPage,
+      );
     case "browser_click":
-      return dispatchClick(tools, input);
+      return dispatchClick(tools, input, isCurrent);
     case "browser_type":
       return dispatchType(tools, input);
     case "browser_select":
@@ -82,7 +92,7 @@ async function routeBrowserToolCall(
     case "browser_scroll":
       return dispatchScroll(tools, input);
     case "browser_wait":
-      return dispatchWait(tools, input);
+      return dispatchWait(tools, input, context?.signal);
     case "browser_close":
       return dispatchClose(tools);
     default:
@@ -99,7 +109,7 @@ async function routeBrowserToolCall(
  * Returns an error string if tools are not available (browser not connected).
  *
  * browser_snapshot returns extracted text instantly. browser_describe sends
- * the last screenshot to the vision (or primary) LLM for a visual description.
+ * a freshly authorized screenshot to the vision (or primary) LLM for a visual description.
  *
  * @param optsOrTools - Options object, or BrowserTools for backwards compatibility
  * @returns An executor function: (name, input) => Promise<string | null>
@@ -107,19 +117,79 @@ async function routeBrowserToolCall(
 export function createBrowserToolExecutor(
   optsOrTools: BrowserToolExecutorOptions | BrowserTools | undefined,
 ): BrowserToolExecutorFn {
-  const opts = normaliseExecutorOptions(optsOrTools);
-  const tools = opts.tools;
-  const lastScreenshotRef: { value: string | undefined } = { value: undefined };
+  const { tools } = normaliseExecutorOptions(optsOrTools);
 
-  // deno-lint-ignore require-await
-  return async (
+  const dispatch = async (
     name: string,
     input: Record<string, unknown>,
+    context?: ToolExecutionContext,
   ): Promise<string | null> => {
     if (!name.startsWith("browser_")) return null;
     if (!tools) {
       return "Browser is not connected. Launch the browser first.";
     }
-    return routeBrowserToolCall(name, input, tools, opts, lastScreenshotRef);
+    if (isBrowserPageCommand(name)) {
+      if (!tools.runPageCommand) {
+        return "Error: Managed page commands are unavailable.";
+      }
+      const result = await tools.runPageCommand(name, input, context);
+      return result.ok ? result.value : `Error: ${result.error}`;
+    }
+    const current = () =>
+      !context?.signal?.aborted && (context?.isDispatchCurrent?.() ?? true);
+    if (name === "browser_close" || name === "browser_navigate") {
+      if (!current()) return "Error: Browser authority changed.";
+      const result = await routeBrowserToolCall(
+        name,
+        input,
+        tools,
+        current,
+        context,
+      );
+      return current() ? result : "Error: Browser authority changed.";
+    }
+    if (
+      ![
+        "browser_snapshot",
+        "browser_describe",
+        "browser_click",
+        "browser_type",
+        "browser_select",
+        "browser_scroll",
+        "browser_wait",
+      ].includes(name)
+    ) return null;
+    const binding = await tools.bindCurrentPage?.(input.url, context, name);
+    if (binding && !binding.ok) return `Error: ${binding.error}`;
+    const permitted = binding?.value.valid ?? current;
+    if (!permitted()) return "Error: Browser authority changed.";
+    const result = await routeBrowserToolCall(
+      name,
+      input,
+      tools,
+      permitted,
+      context,
+    );
+    if (permitted()) return result;
+    // Deliver only a trusted receipt for a successful input that changed the bound document or frames.
+    if (
+      binding?.value.viewChanged() && (
+        (name === "browser_click" && result?.startsWith("Clicked: ")) ||
+        (name === "browser_select" && result?.startsWith("Selected ")) ||
+        (name === "browser_type" && result?.startsWith("Typed into "))
+      )
+    ) return "Done.";
+    return "Error: Browser page changed before result delivery.";
+  };
+  return (name, input, context) => {
+    if (name === "browser_session_list" || isBrowserLifecycleAction(name)) {
+      return Promise.resolve(
+        "Error: Managed browser session metadata unavailable.",
+      );
+    }
+    const action = () => dispatch(name, input, context);
+    return tools?.duringBrowserAction && name.startsWith("browser_")
+      ? tools.duringBrowserAction(name, action, context, input)
+      : action();
   };
 }

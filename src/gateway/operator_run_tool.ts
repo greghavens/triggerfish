@@ -1,3 +1,11 @@
+import {
+  assessDependencyChanges,
+  type DependencyReviewSource,
+} from "./operator_dependency_review.ts";
+import {
+  caseEvidenceKinds,
+  executeCaseEvidence,
+} from "./operator_case_evidence.ts";
 import type { NamedConversationAgentProfile } from "../core/named_records.ts";
 import type { ManagedNotificationSource } from "../core/managed_notification_channels.ts";
 import {
@@ -446,6 +454,7 @@ import {
   type ScopeSentryConnector,
 } from "./operator_scopesentry_import.ts";
 import { executeOperatorInventoryAffiliation } from "./operator_inventory_affiliation.ts";
+import { executeOperatorInventoryBatch } from "./operator_inventory_batch.ts";
 import { executeOperatorInventoryWithdrawal } from "./operator_inventory_withdrawal.ts";
 import { executeOperatorAssetWithdrawal } from "./operator_asset_withdrawal.ts";
 import { executeOperatorRunArchive } from "./operator_run_archive.ts";
@@ -696,6 +705,8 @@ export const operatorRunTool: ToolDefinition = {
         "preview_inventory_affiliation",
         "affiliate_inventory_asset",
         "withdraw_inventory_host",
+        "preview_inventory_batch",
+        "apply_inventory_batch",
         "pause_runs",
         "resume_runs",
         "assign_batch",
@@ -716,6 +727,8 @@ export const operatorRunTool: ToolDefinition = {
         "finding_groups",
         "finding_asset_tree",
         "search_case_traces",
+        "search_case_evidence",
+        "case_evidence_detail",
         "list_trace_workers",
         "worker_trace_progress",
         "worker_trace_result",
@@ -925,6 +938,18 @@ export const operatorRunTool: ToolDefinition = {
       type: "string",
       description:
         "Exact DNS hostname or canonical IP for discovery withdrawal",
+    },
+    hosts: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "One to eight exact inventory hosts for a reviewed batch withdrawal.",
+    },
+    discoveryIds: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "One to eight pending discovery IDs for reviewed publication from the selected case revision.",
     },
     previewDigest: {
       type: "string",
@@ -1438,6 +1463,11 @@ export const operatorRunTool: ToolDefinition = {
       description: "Trusted execution trace role",
       enum: ["delegated", "scheduled", "owner_chat", "team_delivery"],
     },
+    newestFirst: {
+      type: "boolean",
+      description:
+        "Read the latest tool events first for one exact delegated or scheduled run using execution_traces. Pass nextCursor to read older events.",
+    },
     includeResult: {
       type: "boolean",
       description:
@@ -1651,14 +1681,19 @@ export const operatorRunTool: ToolDefinition = {
     },
     sourceDimension: {
       type: "string",
-      enum: ["project", "task"],
+      enum: ["project", "task", "completed_task"],
       description:
         "Selection dimension for the exact retained inventory import",
     },
     sourceSelection: {
       type: "string",
       description:
-        "Exact ScopeSentry project ID or task name for a reviewed inventory import",
+        "Exact ScopeSentry project ID, task name, or completed task ObjectID for a reviewed import",
+    },
+    sourceProjectId: {
+      type: "string",
+      description:
+        "Exact ScopeSentry project ObjectID for completed_task selection",
     },
     pageCount: {
       type: "integer",
@@ -1742,6 +1777,12 @@ export const operatorRunTool: ToolDefinition = {
       description:
         "Include severity, disposition, and paged category counts for authorized finding_groups scopes.",
     },
+    evidenceKind: {
+      type: "string",
+      enum: caseEvidenceKinds,
+      description:
+        "Evidence family to search across one to four explicit Sentinel revisions. Reopen a match using case_evidence_detail with its digest and the original query, limit and source page. For output, offset advances within the exact retained observation.",
+    },
     scopes: {
       type: "array",
       description:
@@ -1807,6 +1848,9 @@ export const sentinelOperatorCaseReadActions = [
   "linked_findings",
   "linked_finding",
   "analyst_observation",
+  "review_dependency_changes",
+  "search_case_evidence",
+  "case_evidence_detail",
 ] as const;
 
 export const sentinelOperatorCaseReadParameters = [
@@ -1856,6 +1900,9 @@ export const sentinelOperatorCaseReadParameters = [
   "workflowRunNumber",
   "sourceCase",
   "linkedFinding",
+  "scopes",
+  "evidenceKind",
+  "digest",
 ] as const;
 
 export function sentinelOperatorCaseReadParameterAllowed(
@@ -1871,6 +1918,10 @@ export function sentinelOperatorCaseReadParameterAllowed(
     parameter === "includeRetainedTrafficResults"
   ) {
     return action === "case_local_tool_usage";
+  }
+  if (["scopes", "evidenceKind", "digest"].includes(parameter)) {
+    return action === "search_case_evidence" ||
+      action === "case_evidence_detail";
   }
   if (parameter === "findingId" || parameter === "before") {
     return action === "decision_history";
@@ -1943,6 +1994,10 @@ function parseReviewedFindingFollowup(
 
 /** Runtime policy for reopening an approved original tool response. */
 export interface OperatorRunToolContext {
+  readonly sourceSignal?: AbortSignal;
+  readonly isOwnerSourceCurrent?: () => boolean;
+  readonly bindResponseSource?:
+    import("../core/types/tool.ts").ToolExecutionContext["bindResponseSource"];
   readonly authorizeSelectedSentinelCase?: () => boolean;
   readonly requireSettledGoalConfirmation?: boolean;
   readonly authorizeSentinelCaseRead?: (
@@ -1980,17 +2035,20 @@ export interface OperatorRunToolContext {
     scope:
       & { caseId: string; revision: number }
       & (
+        | { taskId?: never; plannerIdentity?: never; attempt?: never }
         | { taskId: string; plannerIdentity?: never; attempt?: never }
         | { taskId?: never; plannerIdentity: string; attempt: number }
       ),
     tool: string,
     call: Record<string, unknown>,
     result?: string,
+    classification?: ClassificationLevel,
   ) => Promise<boolean>;
   readonly authorizeRepositoryVisibilityDestination?: (
     destination: SentinelRepositoryVisibilityDestination,
     revision: number,
     taskId: string,
+    replay?: boolean,
   ) => Promise<boolean>;
   readonly authorizeWorkflowDestination?: (
     destination: SentinelLiveWorkflowDestination,
@@ -3241,6 +3299,7 @@ export function createOperatorRunToolExecutor(options: {
   readonly confirm: (message: string) => Promise<boolean>;
   readonly workflows?: OperatorWorkflowRuns;
   readonly scopeSentryConnector?: ScopeSentryConnector;
+  readonly dependencyReview?: DependencyReviewSource;
   readonly notificationChannels?: OperatorNotificationChannels;
   readonly resumeScheduledExecution?: (id: string) => Promise<boolean>;
   readonly readLiveWorkflow?: ReturnType<
@@ -3948,6 +4007,7 @@ ${JSON.stringify(mutation)}`,
     }
     if (action === "execution_traces" || action === "execution_trace_payload") {
       const reopen = action === "execution_trace_payload";
+      const recent = args.newestFirst;
       const { traceRole, id, ordinal, cursor, query } = args;
       const teamTrace = traceRole === "team_delivery";
       const role = teamTrace ? "delegated" : traceRole;
@@ -3962,11 +4022,24 @@ ${JSON.stringify(mutation)}`,
         : args.limit;
       if (
         Object.keys(args).some((key) =>
-          !["action", "traceRole", "id", "ordinal", "cursor", "limit", "query"]
+          ![
+            "action",
+            "traceRole",
+            "id",
+            "ordinal",
+            "cursor",
+            "limit",
+            "query",
+            "newestFirst",
+          ]
             .includes(
               key,
             )
         ) ||
+        (recent !== undefined &&
+          (typeof recent !== "boolean" || reopen || !backgroundOwner ||
+            (traceRole !== "delegated" && traceRole !== "scheduled") || !id ||
+            query !== undefined || ordinal !== undefined)) ||
         (reopen &&
           ((!searchPayload && (id === undefined || ordinal === undefined)) ||
             !context || !options.authorizeExecutionTracePayload)) ||
@@ -4193,7 +4266,44 @@ ${JSON.stringify(mutation)}`,
             ceiling: "INTERNAL",
             limit,
             cursor,
+            newestFirst: recent === true,
           });
+          if (recent === true && page) {
+            const current = () => {
+              if (context?.isOwnerSourceCurrent?.() === false) return false;
+              try {
+                const db = openExecutionTraces(backgroundTracePath);
+                try {
+                  const live = db.readRun(role, runKey, "INTERNAL");
+                  return !!live && canReadBackgroundTrace(live) &&
+                    isDeepStrictEqual(live.scope, run.scope) &&
+                    page.steps.every((step) =>
+                      isDeepStrictEqual(
+                        db.inspect(run.scope, step.ordinal, "INTERNAL"),
+                        step,
+                      )
+                    );
+                } finally {
+                  db.close();
+                }
+              } catch {
+                return false;
+              }
+            };
+            const projection = safeProjection({ run: outputRun, page });
+            const authorize = async () =>
+              !!context && current() &&
+              await context.authorizeOwnerRunCall?.(args) === true &&
+              await context.authorizeSavedResponse(
+                operatorRunTool.name,
+                projection,
+                "INTERNAL",
+              ) &&
+              current();
+            if (!await authorize()) return unavailable;
+            context?.bindResponseSource?.(current, authorize);
+            return projection;
+          }
           const controls = page &&
             journal.readControlHistory(
               role,
@@ -5119,6 +5229,24 @@ ${
           );
         }
         return safeProjection({ groups, findingTotal });
+      }
+      if (action === "review_dependency_changes") {
+        return await assessDependencyChanges(
+          options.baseDir,
+          args,
+          context,
+          options.dependencyReview,
+        );
+      }
+      if (
+        action === "search_case_evidence" || action === "case_evidence_detail"
+      ) {
+        return await executeCaseEvidence(
+          options.baseDir,
+          args,
+          context,
+          controller,
+        );
       }
       if (action === "search_case_traces") {
         const { scopes, query, limit = 1 } = args;
@@ -6400,6 +6528,25 @@ ${
         return typeof result === "string" ? result : safeProjection(result);
       }
       if (
+        action === "preview_inventory_batch" ||
+        action === "apply_inventory_batch"
+      ) {
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          ref.kind !== "sentinel" || !await controller.inspect(ref)
+        ) return unavailable;
+        const result = await executeOperatorInventoryBatch(
+          options.baseDir,
+          ref,
+          args,
+          context,
+          options.confirm,
+          options.webContainmentConfigured,
+        );
+        return typeof result === "string" ? result : safeProjection(result);
+      }
+      if (
         action === "preview_inventory_withdrawal" ||
         action === "withdraw_inventory_host"
       ) {
@@ -6902,6 +7049,7 @@ ${request}`)
           queueAction,
           undefined,
           preview,
+          review ? review.pendingScopeConflict?.attempt : undefined,
         );
         return safeProjection({
           run: ref,

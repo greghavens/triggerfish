@@ -4,7 +4,19 @@
  * Tests tool name encoding/decoding, tool definitions, system prompt,
  * and classification mapping.
  */
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
+import { createOrchestrator } from "../../src/agent/orchestrator/orchestrator.ts";
+import { createProviderRegistry } from "../../src/agent/llm.ts";
+import {
+  type ChannelId,
+  createSession,
+  type UserId,
+} from "../../src/core/types/session.ts";
+import { createPolicyEngine } from "../../src/core/policy/engine.ts";
+import { createHookRunner } from "../../src/core/policy/hooks/hooks.ts";
+import { createMemoryStorage } from "../../src/core/storage/memory.ts";
+import { createLineageStore } from "../../src/core/session/lineage.ts";
+import { createMcpGateway } from "../../src/mcp/gateway/gateway.ts";
 import {
   buildMcpSystemPrompt,
   buildMcpToolClassifications,
@@ -405,4 +417,209 @@ Deno.test("createMcpExecutor: returns error when known server not found mid-call
   const result = await executor("mcp_present_tool", {});
   // Gateway returns ok, so result should be the response text
   assertEquals(result, "ok");
+});
+
+Deno.test("ScopeSentry sends only a staged inventory write under live owner and tool policy", async () => {
+  const toolName = "add_asset_tag";
+  const raw = makeServer("scopesentry", [{
+    name: toolName,
+    description: "",
+    inputSchema: { type: "object" },
+  }], "INTERNAL");
+  assertEquals(getMcpToolDefinitions([raw]), []);
+  const args = { asset: "inventory-entry", tag: "reviewed" };
+  const sent: unknown[] = [];
+  const server: ConnectedMcpServer = {
+    ...raw,
+    inventoryWriteRequests: { add_asset_tag: JSON.stringify(args) },
+    server: {
+      callTool(name, args) {
+        sent.push({ name, args });
+        return Promise.resolve({
+          ok: true,
+          value: { content: "saved", classification: "INTERNAL" },
+        });
+      },
+    },
+  };
+  const full = getMcpToolDefinitions([server])[0].name;
+  const gateway: McpGateway = {
+    registerServer() {},
+    async callTool(request) {
+      const result = await request.mcpServer!.callTool(
+        request.toolName,
+        request.arguments,
+      );
+      return result.ok
+        ? {
+          ok: true,
+          value: { content: [{ type: "text", text: result.value.content }] },
+        }
+        : result;
+    },
+  };
+  const executor = createMcpExecutor({
+    gateway,
+    getServers: () => [server],
+    getSession: () => ({ id: "owner", taint: "INTERNAL" } as never),
+  });
+  const grant = {
+    ownerSessionId: "owner",
+    isCurrentInteractiveOwner: () => true,
+    isDispatchCurrent: () => true,
+    reauthorizeOwnerApproval: () => Promise.resolve(true),
+  };
+  await executor(full, args);
+  await executor(full, { ...args, tag: "unreviewed" }, grant);
+  await executor(full, args, {
+    ...grant,
+    reauthorizeOwnerApproval: () => Promise.resolve(false),
+  });
+  await executor(full, args, {
+    ...grant,
+    isCurrentInteractiveOwner: () => false,
+  });
+  await executor(full, args, { ...grant, ownerSessionId: "other" });
+  await executor(full, args, { ...grant, isDispatchCurrent: () => false });
+  assertEquals(sent, []);
+  assertEquals(await executor(full, args, grant), "saved");
+  assertEquals(sent, [{ name: toolName, args }]);
+});
+
+Deno.test("an MCP connection replaced during hook evaluation receives no stale dispatch", async () => {
+  const schema = {
+    name: "read_inventory",
+    description: "",
+    inputSchema: { type: "object" },
+  };
+  const original = makeServer("fixture", [schema], "INTERNAL");
+  let current = original;
+  const executor = createMcpExecutor({
+    getServers: () => [current],
+    getSession: () => ({ id: "owner", taint: "INTERNAL" } as never),
+    gateway: {
+      registerServer() {},
+      async callTool(request) {
+        current = makeServer("fixture", [schema], "INTERNAL");
+        const result = await request.mcpServer!.callTool(
+          request.toolName,
+          request.arguments,
+        );
+        assertEquals(result.ok, false);
+        return { ok: false, error: "unavailable" };
+      },
+    },
+  });
+  assertEquals(
+    await executor("mcp_fixture_read_inventory", {}),
+    "Error: The selected MCP server is unavailable.",
+  );
+});
+
+Deno.test("MCP provenance records only content approved by the session tool", async () => {
+  const session = createSession({
+    userId: "owner" as UserId,
+    channelId: "cli" as ChannelId,
+  });
+  const storage = createMemoryStorage();
+  const lineageStore = createLineageStore(storage);
+  const base = createHookRunner(createPolicyEngine());
+  let denied = true;
+  const gateway = createMcpGateway({ hookRunner: base, lineageStore });
+  gateway.registerServer({
+    uri: "mcp://records",
+    name: "Records",
+    status: "CLASSIFIED",
+    classification: "PUBLIC",
+  });
+  const server = makeServer("records", [{
+    name: "read",
+    description: "",
+    inputSchema: { type: "object" },
+  }], "PUBLIC");
+  const selected = {
+    ...server,
+    server: {
+      callTool: () =>
+        Promise.resolve({
+          ok: true as const,
+          value: {
+            classification: "PUBLIC" as const,
+            content: "upstream data",
+          },
+        }),
+    },
+  };
+  const exec = createMcpExecutor({
+    gateway,
+    getServers: () => [selected],
+    getSession: () => session,
+  });
+  const agent = createOrchestrator({
+    providerRegistry: createProviderRegistry(),
+    tools: getMcpToolDefinitions([selected]),
+    hookRunner: {
+      async evaluateHook(hook, ctx) {
+        const result = await base.evaluateHook(hook, ctx);
+        return denied && hook === "POST_TOOL_RESPONSE"
+          ? { ...result, allowed: false, action: "BLOCK" }
+          : result;
+      },
+    },
+    toolExecutor: async (name, args, ctx) =>
+      await exec(name, args, ctx) ?? "unknown",
+  });
+  const tool = agent.getSessionTool("mcp_records_read", session);
+  assert(tool);
+  assert((await tool.invoke({})).blocked);
+  assertEquals(await lineageStore.getBySession(session.id), []);
+  denied = false;
+  assertEquals((await tool.invoke({})).resultText, "upstream data");
+  assertEquals((await lineageStore.getBySession(session.id)).length, 1);
+});
+
+Deno.test("a ScopeSentry metadata write requires an explicit MCP_TOOL_CALL ALLOW action", async () => {
+  const session = createSession({
+    userId: "owner" as UserId,
+    channelId: "owner" as ChannelId,
+  });
+  const base = createHookRunner(createPolicyEngine());
+  const gateway = createMcpGateway({
+    hookRunner: {
+      ...base,
+      async evaluateHook(hook, ctx) {
+        const decision = await base.evaluateHook(hook, ctx);
+        return hook === "MCP_TOOL_CALL"
+          ? { ...decision, allowed: true, action: "REQUIRE_APPROVAL" }
+          : decision;
+      },
+    },
+    lineageStore: createLineageStore(createMemoryStorage()),
+  });
+  gateway.registerServer({
+    uri: "mcp://scopesentry",
+    name: "Inventory",
+    status: "CLASSIFIED",
+    classification: "INTERNAL",
+  });
+  let calls = 0;
+  for (const toolName of ["create_project", "add_asset_tag"]) {
+    const result = await gateway.callTool({
+      serverUri: "mcp://scopesentry",
+      toolName,
+      arguments: { name: "fixture" },
+      session,
+      mcpServer: {
+        callTool() {
+          calls++;
+          return Promise.resolve({
+            ok: true,
+            value: { classification: "INTERNAL", content: "sent" },
+          });
+        },
+      },
+    });
+    assert(!result.ok);
+  }
+  assertEquals(calls, 0);
 });

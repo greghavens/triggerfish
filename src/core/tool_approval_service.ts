@@ -83,6 +83,7 @@ function buildToolApprovalService(path: string) {
   const key = randomBytes(32);
   const waits = new Map<string, {
     signal: AbortSignal;
+    turnSignal: AbortSignal;
     wake: () => void;
     canProject?: () => boolean;
     stale: () => unknown;
@@ -146,7 +147,17 @@ function buildToolApprovalService(path: string) {
       });
     },
     isWaiting(signal: AbortSignal) {
-      return [...waits.values()].some((wait) => wait.signal === signal);
+      return [...waits.values()].some((wait) =>
+        wait.signal === signal || wait.turnSignal === signal
+      );
+    },
+    hasReturnedApproval(id: string, sessionId: string, tool: string) {
+      const record = use((db) => db.read(toolApprovalOwnerScope, id));
+      return record?.sessionId === sessionId && record.tool === tool &&
+        record.status === "completed" &&
+        record.decision === "approved" &&
+        record.dispatchOutcome === "returned" &&
+        record.handlerReturnedAt !== undefined;
     },
     async wait(input: {
       readonly sessionId: string;
@@ -161,6 +172,8 @@ function buildToolApprovalService(path: string) {
       readonly advise?: (input: PendingApprovalAdvice) => Promise<void>;
       readonly authorizeAdvice?: PendingApprovalAdvice["authorize"];
       readonly signal: AbortSignal;
+      /** Socket reconnect attaches to the original turn while a child is waiting. */
+      readonly turnSignal?: AbortSignal;
     }) {
       const {
         sessionId,
@@ -279,6 +292,7 @@ function buildToolApprovalService(path: string) {
       );
       waits.set(id, {
         signal,
+        turnSignal: input.turnSignal ?? signal,
         wake,
         stale,
         canProject: (incident || scopeRule) && input.canProject,

@@ -290,12 +290,16 @@ export function createOperatorSentinelRuns(
             nodeId: nodeId ?? null,
             status,
           })) ?? [],
-        workerHistory: adaptive?.modelReviewStates.slice(0, 8)
-          .map(({ taskId, status, attempts }) => ({
-            taskId,
-            status,
-            attempts,
-          })) ?? [],
+        workerHistory:
+          adaptive?.modelReviewStates.toSorted((a, b) =>
+            Number(!!b.pendingScopeConflict) - Number(!!a.pendingScopeConflict)
+          ).slice(0, 8)
+            .map(({ taskId, status, attempts, pendingScopeConflict }) => ({
+              taskId,
+              status,
+              attempts,
+              ...(pendingScopeConflict && { pendingScopeConflict }),
+            })) ?? [],
       },
     };
   }

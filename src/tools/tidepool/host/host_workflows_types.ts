@@ -58,6 +58,7 @@ export interface MinimalWorkflowStore {
 export type WorkflowExecutorFn = (
   name: string,
   input: Record<string, unknown>,
+  signal?: AbortSignal,
 ) => Promise<string | null>;
 
 /** Minimal cron manager interface to avoid cross-layer imports. */
@@ -192,6 +193,7 @@ export interface TidepoolWorkflowsHandler {
   startRun(
     name: string,
     sessionTaint: ClassificationLevel,
+    signal?: AbortSignal,
   ): Promise<Record<string, unknown>>;
   /** Schedule a workflow as a cron job. */
   scheduleRun(

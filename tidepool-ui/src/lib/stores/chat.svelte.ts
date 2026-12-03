@@ -31,6 +31,15 @@ let _sideEntries: SideEntry[] = $state([]);
 let _sideStatus = $state("");
 let _sideVisible = $state(false);
 let _sideRunning = $state(false);
+let _ownerQuestion = $state<{nonce: string; message: string; error?: string; annotation?: {png: string; width: number; height: number}} | null>(null);
+
+export function getOwnerQuestion() {
+  return _ownerQuestion;
+}
+
+export function replyToOwnerQuestion(answer: string | null) {
+  if (_ownerQuestion) send({type: "owner_question_reply", nonce: _ownerQuestion.nonce, answer});
+}
 
 export function getSideQuestions() {
   return {
@@ -193,7 +202,7 @@ export function sendMessage(text: string): void {
   });
 
   _thinking = true;
-  send({ type: "message", content });
+  send({ type: "message", content, supportsOwnerQuestions: true });
 }
 
 /** Cancel the current generation. */
@@ -203,6 +212,7 @@ export function cancelGeneration(): void {
 
 /** Clear all chat state. */
 export function clearChat(): void {
+  _ownerQuestion = null;
   _sideEntries = [];
   _sideStatus = "";
   _sideVisible = false;
@@ -285,6 +295,16 @@ function handleMessage(msg: Record<string, unknown>): void {
   const type = msg.type as string;
 
   switch (type) {
+    case "owner_question":
+      _ownerQuestion = {nonce: String(msg.nonce), message: String(msg.message),
+        annotation: msg.annotation as {png:string; width:number; height:number} | undefined};
+      break;
+    case "owner_question_invalid":
+      if (_ownerQuestion && _ownerQuestion.nonce === msg.nonce) _ownerQuestion.error = String(msg.message);
+      break;
+    case "owner_question_closed":
+      if (_ownerQuestion?.nonce === msg.nonce) _ownerQuestion = null;
+      break;
     case "side_started":
       _sideVisible = true;
       _sideRunning = true;
@@ -448,6 +468,7 @@ onTopic("chat", handleMessage);
 /** Reset thinking and pending flags when the WebSocket disconnects. */
 function handleShellMessage(msg: Record<string, unknown>): void {
   if (msg.type === "ws_disconnected") {
+    _ownerQuestion = null;
     if (_sentinelMode) clearChat();
     _thinking = false;
     _bumpersTogglePending = false;

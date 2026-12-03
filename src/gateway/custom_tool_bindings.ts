@@ -20,7 +20,7 @@ import type {
 
 interface Binding {
   readonly name: string;
-  readonly component: "providers" | "config";
+  readonly component: "providers" | "config" | "skills";
   readonly cronJobId?: string;
   readonly delegated?: DelegatedObservationSource;
 }
@@ -30,6 +30,11 @@ type DiagnosticRecipient =
   | { readonly delegated: DelegatedObservationSource };
 
 const exactId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+const diagnosticCatalog: Record<Binding["component"], string> = {
+  config: "Report whether the platform configuration is loaded.",
+  providers: "Report the configured default provider name.",
+  skills: "Count discoverable skills by installation source.",
+};
 
 function parseDelegated(
   value: unknown,
@@ -48,12 +53,12 @@ function parseDelegated(
 export const customToolManage: ToolDefinition = {
   name: customToolManageName,
   description:
-    "Review an exact operator-staged diagnostic binding with inspect, list active bindings, or request approval to test or apply the reviewed revision. Testing does not register the tool. Read status for an active revision to retire.",
+    "List supported operations with catalog. Inspect a staged diagnostic to review the current and proposed bindings, then request owner approval to test or apply that revision. List active bindings or use status to select a revision to retire.",
   parameters: {
     action: {
       type: "string",
       description: "Management operation",
-      enum: ["list", "inspect", "test", "apply", "status", "retire"],
+      enum: ["catalog", "list", "inspect", "test", "apply", "status", "retire"],
       required: true,
     },
     name: { type: "string", description: "Exact staged custom tool name." },
@@ -76,7 +81,10 @@ function parseBinding(raw: unknown): Binding | undefined {
     Object.keys(raw).length ===
       (cronJobId === undefined && rawDelegated === undefined ? 2 : 3) &&
     isCustomToolName(name) &&
-    (component === "providers" || component === "config") &&
+    (component === "providers" || component === "config" ||
+      component === "skills") &&
+    (component !== "skills" ||
+      (rawDelegated === undefined && cronJobId === undefined)) &&
     (rawDelegated === undefined || (delegated && cronJobId === undefined)) &&
     (cronJobId === undefined ||
       (typeof cronJobId === "string" &&
@@ -222,9 +230,9 @@ export function createCustomToolBindings(baseDir: string) {
       db.prepare(bindingQuery + " ORDER BY tool.name LIMIT 64").all()
         .flatMap((row) => {
           const binding = storedBinding(row);
-          return binding &&
+          return binding && typeof row.revision === "string" &&
               matchesRecipient(binding, recipient)
-            ? [binding]
+            ? [{ ...binding, revision: row.revision }]
             : [];
         })
     );
@@ -269,8 +277,9 @@ export function createCustomToolBindings(baseDir: string) {
     definitions(recipient?: DiagnosticRecipient): ToolDefinition[] {
       try {
         if (!privateFile(databasePath)) return [];
-        return active(recipient).map(({ name, component }) => ({
+        return active(recipient).map(({ name, component, revision }) => ({
           name,
+          bindingRevision: revision,
           description:
             `Read the approved Triggerfish ${component} health diagnostic.`,
           parameters: {},
@@ -288,9 +297,23 @@ export function createCustomToolBindings(baseDir: string) {
       const { action, name } = args;
       const mutation = parseCustomToolMutation(customToolManageName, args);
       try {
+        if (action === "catalog" && Object.keys(args).length === 1) {
+          return JSON.stringify({
+            operations: Object.entries(diagnosticCatalog).map((
+              [component, description],
+            ) => ({
+              tool: "healthcheck",
+              args: { components: [component] },
+              description,
+            })),
+            _classification: "INTERNAL",
+          });
+        }
         if (action === "list" && Object.keys(args).length === 1) {
           return JSON.stringify({
-            bindings: active(),
+            bindings: active().map(({ revision: _revision, ...binding }) =>
+              binding
+            ),
             _classification: "INTERNAL",
           });
         }
@@ -298,7 +321,14 @@ export function createCustomToolBindings(baseDir: string) {
           action === "inspect" && isCustomToolName(name) &&
           Object.keys(args).length === 2
         ) {
-          const selected = withStore((db) => review(db, name));
+          const selected = withStore((db) => {
+            const proposal = review(db, name);
+            if (!proposal) return;
+            const row = db.prepare(bindingQuery + " WHERE tool.name = ?").get(
+              name,
+            );
+            return { ...proposal, previous: storedBinding(row) ?? null };
+          });
           return selected
             ? JSON.stringify({ ...selected, _classification: "INTERNAL" })
             : "Error: The operator proposal is unavailable.";
@@ -441,6 +471,7 @@ function exactDiagnosticResult(
       typeof result.diagnostic !== "string"
     ) return;
     const report: string = result.diagnostic;
+    if (binding.component === "skills") return; // Skill installation counts are owner-only.
     if (binding.component === "config") {
       return report ===
           "# Healthcheck Report\n\n[OK] config: Configuration loaded\n\nOverall: HEALTHY"

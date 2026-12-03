@@ -113,7 +113,7 @@ export function buildWebTools(
         const startedAt = new Date().toISOString();
         const result = await webFetcher.fetch(url, options);
         if (
-          !result.ok || options?.captureForSentinel !== true ||
+          !result.ok || !options?.stageSentinelCapture ||
           result.value.directResponse !== true
         ) return result;
         const requested = URL.parse(url);
@@ -127,16 +127,28 @@ export function buildWebTools(
             "INTERNAL",
           )
         ) {
-          try {
-            await publishSentinelWebCapture(
-              capturePath,
-              response.origin,
-              result.value.statusCode,
-              startedAt,
-            );
-          } catch {
-            log.warn("Sentinel could not publish web fetch metadata");
-          }
+          const observation = {
+            origin: response.origin,
+            method: "GET" as const,
+            status: result.value.statusCode,
+            startedAt,
+          };
+          await options.stageSentinelCapture(observation, async (isCurrent) => {
+            try {
+              await publishSentinelWebCapture(
+                capturePath,
+                observation.origin,
+                observation.status,
+                observation.startedAt,
+                isCurrent,
+                (origin) =>
+                  origins.has(origin) && domainPolicy.isAllowed(origin) &&
+                  canFlowTo(domainPolicy.getClassification(origin), "INTERNAL"),
+              );
+            } catch {
+              log.warn("Sentinel could not publish web fetch metadata");
+            }
+          });
         }
         return result;
       },

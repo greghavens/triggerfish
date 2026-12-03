@@ -12,6 +12,8 @@ import type {
   Result,
 } from "../../core/types/classification.ts";
 import type { SessionState } from "../../core/types/session.ts";
+import { socketPermitsOwnerTools } from "../../core/owner_socket.ts";
+import { isTerminalTool } from "../../core/terminal_tool.ts";
 import type {
   HistoryEntry,
   ProcessMessageOptions,
@@ -83,9 +85,24 @@ export function resolveActiveToolList(
     : state.baseTools;
 
   const afterSkill = applySkillFiltering(allTools, state);
-  if (!state.config.filterTools) return afterSkill;
-  const isOwner = state.config.isOwnerSession?.() ?? true;
-  return state.config.filterTools(afterSkill, isOwner);
+  const isOwner = state.config.isOwnerSession?.();
+  const roleTools = state.config.filterTools?.(afterSkill, isOwner ?? true) ??
+    afterSkill;
+  const visible =
+    !socketPermitsOwnerTools() || state.config.isTriggerSession?.()
+      ? roleTools.filter((t) =>
+        !isTerminalTool(t.name) && !t.mcpTarget?.exactArgumentsDigest &&
+        t.name !== "ask_user_question"
+      )
+      : roleTools;
+  if (!visible.some(({ name }) => isTerminalTool(name))) return visible;
+  // A skill needs both its declared terminal operation and the underlying shell grant.
+  const hasWorkspaceShell = visible.some((tool) =>
+    tool.name === "run_command" && state.baseTools.includes(tool)
+  );
+  return isOwner === true && hasWorkspaceShell
+    ? visible
+    : visible.filter(({ name }) => !isTerminalTool(name));
 }
 
 /** Apply skill-based tool filtering when an active skill context is present. */
@@ -190,7 +207,7 @@ export interface AgentLoopContext {
   readonly state: OrchestratorState;
   readonly session: SessionState;
   readonly systemPrompt: string;
-  readonly history: HistoryEntry[];
+  history: HistoryEntry[];
   readonly sessionKey: string;
   readonly targetClassification: ClassificationLevel;
   readonly signal: AbortSignal | undefined;

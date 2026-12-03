@@ -17,6 +17,7 @@ import {
 import { createSession } from "../../src/core/types/session.ts";
 import type { ChannelId, UserId } from "../../src/core/types/session.ts";
 import type { ClassificationLevel } from "../../src/core/types/classification.ts";
+import type { ToolDefinition } from "../../src/core/types/tool.ts";
 import type { LlmProvider } from "../../src/agent/llm.ts";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import type { PathClassifier } from "../../src/core/security/path_classification.ts";
@@ -31,26 +32,25 @@ function makeHookRunner() {
 }
 
 function mockPathClassifier(): PathClassifier {
-  return {
-    classify(path: string) {
-      if (path.includes("confidential")) {
-        return {
-          classification: "CONFIDENTIAL" as ClassificationLevel,
-          source: "configured" as const,
-        };
-      }
-      if (path.includes("restricted")) {
-        return {
-          classification: "RESTRICTED" as ClassificationLevel,
-          source: "configured" as const,
-        };
-      }
+  const classify: PathClassifier["classify"] = (path) => {
+    if (path.includes("confidential")) {
       return {
-        classification: "INTERNAL" as ClassificationLevel,
-        source: "default" as const,
+        classification: "CONFIDENTIAL" as ClassificationLevel,
+        source: "configured" as const,
       };
-    },
+    }
+    if (path.includes("restricted")) {
+      return {
+        classification: "RESTRICTED" as ClassificationLevel,
+        source: "configured" as const,
+      };
+    }
+    return {
+      classification: "INTERNAL" as ClassificationLevel,
+      source: "default" as const,
+    };
   };
+  return { classify, classifyRealPath: classify };
 }
 
 function mockDomainClassifier(): DomainClassifier {
@@ -135,7 +135,7 @@ Deno.test("SMOKE: full taint lifecycle — read → escalate → write-down bloc
   registry.register(provider);
   registry.setDefault("scenario");
 
-  const toolDefs = [
+  const toolDefs: ToolDefinition[] = [
     {
       name: "read_file",
       description: "Read",
@@ -223,8 +223,9 @@ Deno.test("SMOKE: full taint lifecycle — read → escalate → write-down bloc
   );
 });
 
-Deno.test("SMOKE: browser_navigate with no floor — PUBLIC session allowed directly", async () => {
-  const log: string[] = [];
+Deno.test("SMOKE: browser navigation with no tool floor still enforces the destination domain and output classification", async () => {
+  const executed: { url: unknown; taint: ClassificationLevel }[] = [];
+  const delivered: { result: string; blocked: boolean }[] = [];
 
   let sessionTaint: ClassificationLevel = "PUBLIC";
   const order: Record<string, number> = {
@@ -234,10 +235,9 @@ Deno.test("SMOKE: browser_navigate with no floor — PUBLIC session allowed dire
     RESTRICTED: 3,
   };
 
-  // LLM calls browser_navigate from a PUBLIC session.
-  // browser_navigate has no floor — it should be allowed immediately without
-  // any taint escalation requirement.
+  // The classifier grants public-forum.com PUBLIC and defaults ibm.com to INTERNAL.
   const toolSequence = [
+    { name: "browser_navigate", args: { url: "https://public-forum.com" } },
     { name: "browser_navigate", args: { url: "https://ibm.com" } },
   ];
   let toolIdx = 0;
@@ -270,7 +270,7 @@ Deno.test("SMOKE: browser_navigate with no floor — PUBLIC session allowed dire
   registry.register(provider);
   registry.setDefault("scenario");
 
-  const toolDefs = [
+  const toolDefs: ToolDefinition[] = [
     {
       name: "browser_navigate",
       description: "Navigate",
@@ -293,26 +293,20 @@ Deno.test("SMOKE: browser_navigate with no floor — PUBLIC session allowed dire
     providerRegistry: registry,
     tools: toolDefs,
     // deno-lint-ignore require-await
-    toolExecutor: async (name, _input) => `${name} result`,
+    toolExecutor: async (_name, input) => {
+      executed.push({ url: input.url, taint: sessionTaint });
+      return `Navigation result for ${input.url}`;
+    },
     domainClassifier: mockDomainClassifier(),
     toolFloorRegistry,
     getSessionTaint: () => sessionTaint,
-    escalateTaint: (level: ClassificationLevel, reason: string) => {
-      const prev = sessionTaint;
-      if (order[level] > order[sessionTaint]) {
-        sessionTaint = level;
-      }
-      log.push(`ESCALATE: ${prev} → ${sessionTaint} (${reason})`);
+    escalateTaint: (level: ClassificationLevel) => {
+      if (order[level] > order[sessionTaint]) sessionTaint = level;
     },
     isOwnerSession: () => true,
     onEvent: (event) => {
-      if (event.type === "tool_call") {
-        log.push(`TOOL_CALL: ${event.name} [taint=${sessionTaint}]`);
-      }
-      if (event.type === "tool_result") {
-        log.push(
-          `TOOL_RESULT: ${event.name} blocked=${event.blocked} [taint=${sessionTaint}]`,
-        );
+      if (event.type === "tool_result" && event.name === "browser_navigate") {
+        delivered.push({ result: event.result, blocked: event.blocked });
       }
     },
   });
@@ -323,26 +317,20 @@ Deno.test("SMOKE: browser_navigate with no floor — PUBLIC session allowed dire
   });
   const result = await orchestrator.executeAgentTurn({
     session,
-    message: "Open ibm.com",
+    message: "Open public-forum.com, then ibm.com.",
     targetClassification: "PUBLIC",
   });
 
-  console.log("\n── Browser Navigate (no floor) Log ──");
-  for (const entry of log) {
-    console.log(`  ${entry}`);
-  }
-  console.log(`  FINAL TAINT: ${sessionTaint}`);
-  console.log("────────────────────────────────────────\n");
-
   assertEquals(result.ok, true);
-
-  // browser_navigate should NOT be blocked — no floor means PUBLIC sessions are allowed
-  const navResult = log.find((l) =>
-    l.includes("TOOL_RESULT: browser_navigate")
-  );
-  assertEquals(
-    navResult?.includes("blocked=false"),
-    true,
-    "browser_navigate should NOT be blocked for PUBLIC session",
-  );
+  assertEquals(executed, [
+    { url: "https://public-forum.com", taint: "PUBLIC" },
+    { url: "https://ibm.com", taint: "INTERNAL" },
+  ]);
+  assertEquals(delivered, [
+    {
+      result: "Navigation result for https://public-forum.com",
+      blocked: false,
+    },
+    { result: "Tool result withheld by the output policy.", blocked: true },
+  ]);
 });

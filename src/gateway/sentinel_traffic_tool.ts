@@ -67,6 +67,11 @@ export const sentinelTrafficSearchTool: ToolDefinition = {
       description:
         "Exact retained HTTP hostname with optional port, across HTTP and HTTPS. Use brackets for IPv6. Omit scheme, path and credentials.",
     },
+    metadataContains: {
+      type: "string",
+      description:
+        "Literal text in a retained DNS hostname, HTTP origin or explicitly reviewed route.",
+    },
     urlContains: {
       type: "string",
       description:

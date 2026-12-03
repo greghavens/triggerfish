@@ -220,6 +220,10 @@ export interface ConfiguredMcpServer {
   readonly url?: string;
   /** A keychain: reference used only by the reviewed ScopeSentry HTTPS endpoint. */
   readonly api_key_ref?: string;
+  /** Optional exact read operations on the authenticated retained-inventory connector. */
+  readonly additional_inventory_reads?: readonly string[];
+  /** Exact arguments the operator granted to each inventory management method. */
+  readonly inventory_write_requests?: Readonly<Record<string, string>>;
   readonly classification?: string;
   readonly enabled?: boolean;
   readonly tool_call_timeout_ms?: number;
@@ -317,6 +321,10 @@ export interface TriggerFishConfig {
       readonly owner: string;
       readonly repo: string;
       readonly repository_id: number;
+      readonly dependency_review?: {
+        readonly base: string;
+        readonly head: string;
+      };
     }[];
   };
   readonly web?: {

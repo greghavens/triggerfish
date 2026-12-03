@@ -87,7 +87,11 @@ export interface McpClient {
   /** List available tools from the MCP server. */
   listTools(): Promise<readonly McpToolDefinition[]>;
   /** Call a tool on the MCP server. */
-  callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult>;
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+    isCurrent?: () => boolean,
+  ): Promise<McpToolResult>;
   /** List available resources from the MCP server. */
   listResources(): Promise<readonly McpResource[]>;
 }
@@ -130,6 +134,7 @@ export function createMcpClient(
   async function sendRequest(
     method: string,
     params?: Record<string, unknown>,
+    isCurrent?: () => boolean,
   ): Promise<JsonRpcResponse> {
     signal?.throwIfAborted();
     const request = formatRequest(method, params);
@@ -144,7 +149,7 @@ export function createMcpClient(
     signal?.addEventListener("abort", abort, { once: true });
     try {
       const [, result] = await Promise.all([
-        transport.send(JSON.stringify(request)),
+        transport.send(JSON.stringify(request), isCurrent),
         response.promise,
       ]);
       return result;
@@ -196,11 +201,12 @@ export function createMcpClient(
     async callTool(
       name: string,
       args: Record<string, unknown>,
+      isCurrent?: () => boolean,
     ): Promise<McpToolResult> {
       const response = await sendRequest("tools/call", {
         name,
         arguments: args,
-      });
+      }, isCurrent);
 
       if (response.error) {
         throw new Error(`tools/call failed: ${response.error.message}`);

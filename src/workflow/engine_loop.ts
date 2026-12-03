@@ -113,7 +113,7 @@ export function dispatchTask(
     case "emit":
       return emitWorkflowEvent(task, context, events);
     case "wait":
-      return executeWaitTask(task, context);
+      return executeWaitTask(task, context, options.signal);
     case "run":
       return invokeRunTask(
         entry.name,

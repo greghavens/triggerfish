@@ -342,6 +342,10 @@ export interface SentinelAdaptive {
     readonly attempts: number;
     readonly status: string;
     readonly retryable: boolean;
+    readonly pendingScopeConflict?: {
+      readonly reason: string;
+      readonly attempt: number;
+    };
     readonly archivedProgress?: boolean;
     readonly progressSteps?: readonly SentinelTraceStep[];
   }[];

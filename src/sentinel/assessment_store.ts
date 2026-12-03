@@ -3062,6 +3062,27 @@ export function readSentinelOperatingConstraints(
   return operatingConstraintRecords(path, runId, 1, throughRevision)[0];
 }
 
+/** Effective present-day restrictions for reopening data from a retained run in this case. */
+export function readCurrentSentinelEvidenceConstraints(
+  path: string,
+  runId: string,
+): SentinelOperatingConstraints | undefined {
+  const run = readSentinelOperatingConstraints(path, runId)?.constraints;
+  const latestRun = readSentinelAssessment(path)?.plan.runId;
+  if (!latestRun || latestRun === runId) return run;
+  const current = readSentinelOperatingConstraints(path, latestRun)
+    ?.constraints;
+  if (!current) return run;
+  if (!run) return current;
+  const allowedAssetIds = run.allowedAssetIds && current.allowedAssetIds
+    ? run.allowedAssetIds.filter((id) => current.allowedAssetIds!.includes(id))
+    : run.allowedAssetIds ?? current.allowedAssetIds;
+  return {
+    deniedKinds: [...new Set([...run.deniedKinds, ...current.deniedKinds])],
+    ...(allowedAssetIds !== undefined && { allowedAssetIds }),
+  };
+}
+
 export function readSentinelOperatingConstraintVersion(
   path: string,
   runId: string,

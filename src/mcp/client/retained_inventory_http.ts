@@ -1,7 +1,11 @@
 /** Bounded Streamable HTTP requests for a reviewed retained-inventory endpoint. */
 
 import { safeFetchWithRedirects } from "../../core/security/mod.ts";
-import { isRetainedInventoryOperation } from "../retained_inventory.ts";
+import {
+  type InventoryWriteRequests,
+  isRetainedInventoryOperation,
+  matchesInventoryWrite,
+} from "../retained_inventory.ts";
 import type { Transport } from "./transport.ts";
 
 export const retainedInventoryProtocolVersion = "2025-06-18";
@@ -12,7 +16,7 @@ const maxResponseBytes = 1_048_576;
 interface InventoryRpcMessage {
   readonly id?: number;
   readonly method?: string;
-  readonly params?: { readonly name?: string };
+  readonly params?: { readonly name?: string; readonly arguments?: unknown };
   readonly result?: { readonly protocolVersion?: string };
   readonly error?: unknown;
 }
@@ -89,6 +93,8 @@ export class RetainedInventoryHttpTransport implements Transport {
     private readonly getCredential: () => Promise<string | undefined>,
     private readonly timeoutMs: number,
     private readonly request = safeFetchWithRedirects,
+    private readonly additionalReads: readonly string[] = [],
+    private readonly writeRequests: InventoryWriteRequests = {},
   ) {}
 
   connect(signal?: AbortSignal): Promise<void> {
@@ -109,16 +115,19 @@ export class RetainedInventoryHttpTransport implements Transport {
     this.#handlers.push(handler);
   }
 
-  async send(message: string): Promise<void> {
+  async send(message: string, isCurrent?: () => boolean): Promise<void> {
     const rpc = JSON.parse(message) as InventoryRpcMessage;
     const connection = this.#connection;
     const initial = rpc.method === "initialize";
     const notification = rpc.method === "notifications/initialized";
+    const name = rpc.params?.name;
+    const permitted =
+      isRetainedInventoryOperation(name, this.additionalReads) ||
+      matchesInventoryWrite(name, rpc.params?.arguments, this.writeRequests);
     if (
       !connection || (initial ? !!this.#protocol : !this.#protocol) ||
       (!initial && !notification && rpc.method !== "tools/list" &&
-        !(rpc.method === "tools/call" &&
-          isRetainedInventoryOperation(rpc.params?.name))) ||
+        !(rpc.method === "tools/call" && permitted)) ||
       (notification ? rpc.id !== undefined : !Number.isSafeInteger(rpc.id))
     ) throw unavailable();
     try {
@@ -129,7 +138,7 @@ export class RetainedInventoryHttpTransport implements Transport {
       const credential = await this.getCredential();
       if (
         !credential || !/^[A-Za-z0-9._~+/:=-]{8,2048}$/.test(credential) ||
-        signal.aborted
+        signal.aborted || (isCurrent && !isCurrent())
       ) throw unavailable();
       const reply = await this.request(
         this.endpoint,
@@ -148,7 +157,8 @@ export class RetainedInventoryHttpTransport implements Transport {
         undefined,
         {
           maxRedirects: 0,
-          isUrlAllowed: (url) => url === this.endpoint,
+          isUrlAllowed: (url) =>
+            url === this.endpoint && (isCurrent?.() ?? true),
         },
       );
       if (!reply.ok) throw unavailable();

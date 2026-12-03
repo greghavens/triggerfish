@@ -320,10 +320,95 @@ export function readSentinelGitHubBranchProtection(
   );
 }
 
+/** Fixed GitHub dependency-graph endpoint. Both revisions come from the operator's mapping. */
+export function dependencyReviewUrl(
+  owner: string,
+  repo: string,
+  pair: { base: string; head: string },
+) {
+  if (
+    !/^[0-9a-f]{40}$/.test(pair.base) || !/^[0-9a-f]{40}$/.test(pair.head) ||
+    pair.base === pair.head
+  ) throw new Error("Invalid configured dependency review commits.");
+  return `${
+    sentinelGitHubRepositoryUrl(owner, repo)
+  }/dependency-graph/compare/${pair.base}...${pair.head}`;
+}
+
+/** Compare registered manifests remotely and expose a bounded projection of added vulnerable versions. */
+export function readGitHubDependencyReview(
+  owner: string,
+  repo: string,
+  pair: { base: string; head: string },
+  options: SentinelGitHubWorkflowOptions,
+) {
+  return readSentinelGitHubJson(
+    dependencyReviewUrl(owner, repo, pair),
+    options,
+    (body, headers) => {
+      if (
+        !Array.isArray(body) || body.length > 500 || headers.has("link")
+      ) throw new Error("Unsupported dependency comparison size.");
+      let added = 0, removed = 0, advisoryMatches = 0;
+      const sample: {
+        package: string;
+        version: string;
+        advisory: string;
+        severity: string;
+      }[] = [];
+      for (const row of body) {
+        const { change_type, name, version, vulnerabilities } = record(row);
+        if (change_type === "removed") {
+          removed++;
+          continue;
+        }
+        if (
+          change_type !== "added" || !Array.isArray(vulnerabilities) ||
+          vulnerabilities.length > 256
+        ) throw new Error("Invalid dependency comparison.");
+        added++;
+        for (const raw of vulnerabilities) {
+          const { severity, advisory_ghsa_id } = record(raw);
+          if (
+            typeof name !== "string" ||
+            !/^[@A-Za-z0-9][A-Za-z0-9._+@:/-]{0,159}$/.test(name) ||
+            typeof version !== "string" ||
+            !/^[A-Za-z0-9][A-Za-z0-9._:+~-]{0,95}$/.test(version) ||
+            typeof advisory_ghsa_id !== "string" ||
+            !/^GHSA-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}-[23456789cfghjmpqrvwx]{4}$/
+              .test(advisory_ghsa_id) ||
+            typeof severity !== "string" ||
+            !["low", "moderate", "medium", "high", "critical", "unknown"]
+              .includes(severity)
+          ) throw new Error("Invalid dependency advisory.");
+          advisoryMatches++;
+          if (sample.length < 8) {
+            sample.push({
+              package: name,
+              version,
+              advisory: advisory_ghsa_id,
+              severity,
+            });
+          }
+        }
+      }
+      return {
+        added,
+        removed,
+        advisoryMatches,
+        sample,
+        snapshotWarnings: headers.has(
+          "x-github-dependency-graph-snapshot-warnings",
+        ),
+      };
+    },
+  );
+}
+
 async function readSentinelGitHubJson<T>(
   url: string,
   options: SentinelGitHubWorkflowOptions,
-  project: (body: unknown) => T,
+  project: (body: unknown, headers: Headers) => T,
 ): Promise<T> {
   if (
     typeof options.token !== "string" || !/^[!-~]{1,512}$/.test(options.token)
@@ -366,7 +451,10 @@ async function readSentinelGitHubJson<T>(
         await result.value.body?.cancel();
         throw failed;
       }
-      return project(await readBody(result.value, signal));
+      return project(
+        await readBody(result.value, signal),
+        result.value.headers,
+      );
     };
     return await Promise.race([read(), deadline]);
   } catch {

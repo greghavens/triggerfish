@@ -8,6 +8,7 @@ import { isIP } from "node:net";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import { DatabaseSync } from "node:sqlite";
 import {
+  readCurrentSentinelEvidenceConstraints,
   readSentinelAssessmentRevision,
   readSentinelOperatingConstraints,
   readSentinelRunIdForRevision,
@@ -53,6 +54,7 @@ export interface SentinelTrafficReceiptQuery {
   readonly origin?: string;
   readonly authority?: string;
   readonly urlContains?: string;
+  readonly metadataContains?: string;
   readonly hostname?: string;
   readonly method?: string;
   readonly status?: number;
@@ -543,7 +545,7 @@ export function readSentinelTrafficAssetScope(path: string, revision: number) {
   if (!runId || !snapshot) return;
   const saved = readSentinelOperatingConstraints(path, runId, revision)
     ?.constraints;
-  const current = readSentinelOperatingConstraints(path, runId)?.constraints;
+  const current = readCurrentSentinelEvidenceConstraints(path, runId);
   const priorAssets = saved?.allowedAssetIds && new Set(saved.allowedAssetIds);
   const currentAssets = current?.allowedAssetIds &&
     new Set(current.allowedAssetIds);
@@ -653,6 +655,7 @@ export function validSentinelTrafficReceiptQuery(
     origin,
     authority,
     urlContains,
+    metadataContains,
     method,
     status,
     from,
@@ -674,6 +677,10 @@ export function validSentinelTrafficReceiptQuery(
       (typeof urlContains !== "string" || urlContains.length > 128 ||
         !/^[a-z0-9.:[\]/_{}%~-]+$/i.test(urlContains) ||
         redactCredentialText(urlContains) !== urlContains)) ||
+    (metadataContains !== undefined &&
+      (typeof metadataContains !== "string" || metadataContains.length > 128 ||
+        !metadataContains.trim() || /[\p{Cc}\p{Cf}]/u.test(metadataContains) ||
+        redactCredentialText(metadataContains) !== metadataContains)) ||
     (method !== undefined && !METHODS.has(method)) ||
     (status !== undefined &&
       (!Number.isInteger(status) ||
@@ -705,6 +712,7 @@ export function readSentinelTrafficReceiptPage(
     origin,
     authority,
     urlContains,
+    metadataContains,
     method,
     status,
     from,
@@ -724,6 +732,7 @@ export function readSentinelTrafficReceiptPage(
   if (!available) return undefined;
   const selectedAuthority = parseHttpAuthority(authority);
   const urlSubstring = urlContains?.toLowerCase();
+  const metadataSubstring = metadataContains?.toLowerCase();
   const phrase = bodyContains?.toLowerCase();
   const header = headerContains?.toLowerCase();
   const results = available.filter(
@@ -739,7 +748,12 @@ export function readSentinelTrafficReceiptPage(
     ) => {
       const http = "origin" in observation;
       const at = http ? observation.startedAt : observation.timestamp;
-      return (family === undefined || source === family) &&
+      const label = http
+        ? observation.origin + (observation.reviewedRoute ?? "")
+        : observation.hostname;
+      return (metadataSubstring === undefined ||
+        label.toLowerCase().includes(metadataSubstring)) &&
+        (family === undefined || source === family) &&
         (assetId === undefined || assetIds.includes(assetId)) &&
         (hostname === undefined ||
           (!http && observation.hostname === hostname)) &&
@@ -774,6 +788,7 @@ export function readSentinelTrafficReceiptPage(
     status,
     from,
     until,
+    ...(metadataSubstring === undefined ? [] : ["metadata", metadataSubstring]),
     ...(phrase === undefined ? [] : ["reviewed-text", phrase]),
     ...(header === undefined ? [] : ["reviewed-header", header]),
     ...(urlSubstring === undefined ? [] : ["retained-url", urlSubstring]),

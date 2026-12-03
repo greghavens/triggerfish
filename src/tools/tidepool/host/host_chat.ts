@@ -11,6 +11,7 @@
 import type { ChatClientMessage, ChatSession } from "../../../gateway/chat.ts";
 import type { createSentinelSocketMode } from "../../../gateway/sentinel_socket_mode.ts";
 import { createSideQuestionSocket } from "../../../gateway/side_question.ts";
+import type { createOwnerQuestionSocket } from "../../../gateway/owner_question.ts";
 import type { MessageContent } from "../../../core/image/content.ts";
 import { trySendSocketPayload } from "./host_broadcast.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
@@ -19,12 +20,14 @@ const log = createLogger("tidepool-chat");
 
 /** Mutable holder so event-listener closures can read/write the current AbortController. */
 export interface AbortControllerRef {
+  questions?: ReturnType<typeof createOwnerQuestionSocket>;
   current: AbortController | null;
   side?: ReturnType<typeof createSideQuestionSocket>;
 }
 
 /** Context needed to dispatch a client chat message. */
 export interface ChatDispatchContext {
+  readonly questions?: ReturnType<typeof createOwnerQuestionSocket>;
   readonly socket: WebSocket;
   readonly chatSession: ChatSession;
   readonly ref: AbortControllerRef;
@@ -86,6 +89,10 @@ export function dispatchClientChatMessage(
     ctx.chatSession.handleSecretPromptResponse(msg.nonce, msg.value);
     return;
   }
+  if (msg.type === "owner_question_reply") {
+    ctx.questions?.reply(msg.nonce, msg.answer);
+    return;
+  }
   if (msg.type === "credential_prompt_response") {
     log.debug("Dispatching credential prompt response", {
       operation: "dispatchClientChatMessage",
@@ -140,7 +147,11 @@ export function dispatchClientChatMessage(
     return;
   }
   if (msg.type === "message" && isNonEmptyContent(msg.content)) {
-    void executeAgentTurnFromSocket(msg.content, ctx);
+    void executeAgentTurnFromSocket(
+      msg.content,
+      ctx,
+      msg.supportsOwnerQuestions === true,
+    );
   }
 }
 
@@ -167,6 +178,7 @@ function dispatchCancelMessage(
 async function executeAgentTurnFromSocket(
   content: MessageContent,
   ctx: ChatDispatchContext,
+  supportsOwnerQuestions: boolean,
 ): Promise<void> {
   if (ctx.ref.current) return;
   const controller = new AbortController();
@@ -180,7 +192,11 @@ async function executeAgentTurnFromSocket(
   try {
     const handled = await ctx.sentinelMode?.handle(content, send, signal);
     if (!handled && !signal.aborted) {
-      await ctx.chatSession.executeAgentTurn(content, send, signal);
+      const turn = () =>
+        ctx.chatSession.executeAgentTurn(content, send, signal);
+      if (ctx.questions && supportsOwnerQuestions) {
+        await ctx.questions.run(send, signal, turn);
+      } else await turn();
     }
   } catch (err) {
     log.warn("Tidepool chat turn failed", { err });

@@ -5,17 +5,176 @@
  * from the LLM-visible tool list for non-owner sessions, while
  * preserving safe tools that non-owners may invoke.
  */
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import type { ToolDefinition } from "../../src/core/types/tool.ts";
 import {
   filterToolsForRole,
   OWNER_ONLY_TOOLS,
 } from "../../src/gateway/tools/defs/role_filter.ts";
+import { ownerQuestionTool } from "../../src/gateway/owner_question.ts";
+import { isTerminalTool } from "../../src/core/terminal_tool.ts";
+import { terminalToolDefinitions } from "../../src/gateway/tools/defs/terminal_defs.ts";
+import {
+  resolveToolsForProfile,
+  TOOL_PROFILES,
+} from "../../src/gateway/tools/defs/tool_profiles.ts";
+import { sentinelBuiltinToolDefinitions } from "../../src/gateway/sentinel_agent.ts";
+import { createOrchestrator } from "../../src/agent/orchestrator/orchestrator.ts";
+import { createProviderRegistry } from "../../src/agent/llm.ts";
+import { createPolicyEngine } from "../../src/core/policy/engine.ts";
+import { createHookRunner } from "../../src/core/policy/hooks/hooks.ts";
+import {
+  type ChannelId,
+  createSession,
+  type UserId,
+} from "../../src/core/types/session.ts";
+import { convertToolsToNativeFormat } from "../../src/agent/dispatch/tool_format.ts";
 
 /** Build a minimal ToolDefinition stub for testing. */
 function stubTool(name: string): ToolDefinition {
   return { name, description: `stub: ${name}`, parameters: {} };
 }
+
+Deno.test("Only dynamic owner chat definitions expose the five terminal schemas", () => {
+  const schemas = convertToolsToNativeFormat(terminalToolDefinitions).map((
+    tool,
+  ) => tool.function);
+  assertEquals(schemas.map(({ name }) => name), [
+    "shell_open",
+    "shell_send",
+    "shell_read",
+    "shell_close",
+    "shell_list",
+  ]);
+  assertEquals(schemas.map(({ parameters }) => parameters.required), [
+    ["command"],
+    ["session_id"],
+    ["session_id"],
+    ["session_id"],
+    [],
+  ]);
+  assertEquals(
+    Object.keys(schemas[0].parameters.properties).sort(),
+    [
+      "command",
+      "mode",
+      "watch",
+      "prompt_regex",
+      "rows",
+      "cols",
+      "quiet_ms",
+      "startup_grace_ms",
+    ].sort(),
+  );
+  assertEquals(
+    Object.keys(schemas[1].parameters.properties).sort(),
+    [
+      "session_id",
+      "text",
+      "submit",
+      "keys",
+      "hex",
+      "paste",
+      "wait",
+      "prompt_regex",
+      "quiet_ms",
+      "timeout_ms",
+    ].sort(),
+  );
+  assertEquals(
+    Object.keys(schemas[2].parameters.properties).sort(),
+    ["session_id", "view", "since_cursor", "max_lines", "max_bytes", "drain"]
+      .sort(),
+  );
+  assertEquals(
+    filterToolsForRole([ownerQuestionTool, ...terminalToolDefinitions], false),
+    [],
+  );
+  assertEquals(
+    filterToolsForRole(terminalToolDefinitions, true),
+    terminalToolDefinitions,
+  );
+  for (const profile of Object.keys(TOOL_PROFILES)) {
+    assert(
+      !resolveToolsForProfile(profile).some(({ name }) => isTerminalTool(name)),
+      profile,
+    );
+  }
+  assert(
+    !sentinelBuiltinToolDefinitions().some(({ name }) => isTerminalTool(name)),
+  );
+});
+
+Deno.test("Changing role or skill revokes advertised terminal tools and already-issued handles", async () => {
+  const session = createSession({
+    userId: "owner" as UserId,
+    channelId: "chat" as ChannelId,
+  });
+  const names = terminalToolDefinitions.map(({ name }) => name);
+  let owner = true;
+  let requiresTools = ["run_command", ...names];
+  let executions = 0;
+  const config = {
+    getExtraTools: () => terminalToolDefinitions,
+    isOwnerSession: () => owner,
+    filterTools: filterToolsForRole,
+    getActiveSkillContext: () => ({
+      name: "terminal",
+      requiresTools,
+      networkDomains: [],
+      classificationCeiling: "PUBLIC" as const,
+    }),
+    providerRegistry: createProviderRegistry(),
+    hookRunner: createHookRunner(createPolicyEngine()),
+    toolExecutor: () => {
+      executions++;
+      return Promise.resolve("fixture");
+    },
+  };
+  const agent = createOrchestrator({
+    ...config,
+    tools: [stubTool("run_command")],
+  });
+  const handles = names.map((name) => {
+    const handle = agent.getSessionTool(name, session);
+    assert(handle, name);
+    return handle;
+  });
+  for (const allowed of [names, ["run_command"]]) {
+    requiresTools = allowed;
+    for (const [index, name] of names.entries()) {
+      assertEquals(agent.getSessionTool(name, session), undefined);
+      assert((await handles[index].invoke({})).blocked);
+    }
+  }
+  requiresTools = ["run_command", "shell_read"];
+  assert(agent.getSessionTool("shell_read", session));
+  assertEquals(agent.getSessionTool("shell_send", session), undefined);
+  requiresTools = ["run_command", ...names];
+  owner = false;
+  for (const [index, name] of names.entries()) {
+    assertEquals(agent.getSessionTool(name, session), undefined);
+    assert((await handles[index].invoke({})).blocked);
+  }
+  owner = true;
+  const withoutShell = createOrchestrator({
+    ...config,
+    getExtraTools: () => [...terminalToolDefinitions, stubTool("run_command")],
+  });
+  for (const name of names) {
+    assertEquals(withoutShell.getSessionTool(name, session), undefined);
+  }
+  const trigger = createOrchestrator({
+    ...config,
+    isTriggerSession: () => true,
+    tools: [stubTool("run_command"), ownerQuestionTool],
+  });
+  requiresTools = ["run_command", "ask_user_question", ...names];
+  for (const name of [...names, "ask_user_question"]) {
+    assertEquals(trigger.getSessionTool(name, session), undefined);
+  }
+  assertEquals(executions, 0);
+});
 
 // ─── Owner receives full tool list ─────────────────────────────────────────
 
@@ -254,4 +413,17 @@ Deno.test("Plugin administration is advertised only to the owner", () => {
     .map(stubTool);
   assertEquals(filterToolsForRole(tools, true), tools);
   assertEquals(filterToolsForRole(tools, false), [tools[0]]);
+});
+
+Deno.test("exact-grant connector methods are visible only to owners", () => {
+  const method = {
+    ...stubTool("mcp_inventory_edit"),
+    mcpTarget: {
+      serverId: "inventory",
+      toolName: "edit",
+      exactArgumentsDigest: "fixture",
+    },
+  };
+  assertEquals(filterToolsForRole([method], false), []);
+  assertEquals(filterToolsForRole([method], true), [method]);
 });

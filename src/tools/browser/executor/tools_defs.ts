@@ -1,14 +1,14 @@
 /**
  * Browser tool definitions and system prompt for the agent.
  *
- * Defines the 9 `browser_*` tool schemas (navigate, snapshot, click,
- * type, select, scroll, wait, describe, close) and the system prompt
+ * Defines the managed browser tool schemas and the system prompt
  * section. Separated from the implementation and executor for lighter
  * definition-only imports.
  *
  * @module
  */
 
+import { buildPageCommandDefinitions } from "./page_command_defs.ts";
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 
 function buildNavigateDef(): ToolDefinition {
@@ -122,7 +122,8 @@ function buildWaitDef(): ToolDefinition {
       },
       timeout: {
         type: "number",
-        description: "Timeout in milliseconds (default: 10000)",
+        description:
+          "Milliseconds to wait (default 10000, maximum 60000; use a positive timeout with a selector)",
         required: false,
       },
     },
@@ -133,7 +134,7 @@ function buildDescribeDef(): ToolDefinition {
   return {
     name: "browser_describe",
     description:
-      "Send the latest browser screenshot to a vision model for a detailed visual description. Takes a fresh screenshot if none is cached. Use after browser_snapshot when you need to understand the visual layout.",
+      "Capture a fresh screenshot from the current authorized page and request a visual description from the configured vision model.",
     parameters: {
       prompt: {
         type: "string",
@@ -168,13 +169,50 @@ export function buildBrowserToolDefinitions(): readonly ToolDefinition[] {
     buildWaitDef(),
     buildDescribeDef(),
     buildCloseDef(),
+    {
+      name: "browser_detach",
+      description:
+        "Release control of this agent's managed browser, leaving Chromium and its network policy active.",
+      parameters: {},
+    },
+    {
+      name: "browser_attach",
+      description:
+        "Resume control of this agent's running managed browser using the session ID from browser_session_list.",
+      parameters: {
+        session_id: {
+          type: "string",
+          description: "Managed browser session ID",
+          required: true,
+        },
+      },
+    },
+    {
+      name: "browser_kill_all",
+      description:
+        "Force the current agent's managed Chromium process to exit.",
+      parameters: {},
+    },
+    {
+      name: "browser_delete_data",
+      description:
+        "Erase this agent's stopped, unlocked Chromium profile on Linux. The profile classification watermark is retained.",
+      parameters: {},
+    },
+    {
+      name: "browser_session_list",
+      description:
+        "List the currently running managed browser session for this agent. Returns an opaque session ID or an empty list.",
+      parameters: {},
+    },
+    ...buildPageCommandDefinitions(),
   ];
 }
 
 /** System prompt section explaining browser tools to the LLM. */
 export const BROWSER_TOOLS_SYSTEM_PROMPT = `## Browser Automation
 
-You have browser automation tools (browser_navigate, browser_snapshot, browser_click, browser_type, browser_select, browser_scroll, browser_wait, browser_describe, browser_close). The browser auto-launches on first use — just call the tools directly.
+The browser auto-launches for page operations. Use browser_session_list to inspect running sessions without starting one. Page interaction, history, and capture tools that request a URL bind it to the managed page or the selected history destination.
 
 When the user asks to open or go to a website, call browser_navigate immediately. Use browser_snapshot after navigating to see the page. browser_snapshot returns visible text AND a list of page links (text + href). Use this link list to navigate to linked pages — call browser_navigate with the href directly instead of trying to click link text. Use browser_describe if you need a visual description of the screenshot. Read the browser-automation skill for detailed usage patterns.
 

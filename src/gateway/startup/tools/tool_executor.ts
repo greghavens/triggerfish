@@ -172,12 +172,7 @@ export function assembleMainToolExecutor(
     readonly storage: ReturnType<typeof createSqliteStorage>;
     readonly skillLoader: Awaited<ReturnType<typeof discoverSkills>>["loader"];
     readonly claudeExecutor: ReturnType<typeof createClaudeToolExecutor>;
-    readonly mcpExecutor:
-      | ((
-        name: string,
-        input: Record<string, unknown>,
-      ) => Promise<string | null>)
-      | undefined;
+    readonly mcpExecutor: SubsystemExecutor | undefined;
     readonly subagentFactory: ReturnType<typeof buildSubagentFactory>;
     readonly secretExecutor: ReturnType<typeof createSecretToolExecutor>;
     readonly triggerExecutor: ReturnType<typeof createTriggerToolExecutor>;
@@ -201,15 +196,9 @@ export function assembleMainToolExecutor(
     deps.skillLoader,
   );
 
-  // Workflow executor needs the composite tool executor for dispatching
-  // call tasks. Use late-binding via mutable ref to break the circular dependency.
-  const compositeRef: {
-    current?: (name: string, input: Record<string, unknown>) => Promise<string>;
-  } = {};
   const workflowExecutor = deps.storage
     ? createWorkflowToolExecutor({
       store: createWorkflowStore(deps.storage),
-      toolExecutor: (name, input) => compositeRef.current!(name, input),
       getSessionTaint: () => deps.state.session.taint,
       registry: deps.workflowRunRegistry,
     })
@@ -228,7 +217,6 @@ export function assembleMainToolExecutor(
     workflowExecutor,
     sshExecutor,
   });
-  compositeRef.current = toolExecutor;
   return toolExecutor;
 }
 

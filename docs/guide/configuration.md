@@ -231,6 +231,129 @@ deny). Use `command` + `args` for local servers (spawned as subprocesses) or
 For help choosing classification levels, see the
 [Classification Guide](./classification-guide).
 
+### ScopeSentry inventory metadata writes
+
+On the authenticated `scopesentry` connector, `inventory_write_requests`
+maps `create_project` or `add_asset_tag` to a JSON string containing the exact
+arguments allowed for that method. Set these arguments from the schema of your
+deployed server. Activation grants those specific writes to the interactive
+owner. Changing an argument requires updating the connector grant. The gateway
+checks the current owner, method, arguments, connector identity and tool policy
+before sending the request. POST policy controls disclosure of its response.
+
+To require a fresh approval for each call, add `mcp_scopesentry_create_project`
+or `mcp_scopesentry_add_asset_tag` to `tool_approval`.
+
+### Import a completed ScopeSentry task
+
+An operator starts the scan in ScopeSentry. To import its completed results,
+configure the authenticated `scopesentry` MCP endpoint with
+`additional_inventory_reads: [get_task]`, and select a Sentinel case with
+reviewed membership rules. In owner chat, `operator_runs` supports
+`scopesentry_inventory_sources` with `sourceDimension: "completed_task"` and
+the exact `sourceProjectId`. Use a returned task ID as `sourceSelection` on
+`import_scopesentry_inventory`, with the same project ID, case ID, revision
+and a fresh UUID `requestId`. The operator reviews the query and the staged
+publication separately. Reusing the request ID and original selection retrieves
+the publication receipt.
+
+The connector must support `get_task({id})` returning the task ID (`id` or
+`_id`), project ObjectID (`projectId`, `project_id` or `project`), exact
+`name`, `status: "completed"` and the UTC completion timestamp `completedAt`.
+Each `list_assets` row must identify its task ObjectID (`taskId` or
+`task_id`) and project ObjectID. This lets the
+importer distinguish scans that reused a task name. A connector exposing only
+task names or numeric status codes needs to supply these normalized fields
+before using the completed-task import.
+
+Sentinel imports in-scope subdomain and service metadata. For vulnerability
+results it retains the reported severity, SHA-256 fingerprint of the scanner's
+title and affected URL as external evidence. Each evidence record identifies
+its source project, task, completion, result kind and page. The receipt records
+the approved case scope, published graph digest, fingerprint of the source
+pages, number of accepted source records, and number of new evidence records.
+Reopening the receipt requires the reviewed case policy and connector grant.
+For authenticated HTTPS, Sentinel checks the configured endpoint and
+credential reference, then reads the exact completed task again using the
+current credential on every receipt lookup. A generic stdio connector can reopen
+the receipt during its original connection. Published evidence remains in the
+case after either connector disconnects.
+
+Each query reads up to 100 rows per result kind and page. The default is one
+page. Use `page` and `pageCount` to review up to ten pages at a time.
+After an interrupted publication, repeating the exact request lets Sentinel
+settle the receipt if the graph matches the approved digest. If the graph has
+moved on and the outcome cannot be established, the receipt stays pending.
+
+## Owner-reviewed diagnostics and background runs
+
+In owner chat, `custom_tool_manage` with `{"action":"catalog"}` lists the
+supported diagnostic bindings and their underlying tool arguments. To preview
+a staged change, use `inspect` with its exact tool name. The response includes
+the prior and proposed binding, any recipient grant, and the revision needed
+for an owner-approved test or activation. The `skills` diagnostic reports
+installation counts and is available only to the interactive owner.
+
+For a scheduled or delegated job, `operator_runs` can show the most recent
+recorded tool events. Use `execution_traces` with the job's exact `id`,
+`traceRole`, and `newestFirst: true`. Reuse the returned `nextCursor` to page
+backward. Each event reports the tool, time, outcome, and classification. Use
+`execution_trace_payload` with an exact ordinal to request a retained result
+under its original permissions. The existing `inspect` and `cancel` actions
+operate on the managed job ID.
+
+### Interactive terminal in owner chat
+
+When the terminal backend is available, authenticated owner chat exposes five
+tools. An active skill must have both `run_command` and the specific terminal
+operation in its tool list. The terminal runs in a disposable local environment
+with an isolated filesystem and no network access.
+
+| Tool | Operation |
+| --- | --- |
+| `shell_open` | Start a process and receive its session ID. Choose `hands-free` for polling, `interactive` to wait for a prompt, `dispatch` for a completion notice, or `monitor` to watch output patterns. |
+| `shell_send` | Send text, a return key, named keys, hexadecimal bytes, or a bracketed paste. Optionally wait for output. |
+| `shell_read` | Read a bounded stream page, resume at a byte cursor, or inspect the visible terminal screen. |
+| `shell_close` | Stop the process and release the terminal. |
+| `shell_list` | List the terminals belonging to the current owner chat. |
+
+The model can carry the session ID across turns in the same owner chat. Read
+responses indicate when output has left the retained buffer. Dispatch and
+monitor notifications report status. Use `shell_read` to retrieve output under
+the current session policy. `shell_open` accepts up to 8 KiB of command text.
+Each send accepts up to 16 KiB. Each terminal retains up to 256 KiB of stream
+output. An idle process expires after 30 minutes. A process can run for up to
+two hours, and its retained output stays readable for five minutes after exit.
+Each owner scope can hold up to four terminals within the runtime-wide limit of
+sixteen.
+
+The terminal stays with its owner while another channel is active. It follows
+increases in the owner's classification up to the chat's configured ceiling.
+Resetting the owner session or changing its selected agent profile retires the
+terminal. Interactive calls keep the transcript in that owner session. Durable
+workflows and checkpointed recovery runs persist step results and cannot use
+these terminal tools.
+
+In CLI and Tidepool chats, watch and exit events are replies to the connection
+that opened the terminal.
+They contain status metadata. Delivery uses the existing read and output
+policies. A disconnected recipient, a policy veto or an active non-owner turn
+suppresses delivery. Channel adapters send ordinary chat responses and do not
+forward these terminal status events.
+The owner can inspect retained status with `shell_list` and request output
+with `shell_read`.
+
+### Answering an agent question
+
+During an authenticated interactive CLI or Tidepool turn, `ask_user_question`
+can pause the model for one to four decisions. Each question offers two to four
+choices and accepts a typed answer. In terminal chat, enter `/answer 2`,
+`/answer 1,3` for a multiple-selection question, or `/answer` followed by your
+own words. In Tidepool, enter your response in the question form. The original
+turn continues once you answer. Cancel the turn to stop waiting. A reply belongs
+to the socket that received the prompt and passes the incoming-content and tool
+response policies before the model sees it.
+
 ## Classification
 
 The `classification` section controls how Triggerfish classifies and protects
@@ -289,10 +412,11 @@ add additional controls on top of these fixed protections. :::
 
 ### Tool approval inbox
 
-Use `tool_approval` to require owner confirmation for exact root tool names.
+Use `tool_approval` to require owner confirmation for exact root tool names. A `run_command` rule also applies to shell steps in saved workflows.
 
 ```yaml
 tool_approval:
+  - run_command
   - sentinel_publish_graph_fact
 ```
 

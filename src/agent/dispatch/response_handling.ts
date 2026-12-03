@@ -8,6 +8,7 @@
  * @module
  */
 
+import { SOURCE_ANSWER_REDACTED } from "./source_bound_turn.ts";
 import type {
   ClassificationLevel,
   Result,
@@ -171,6 +172,11 @@ export async function deliverFinalResponse(
   if (signal?.aborted) {
     return { ok: false, error: "Operation cancelled by user" };
   }
+  if (
+    state.sourceBoundTurn?.active && !await state.sourceBoundTurn.authorize()
+  ) {
+    return { ok: false, error: "The current tool source is unavailable." };
+  }
   if (completion.publishBufferedChunks) {
     if (reasoning) {
       state.emit({ type: "reasoning_chunk", text: reasoning, done: true });
@@ -186,6 +192,18 @@ export async function deliverFinalResponse(
     content: responseText.length > 0 ? responseText : completion.content,
   });
   if (!persistResponse) {
+    if (state.sourceBoundTurn?.active) {
+      state.histories.get(session.id)?.push({
+        role: "assistant",
+        content: SOURCE_ANSWER_REDACTED,
+      });
+      await state.config.messageStore?.append({
+        session_id: session.id,
+        role: "assistant",
+        content: SOURCE_ANSWER_REDACTED,
+        classification: state.config.getSessionTaint?.() ?? session.taint,
+      });
+    }
     return { ok: true, value: { response: responseText, tokenUsage: tokens } };
   }
 

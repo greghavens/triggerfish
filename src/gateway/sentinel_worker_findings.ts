@@ -36,6 +36,7 @@ import {
 /** Exact case/lease gate for worker findings and retained remediation evidence. */
 import type { ToolDefinition } from "../core/types/tool.ts";
 import {
+  readCurrentSentinelEvidenceConstraints,
   readSentinelAssessment,
   readSentinelAssessmentRevision,
   readSentinelOperatingConstraintDigest,
@@ -131,7 +132,7 @@ export function readSentinelFindingReceiptScope(
     .sharedGraph.snapshot;
   const saved = readSentinelOperatingConstraints(path, runId, revision)
     ?.constraints;
-  const current = readSentinelOperatingConstraints(path, runId)?.constraints;
+  const current = readCurrentSentinelEvidenceConstraints(path, runId);
   const allows = (
     targetId: string,
     kind: "review_evidence" | "review_finding" | "review_incident" =

@@ -8,7 +8,12 @@
  * @module
  */
 
-import type { Result } from "../../../core/types/classification.ts";
+import type { BrowserPageCommand } from "../../../core/security/browser_page_commands.ts";
+import type { ToolExecutionContext } from "../../../core/types/tool.ts";
+import type {
+  ClassificationLevel,
+  Result,
+} from "../../../core/types/classification.ts";
 import type { DomainPolicy } from "../domains.ts";
 
 // ─── DNS ─────────────────────────────────────────────────────────────────────
@@ -64,6 +69,7 @@ export type ScrollDirection = "up" | "down" | "left" | "right";
 export interface BrowserToolsConfig {
   /** The puppeteer Page instance (opaque). */
   readonly page: unknown;
+  readonly getSessionTaint?: () => ClassificationLevel;
   /** Domain security policy. */
   readonly domainPolicy: DomainPolicy;
   /** DNS resolver + SSRF checker. Defaults to resolveAndCheck. */
@@ -74,12 +80,38 @@ export interface BrowserToolsConfig {
 
 /** Browser tools interface for page interaction. */
 export interface BrowserTools {
+  /** Resolve unsolicited page dialogs while an ordinary call owns the browser queue. */
+  duringBrowserAction?(
+    name: string,
+    action: () => Promise<string | null>,
+    context?: ToolExecutionContext,
+    args?: Record<string, unknown>,
+  ): Promise<string | null>;
+  /** Bind a legacy schema to the actual authorized page through asynchronous operations. */
+  bindCurrentPage?(
+    expected: unknown,
+    context?: ToolExecutionContext,
+    command?: string,
+  ): Promise<
+    Result<{ valid: () => boolean; viewChanged: () => boolean }, string>
+  >;
+  /** Perform a managed-page command against its policy-bound URL. */
+  runPageCommand?(
+    name: BrowserPageCommand,
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ): Promise<Result<string, string>>;
   /** Navigate to a URL. Subject to SSRF check and domain policy. */
-  navigate(url: string): Promise<Result<NavigateResult, string>>;
+  navigate(
+    url: string,
+    context?: ToolExecutionContext,
+  ): Promise<Result<NavigateResult, string>>;
   /** Take a page screenshot with text extraction. */
-  snapshot(): Promise<Result<SnapshotResult, string>>;
+  snapshot(
+    includeScreenshot?: boolean,
+  ): Promise<Result<SnapshotResult, string>>;
   /** Click an element by CSS selector. */
-  click(selector: string): Promise<Result<void, string>>;
+  click(selector: string, check?: () => boolean): Promise<Result<void, string>>;
   /** Type text into an element by CSS selector. */
   type(selector: string, text: string): Promise<Result<void, string>>;
   /** Select a dropdown value by CSS selector. */
@@ -90,7 +122,11 @@ export interface BrowserTools {
     amount?: number,
   ): Promise<Result<void, string>>;
   /** Wait for a selector to appear or a fixed duration. */
-  wait(selector?: string, timeout?: number): Promise<Result<boolean, string>>;
+  wait(
+    selector?: string,
+    timeout?: number,
+    signal?: AbortSignal,
+  ): Promise<Result<boolean, string>>;
   /** Close the browser and end the session. */
   close(): Promise<Result<void, string>>;
 }

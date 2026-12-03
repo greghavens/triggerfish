@@ -8,6 +8,7 @@
  * @module
  */
 
+import { searchToolsDefinition } from "../../../agent/dispatch/tool_search.ts";
 import { sleepTool } from "../../../agent/dispatch/sleep_tool.ts";
 import { getTodoToolDefinitions } from "../../../tools/mod.ts";
 import { getMemoryToolDefinitions } from "../../../tools/memory/mod.ts";
@@ -60,6 +61,7 @@ import { getSpineManageToolDefinitions } from "./spine_manage_defs.ts";
 
 /** Composable tool groups — each returns a focused set of ToolDefinitions. */
 export const TOOL_GROUPS = {
+  toolDiscovery: () => [searchToolsDefinition],
   exec: buildExecInlineDefinitions,
   exec_file: buildExecFileDefinitions,
   exec_command: buildExecCommandDefinitions,

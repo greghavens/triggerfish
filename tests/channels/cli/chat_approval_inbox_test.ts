@@ -162,3 +162,53 @@ Deno.test("terminal approval output keeps the parent turn and queue intact", () 
   assertStringIncludes(output[0], "/approvals 42");
   assert(!output[0].includes("\x1b"));
 });
+
+Deno.test("a terminal question reply stays on the waiting socket and out of the CLI input history", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const { deps, input, sent } = fixture();
+    const router = createWsMessageRouter({
+      ...deps,
+      isTty: true,
+      messageQueue: [],
+      eventHandler() {},
+      resolveConnected() {},
+    });
+    const dispatch = (body: unknown) =>
+      router(new MessageEvent("message", { data: JSON.stringify(body) }));
+    dispatch({ type: "owner_question", nonce: id, message: "Select a report" });
+    assertEquals(deps.state.ownerQuestionNonce, id);
+    const local: ChatReplState = {
+      editor: {
+        ...input,
+        text: "/answer private report preference",
+      } as LineEditor,
+      displayMode: "compact",
+      stashedInput: "",
+      pendingImages: [],
+      lastCtrlCTime: 0,
+      isPasting: false,
+      inputHistory: createInputHistory(),
+    };
+    const messageQueue = ["already queued"];
+    const historyFilePath = join(dir, "history");
+    respondToEnterKeypress(local, deps, {
+      config,
+      messageQueue,
+      historyFilePath,
+    });
+    assertEquals(sent, [{
+      type: "owner_question_reply",
+      nonce: id,
+      answer: "private report preference",
+    }]);
+    assertEquals(messageQueue, ["already queued"]);
+    assertEquals(await Deno.stat(historyFilePath).catch(() => null), null);
+    dispatch({ type: "owner_question_closed", nonce: "different" });
+    assertEquals(deps.state.ownerQuestionNonce, id);
+    dispatch({ type: "owner_question_closed", nonce: id });
+    assertEquals(deps.state.ownerQuestionNonce, undefined);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

@@ -410,6 +410,7 @@ Deno.test("Owner socket steers and stops one exact leased worker with a shared T
         const definitions = tools as { function?: { name?: string } }[];
         assertEquals(definitions.map(({ function: tool }) => tool?.name), [
           "sentinel_assigned_target",
+          "sentinel_yield_scope_conflict",
         ]);
         assertEquals(notes, []);
         if (modelCalls === 4) {

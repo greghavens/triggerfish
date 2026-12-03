@@ -1811,7 +1811,7 @@
           }
         } else if (msg.type === "start_result") {
           if (msg.ok) {
-            showToast("Workflow '" + msg.name + "' started", "success");
+            showToast("Workflow '" + msg.name + "' completed", "success");
             requestActiveRuns();
           } else {
             showToast(

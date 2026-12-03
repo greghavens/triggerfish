@@ -137,6 +137,23 @@ function dispatchChatEvent(
   resolveConnected: () => void,
 ): void {
   switch (evt.type) {
+    case "owner_question":
+      ctx.state.ownerQuestionNonce = evt.nonce;
+      return renderSideOutput(
+        ctx,
+        "Agent question\n" + (evt.annotation ? evt.annotation.preview + "\n" : "") + evt.message +
+          "\nUse /answer REPLY to respond or Esc to cancel the turn.",
+      );
+    case "owner_question_invalid":
+      if (ctx.state.ownerQuestionNonce === evt.nonce) {
+        renderSideOutput(ctx, evt.message);
+      }
+      return;
+    case "owner_question_closed":
+      if (ctx.state.ownerQuestionNonce === evt.nonce) {
+        delete ctx.state.ownerQuestionNonce;
+      }
+      return;
     case "side_started":
       return renderSideOutput(ctx, "Side question running…");
     case "side_cancelled":

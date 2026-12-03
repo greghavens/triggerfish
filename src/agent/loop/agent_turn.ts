@@ -1,3 +1,5 @@
+import { toolIsAvailable } from "../dispatch/session_tools.ts";
+import { resolveActiveToolList } from "./loop_types.ts";
 import { createSavedSourceAuthorization } from "../dispatch/saved_source_authorization.ts";
 /**
  * Agent turn — entry point and preconditions.
@@ -487,6 +489,32 @@ export async function orchestrateAgentTurn(
     }
   }
   if (protectedResume) {
+    const offered = structuredClone(resolveActiveToolList(turnState));
+    const sourcesAvailable = () => {
+      const tools = resolveActiveToolList(turnState);
+      const sources = [
+        ...resumeToolCalls ?? [],
+        ...resumedPendingToolCall ? [resumedPendingToolCall] : [],
+      ];
+      return sources.every((call) => {
+        if (!toolIsAvailable(call.name, offered, tools)) return false;
+        const definition = offered.find((tool) => tool.name === call.name)!;
+        if (definition.mcpTarget) return false;
+        if (definition.bindingRevision) {
+          // Delegated diagnostics embed their approved revision in the saved
+          // bytes. The result hook and source receipt both validate it on resume.
+          return call !== resumedPendingToolCall && !!resume &&
+            !!authorizeResumeSources;
+        }
+        return turnState.baseTools.some((tool) => tool.name === call.name);
+      });
+    };
+    if (!sourcesAvailable()) {
+      return {
+        ok: false,
+        error: "A saved tool request is blocked by the current policy",
+      };
+    }
     const guard = await validateAgentTurnPreconditions(
       turnState.config,
       turnSession,
@@ -542,6 +570,12 @@ export async function orchestrateAgentTurn(
     }
     if (signal?.aborted) {
       return { ok: false, error: "Operation cancelled by user" };
+    }
+    if (!sourcesAvailable()) {
+      return {
+        ok: false,
+        error: "A saved tool request is blocked by the current policy",
+      };
     }
     try {
       restoreTaint?.();

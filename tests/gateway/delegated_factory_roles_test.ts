@@ -134,7 +134,7 @@ Deno.test("Production factory binds delegated agents to their own tool profile",
       if (role !== "scheduled") {
         assertStringIncludes(
           calls[1].reply ?? "",
-          "outside the delegated role",
+          "unavailable under the current configuration",
         );
       }
       calls.length = 0;

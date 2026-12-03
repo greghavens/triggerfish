@@ -90,6 +90,8 @@ Deno.test({
             const closed = Promise.withResolvers<void>();
             if (socket.readyState === WebSocket.CLOSED) closed.resolve();
             else socket.onclose = () => closed.resolve();
+            // Graceful shutdown waits for established WebSockets to close.
+            if (signal === "SIGTERM") socket.close();
             await terminate(signal);
             await closed.promise;
           },

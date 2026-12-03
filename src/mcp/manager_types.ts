@@ -22,6 +22,8 @@ export interface McpServerConfig {
   readonly env?: Readonly<Record<string, string>>;
   readonly url?: string;
   readonly apiKeyRef?: string;
+  readonly additionalInventoryReads?: readonly string[];
+  readonly inventoryWriteRequests?: Readonly<Record<string, string>>;
   readonly classification?: ClassificationLevel;
   readonly enabled?: boolean;
   /**
@@ -48,6 +50,11 @@ export interface McpServerConfig {
 
 /** A connected MCP server with its tools and metadata. */
 export interface ConnectedMcpServer {
+  readonly connectionId?: string;
+  /** Identity of the configured authenticated retained-inventory source. */
+  readonly inventorySourceDigest?: string;
+  readonly inventoryWriteRequests?:
+    import("./retained_inventory.ts").InventoryWriteRequests;
   readonly id: string;
   readonly classification: ClassificationLevel | undefined;
   readonly tools: readonly McpToolDefinition[];

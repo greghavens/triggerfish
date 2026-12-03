@@ -80,6 +80,18 @@ export type ChatEvent =
   | { readonly type: "side_error"; readonly message: string }
   | { readonly type: "side_cancelled" }
   | {
+    readonly type: "owner_question";
+    readonly annotation?: import("./browser_annotation.ts").BrowserAnnotationImage;
+    readonly nonce: string;
+    readonly message: string;
+  }
+  | {
+    readonly type: "owner_question_invalid";
+    readonly nonce: string;
+    readonly message: string;
+  }
+  | { readonly type: "owner_question_closed"; readonly nonce: string }
+  | {
     readonly type: "error";
     readonly message: string;
     readonly sentinelRecheckCommand?: string;
@@ -176,8 +188,17 @@ export interface ChatHistoryWireEntry {
 
 /** Messages the client can send. */
 export type ChatClientMessage =
-  | { readonly type: "message"; readonly content: MessageContent }
+  | {
+    readonly type: "message";
+    readonly content: MessageContent;
+    readonly supportsOwnerQuestions?: boolean;
+  }
   | { readonly type: "side_cancel" }
+  | {
+    readonly type: "owner_question_reply";
+    readonly nonce: string;
+    readonly answer: string | null;
+  }
   | { readonly type: "cancel" }
   | { readonly type: "clear" }
   | { readonly type: "compact" }

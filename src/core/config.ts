@@ -264,7 +264,12 @@ function validSentinelGitHubReads(
     }
     const { case: caseId, asset, owner, repo, [idField]: id } = record;
     if (
-      Object.keys(record).length !== 5 ||
+      (Object.keys(record).length !== 5 &&
+        !(idField === "repository_id" && Object.keys(record).length === 6 &&
+          Object.hasOwn(record, "dependency_review"))) ||
+      (Object.hasOwn(record, "dependency_review") &&
+        (idField !== "repository_id" ||
+          !validDependencyPair(record.dependency_review))) ||
       typeof caseId !== "string" ||
       !/^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(caseId) ||
       typeof asset !== "string" || !asset.trim() || asset.length > 4096 ||
@@ -280,6 +285,14 @@ function validSentinelGitHubReads(
     scopes.add(scope);
   }
   return true;
+}
+
+function validDependencyPair(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { base, head } = value as Record<string, unknown>;
+  return Object.keys(value).length === 2 && typeof base === "string" &&
+    typeof head === "string" && /^[a-f0-9]{40}$/.test(base) &&
+    /^[a-f0-9]{40}$/.test(head) && base !== head;
 }
 
 /** Validate the models.primary field (string or structured object). */

@@ -51,6 +51,7 @@ import { auditSentinelSourceSnapshots } from "../../src/sentinel/source_snapshot
 import { loadSentinelGraph } from "../../src/sentinel/graph.ts";
 import { createChatSession } from "../../src/gateway/chat.ts";
 import { createGatewayServer } from "../../src/gateway/server/server.ts";
+import { readSentinelWorkerControlStatus } from "../../src/gateway/sentinel_worker_control.ts";
 import {
   type ChannelId,
   createSession,
@@ -94,6 +95,162 @@ function registryWith(handler: LlmProvider["complete"]) {
 function responses(events: readonly ChatEvent[]) {
   return events.filter((event) => event.type === "response");
 }
+
+Deno.test("a scope-conflicted worker yields only its own lease after the response is approved", async () => {
+  const dir = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(dir);
+  const dbPath = join(dirname(path), "sentinel-adaptive.db");
+  try {
+    await Deno.mkdir(dirname(path), { recursive: true });
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({
+        version: 1,
+        nodes: ["assigned", "peer"].map((id) => ({
+          kind: "asset",
+          id,
+          label: id,
+        })),
+        edges: [],
+      }),
+    );
+    const assessment = startSentinelAssessment(path);
+    advanceAdaptiveSentinel(path, assessment);
+    const revision = adaptiveRevision(assessment);
+    const store = openSentinelAdaptiveStore(dbPath);
+    try {
+      store.sync(
+        revision,
+        ["assigned", "peer"].map((nodeId) => ({
+          kind: "trace" as const,
+          nodeId,
+          reason: MODEL_ASSIGNMENT_REASON,
+        })),
+        revision,
+      );
+      advanceAdaptiveSentinel(path, assessment);
+      const lease = store.claimModelReview(
+        revision,
+        MODEL_ASSIGNMENT_REASON,
+        (task) => task.nodeId === "assigned",
+      );
+      const peer = store.claimModelReview(
+        revision,
+        MODEL_ASSIGNMENT_REASON,
+        (task) => task.nodeId === "peer",
+      );
+      assert(lease && peer);
+      const tool = "sentinel_yield_scope_conflict";
+      const hookChecks: string[] = [];
+      const reason = "asset_outside_scope";
+      const submit = async (
+        args: Record<string, unknown>,
+        token: string,
+        deniedHook?: "PRE_TOOL_CALL" | "POST_TOOL_RESPONSE",
+      ) => {
+        let modelCalls = 0;
+        const worker = createSentinelSubagent({
+          snapshotPath: path,
+          assessmentRevision: assessment.revision,
+          assignedTaskId: lease!.task.id,
+          assignedTaskLeaseToken: token,
+          allowModelAccess: true,
+          hookRunner: {
+            async evaluateHook(hook, ctx) {
+              const result = await allowHooks.evaluateHook(hook, ctx);
+              if (ctx.input.tool_name === tool) {
+                hookChecks.push(hook);
+                assertEquals(ctx.input.assignment_id, lease!.task.id);
+                assertEquals(ctx.input.operation_type, "write");
+                if (hook === deniedHook) {
+                  return { ...result, action: "BLOCK", allowed: false };
+                }
+              }
+              return result;
+            },
+          },
+          providerRegistry: registryWith((_messages, tools) => {
+            assert(JSON.stringify(tools).includes(tool));
+            modelCalls++;
+            if (modelCalls > 1) {
+              return Promise.resolve(complete("End."));
+            }
+            return Promise.resolve(
+              complete("", [toolCall("yield", tool, args)]),
+            );
+          }),
+        });
+        await worker.execute("Yield on a conflict.", () => {});
+        worker.clear();
+        return modelCalls;
+      };
+      await submit({ reason, taskId: peer.task.id }, lease.token);
+      await submit({ reason }, peer.token);
+      await submit({ reason }, lease.token, "PRE_TOOL_CALL");
+      await submit({ reason }, lease.token, "POST_TOOL_RESPONSE");
+      assert(store.activeModelReviewTask(revision, lease.task.id, lease.token));
+      assertEquals(await submit({ reason }, lease.token), 1);
+      assert(
+        hookChecks.includes("PRE_TOOL_CALL") &&
+          hookChecks.includes("POST_TOOL_RESPONSE"),
+      );
+      assert(
+        !store.activeModelReviewTask(revision, lease.task.id, lease.token),
+      );
+      assert(store.activeModelReviewTask(revision, peer.task.id, peer.token));
+      assert(
+        !store.finishModelReview(revision, lease.task.id, lease.token, {
+          note: "late completion",
+          steps: [],
+        }),
+      );
+      assertEquals(
+        store.claimModelReview(revision, MODEL_ASSIGNMENT_REASON),
+        null,
+      );
+      const yielded = readSentinelWorkerControlStatus(path).workers.find((
+        row,
+      ) => row.taskId === lease.task.id);
+      assertEquals(yielded?.pendingScopeConflict, { reason, attempt: 1 });
+      assert(yielded?.retryable);
+      assert(!store.retryModelReview(revision, lease.task.id));
+      assert(store.retryModelReview(revision, lease.task.id, 1));
+      assert(!store.retryModelReview(revision, lease.task.id, 1));
+      const retried = store.claimModelReview(revision, MODEL_ASSIGNMENT_REASON);
+      assertEquals(retried?.task.id, lease.task.id);
+      assert(retried?.token !== lease.token);
+      assert(
+        !readSentinelWorkerControlStatus(path).workers.some((row) =>
+          row.pendingScopeConflict
+        ),
+      );
+      assert(retried);
+      await submit({ reason: "scope_unclear" }, retried.token);
+      const second = store.modelReviewStates(revision, lease.task.id)[0];
+      assertEquals(second.pendingScopeConflict, {
+        reason: "scope_unclear",
+        attempt: 2,
+      });
+      assert(second.retryable);
+      assert(!store.retryModelReview(revision, lease.task.id, 1));
+      assert(store.retryModelReview(revision, lease.task.id, 2));
+      const third = store.claimModelReview(revision, MODEL_ASSIGNMENT_REASON);
+      assert(third && third.task.id === lease.task.id);
+      await submit({ reason: "action_outside_scope" }, third.token);
+      store.sync("new-evidence-revision", [], revision);
+      const historical = store.modelReviewStates(revision, lease.task.id)[0];
+      assertEquals(historical.pendingScopeConflict, {
+        reason: "action_outside_scope",
+        attempt: 3,
+      });
+      assert(!historical.retryable);
+    } finally {
+      store.close();
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
 
 Deno.test("Sentinel agent uses distinct turns and an exact defensive tool set", async () => {
   const dir = await Deno.makeTempDir();
@@ -157,7 +314,7 @@ Deno.test("Sentinel agent uses distinct turns and an exact defensive tool set", 
       if (observedSessions.length === 2) {
         sawGraph = serialized.includes("Missing update");
         blockedUnavailableTool = serialized.includes(
-          "This tool is unavailable in Sentinel",
+          "Tool is unavailable under the current configuration",
         );
       }
       return Promise.resolve(complete("Finding F-1 records a missing update."));
@@ -314,7 +471,7 @@ Deno.test("A background Sentinel worker rejects unregistered capabilities and mo
       assert(!advertised.includes(`"${name}"`));
       assertStringIncludes(
         replies[index],
-        "This tool is unavailable in Sentinel",
+        "Tool is unavailable under the current configuration",
       );
     }
     for (const reply of replies.slice(forbidden.length, -1)) {
@@ -825,7 +982,8 @@ Deno.test("A leased Sentinel worker resumes a completed tool batch without repla
       assertEquals(resumedHistory, "");
       assertEquals(stale, [{
         type: "error",
-        message: "Sentinel checkpointing requires an active pinned assignment.",
+        message:
+          "Sentinel checkpointing requires an active pinned assignment or planner round.",
       }]);
     } finally {
       store.close();
@@ -2220,7 +2378,7 @@ Deno.test("A leased Sentinel worker reopens only the authorized evidence from an
       assertStringIncludes(responsesByTurn[0][1], "takes no arguments");
       assertStringIncludes(
         responsesByTurn[0][2],
-        "outside the worker's assigned evidence revision",
+        "Tool call blocked by policy",
       );
       assert(
         updateSentinelAssessmentGoal(path, "Review a different objective"),

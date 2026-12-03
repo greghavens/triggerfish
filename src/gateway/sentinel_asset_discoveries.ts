@@ -215,6 +215,19 @@ function archivedDiscovery(
     : undefined;
 }
 
+function currentDiscoveryMatches(
+  graph: ReturnType<typeof loadSentinelGraph>,
+  record: SentinelAssetDiscoveryRecord,
+  archived: ReturnType<typeof loadSentinelGraph>,
+) {
+  const evidenceId = record.claim.evidenceId;
+  return !!verifySentinelAssetDiscovery(graph, record.claim) &&
+    isDeepStrictEqual(
+      graph.snapshot().nodes.find(({ id }) => id === evidenceId),
+      archived.snapshot().nodes.find(({ id }) => id === evidenceId),
+    );
+}
+
 async function currentDiscovery(
   path: string,
   record: SentinelAssetDiscoveryRecord,
@@ -222,17 +235,21 @@ async function currentDiscovery(
 ) {
   try {
     const graph = loadSentinelGraph(await readSentinelChatSnapshot(path));
-    const evidenceId = record.claim.evidenceId;
-    return verifySentinelAssetDiscovery(graph, record.claim) &&
-        isDeepStrictEqual(
-          graph.snapshot().nodes.find(({ id }) => id === evidenceId),
-          archived.snapshot().nodes.find(({ id }) => id === evidenceId),
-        )
-      ? graph
-      : undefined;
+    return currentDiscoveryMatches(graph, record, archived) ? graph : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Verify the archived claim, live fact grant and current evidence for publication. */
+export function verifyPendingSentinelDiscovery(
+  baseDir: string,
+  record: SentinelAssetDiscoveryRecord,
+  current: ReturnType<typeof loadSentinelGraph>,
+) {
+  if (record.status !== "pending" || record.version !== 1) return false;
+  const source = archivedDiscovery(baseDir, record);
+  return !!source && currentDiscoveryMatches(current, record, source.graph);
 }
 
 export function listSentinelAssetDiscoveryProposals(

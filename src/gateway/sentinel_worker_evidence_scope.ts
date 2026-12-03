@@ -1,6 +1,7 @@
 import { dirname, join } from "@std/path";
 import { readSentinelEvidenceTaskRecipients } from "../sentinel/adaptive_store.ts";
 import {
+  readCurrentSentinelEvidenceConstraints,
   readSentinelAssessmentRevision,
   readSentinelOperatingConstraints,
   readSentinelRunIdForRevision,
@@ -27,8 +28,14 @@ export function readSentinelWorkerEvidenceScope(
   const asset = assignmentId &&
     tasks.find(({ id }) => id === assignmentId)?.nodeId;
   if (assignmentId && !asset) return;
-  const controls = readSentinelOperatingConstraints(path, runId)?.constraints;
+  const historical = readSentinelOperatingConstraints(path, runId, revision)
+    ?.constraints;
+  const controls = readCurrentSentinelEvidenceConstraints(path, runId);
   const reviewEvidence = (nodeId?: string) =>
+    sentinelOperatingConstraintsAllow(historical, {
+      kind: "review_evidence",
+      nodeId,
+    }, snapshot) &&
     sentinelOperatingConstraintsAllow(controls, {
       kind: "review_evidence",
       nodeId,
@@ -39,8 +46,13 @@ export function readSentinelWorkerEvidenceScope(
     allowedTaskIds: tasks.filter(({ kind, nodeId }) => {
       if (asset && asset !== nodeId) return false;
       if (kind !== "review_incident") return reviewEvidence(nodeId);
-      if (!nodeId || controls?.deniedKinds.includes(kind)) return false;
-      if (!controls?.allowedAssetIds) return reviewEvidence(nodeId);
+      if (
+        !nodeId || historical?.deniedKinds.includes(kind) ||
+        controls?.deniedKinds.includes(kind)
+      ) return false;
+      if (!historical?.allowedAssetIds && !controls?.allowedAssetIds) {
+        return reviewEvidence(nodeId);
+      }
 
       incidents ??= readSavedSentinelIncidentAssetScopes(path, revision) ??
         new Map<string, readonly string[]>();

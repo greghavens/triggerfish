@@ -1,3 +1,9 @@
+import {
+  encodeMcpToolName,
+  fingerprintToolJson,
+} from "../core/mcp_tool_binding.ts";
+export { encodeMcpToolName };
+import { captureOwnerSocket } from "../core/owner_socket.ts";
 /**
  * MCP Executor — tool dispatch and definition conversion for MCP servers.
  *
@@ -7,6 +13,16 @@
  * @module
  */
 
+import {
+  isInventoryWrite,
+  isInventoryWriteTool,
+  matchesInventoryWrite,
+  retainedInventoryConnectorId,
+} from "./retained_inventory.ts";
+import type {
+  McpToolTarget,
+  ToolExecutionContext,
+} from "../core/types/tool.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";
 import type { SessionState } from "../core/types/session.ts";
 import { createLogger } from "../core/logger/logger.ts";
@@ -31,20 +47,10 @@ interface ToolParameterDef {
 
 /** Tool definition matching the agent orchestrator's ToolDefinition shape. */
 export interface McpToolDef {
+  readonly mcpTarget: McpToolTarget;
   readonly name: string;
   readonly description: string;
   readonly parameters: Readonly<Record<string, ToolParameterDef>>;
-}
-
-/**
- * Encode a namespaced MCP tool name.
- *
- * @param serverId - The MCP server identifier
- * @param toolName - The tool's original name on the MCP server
- * @returns Namespaced tool name: `mcp_<serverId>_<toolName>`
- */
-export function encodeMcpToolName(serverId: string, toolName: string): string {
-  return `mcp_${serverId}_${toolName}`;
 }
 
 /**
@@ -105,13 +111,18 @@ export interface McpExecutorOptions {
  */
 export function createMcpExecutor(
   options: McpExecutorOptions,
-): (name: string, input: Record<string, unknown>) => Promise<string | null> {
+): (
+  name: string,
+  input: Record<string, unknown>,
+  context?: ToolExecutionContext,
+) => Promise<string | null> {
   const { gateway, getServers, getSession, isServerAvailable = () => true } =
     options;
 
   return async (
     name: string,
     input: Record<string, unknown>,
+    context?: ToolExecutionContext,
   ): Promise<string | null> => {
     // Resolve the live server list on each invocation
     const servers = getServers();
@@ -124,25 +135,59 @@ export function createMcpExecutor(
     const decoded = decodeMcpToolName(name, serverIds);
     if (!decoded) return null;
 
-    const available = () => isServerAvailable(decoded.serverId);
+    const write = decoded.serverId === retainedInventoryConnectorId &&
+      isInventoryWrite(decoded.toolName);
+    const currentOwnerSocket = write ? captureOwnerSocket() : undefined;
+    if (
+      isInventoryWriteTool(name) &&
+      (!write ||
+        !matchesInventoryWrite(
+          decoded.toolName,
+          input,
+          serverMap.get(decoded.serverId)?.inventoryWriteRequests,
+        ))
+    ) {
+      return "Error: The inventory request is outside the operator grant.";
+    }
     const unavailable = "The selected MCP server is unavailable.";
-    if (!available()) return `Error: ${unavailable}`;
+    if (!isServerAvailable(decoded.serverId)) return `Error: ${unavailable}`;
     const server = serverMap.get(decoded.serverId);
     if (!server) return `Error: MCP server '${decoded.serverId}' not found`;
     if (!server.tools.some(({ name }) => name === decoded.toolName)) {
       return "Error: The selected MCP tool is not registered.";
     }
-
+    const available = () => {
+      const live = getServers().find(({ id }) => id === decoded.serverId);
+      return live?.client === server.client && live?.server === server.server &&
+        live.tools.some((tool) => tool.name === decoded.toolName) &&
+        isServerAvailable(decoded.serverId) &&
+        (context?.isDispatchCurrent?.() ?? true) &&
+        (!write ||
+          (currentOwnerSocket?.() === true &&
+            context?.ownerSessionId === getSession().id &&
+            context?.isCurrentInteractiveOwner?.() === true &&
+            context.isDispatchCurrent?.() === true &&
+            matchesInventoryWrite(
+              decoded.toolName,
+              input,
+              live.inventoryWriteRequests,
+            )));
+    };
+    if (!available()) return `Error: ${unavailable}`;
     const serverUri = `mcp://${decoded.serverId}`;
     const result = await gateway.callTool({
       serverUri,
       toolName: decoded.toolName,
       arguments: input,
       session: getSession(),
+      afterApprovedResponse: context?.afterApprovedResponse,
       mcpServer: {
-        callTool(tool, args) {
+        async callTool(tool, args) {
+          if (write && !await context?.reauthorizeOwnerApproval?.()) {
+            return { ok: false, error: unavailable };
+          }
           return available()
-            ? server.server.callTool(tool, args)
+            ? server.server.callTool(tool, args, available)
             : Promise.resolve({ ok: false, error: unavailable });
         },
       },
@@ -206,6 +251,12 @@ export function getMcpToolDefinitions(
     for (const tool of server.tools) {
       const name = encodeMcpToolName(server.id, tool.name);
       if (decodeMcpToolName(name, serverIds)?.serverId !== server.id) continue;
+      if (
+        isInventoryWriteTool(name) &&
+        (server.id !== retainedInventoryConnectorId ||
+          !isInventoryWrite(tool.name) ||
+          !server.inventoryWriteRequests?.[tool.name])
+      ) continue;
       // Convert JSON Schema inputSchema to the parameter format
       const parameters: Record<string, ToolParameterDef> = {};
       const schema = tool.inputSchema;
@@ -233,6 +284,19 @@ export function getMcpToolDefinitions(
 
       defs.push({
         name,
+        mcpTarget: {
+          serverId: server.id,
+          toolName: tool.name,
+          connectionId: server.connectionId,
+          definitionDigest: fingerprintToolJson(tool),
+          ...(server.id === retainedInventoryConnectorId &&
+            isInventoryWrite(tool.name) &&
+            server.inventoryWriteRequests?.[tool.name] && {
+            exactArgumentsDigest: fingerprintToolJson(
+              JSON.parse(server.inventoryWriteRequests[tool.name]!),
+            ),
+          }),
+        },
         description: `[${server.id}] ${
           sanitizeMcpToolDescription({
             serverId: server.id,

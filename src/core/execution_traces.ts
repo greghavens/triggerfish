@@ -1944,36 +1944,51 @@ export function openExecutionTraces(path: string, now = Date.now) {
       });
     },
 
-    list(rawScope: ExecutionTraceScope, { ceiling, limit = 20, cursor }: {
-      readonly ceiling: ClassificationLevel;
-      readonly limit?: number;
-      readonly cursor?: string;
-    }) {
+    list(
+      rawScope: ExecutionTraceScope,
+      { ceiling, limit = 20, cursor, newestFirst = false }: {
+        readonly ceiling: ClassificationLevel;
+        readonly limit?: number;
+        readonly cursor?: string;
+        readonly newestFirst?: boolean;
+      },
+    ) {
       const scope = normalizeScope(rawScope);
       if (!scope || !levelOf(ceiling) || !pageSize(limit)) return undefined;
       return transaction(db, () => {
         const admitted = checkedRun(scope, ceiling);
         if (!admitted) return undefined;
-        let after = 0;
+        let boundary = newestFirst ? Number.MAX_SAFE_INTEGER : 0;
         if (cursor !== undefined) {
-          if (typeof cursor !== "string" || !receiptPattern.test(cursor)) {
+          if (
+            typeof cursor !== "string" ||
+            (newestFirst && !cursor.startsWith("older:"))
+          ) return;
+          const receipt = newestFirst ? cursor.slice(6) : cursor;
+          if (!receiptPattern.test(receipt)) {
             return undefined;
           }
           const found = db.prepare(
             "SELECT ordinal FROM execution_trace_steps WHERE runSequence = ? AND id = ?",
           )
-            .get(admitted.sequence, cursor);
+            .get(admitted.sequence, receipt);
           if (!found) return undefined;
-          after = Number(found.ordinal);
+          boundary = Number(found.ordinal);
         }
+        // The first descending page includes the largest supported ordinal.
+        const comparison = newestFirst
+          ? (cursor === undefined ? "<=" : "<")
+          : ">";
         const rows = db.prepare(`
-          SELECT * FROM execution_trace_steps WHERE runSequence = ? AND ordinal > ?
-          ORDER BY ordinal LIMIT ?
-        `).all(admitted.sequence, after, limit + 1);
+          SELECT * FROM execution_trace_steps WHERE runSequence = ? AND ordinal ${comparison} ?
+          ORDER BY ordinal ${newestFirst ? "DESC" : "ASC"} LIMIT ?
+        `).all(admitted.sequence, boundary, limit + 1);
         const page = rows.slice(0, limit);
         return {
           steps: page.map((row) => receiptFor(scope, row)),
-          nextCursor: rows.length > limit ? String(page.at(-1)!.id) : null,
+          nextCursor: rows.length > limit
+            ? (newestFirst ? "older:" : "") + String(page.at(-1)!.id)
+            : null,
         };
       });
     },

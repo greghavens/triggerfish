@@ -30,11 +30,15 @@ import type { createHookRunner } from "../../../core/policy/hooks/hooks.ts";
 import { wireMcpServers } from "../infra/mcp.ts";
 import type { McpBroadcastRefs } from "../infra/mcp.ts";
 import type { LineageStore } from "../../../core/session/lineage_types.ts";
+import { enforceSkillDomainRestriction } from "../../../tools/web/tools.ts";
 import { buildSubagentFactory } from "../factory/subagent.ts";
 
 /** Build browser domain policy from web config. */
-export function buildBrowserDomainPolicyFromConfig(config: TriggerFishConfig) {
-  return createBrowserDomainPolicy({
+export function buildBrowserDomainPolicyFromConfig(
+  config: Pick<TriggerFishConfig, "web">,
+  getActiveSkillDomains?: () => readonly string[] | null,
+) {
+  const deployment = createBrowserDomainPolicy({
     allowList: (config.web?.domains?.allowlist ?? []) as string[],
     denyList: (config.web?.domains?.denylist ?? []) as string[],
     classifications: Object.fromEntries(
@@ -43,6 +47,13 @@ export function buildBrowserDomainPolicyFromConfig(config: TriggerFishConfig) {
       ) => [c.pattern, c.classification]),
     ),
   });
+  return {
+    ...deployment,
+    isAllowed(url: string) {
+      return deployment.isAllowed(url) &&
+        enforceSkillDomainRestriction(url, getActiveSkillDomains) === null;
+    },
+  };
 }
 
 /** Create auto-launch browser executor with domain policy. */
@@ -55,12 +66,17 @@ export function initializeBrowserExecutor(
   primaryProvider: ReturnType<
     ReturnType<typeof createProviderRegistry>["getDefault"]
   >,
+  getActiveSkillDomains?: () => readonly string[] | null,
 ) {
-  const browserDomainPolicy = buildBrowserDomainPolicyFromConfig(config);
+  const browserDomainPolicy = buildBrowserDomainPolicyFromConfig(
+    config,
+    getActiveSkillDomains,
+  );
   return createAutoLaunchBrowserExecutor({
     manager: createBrowserManager({
       profileBaseDir: join(dataDir, "browser-profiles"),
       domainPolicy: browserDomainPolicy,
+      getSessionTaint,
       storage,
       headless: false,
     }),

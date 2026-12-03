@@ -8,7 +8,14 @@
  */
 
 /** Operation types the sandbox worker supports. */
-export type SandboxOp = "read" | "write" | "list" | "search" | "edit" | "glob";
+export type SandboxOp =
+  | "read_attachment"
+  | "read"
+  | "write"
+  | "list"
+  | "search"
+  | "edit"
+  | "glob";
 
 /** Request sent from parent to sandbox worker over stdin. */
 export interface SandboxRequest {

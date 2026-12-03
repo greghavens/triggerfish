@@ -4,16 +4,27 @@ import {
   retainedInventoryProtocolVersion,
 } from "../../src/mcp/client/retained_inventory_http.ts";
 import { createMcpClient } from "../../src/mcp/client/protocol.ts";
-import { parseRetainedInventoryEndpoint } from "../../src/mcp/retained_inventory.ts";
+import {
+  isRetainedInventoryOperation,
+  optionalInventoryReads,
+  parseInventoryWriteRequests,
+  parseOptionalInventoryReads,
+  parseRetainedInventoryEndpoint,
+} from "../../src/mcp/retained_inventory.ts";
 
 Deno.test("Retained inventory HTTP binds every exchange to the same endpoint and current credential", async () => {
   const endpoint = "https://inventory.example/mcp";
   let key: string | undefined = "fixture-private-key-one";
   let remainingCalls = 0;
+  let onCredentialRead: (() => void) | undefined;
   let replyKind: "normal" | "echo" | "error" | "revoked" = "normal";
   const transport = new RetainedInventoryHttpTransport(
     endpoint,
-    () => Promise.resolve(key),
+    async () => {
+      await Promise.resolve();
+      onCredentialRead?.();
+      return key;
+    },
     500,
     (url, init, _check, policy) => {
       assertEquals(url, endpoint);
@@ -59,12 +70,23 @@ Deno.test("Retained inventory HTTP binds every exchange to the same endpoint and
           value: Response.json({
             jsonrpc: "2.0",
             id,
-            result: { tools: [{ name: "list_assets" }] },
+            result: {
+              tools: [{ name: "list_assets" }, { name: "count_assets" }, {
+                name: "create_project",
+              }],
+            },
           }),
         });
       }
-      assertEquals(params.name, "list_assets");
-      assertEquals(params.arguments, { pageIndex: 1 });
+      assert(
+        ["list_assets", "count_assets", "create_project"].includes(params.name),
+      );
+      assertEquals(
+        params.arguments,
+        params.name === "create_project"
+          ? { name: "reviewed" }
+          : { pageIndex: 1 },
+      );
       const data = {
         jsonrpc: "2.0",
         id,
@@ -88,6 +110,8 @@ Deno.test("Retained inventory HTTP binds every exchange to the same endpoint and
         ),
       });
     },
+    ["count_assets"],
+    { create_project: JSON.stringify({ name: "reviewed" }) },
   );
   const client = createMcpClient(
     transport,
@@ -100,7 +124,19 @@ Deno.test("Retained inventory HTTP binds every exchange to the same endpoint and
     assertEquals((await client.initialize()).serverInfo.name, "Inventory");
     assertEquals((await client.listTools()).map(({ name }) => name), [
       "list_assets",
+      "count_assets",
+      "create_project",
     ]);
+    let current = true;
+    onCredentialRead = () => {
+      current = false;
+    };
+    const beforeRevocation = remainingCalls;
+    await assertRejects(() =>
+      client.callTool("create_project", { name: "reviewed" }, () => current)
+    );
+    assertEquals(remainingCalls, beforeRevocation);
+    onCredentialRead = undefined;
     key = "fixture-private-key-two";
     assertEquals(
       (await client.callTool("list_assets", {
@@ -120,6 +156,25 @@ Deno.test("Retained inventory HTTP binds every exchange to the same endpoint and
       assert(!error.message.includes(key));
     }
     await assertRejects(() => client.callTool("delete_asset", {}));
+    await assertRejects(() => client.callTool("get_project", {}));
+    replyKind = "normal";
+    remainingCalls++;
+    assertEquals(
+      (await client.callTool("count_assets", { pageIndex: 1 })).content[0].text,
+      "retained",
+    );
+    await assertRejects(() =>
+      client.callTool("create_project", { name: "other" })
+    );
+    await assertRejects(() =>
+      client.callTool("add_asset_tag", { name: "reviewed" })
+    );
+    remainingCalls++;
+    assertEquals(
+      (await client.callTool("create_project", { name: "reviewed" })).content[0]
+        .text,
+      "retained",
+    );
     replyKind = "revoked";
     remainingCalls++;
     await assertRejects(() => client.callTool("list_assets", { pageIndex: 1 }));
@@ -156,4 +211,46 @@ Deno.test("Retained inventory authentication is restricted to exact classified H
       undefined,
     );
   }
+});
+
+Deno.test("ScopeSentry optional permissions select only explicitly named inventory reads", () => {
+  for (const read of optionalInventoryReads) {
+    assertEquals(isRetainedInventoryOperation(read), false);
+    assertEquals(isRetainedInventoryOperation(read, [read]), true);
+    assertEquals(parseOptionalInventoryReads([read]), [read]);
+  }
+  for (
+    const invalid of [
+      "count_assets",
+      ["count_assets", "count_assets"],
+      ["add_asset_tag"],
+      ["create_scan_task"],
+      [null],
+    ]
+  ) {
+    assertEquals(parseOptionalInventoryReads(invalid), undefined);
+  }
+  assertEquals(
+    isRetainedInventoryOperation("create_scan_task", ["create_scan_task"]),
+    false,
+  );
+});
+
+Deno.test("Only two metadata operations accept an exact operator-staged object", () => {
+  for (
+    const value of [
+      { create_scan_task: "{}" },
+      { create_project: "bad json" },
+      { add_asset_tag: "[]" },
+      { add_asset_tag: "{}" },
+      { create_project: {} },
+      [],
+    ]
+  ) {
+    assertEquals(parseInventoryWriteRequests(value), undefined);
+  }
+  assertEquals(
+    parseInventoryWriteRequests({ create_project: '{"name":"reviewed"}' }),
+    { create_project: '{"name":"reviewed"}' },
+  );
 });

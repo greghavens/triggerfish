@@ -87,7 +87,23 @@ export interface SentinelAssetDiscoveryCorrection
   readonly replacement: SentinelAssetDiscoveryRecord;
 }
 
-const VERSION = 3;
+export interface DiscoveryPublicationRequest {
+  readonly requestId: string;
+  readonly sourceCaseId: string;
+  readonly revision: number;
+  readonly previewDigest: string;
+  readonly discoveryIds: readonly string[];
+}
+type DiscoveryPublicationReceipt = DiscoveryPublicationRequest & {
+  readonly approved: readonly {
+    id: string;
+    version: number;
+    sourceDigest: string;
+    evidenceId: string;
+  }[];
+};
+
+const VERSION = 4;
 const APPLICATION_ID = 0x53414449;
 export const MAX_SENTINEL_DISCOVERY_BATCH_WITHDRAWAL = 100;
 const MAX_RECORDS = 4096;
@@ -294,6 +310,14 @@ function createCorrectionRegistry(db: DatabaseSync) {
       binding TEXT NOT NULL,
       receipt TEXT NOT NULL
     ) STRICT;
+  `);
+}
+
+function createPublicationRegistry(db: DatabaseSync) {
+  db.exec(`
+    CREATE TABLE discovery_publications (
+      requestId TEXT PRIMARY KEY, binding TEXT NOT NULL, receipt TEXT NOT NULL
+    ) STRICT;
     PRAGMA user_version = ${VERSION};
   `);
 }
@@ -340,10 +364,12 @@ export function openSentinelAssetDiscoveryStore(
       const version = db.prepare("PRAGMA user_version").get()?.user_version;
       if (applicationId === APPLICATION_ID && version === VERSION) return;
       if (
-        applicationId === APPLICATION_ID && (version === 1 || version === 2)
+        applicationId === APPLICATION_ID &&
+        (version === 1 || version === 2 || version === 3)
       ) {
         if (version === 1) createWithdrawalRegistry(db);
-        createCorrectionRegistry(db);
+        if (version !== 3) createCorrectionRegistry(db);
+        createPublicationRegistry(db);
         return;
       }
       if (
@@ -374,6 +400,7 @@ export function openSentinelAssetDiscoveryStore(
       `);
       createWithdrawalRegistry(db);
       createCorrectionRegistry(db);
+      createPublicationRegistry(db);
     });
   } catch (error) {
     db.close();
@@ -624,6 +651,69 @@ export function openSentinelAssetDiscoveryStore(
         };
         db.prepare("INSERT INTO discovery_corrections VALUES (?, ?, ?)")
           .run(exact.requestId, JSON.stringify(exact), JSON.stringify(receipt));
+        return receipt;
+      });
+    },
+
+    readPublication(
+      requestId: string,
+    ): DiscoveryPublicationReceipt | undefined {
+      if (!requestIdPattern.test(requestId)) return;
+      const row = db.prepare(
+        "SELECT receipt FROM discovery_publications WHERE requestId = ?",
+      ).get(requestId);
+      return row ? JSON.parse(String(row.receipt)) : undefined;
+    },
+
+    /** Commit all reviewed pending claims and their versioned provenance in the same transaction. */
+    publishPending(input: DiscoveryPublicationRequest) {
+      const { requestId, sourceCaseId, revision, previewDigest, discoveryIds } =
+        input;
+      if (
+        !requestIdPattern.test(requestId) || !isSentinelCaseId(sourceCaseId) ||
+        !Number.isSafeInteger(revision) || revision < 1 ||
+        !/^[a-f0-9]{64}$/.test(previewDigest) ||
+        !Array.isArray(discoveryIds) || discoveryIds.length < 1 ||
+        discoveryIds.length > 8 ||
+        discoveryIds.some((id, index) =>
+          !discoveryIdPattern.test(id) ||
+          (index > 0 && id <= discoveryIds[index - 1])
+        )
+      ) return;
+      const binding = JSON.stringify(input);
+      return transaction(db, () => {
+        const prior = db.prepare(
+          "SELECT binding, receipt FROM discovery_publications WHERE requestId = ?",
+        ).get(requestId);
+        if (prior) {
+          return prior.binding === binding
+            ? JSON.parse(String(prior.receipt)) as DiscoveryPublicationReceipt
+            : undefined;
+        }
+        const records = discoveryIds.map((id) => lookup.get(id));
+        if (
+          records.some((row) =>
+            !row || row.sourceCaseId !== sourceCaseId ||
+            row.status !== "pending" ||
+            row.version !== 1 || decode(row).evidenceRevision !== revision
+          )
+        ) return;
+        const at = now();
+        const approved = discoveryIds.map((id) => {
+          const record = writeChange(id, 1, "approved", at);
+          return {
+            id,
+            version: record.version,
+            sourceDigest: record.sourceDigest,
+            evidenceId: record.claim.evidenceId,
+          };
+        });
+        const receipt = { ...input, approved };
+        db.prepare("INSERT INTO discovery_publications VALUES (?, ?, ?)").run(
+          requestId,
+          binding,
+          JSON.stringify(receipt),
+        );
         return receipt;
       });
     },

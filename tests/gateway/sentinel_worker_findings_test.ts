@@ -12403,7 +12403,10 @@ Deno.test("Reviewed Sentinel finding follow-up preserves the originating report 
           });
         }
         assertStringIncludes(String(prompt), record.id);
-        assertEquals([...nameList].sort(), [assigned, findings].sort());
+        assertEquals(
+          [...nameList].sort(),
+          [assigned, findings, "sentinel_yield_scope_conflict"].sort(),
+        );
         const responses = messages.filter(({ role }) => role === "tool");
         const response = responses.at(-1);
         if (response) {
@@ -12659,7 +12662,7 @@ Deno.test("Reviewed Sentinel finding follow-up preserves the originating report 
           (definitions ?? []).map((definition) =>
             (definition as { function?: { name?: string } }).function?.name
           ).sort(),
-          [assigned, findings].sort(),
+          [assigned, findings, "sentinel_yield_scope_conflict"].sort(),
         );
         if (response) {
           assertEquals(JSON.parse(String(response.content)).record, record);

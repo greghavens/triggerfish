@@ -34,6 +34,15 @@ import {
 } from "./custom_tool_bindings.ts";
 import { isCustomToolName } from "../core/custom_tool_intent.ts";
 import {
+  captureOwnerSocket,
+  ownerEndpointIdentity,
+  socketPermitsOwnerTools,
+} from "../core/owner_socket.ts";
+import { isTerminalTool } from "../core/terminal_tool.ts";
+import type { OrchestratorConfig } from "../agent/orchestrator/orchestrator_config.ts";
+import { createChatTerminals } from "./chat_terminals.ts";
+import { terminalToolDefinitions } from "./tools/defs/terminal_defs.ts";
+import {
   authorizeSavedToolCalls,
   enforcePostToolResponse,
 } from "../agent/dispatch/security_pipeline.ts";
@@ -93,6 +102,7 @@ import {
 import { listSentinelFindingTrafficLinks } from "../sentinel/finding_traffic_links.ts";
 import {
   isSentinelCaseId,
+  locateSentinelCase,
   resolveSentinelCasePath,
 } from "../sentinel/cases.ts";
 import { loadChatHistoryEntries } from "./chat_history.ts";
@@ -129,6 +139,12 @@ import {
 } from "./chat_turn_execution.ts";
 import { dispatchOwnerRecoveryChecklist } from "./execution_checklist_recovery.ts";
 import type { ChatSessionMutableState } from "./chat_turn_execution.ts";
+import {
+  askOwnerForAnnotation,
+  askOwnerQuestions,
+  ownerQuestionAvailable,
+  ownerQuestionTool,
+} from "./owner_question.ts";
 import {
   buildTidepoolConfirmPrompt,
   buildTidepoolCredentialPrompt,
@@ -256,7 +272,42 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
   const existingTool = (name: string) =>
     config.tools?.some((tool) => tool.name === name) ||
     config.getExtraTools?.().some((tool) => tool.name === name);
+  const ownsQuestion = !existingTool(ownerQuestionTool.name);
+  const terminalBindings = terminalToolDefinitions.filter(({ name }) =>
+    !existingTool(name)
+  );
+  const ownsTerminal = (name: string) =>
+    terminalBindings.some((tool) => tool.name === name);
+  const terminals = Deno.build.os === "linux" &&
+      config.tools?.some(({ name }) => name === "run_command")
+    ? createChatTerminals({
+      runtime: (): OrchestratorConfig => runtimeConfig,
+      owner: () =>
+        socketPermitsOwnerTools(session) &&
+          state.activeSessionId === state.ownerSessionId &&
+          getSession().id === state.ownerSessionId
+          ? getSession()
+          : undefined,
+      taint: getSessionTaint,
+      ownerId: () => getSession().id,
+      ownerTaint: () =>
+        ownerGetTaint?.() ??
+          state.sessionStates.get(state.ownerSessionId)?.taint ??
+          getSession().taint,
+      profileRevision: () => {
+        const profile = readOwnerAgentProfile();
+        return profile === null
+          ? null
+          : JSON.stringify([profile?.id, profile?.version]);
+      },
+      sender: () => state.activeSend,
+      captureRecipient: () => captureOwnerSocket(session),
+      registered: (name) => ownsTerminal(name) && !existingTool(name),
+      ceiling: ownerTargetClassification,
+    })
+    : undefined;
   const ownerTools = [
+    ...(terminals ? terminalBindings : []),
     ...(customTools ? [customToolManage] : []),
     ...(goalPath && goalMessages ? [CHAT_GOAL_REPORT_TOOL] : []),
     ...(config.runManagedGoalCommand ? [MANAGED_GOAL_STATE_TOOL] : []),
@@ -411,6 +462,9 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
                       "finding_groups",
                       "finding_asset_tree",
                       "search_case_traces",
+                      "search_case_evidence",
+                      "review_dependency_changes",
+                      "case_evidence_detail",
                       "list_trace_workers",
                       "worker_trace_progress",
                       "worker_trace_result",
@@ -422,6 +476,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
                       "preview_discovery_withdrawal",
                       "preview_inventory_withdrawal",
                       "preview_inventory_affiliation",
+                      "preview_inventory_batch",
                       "archive_history",
                       "archive_catalog",
                       "interactive_turns",
@@ -565,6 +620,11 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       },
       toolExecutor: (name, input, context) => {
         const owner = state.activeSessionId === state.ownerSessionId;
+        if (isTerminalTool(name) && terminals && ownsTerminal(name)) {
+          return existingTool(name)
+            ? Promise.resolve("Error: Conflicting terminal registration.")
+            : terminals.execute(name, input, context);
+        }
         if (canCompact && name === compactOwnerContext.name) {
           return Promise.resolve(
             owner && state.ownerCompactionActive &&
@@ -598,7 +658,14 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
                 ? customTools.reviewedDiagnostic(input, context)
                 : undefined;
             }
-            if (Object.keys(input).length === 0) return customTools.read(name);
+            if (Object.keys(input).length === 0) {
+              const saved = customTools.read(name);
+              if (
+                saved?.component === "skills" &&
+                !context?.isCurrentInteractiveOwner?.()
+              ) return;
+              return saved;
+            }
           };
           const selected = binding();
           if (!selected) {
@@ -616,7 +683,9 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
             targetClassification: ownerTargetClassification,
             suppressToolEvents: true,
           }).then((result) => {
-            if (testCustomTool && !binding()) {
+            if (
+              (testCustomTool || selected.component === "skills") && !binding()
+            ) {
               return "Error: The reviewed diagnostic proposal changed during testing.";
             }
             return result.ok
@@ -625,14 +694,21 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           });
         }
         if (name === operatorRunTool.name && config.operatorRunExecutor) {
+          const sourceOwner = getSession();
+          const sourceSessionId = state.ownerSessionId;
           return owner
             ? config.operatorRunExecutor(
               input,
-              savedToolAuthorization(
-                getSession(),
-                getSessionTaint,
-                () => state.activeSessionId === state.ownerSessionId,
-              ),
+              {
+                ...savedToolAuthorization(
+                  sourceOwner,
+                  getSessionTaint,
+                  () => state.activeSessionId === sourceSessionId &&
+                    state.ownerSessionId === sourceSessionId &&
+                    getSession().id === sourceOwner.id,
+                ),
+                bindResponseSource: context?.bindResponseSource,
+              },
             )
             : Promise.resolve("Run control requires the owner session.");
         }
@@ -702,10 +778,82 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       },
     }
     : config;
+  let questionLifetime = new AbortController();
   const orchestratorConfig = assembleOrchestratorConfig(
     {
       ...enabledConfig,
+      getExtraTools() {
+        const tools = enabledConfig.getExtraTools?.() ?? [];
+        if (
+          !ownsQuestion || existingTool(ownerQuestionTool.name) ||
+          !socketPermitsOwnerTools(session) || !ownerQuestionAvailable() ||
+          state.activeSessionId !== state.ownerSessionId
+        ) return tools;
+        return [...tools, ownerQuestionTool];
+      },
       toolExecutor(name, input, context) {
+        const annotation = name === "browser_show_annotate";
+        if ((ownsQuestion && name === ownerQuestionTool.name) || annotation) {
+          const owner = getSession();
+          const signal = context?.signal
+            ? AbortSignal.any([context.signal, questionLifetime.signal])
+            : questionLifetime.signal;
+          const current = () =>
+            !!context?.isDispatchCurrent?.() && !signal.aborted &&
+            (annotation || !existingTool(name)) && ownerQuestionAvailable() &&
+            socketPermitsOwnerTools(session) &&
+            owner.id === state.ownerSessionId &&
+            owner.id === state.activeSessionId &&
+            getSession().id === owner.id &&
+            canFlowTo(getSessionTaint(), ownerTargetClassification);
+          const authorizeOwnerExchange = async (
+            direction: "question" | "answer",
+            content: string,
+          ) => {
+            if (!current()) return false;
+            const metadata = direction === "question"
+              ? {
+                destination: "owner_chat",
+                target_classification: ownerTargetClassification,
+              }
+              : { source_type: "OWNER" };
+            const decision = await config.hookRunner.evaluateHook(
+              direction === "question" ? "PRE_OUTPUT" : "PRE_CONTEXT_INJECTION",
+              {
+                session: { ...getSession(), taint: getSessionTaint() },
+                input: { ...metadata, content },
+                auditInput: metadata,
+              },
+            );
+            return decision.allowed && decision.action === "ALLOW" &&
+              current();
+          };
+          if (annotation) {
+            const ownerScope = context?.isBrowserSessionCurrent;
+            if (!ownerScope?.() || !current()) {
+              return Promise.resolve(
+                "Error: An interactive owner review is unavailable.",
+              );
+            }
+            context?.bindResponseSource?.(ownerScope);
+            return enabledConfig.toolExecutor?.(name, input, {
+              ...context,
+              annotateBrowserPage: (image, source) =>
+                askOwnerForAnnotation(
+                  image,
+                  signal,
+                  () => current() && ownerScope() && source(),
+                  authorizeOwnerExchange,
+                ),
+            }) ?? Promise.resolve("Error: Managed browser unavailable.");
+          }
+          return askOwnerQuestions(
+            input,
+            signal,
+            current,
+            authorizeOwnerExchange,
+          );
+        }
         if (state.activeSessionId === state.ownerSessionId) {
           const scoped = dispatchOwnerRecoveryChecklist(
             getSession().id,
@@ -799,6 +947,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
     const policy = { ...orchestratorConfig, getSessionTaint: taint };
     return {
       ceiling: ownerTargetClassification,
+      isOwnerSourceCurrent: isCurrent,
       inputClassification: taint(),
       authenticatedOwnerSessionId: session.id,
       async authorizeOwnerRunCall(args) {
@@ -875,7 +1024,13 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           );
         },
       }),
-      async authorizeSentinelTraceRead(scope, tool, call, result) {
+      async authorizeSentinelTraceRead(
+        scope,
+        tool,
+        call,
+        result,
+        classification = "INTERNAL",
+      ) {
         if (!isCurrent()) return false;
         const metadata = {
           tool_name: tool,
@@ -887,7 +1042,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
               planner_attempt: scope.attempt,
             }
             : { assignment_id: scope.taskId }),
-          resource_classification: "INTERNAL",
+          resource_classification: classification,
           operation_type: "read",
         };
         if (result === undefined) {
@@ -902,13 +1057,13 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
               auditInput: metadata,
             },
           );
-          return decision.allowed && isCurrent();
+          return decision.allowed && decision.action === "ALLOW" && isCurrent();
         }
         const response = await enforcePostToolResponse(
           tool,
           {
             ...policy,
-            getSessionTaint: () => maxClassification(taint(), "INTERNAL"),
+            getSessionTaint: () => maxClassification(taint(), classification),
             hookRunner: {
               ...policy.hookRunner,
               evaluateHook(hook, hookContext) {
@@ -929,13 +1084,14 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         destination,
         revision,
         taskId,
+        replay = true,
       ) {
         if (!isCurrent()) return false;
         const metadata = repositoryVisibilityDestinationMetadata(
           destination,
           revision,
           taskId,
-          true,
+          replay,
         );
         const outcome = await config.hookRunner.evaluateHook("PRE_TOOL_CALL", {
           session: { ...session, taint: taint() },
@@ -1033,19 +1189,43 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       ? profile
       : undefined;
   }
-  const readActiveAgentProfile = () => {
-    if (
-      !agentProfiles ||
-      state.activeSessionId !== state.ownerSessionId
-    ) return;
+  const readOwnerAgentProfile = () => {
+    if (!agentProfiles) return;
     try {
       return agentProfiles.selectedForSession(state.ownerSessionId);
     } catch {
       return null;
     }
   };
+  const readActiveAgentProfile = () =>
+    state.activeSessionId === state.ownerSessionId
+      ? readOwnerAgentProfile()
+      : undefined;
   const runtimeConfig = withAgentProfileRuntime({
     ...orchestratorConfig,
+    captureBrowserSession(sessionId) {
+      const ownerId = state.ownerSessionId;
+      const taint = getSessionTaint();
+      const lifetime = questionLifetime.signal;
+      const recipient = captureOwnerSocket(session);
+      const scope = ownerEndpointIdentity(session, lifetime);
+      if (!scope) return;
+      const original = readOwnerAgentProfile();
+      const interactive = sessionId === ownerId && !!state.activeSend &&
+        state.activeSessionId === ownerId;
+      const current = () => {
+        if (
+          !interactive || !recipient() || lifetime.aborted ||
+          state.activeSessionId !== ownerId || getSession().id !== ownerId ||
+          original === null || getSessionTaint() !== taint ||
+          !canFlowTo(taint, ownerTargetClassification)
+        ) return false;
+        const profile = readOwnerAgentProfile();
+        return profile !== null && profile?.id === original?.id &&
+          profile?.version === original?.version;
+      };
+      return { current, scope };
+    },
     providerRegistry: withReviewedAgentModel(
       orchestratorConfig.providerRegistry,
       readActiveAgentProfile,
@@ -1079,12 +1259,21 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       !runCaseRead || !snapshotPath ||
       !canFlowTo("INTERNAL", ownerTargetClassification)
     ) return;
+    const caseRoot = locateSentinelCase(snapshotPath)?.baseDir;
+    const resolvesEvidenceCase = (caseId: string) => {
+      if (!caseRoot || !isSentinelCaseId(caseId)) return false;
+      const authorized = caseId === "main"
+        ? snapshotPath
+        : config.resolveSentinelChatCase?.(caseId);
+      return !!authorized &&
+        authorized === resolveSentinelCasePath(caseRoot, caseId);
+    };
     const execute = runCaseRead;
     return {
       definition: {
         ...operatorRunTool,
         description:
-          "Read saved Sentinel evidence. In the selected active case, inspect restrictions or request reviewed formal goals, task-kind restrictions, planner hints, local graph assignments, or targeted worker guidance.",
+          "Read saved Sentinel evidence. In the selected active case, inspect restrictions or request reviewed formal goals, task-kind restrictions, planner hints, local graph assignments, or targeted worker guidance. review_dependency_changes compares two operator-configured commits for the exact assetId through GitHub dependency review.",
         parameters: {
           ...Object.fromEntries(
             [
@@ -1128,6 +1317,20 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         directRead?: { name: string; args: Record<string, unknown> },
       ) {
         const { action, kind, id, revision, runId } = args;
+        const dependencyReview = action === "review_dependency_changes";
+        const reviewLifetime = questionLifetime.signal;
+        const reviewRecipient = dependencyReview
+          ? ownerEndpointIdentity(session, reviewLifetime)
+          : undefined;
+        const dependencySocket = dependencyReview
+          ? captureOwnerSocket(session)
+          : undefined;
+        const caseEvidence = dependencyReview ||
+          action === "search_case_evidence" ||
+          action === "case_evidence_detail";
+        if (caseEvidence && !retainTelemetryFence) {
+          return "Error: The selected Sentinel evidence is unavailable.";
+        }
         const linkedReview = action === "linked_worker_review";
         const linkedFinding = action === "linked_finding" &&
             args.linkedFinding && typeof args.linkedFinding === "object" &&
@@ -1177,13 +1380,13 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           id === "main" ? snapshotPath : config.resolveSentinelChatCase?.(id);
         const current = () => {
           if (
-            signal.aborted ||
+            dependencySocket?.() === false || signal.aborted ||
             state.activeSessionId !== state.ownerSessionId ||
             state.sessionStates.get(state.ownerSessionId) !== owner
           ) return false;
           const casePath = resolveCase();
           if (!selectedControl) {
-            return directRead || linkedRead || selectedReport ||
+            return directRead || caseEvidence || linkedRead || selectedReport ||
                 exactHistory || goalRead ||
                 previewMembership
               ? casePath === selectedPath
@@ -1206,7 +1409,8 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         if (!current()) return unavailable;
         const scopedDecision = action === "review_incident";
         const amendReport = action === "amend_finding_report";
-        const scopedRead = scopedDecision || exactHistory || amendReport ||
+        const scopedRead = scopedDecision || caseEvidence || exactHistory ||
+          amendReport ||
           goalRead ||
           goalConfirmation ||
           sentinelScopedTelemetryReadActions.some(
@@ -1225,6 +1429,8 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           readonly sourceDigest: string;
         } | undefined;
         let amendmentResult: string | undefined;
+        let evidenceCurrent: (() => boolean) | undefined;
+        let evidenceAuthorization: (() => Promise<boolean>) | undefined;
         const sourceIsCurrent = () => {
           if (
             !sourcePath || !sourceRun || !current() ||
@@ -1234,6 +1440,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
             readSentinelRunIdForRevision(sourcePath, revision) !==
               sourceRun
           ) return false;
+          if (caseEvidence && !evidenceCurrent?.()) return false;
           if (previewMembership) return true;
           if (amendReport) {
             return !!amendmentResult && currentOperatorSentinelFindingAmendment(
@@ -1272,6 +1479,26 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         const read = (readSettled = false) =>
           execute(args, {
             ...authority,
+            ...(dependencyReview && { sourceSignal: signal }),
+            ...(caseEvidence && {
+              // This console sends evidence only to the INTERNAL Sentinel model route.
+              ceiling: "INTERNAL" as const,
+              bindResponseSource: (
+                check: () => boolean,
+                authorize?: () => Promise<boolean>,
+              ) => {
+                evidenceCurrent = check;
+                evidenceAuthorization = dependencyReview && authorize
+                  ? async () =>
+                    !!reviewRecipient && !reviewLifetime.aborted &&
+                    ownerEndpointIdentity(session, reviewLifetime) ===
+                      reviewRecipient &&
+                    await authorize() &&
+                    ownerEndpointIdentity(session, reviewLifetime) ===
+                      reviewRecipient
+                  : authorize;
+              },
+            }),
             ...(readSettled && { requireSettledGoalConfirmation: true }),
             ...((selectedControl || previewMembership || goalRead) && {
               authorizeSelectedSentinelCase: current,
@@ -1279,6 +1506,17 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
             authorizeSentinelCaseRead: (caseId, evidenceRevision) =>
               current() &&
               ((caseId === id && evidenceRevision === revision) ||
+                (caseEvidence && Array.isArray(args.scopes) &&
+                  args.scopes.some((scope) =>
+                    scope?.id === caseId && scope?.revision === evidenceRevision
+                  ) &&
+                  resolvesEvidenceCase(caseId) &&
+                  (caseId === id ||
+                    readSentinelLinkedSourcesForRevision(selectedPath, revision)
+                      ?.some((source) =>
+                        source.caseId === caseId &&
+                        source.revision === evidenceRevision
+                      ))) ||
                 (linkedRead && caseId === linkedCase &&
                   readSentinelLinkedSourcesForRevision(selectedPath, revision)
                       ?.some((source) =>
@@ -1355,6 +1593,10 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
                 { resultText: text, blocked: false },
               );
               if (approved.blocked || !sourceIsCurrent()) return false;
+              if (caseEvidence) {
+                return !!evidenceAuthorization &&
+                  await evidenceAuthorization() && sourceIsCurrent();
+              }
               if (previewMembership) {
                 // Publishing the reviewed membership changes the preview version
                 // without necessarily changing its authorized exact assets.
@@ -1391,6 +1633,34 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
   const archiveRecoveryBaseDir = config.operatorRunExecutor &&
     config.customToolsBaseDir;
   const session: ChatSession = {
+    async runSavedWorkflow(name, signal) {
+      const release = await acquireTurnMutex(state, signal);
+      try {
+        signal?.throwIfAborted();
+        const owner = getSession();
+        if (
+          owner.id !== state.ownerSessionId ||
+          state.activeSessionId !== state.ownerSessionId ||
+          !existingTool("workflow_run")
+        ) {
+          throw new Error("Workflow execution is unavailable in this session.");
+        }
+        const result = await orchestrator.executeOperatorTool({
+          name: "workflow_run",
+          args: { name },
+        }, {
+          session: owner,
+          targetClassification: ownerTargetClassification,
+          suppressToolEvents: true,
+          requireActiveTool: true,
+          signal,
+        });
+        if (!result.ok) throw new Error("Workflow execution was blocked.");
+        return result.value;
+      } finally {
+        release();
+      }
+    },
     ...(archiveRecoveryBaseDir && {
       async recoverRunArchivePurges() {
         const { authorizeOwnerRunCall } = savedToolAuthorization(
@@ -1407,6 +1677,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       },
     }),
     approvalInbox: config.hookRunner.toolApprovalInbox,
+    closeTerminals: () => terminals?.close() ?? Promise.resolve(),
     async readSentinelTrafficDownloadPage(request) {
       if (!config.operatorRunExecutor) return;
       const {
@@ -2280,6 +2551,11 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         config.isOwnerTurnRef,
       ),
     clear() {
+      questionLifetime.abort();
+      questionLifetime = new AbortController();
+      void terminals?.close().catch(() =>
+        chatLog.warn("Terminal cleanup failed after session reset")
+      );
       orchestrator.clearHistory(getSession().id);
       if (config.resetSession) config.resetSession();
       // Update mutable state to track the new session ID after reset.

@@ -105,6 +105,12 @@ export interface OrchestratorConfig {
     string,
     ClassificationLevel
   >;
+  /** Revalidate a bound tool against the active routed session. */
+  readonly isToolSessionCurrent?: (sessionId: string) => boolean;
+  /** Bind a long-lived browser operation to the initiating interactive owner session. */
+  readonly captureBrowserSession?: (
+    sessionId: string,
+  ) => { readonly current: () => boolean; readonly scope: object } | undefined;
   /** Read current session taint for canFlowTo checks. */
   readonly getSessionTaint?: () => ClassificationLevel;
   /** Escalate session taint after tool dispatch (upward only via maxClassification). */

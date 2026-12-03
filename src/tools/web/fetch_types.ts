@@ -7,6 +7,7 @@
  * @module
  */
 
+import type { ToolExecutionContext } from "../../core/types/tool.ts";
 import type { Result } from "../../core/types/classification.ts";
 
 /** DNS resolution + SSRF check function signature. */
@@ -19,6 +20,7 @@ export type FetchMode = "readability" | "raw";
 export interface FetchOptions {
   readonly mode?: FetchMode;
   readonly captureForSentinel?: boolean;
+  readonly stageSentinelCapture?: ToolExecutionContext["stageSentinelCapture"];
   readonly maxContentLength?: number;
   readonly timeout?: number;
   readonly userAgent?: string;

@@ -51,6 +51,7 @@ export interface ConfirmModeState {
 
 /** Mutable refs shared between the WS router and the keypress loop. */
 export interface WsRouterState {
+  ownerQuestionNonce?: string;
   isProcessing: boolean;
   passwordMode: PasswordModeState | null;
   credentialMode: CredentialModeState | null;
@@ -120,7 +121,13 @@ export function sendNextQueuedMessage(deps: WsRouterDeps): void {
   screen.writeOutput("");
   state.isProcessing = true;
   try {
-    ws.send(JSON.stringify({ type: "message", content: next }));
+    ws.send(
+      JSON.stringify({
+        type: "message",
+        content: next,
+        supportsOwnerQuestions: true,
+      }),
+    );
   } catch (err: unknown) {
     log.debug("WebSocket send failed: connection closed", { error: err });
     screen.writeOutput(formatError("Lost connection to daemon"));

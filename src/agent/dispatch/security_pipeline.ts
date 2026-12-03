@@ -2,8 +2,11 @@ import { sentinelIncidentRecommendationToolName } from "../../core/sentinel_inci
 import { sentinelPlannerFindingToolName } from "../../core/sentinel_finding_review_intent.ts";
 import { sentinelScopeRuleToolName } from "../../core/sentinel_scope_rule_intent.ts";
 import { exactToolApprovalRun } from "../../core/tool_approval_service.ts";
+import { isTerminalTool } from "../../core/terminal_tool.ts";
+import { captureOwnerSocket } from "../../core/owner_socket.ts";
 import {
   customToolManageName,
+  isCustomToolName,
   parseCustomToolMutation,
 } from "../../core/custom_tool_intent.ts";
 /**
@@ -24,7 +27,7 @@ import { resolve } from "@std/path";
 import { computeContentHash } from "../../core/session/lineage_serde.ts";
 import { canFlowTo } from "../../core/types/classification.ts";
 import type { SessionState } from "../../core/types/session.ts";
-import { executeSleep, sleepTool } from "./sleep_tool.ts";
+import { sleepTool } from "./sleep_tool.ts";
 import type { ToolExecutionContext } from "../../core/types/tool.ts";
 import type {
   HistoryEntry,
@@ -39,6 +42,7 @@ import type {
   ParsedToolCall,
   ToolExecutor,
 } from "../orchestrator/orchestrator_types.ts";
+import { ProtectedToolExecutionError } from "./access_control.ts";
 import { assembleSecurityContext } from "./security_context.ts";
 import { renderPolicyBlockExplanation } from "./policy_block_explanation.ts";
 import type { SecurityContext } from "./security_context.ts";
@@ -320,7 +324,7 @@ function permitsSleepRole(config: OrchestratorConfig) {
 }
 
 /** Execute the tool after policy approval (write-down + escalation + dispatch). */
-export async function dispatchApprovedToolCall(
+async function dispatchApprovedToolCall(
   call: ParsedToolCall,
   config: OrchestratorConfig,
   secCtx: SecurityContext,
@@ -332,7 +336,7 @@ export async function dispatchApprovedToolCall(
     "ownerSessionId" | "reauthorizeOwnerApproval" | "toolApprovalRequestId"
   >,
   configuredCurrent?: () => boolean,
-): Promise<{ resultText: string; blocked: boolean }> {
+): Promise<{ resultText: string; blocked: boolean; handlerThrew?: true }> {
   const writeDown = enforceIntegrationWriteDownPolicy(call, config);
   if (writeDown.resultText !== undefined) {
     return { resultText: writeDown.resultText, blocked: writeDown.blocked };
@@ -367,17 +371,16 @@ export async function dispatchApprovedToolCall(
       blocked: true,
     };
   }
-  if (sleeping) {
-    return {
-      resultText: await executeSleep(call.args, signal),
-      blocked: false,
-    };
-  }
   const ownerAdministration = ((call.name === sentinelPlannerFindingToolName ||
     call.name === sentinelScopeRuleToolName ||
     call.name === sentinelIncidentRecommendationToolName) &&
     ownerApproval?.toolApprovalRequestId !== undefined) ||
-    call.name === customToolManageName ||
+    call.exactOwnerGrant || call.name === customToolManageName ||
+    isTerminalTool(call.name) ||
+    (isCustomToolName(call.name) &&
+      config.getExtraTools?.().some((tool) =>
+        tool.name === call.name && !!tool.bindingRevision
+      )) ||
     call.name === "list_skills" || call.name === "inspect_skill_document" ||
     call.name === "list_skill_usage" ||
     call.name === "list_unavailable_skill_requests" ||
@@ -401,24 +404,37 @@ export async function dispatchApprovedToolCall(
         parseMcpLifecycleIntent(call.name, call.args)));
   const interactiveOwner = () =>
     !signal?.aborted && config.isOwnerSession?.() === true;
-  return {
-    resultText: ownerAdministration && secCtx.isOwner && !secCtx.isTrigger &&
+  try {
+    const resultText =
+      ownerAdministration && secCtx.isOwner && !secCtx.isTrigger &&
         interactiveOwner()
-      ? await toolExecutor(call.name, call.args, {
-        isCurrentInteractiveOwner: interactiveOwner,
-        ...ownerApproval,
-      })
-      : capture
-      ? await toolExecutor(call.name, call.args, { allowSentinelCapture: true })
-      : call.name === "todo_read" || call.name === "todo_write"
-      ? await toolExecutor(call.name, call.args, {
-        todoAuthorization: {
-          readCeiling: secCtx.nonOwnerCeiling ?? taint ?? "PUBLIC",
-        },
-      })
-      : await toolExecutor(call.name, call.args),
-    blocked: false,
-  };
+        ? await toolExecutor(call.name, call.args, {
+          isCurrentInteractiveOwner: interactiveOwner,
+          ...ownerApproval,
+        })
+        : capture
+        ? await toolExecutor(call.name, call.args, {
+          allowSentinelCapture: true,
+        })
+        : call.name === "todo_read" || call.name === "todo_write"
+        ? await toolExecutor(call.name, call.args, {
+          todoAuthorization: {
+            readCeiling: secCtx.nonOwnerCeiling ?? taint ?? "PUBLIC",
+          },
+        })
+        : await toolExecutor(call.name, call.args);
+    return { resultText, blocked: false };
+  } catch (error) {
+    // Exceptions may contain credentials or upstream response bodies. Only this
+    // fixed failure may reach POST, approval accounting, traces or the caller.
+    return {
+      resultText: error instanceof ProtectedToolExecutionError
+        ? "Error: The protected tool invocation failed."
+        : "Error: Tool execution failed.",
+      blocked: false,
+      handlerThrew: true,
+    };
+  }
 }
 
 /** Execute a single tool call through the full security pipeline. */
@@ -436,6 +452,15 @@ export async function dispatchSecurityEnforcedToolCall(
     NonNullable<RecoveryToolPersistence["beforeAuthorizedDispatch"]>
   >,
   configuredCurrent?: () => boolean,
+  isResultBlocked?: () => boolean,
+  persistApprovedResponse?: (
+    text: string,
+    handlerThrew?: boolean,
+  ) => Promise<boolean>,
+  approvalTurnSignal?: AbortSignal,
+  matchesOwnerGrant?: () => boolean,
+  bindCachedApproval?: (verify: (ruleId: string) => Promise<boolean>) => void,
+  liveSourceCall?: "read" | "blocked",
 ): Promise<{ resultText: string; blocked: boolean }> {
   if (configuredCurrent && !configuredCurrent()) {
     return {
@@ -453,23 +478,47 @@ export async function dispatchSecurityEnforcedToolCall(
     return { resultText: bumpersBlock, blocked: true };
   }
 
-  preEscalateOwnerTriggerTaint(secCtx, config, call);
-  if (secCtx.resourceClassification === null) {
-    log.debug(
-      "Falling back to prefix-based taint escalation — resource classification is null",
-      {
-        operation: "escalateToolPrefixTaint",
-        toolName: call.name,
-      },
-    );
-    escalateToolPrefixTaint(
-      call.name,
-      config.toolClassifications,
-      config.escalateTaint,
-      config.toolFloorRegistry,
-    );
+  function checkPreflight() {
+    if (liveSourceCall === "blocked") {
+      return {
+        resultText:
+          "Error: The current tool source is unavailable for this action.",
+        blocked: true,
+      };
+    }
+    if (config.planManager?.isToolBlocked(sessionKey, call.name, call.args)) {
+      return {
+        resultText:
+          `Tool "${call.name}" is blocked in plan mode. Use plan_manage(action: "exit") to present your implementation plan first.`,
+        blocked: true,
+      };
+    }
+    if (matchesOwnerGrant && !matchesOwnerGrant()) {
+      return {
+        resultText: "Error: Arguments are outside the operator grant.",
+        blocked: true,
+      };
+    }
   }
-
+  const refused = checkPreflight();
+  if (!refused) {
+    preEscalateOwnerTriggerTaint(secCtx, config, call);
+    if (secCtx.resourceClassification === null) {
+      log.debug(
+        "Falling back to prefix-based taint escalation — resource classification is null",
+        {
+          operation: "escalateToolPrefixTaint",
+          toolName: call.name,
+        },
+      );
+      escalateToolPrefixTaint(
+        call.name,
+        config.toolClassifications,
+        config.escalateTaint,
+        config.toolFloorRegistry,
+      );
+    }
+  }
   const inbox = config.hookRunner.toolApprovalInbox;
   const audit = projectedAuditArgs ??
     (inbox || call.name === "todo_read" || call.name === "todo_write" ||
@@ -485,13 +534,18 @@ export async function dispatchSecurityEnforcedToolCall(
     audit && toolAuditInput(secInput, call, audit),
   );
 
-  if (configuredCurrent && !configuredCurrent()) {
+  if (
+    (configuredCurrent && !configuredCurrent()) ||
+    (config.getSessionTaint?.() ?? session.taint) !== currentTaint
+  ) {
     return {
-      resultText: "Error: Tool configuration changed during review.",
+      resultText: "Error: Tool authority changed during review.",
       blocked: true,
     };
   }
 
+  const refusal = refused ?? checkPreflight();
+  if (refusal) return refusal;
   let currentContext = secCtx;
   let approval: {
     requestId: string;
@@ -501,17 +555,38 @@ export async function dispatchSecurityEnforcedToolCall(
       resultSha256?: string,
     ): unknown;
   } | undefined;
+  let approvedAssignment: string | undefined;
+  let approvalScope: ReturnType<
+    NonNullable<
+      NonNullable<OrchestratorConfig["toolApprovalContext"]>["scopeForCall"]
+    >
+  >;
   let retainedReadBinding: string | undefined;
   let retainedResultSha256: string | undefined;
+  // An approval request is durable and would retain model-derived arguments.
+  if (liveSourceCall && preToolResult.action === "REQUIRE_APPROVAL") {
+    return {
+      resultText: "Error: Request this approval in a separate owner turn.",
+      blocked: true,
+    };
+  }
   if (preToolResult.action === "REQUIRE_APPROVAL" && inbox) {
+    const ownerSocket = call.exactOwnerGrant || isTerminalTool(call.name)
+      ? captureOwnerSocket()
+      : undefined;
+    const ownerRouteChanged = () =>
+      !!ownerSocket &&
+      (!ownerSocket() || configuredCurrent?.() === false);
     const blocked = {
       resultText: "Tool approval was denied, expired, or no longer applies.",
       blocked: true,
     };
     const owner = config.toolApprovalContext;
     const scope = owner?.scopeForCall?.(call.name, call.args);
+    approvalScope = scope;
     const assignmentId = scope?.assignmentId ??
       owner?.assignmentForCall?.(call.name, call.args) ?? owner?.assignmentId;
+    approvedAssignment = assignmentId;
     const activity = signal ?? new AbortController().signal;
     if (
       activity.aborted || (owner?.scopeForCall && !scope) ||
@@ -523,6 +598,7 @@ export async function dispatchSecurityEnforcedToolCall(
     retainedReadBinding = preToolResult.ruleId
       ? owner?.retainedReadBinding?.(call.name, call.args, preToolResult.ruleId)
       : undefined;
+    if (ownerRouteChanged()) return blocked;
     const release = await inbox.wait({
       ...(retainedReadBinding && { retainedReadBinding }),
       sessionId: session.id,
@@ -571,6 +647,7 @@ export async function dispatchSecurityEnforcedToolCall(
           (!owner?.isCurrent || await owner.isCurrent(session.id));
       },
       signal: activity,
+      turnSignal: approvalTurnSignal,
     });
     if (!release) return blocked;
     try {
@@ -596,6 +673,7 @@ export async function dispatchSecurityEnforcedToolCall(
         )) ||
         (owner?.isCurrent && !await owner.isCurrent(session.id))
       ) return blocked;
+      if (ownerRouteChanged()) return blocked;
       approval = release.claim(call.args);
       if (!approval) return blocked;
     } finally {
@@ -611,6 +689,8 @@ export async function dispatchSecurityEnforcedToolCall(
       blocked: true,
     };
   }
+  const approvedTemplate = approval ? structuredClone(call.args) : undefined;
+  let handlerDenied = false;
   let outcome: "returned" | "blocked" | "failed" = "failed";
   try {
     const response = await dispatchApprovedToolCall(
@@ -622,7 +702,74 @@ export async function dispatchSecurityEnforcedToolCall(
         config,
         session,
         sessionKey,
-        toolExecutor,
+        (name, input, context) =>
+          toolExecutor(name, input, {
+            ...context,
+            onDispatchDenied: () => {
+              handlerDenied = true;
+            },
+            async authorizeResolvedArguments(args) {
+              const exact = { ...call, args };
+              const fresh = assembleSecurityContext(exact, config);
+              if (
+                [
+                  "url",
+                  "path",
+                  "directory",
+                  "search_path",
+                  "command",
+                  "action",
+                  "method",
+                  "server",
+                  "tool",
+                  "destination",
+                ].some((key) =>
+                  !isDeepStrictEqual(args[key], call.args[key])
+                ) ||
+                !isDeepStrictEqual(fresh.ctx, currentContext) ||
+                !isDeepStrictEqual(
+                  { ...fresh.input, tool_call: call },
+                  secInput,
+                ) ||
+                signal?.aborted ||
+                (configuredCurrent && !configuredCurrent()) ||
+                assessBumpersForToolCall(fresh.ctx, config, exact) !== null ||
+                config.planManager?.isToolBlocked(sessionKey, name, args) ||
+                enforceIntegrationWriteDownPolicy(exact, config).blocked
+              ) return false;
+              const { result, currentTaint } = await evaluatePreToolCallHook(
+                config,
+                session,
+                { ...fresh.input, tool_call: call },
+                {
+                  tool_name: name,
+                  operation: "resolve_tool_arguments",
+                },
+              );
+              // An approval for an unresolved parameter cannot approve a changed
+              // destination or grant a new operation that itself requires approval.
+              const owner = config.toolApprovalContext;
+              const approved = !!approval && !!approvedTemplate &&
+                !!preToolResult.ruleId &&
+                result.action === "REQUIRE_APPROVAL" &&
+                result.ruleId === preToolResult.ruleId &&
+                isDeepStrictEqual(call.args, approvedTemplate) &&
+                isDeepStrictEqual(
+                  owner?.scopeForCall?.(name, call.args),
+                  approvalScope,
+                ) &&
+                (approvalScope?.assignmentId ??
+                    owner?.assignmentForCall?.(name, call.args) ??
+                    owner?.assignmentId) === approvedAssignment &&
+                (!owner?.isCurrent || await owner.isCurrent(session.id));
+              return ((result.allowed && result.action === "ALLOW") ||
+                approved) &&
+                !signal?.aborted &&
+                (config.getSessionTaint?.() ?? session.taint) ===
+                  currentTaint &&
+                (configuredCurrent?.() ?? true);
+            },
+          }),
         signal,
       ),
       beforeAuthorizedDispatch &&
@@ -664,7 +811,8 @@ export async function dispatchSecurityEnforcedToolCall(
           commit();
         }),
       signal,
-      (call.name === "approve_skill" || call.name === "withdraw_skill" ||
+      (call.exactOwnerGrant || call.name === "approve_skill" ||
+          call.name === "withdraw_skill" ||
           call.name === "stage_skill_revision" ||
           call.name === "create_skill" ||
           (call.name === "mcp_manage" &&
@@ -710,13 +858,18 @@ export async function dispatchSecurityEnforcedToolCall(
         : undefined,
       configuredCurrent,
     );
-    if (!response.blocked) approval?.recordHandlerReturn();
-    const permitted = await enforcePostToolResponse(
+    if (!response.blocked && !response.handlerThrew && !handlerDenied) {
+      approval?.recordHandlerReturn();
+    }
+    const reviewed = await enforcePostToolResponse(
       call.name,
       config,
       session,
       response,
     );
+    const permitted = handlerDenied || isResultBlocked?.()
+      ? { ...reviewed, blocked: true }
+      : reviewed;
     if (configuredCurrent && !configuredCurrent()) {
       outcome = "blocked";
       return {
@@ -725,6 +878,26 @@ export async function dispatchSecurityEnforcedToolCall(
       };
     }
     if (!permitted.blocked) {
+      try {
+        if (
+          persistApprovedResponse &&
+          !await persistApprovedResponse(
+            permitted.resultText,
+            response.handlerThrew,
+          )
+        ) {
+          outcome = "blocked";
+          return {
+            resultText: "Error: Tool authority changed before result delivery.",
+            blocked: true,
+          };
+        }
+      } catch {
+        return {
+          resultText: "Error: Tool result could not be recorded.",
+          blocked: true,
+        };
+      }
       config.onAuthorizedToolResponse?.(
         call.name,
         call.args,
@@ -741,7 +914,26 @@ export async function dispatchSecurityEnforcedToolCall(
     }
     return permitted;
   } finally {
-    approval?.finish(outcome, retainedResultSha256);
+    const receipt = approval?.finish(outcome, retainedResultSha256);
+    if (
+      receipt && outcome === "returned" && approval && preToolResult.ruleId &&
+      inbox
+    ) {
+      const requestId = approval.requestId;
+      const owner = config.toolApprovalContext;
+      bindCachedApproval?.(async (ruleId) =>
+        ruleId === preToolResult.ruleId &&
+        inbox.hasReturnedApproval(requestId, session.id, call.name) &&
+        (approvalScope?.assignmentId ??
+            owner?.assignmentForCall?.(call.name, call.args) ??
+            owner?.assignmentId) === approvedAssignment &&
+        isDeepStrictEqual(
+          owner?.scopeForCall?.(call.name, call.args),
+          approvalScope,
+        ) &&
+        (!owner?.isCurrent || await owner.isCurrent(session.id))
+      );
+    }
   }
 }
 
@@ -771,7 +963,10 @@ export async function enforcePostToolResponse(
         auditInput: metadata,
       },
     );
-    if (decision.allowed && decision.action === "ALLOW") return response;
+    if (
+      decision.allowed && decision.action === "ALLOW" &&
+      (config.getSessionTaint?.() ?? session.taint) === taint
+    ) return response;
   } catch {
     // Tool output and hook exceptions may contain classified data.
   }
@@ -846,6 +1041,17 @@ export async function authorizeSavedToolResponses(
       }
       if (await computeContentHash(text) !== resultReceipt.sha256) return false;
     }
+    const definition = config.tools?.find((entry) => entry.name === tool) ??
+      config.getExtraTools?.().find((entry) => entry.name === tool);
+    if (definition?.bindingRevision) {
+      try {
+        if (JSON.parse(text)?.revision !== definition.bindingRevision) {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+    }
     const configured = config.configureToolCall?.(tool, args);
     if (
       configured &&
@@ -876,6 +1082,10 @@ export async function authorizeSavedToolCalls(
     >
   >,
   signal?: AbortSignal,
+  acceptsCachedApproval?: (
+    call: RecoveryToolCall,
+    ruleId: string,
+  ) => Promise<boolean>,
 ) {
   if (!Array.isArray(calls) || calls.length > 128) return false;
   const stillConfigured: (() => boolean)[] = [];
@@ -913,12 +1123,19 @@ export async function authorizeSavedToolCalls(
         input,
         toolAuditInput(input, call, projected ?? {}),
       );
-      if (configured && !configured.isCurrent()) return false;
+      if (
+        (config.getSessionTaint?.() ?? session.taint) !==
+          decision.currentTaint ||
+        (configured && !configured.isCurrent())
+      ) return false;
       const { allowed, action, ruleId } = decision.result;
       if (allowed && action === "ALLOW") continue;
       if (
         action === "REQUIRE_APPROVAL" && ruleId &&
-        persistence?.acceptsSavedApproval?.(call, ruleId)
+        (persistence?.acceptsSavedApproval?.(call, ruleId) ||
+          (acceptsCachedApproval &&
+            await acceptsCachedApproval(call, ruleId))) &&
+        (config.getSessionTaint?.() ?? session.taint) === decision.currentTaint
       ) continue;
       return false;
     }
@@ -936,9 +1153,6 @@ export const checkIntegrationWriteDown = enforceIntegrationWriteDownPolicy;
 
 /** @deprecated Use assessBumpersForToolCall instead */
 export const checkBumpersForToolCall = assessBumpersForToolCall;
-
-/** @deprecated Use dispatchApprovedToolCall instead */
-export const executeAfterPolicyApproval = dispatchApprovedToolCall;
 
 /** @deprecated Use dispatchSecurityEnforcedToolCall instead */
 export const executeSecurityEnforcedToolCall = dispatchSecurityEnforcedToolCall;

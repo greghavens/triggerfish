@@ -83,14 +83,17 @@ async function extractPageLinks(page: Page): Promise<readonly PageLink[]> {
 /** Capture screenshot and extract visible text from the page. */
 export async function captureBrowserSnapshot(
   page: Page,
+  includeScreenshot = true,
 ): Promise<Result<SnapshotResult, string>> {
   try {
-    const buffer = await page.screenshot({
-      type: "png",
-      fullPage: false,
-    }) as Uint8Array;
-
-    const screenshot = encodeBufferToBase64(buffer);
+    const screenshot = includeScreenshot
+      ? encodeBufferToBase64(
+        await page.screenshot({
+          type: "png",
+          fullPage: false,
+        }),
+      )
+      : "";
 
     const textContent: string = await page.evaluate(
       // deno-lint-ignore no-explicit-any

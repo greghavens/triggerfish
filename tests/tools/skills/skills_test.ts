@@ -65,9 +65,6 @@ Deno.test("SkillLoader: discovers all bundled skills", async () => {
   });
   const skills = await loader.discover();
 
-  // Should find all 10 bundled skills
-  assertEquals(skills.length, 10);
-
   const names = skills.map((s) => s.name).sort();
   assertEquals(names, [
     "deep-research",
@@ -76,6 +73,7 @@ Deno.test("SkillLoader: discovers all bundled skills", async () => {
     "mastering-python",
     "mastering-typescript",
     "pdf",
+    "route-map",
     "skill-builder",
     "tdd",
     "triggerfish",

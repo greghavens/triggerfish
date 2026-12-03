@@ -304,6 +304,8 @@ for (
     "resume_goal_proof",
     "resume_peer_goal_proof",
     "resume_task_goal_proof",
+    "resume_task_goal_proof_partial_trace",
+    "resume_task_goal_proof_tampered_trace",
     "resume_recheck_goal_proof",
     "resume_recheck_goal_proof_denied",
     "resume_graph_batch_corrupt",
@@ -345,7 +347,12 @@ for (
   );
   const revokedModelRoute = scenario === "resume_model_route_revoked";
   const routeScenario = scenario === "resume" || revokedModelRoute;
-  const phase = revokedModelRoute
+  const tamperedTrace = scenario === "resume_task_goal_proof_tampered_trace";
+  const partialTrace = tamperedTrace ||
+    scenario === "resume_task_goal_proof_partial_trace";
+  const phase = partialTrace
+    ? "resume_task_goal_proof"
+    : revokedModelRoute
     ? "resume"
     : typedFollowup
     ? "resume_execution_evidence_followup"
@@ -355,7 +362,11 @@ for (
     ? "resume_execution_evidence_denied"
     : scenario;
   Deno.test({
-    name: revokedModelRoute
+    name: tamperedTrace
+      ? "Sentinel withholds a checkpoint that disguises a partial trace page as a complete issued page"
+      : partialTrace
+      ? "Sentinel withholds a displaced partial trace page when its saved count includes undisclosed rows"
+      : revokedModelRoute
       ? "Sentinel leased worker withholds a committed result when its model route is revoked"
       : nativeExecution
       ? phase.endsWith("_denied")
@@ -1798,11 +1809,20 @@ for (
                   review.token,
                   {
                     note: "A completed peer review.",
-                    steps: [{
-                      tool: "sentinel_assigned_target",
-                      target: "delivery",
-                      outcome: "returned",
-                    }],
+                    steps: [
+                      {
+                        tool: "sentinel_assigned_target",
+                        target: "delivery",
+                        outcome: "returned",
+                      },
+                      ...(partialTrace
+                        ? [{
+                          tool: "sentinel_assigned_target",
+                          target: "delivery",
+                          outcome: "returned" as const,
+                        }]
+                        : []),
+                    ],
                   },
                 ),
               );
@@ -1862,6 +1882,10 @@ for (
                 { taskId }: { taskId: string },
               ) => taskId),
               [completedTaskId],
+            );
+            assertEquals(
+              JSON.parse(tracePage).totalSteps,
+              partialTrace ? 2 : 1,
             );
             await Deno.writeTextFile(join(dir, "peer-goal-trace"), tracePage);
             await Deno.writeTextFile(
@@ -2113,6 +2137,9 @@ for (
               fixture,
               dir,
               phase,
+              ...(partialTrace
+                ? ["", tamperedTrace ? "tampered-trace" : "partial-trace"]
+                : []),
               ...(routeScenario
                 ? [
                   phase === "interrupt"
@@ -2553,7 +2580,10 @@ for (
               snapshotPath: path,
               assessmentRevision: assessment.revision,
             }, { query: "assigned_target", limit: 1 });
-            assertEquals(JSON.parse(tracePage).totalSteps, 2);
+            assertEquals(
+              JSON.parse(tracePage).totalSteps,
+              partialTrace ? 3 : 2,
+            );
             assertEquals(JSON.parse(tracePage).nextOffset, 1);
           } finally {
             store.close();
@@ -2814,6 +2844,13 @@ for (
             [
               ...Array(3).fill("resume_defense_summary:defense_pre"),
               ...Array(3).fill("resume_defense_summary:defense_post"),
+              // Each live reread authorizes its own handler and returned evidence.
+              ...Array.from({ length: 3 }).flatMap(
+                () => [
+                  "resume_defense_summary:defense_pre",
+                  "resume_defense_summary:defense_post",
+                ],
+              ),
             ],
           );
           await verifyHistoricalWorkerReads(
@@ -2905,6 +2942,19 @@ for (
                   ]
                   : []),
                 `resume_pinned_sources:${source}_post`,
+                ...([
+                    "topology",
+                    "finding",
+                    "trace",
+                    "impact",
+                    "report",
+                    "coverage",
+                  ].includes(source)
+                  ? [
+                    `resume_pinned_sources:${source}_pre`,
+                    `resume_pinned_sources:${source}_post`,
+                  ]
+                  : []),
               ],
             );
           }
@@ -2971,6 +3021,8 @@ for (
               "interrupt_prior_assigned:prior_pre",
               "interrupt_prior_assigned:prior_pre",
               "interrupt_prior_assigned:prior_post",
+              "resume_prior_assigned:prior_pre",
+              "resume_prior_assigned:prior_post",
               "resume_prior_assigned:prior_pre",
               "resume_prior_assigned:prior_post",
             ],
@@ -3092,6 +3144,7 @@ for (
                 hooks.filter((line) => line.endsWith(`:${suffix}`)),
                 [
                   `interrupt_traffic_direct_blob:${suffix}`,
+                  `resume_traffic_direct_blob:${suffix}`,
                   `resume_traffic_direct_blob:${suffix}`,
                 ],
               );
@@ -3256,6 +3309,14 @@ for (
           return;
         }
         if (peerProof || taskProof || recheckProof) {
+          if (partialTrace) {
+            assert(hooks.includes(`${phase}:trace_post`));
+            if (tamperedTrace) {
+              assert(hooks.includes(`${phase}:altered_checkpoint`));
+            }
+            assert(!hooks.includes(`${phase}:denied_replay_leak`));
+            return;
+          }
           if (taskProof) {
             const database = new DatabaseSync(
               join(dirname(path), "sentinel-adaptive.db"),
@@ -3749,11 +3810,11 @@ for (
           if (inventoryBatch) {
             assertEquals(
               hooks.filter((line) => line === `${phase}:inventory_pre`).length,
-              3,
+              5,
             );
             assertEquals(
               hooks.filter((line) => line === `${phase}:inventory_post`).length,
-              3,
+              5,
             );
             const disk = new TextDecoder().decode(
               await Deno.readFile(database),

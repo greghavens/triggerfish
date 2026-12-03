@@ -344,3 +344,37 @@ Deno.test("Approval inbox migrates existing reviewed descriptions before adding 
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("inventory writes use the configured approval policy and the configured shell rule still applies", () => {
+  const policy = createPolicyEngine();
+  for (
+    const rule of [
+      ...createDefaultRules(),
+      ...createToolApprovalRules(["run_command"]),
+    ]
+  ) policy.addRule(rule);
+  for (
+    const tool of [
+      "run_command",
+      "mcp_scopesentry_create_project",
+      "mcp_scopesentry_add_asset_tag",
+    ]
+  ) {
+    assertEquals(
+      policy.evaluate("PRE_TOOL_CALL", {
+        tool_name: tool,
+        exact_owner_grant: tool !== "run_command",
+      }).action,
+      tool === "run_command" ? "REQUIRE_APPROVAL" : "ALLOW",
+    );
+    assertEquals(
+      policy.evaluate("PRE_TOOL_CALL", {
+        tool_name: tool,
+        resource_write_down_violation: "true",
+      }).action,
+      "BLOCK",
+    );
+  }
+  assertEquals(createToolApprovalRules(undefined), []);
+  assertEquals(createToolApprovalRules([]), []);
+});

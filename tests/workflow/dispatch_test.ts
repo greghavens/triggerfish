@@ -137,7 +137,7 @@ Deno.test("resolveCallDispatch: triggerfish:mcp", () => {
   );
   assertEquals(isDispatchError(result), false);
   if (!isDispatchError(result)) {
-    assertEquals(result.toolName, "mcp__filesystem__list_files");
+    assertEquals(result.toolName, "mcp_filesystem_list_files");
     assertEquals(result.input.path, "/tmp");
   }
 });
@@ -191,5 +191,21 @@ Deno.test("resolveCallDispatch: resolves expressions in with args", () => {
   assertEquals(isDispatchError(result), false);
   if (!isDispatchError(result)) {
     assertEquals(result.input.url, "https://resolved.com");
+  }
+});
+
+Deno.test("workflow MCP arguments must be a JSON object", () => {
+  for (const args of [null, ["value"], "value", 7]) {
+    assertEquals(
+      isDispatchError(resolveCallDispatch(
+        makeCallTask("triggerfish:mcp", {
+          server: "fixture",
+          tool: "read",
+          arguments: args,
+        }),
+        createWorkflowContext({}),
+      )),
+      true,
+    );
   }
 });

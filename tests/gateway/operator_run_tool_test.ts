@@ -275,7 +275,13 @@ Deno.test("owner socket controls exact Sentinel and configured workflow runs thr
       session: ReturnType<typeof createSession>;
       execute: OwnerAgentRecoveryExecutor;
     },
+    ownerChange?: "taint" | "rotate",
   ) {
+    let observedOwner = recovery?.session ?? createSession({
+      userId: "owner" as UserId,
+      channelId: "test" as ChannelId,
+      bumpersEnabled: false,
+    });
     const providerRegistry = createProviderRegistry();
     let next: Record<string, unknown> | undefined;
     let serial = 0;
@@ -326,6 +332,19 @@ Deno.test("owner socket controls exact Sentinel and configured workflow runs thr
     });
     const hookRunner: HookRunner = {
       evaluateHook(hook, { session, input, auditInput }) {
+        if (
+          ownerChange && hook === "POST_TOOL_RESPONSE" &&
+          input.tool_name === "sentinel_provenance_node"
+        ) {
+          observedOwner = ownerChange === "taint"
+            ? updateTaint(observedOwner, "INTERNAL", "fixture refresh")
+            : createSession({
+              userId: observedOwner.userId,
+              channelId: observedOwner.channelId,
+              bumpersEnabled: false,
+            });
+          ownerChange = undefined;
+        }
         const runTool = input.tool_name === tool ||
           (input.tool_call as { name?: string } | undefined)?.name === tool;
         const call = input.tool_call as
@@ -442,11 +461,8 @@ Deno.test("owner socket controls exact Sentinel and configured workflow runs thr
       },
     };
     const chatSession = createChatSession({
-      session: recovery?.session ?? createSession({
-        userId: "owner" as UserId,
-        channelId: "test" as ChannelId,
-        bumpersEnabled: false,
-      }),
+      session: observedOwner,
+      ...(ownerChange && { getSession: () => observedOwner }),
       recoverAgentTurn: recovery?.execute,
       providerRegistry,
       hookRunner,
@@ -720,6 +736,31 @@ Deno.test("owner socket controls exact Sentinel and configured workflow runs thr
     } finally {
       tracesStore.close();
     }
+    for (const change of ["taint", "rotate"] as const) {
+      await withGateway(
+        async (turn) => {
+          const read = await turn({
+            action: "search_case_evidence",
+            evidenceKind: "finding",
+            scopes: [{ id: peer.id, revision: peer.revision }],
+          });
+          if (change === "taint") {
+            assertStringIncludes(read.result, "{");
+            assertEquals(
+              JSON.parse(read.result).groups[0].matches[0].id,
+              "peer-only",
+            );
+          } else {
+            assert(!read.result.includes("peer-only"));
+            assert(!read.response?.includes("peer-only"));
+          }
+        },
+        workflows,
+        undefined,
+        change,
+      );
+    }
+    evaluated.length = 0;
     await withGateway(async (turn) => {
       const denyDuringRunReview = async (request: Record<string, unknown>) => {
         const beforeReview = confirmations.length;
@@ -3005,6 +3046,46 @@ Deno.test("owner socket controls exact Sentinel and configured workflow runs thr
           },
         ],
       };
+      const crossEvidence = JSON.parse(
+        (await turn({
+          action: "search_case_evidence",
+          evidenceKind: "trace",
+          query: "sentinel_report",
+          scopes: searchCases.scopes,
+        })).result,
+      ).groups;
+      assertEquals(
+        crossEvidence.map((group: { caseId: string }) => group.caseId),
+        [searchLeft.run.id, searchRight.run.id],
+      );
+      assertEquals(
+        crossEvidence.map((group: { matches: { id: string }[] }) =>
+          group.matches[0].id
+        ),
+        [localTraceTask + "/0", otherTraceTask + "/1"],
+      );
+      const trafficQuery = {
+        action: "search_case_evidence",
+        evidenceKind: "traffic",
+        query: "peer.example",
+        scopes: [{ id: peer.id, revision: peer.revision }],
+      };
+      const firstTraffic =
+        JSON.parse((await turn(trafficQuery)).result).groups[0];
+      assert(typeof firstTraffic.nextCursor === "string");
+      const secondTraffic = JSON.parse(
+        (await turn({
+          ...trafficQuery,
+          scopes: [{
+            ...trafficQuery.scopes[0],
+            cursor: firstTraffic.nextCursor,
+          }],
+        })).result,
+      ).groups[0];
+      assert(
+        firstTraffic.matches[0].digest !== secondTraffic.matches[0].digest,
+      );
+      assertEquals(secondTraffic.nextCursor, null);
       const searchResult = JSON.parse((await turn(searchCases)).result);
       assertEquals(searchResult.pages.map(({ run }: { run: unknown }) => run), [
         searchLeft.run,

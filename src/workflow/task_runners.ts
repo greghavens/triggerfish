@@ -6,6 +6,7 @@
  * @module
  */
 
+import { setTimeout as delay } from "node:timers/promises";
 import type { WorkflowContext } from "./context.ts";
 import { createLogger } from "../core/logger/logger.ts";
 import { isDispatchError, resolveCallDispatch } from "./dispatch.ts";
@@ -56,6 +57,8 @@ export async function executeCallTask(
     const resultStr = await options.toolExecutor(
       dispatch.toolName,
       dispatch.input,
+      options.signal,
+      dispatch.mcpTarget,
     );
     const parsed = parseToolResult(resultStr);
     const newContext = context.set(taskName, parsed);
@@ -175,10 +178,11 @@ export function emitWorkflowEvent(
 export async function executeWaitTask(
   task: WaitTask,
   context: WorkflowContext,
+  signal?: AbortSignal,
 ): Promise<EngineResult<TaskResult>> {
   const ms = parseDuration(task.wait);
   if (ms > 0) {
-    await new Promise((resolve) => setTimeout(resolve, ms));
+    await delay(ms, undefined, { signal });
   }
   return { ok: true, value: { context } };
 }

@@ -63,7 +63,11 @@ export function submitChatMessage(
   state.isProcessing = true;
   try {
     ws.send(
-      JSON.stringify({ type: "message", content: messageContent }),
+      JSON.stringify({
+        type: "message",
+        content: messageContent,
+        supportsOwnerQuestions: true,
+      }),
     );
     log.debug("Chat message sent to daemon", {
       operation: "submitChatMessage",
@@ -182,6 +186,20 @@ export function respondToEnterKeypress(
 ): EnterKeypressResult {
   const text = rs.editor.text.trim();
   if (text.length === 0) return { shouldExit: false };
+  if (/^\/answer(?:\s|$)/.test(text)) {
+    const answer = text.slice(7).trim();
+    const nonce = deps.state.ownerQuestionNonce;
+    if (nonce && answer) {
+      deps.ws.send(
+        JSON.stringify({ type: "owner_question_reply", nonce, answer }),
+      );
+    } else {deps.screen.writeOutput(
+        nonce ? "Use /answer REPLY." : "There is no pending agent question.",
+      );}
+    rs.editor = rs.editor.clear();
+    deps.screen.redrawInput(rs.editor);
+    return { shouldExit: false };
+  }
 
   echoSubmittedText(text, deps.screen);
   recordInputHistory(rs, text, opts.historyFilePath, deps.log);

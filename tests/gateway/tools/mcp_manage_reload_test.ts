@@ -863,10 +863,13 @@ mcp_servers:
         });
         assertEquals(await Deno.readTextFile(reads), startupReads + "list\n");
         assertEquals((await list()).tools, []);
-        assertStringIncludes(await turn("Call omitted tool"), "not registered");
+        assertStringIncludes(
+          await turn("Call omitted tool"),
+          "unavailable under the current configuration",
+        );
         assertStringIncludes(
           await turn("Call unreviewed tool"),
-          "not registered",
+          "unavailable under the current configuration",
         );
         let transmitted = "";
         try {
@@ -926,6 +929,10 @@ Deno.test({
       url: "https://127.0.0.1/inventory",
       classification: "INTERNAL",
       api_key_ref: keyReference,
+      additional_inventory_reads: ["count_assets"],
+      inventory_write_requests: {
+        create_project: JSON.stringify({ name: "Fixture management project" }),
+      },
       max_retries: 1,
     };
     const writeProposal = (source: typeof proposal) =>
@@ -958,9 +965,20 @@ Deno.test({
           await turn(request("creation_status")),
           "credential references are unavailable",
         );
+        await writeProposal({
+          ...proposal,
+          additional_inventory_reads: ["create_scan_task"],
+        });
+        assertStringIncludes(
+          await turn(request("creation_status")),
+          "unavailable",
+        );
         await writeProposal(proposal);
         const review = JSON.parse(await turn(request("creation_status")));
         assertEquals(review.transport, "streamable_http");
+        assertEquals(review.additional_inventory_reads, ["count_assets"]);
+        assertEquals(review.inventory_write_operations, ["create_project"]);
+        assert(!JSON.stringify(review).includes("Fixture management project"));
         keepPrivate(review);
 
         const adding = () => turn(request("add", review.lifecycle_revision));

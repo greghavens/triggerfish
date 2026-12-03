@@ -8,7 +8,11 @@ import {
   parseClassification,
 } from "../../../core/types/classification.ts";
 import { isRealPathWithinJail } from "../../../core/security/path_jail.ts";
-import { parseRetainedInventoryEndpoint } from "../../../mcp/retained_inventory.ts";
+import {
+  parseInventoryWriteRequests,
+  parseOptionalInventoryReads,
+  parseRetainedInventoryEndpoint,
+} from "../../../mcp/retained_inventory.ts";
 import { enforceCommandAllowlist } from "../../../mcp/manager_connection.ts";
 
 const maxProposalBytes = 32_768;
@@ -74,6 +78,8 @@ function parseProposal(
         "args",
         "url",
         "api_key_ref",
+        "additional_inventory_reads",
+        "inventory_write_requests",
         "classification",
         "env",
         "tool_call_timeout_ms",
@@ -92,6 +98,14 @@ function parseProposal(
       raw.api_key_ref,
       classification.value,
     );
+  if (
+    raw.additional_inventory_reads !== undefined &&
+    (!retained || !parseOptionalInventoryReads(raw.additional_inventory_reads))
+  ) return;
+  if (
+    raw.inventory_write_requests !== undefined &&
+    (!retained || !parseInventoryWriteRequests(raw.inventory_write_requests))
+  ) return;
   if (raw.api_key_ref !== undefined && (!retained || stdio)) return;
   if (
     stdio

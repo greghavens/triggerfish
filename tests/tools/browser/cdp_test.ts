@@ -28,6 +28,9 @@ function createMockPage(opts: { gotoFinalUrl?: string } = {}) {
   let browserClosed = false;
 
   return {
+    isClosed: () => browserClosed,
+    frames: () => [],
+    mainFrame: () => ({ url: () => currentUrl }),
     url: () => currentUrl,
     title: () => Promise.resolve("Mock Page Title"),
     goto: (url: string, _options?: Record<string, unknown>) => {
@@ -337,6 +340,31 @@ Deno.test("navigate: fails closed when request interception cannot be enabled", 
   }
 });
 
+Deno.test("an interception failure can be retried without registering duplicate listeners", async () => {
+  const page = createMockPage();
+  const enable = page.setRequestInterception;
+  let attempts = 0;
+  page.setRequestInterception = (value) =>
+    ++attempts === 1
+      ? Promise.reject(new Error("temporarily unavailable"))
+      : enable(value);
+  const tools = createBrowserTools({
+    page,
+    domainPolicy: createDomainPolicy({
+      allowList: ["example.com"],
+      denyList: [],
+      classifications: {},
+    }),
+    dnsChecker: allowAllDns,
+  });
+  assertEquals((await tools.navigate("https://example.com/")).ok, false);
+  assertEquals(page._requestHandlers.length, 0);
+  assertEquals((await tools.navigate("https://example.com/")).ok, true);
+  assertEquals((await tools.navigate("https://example.com/next")).ok, true);
+  assertEquals(attempts, 2);
+  assertEquals(page._requestHandlers.length, 1);
+});
+
 // ---------------------------------------------------------------------------
 // Snapshot
 // ---------------------------------------------------------------------------
@@ -505,12 +533,20 @@ Deno.test("navigate: multiple denied domains are all blocked", async () => {
 // Tool definitions and executor
 // ---------------------------------------------------------------------------
 
-Deno.test("getBrowserToolDefinitions: returns 9 tool definitions including browser_close", async () => {
+Deno.test("getBrowserToolDefinitions: exactly one definition per managed browser operation", async () => {
   const { getBrowserToolDefinitions } = await import(
     "../../../src/tools/browser/tools/tools.ts"
   );
   const defs = getBrowserToolDefinitions();
-  assertEquals(defs.length, 9);
+  const { BROWSER_PAGE_COMMANDS, BROWSER_LIFECYCLE_ACTIONS } = await import(
+    "../../../src/core/security/browser_page_commands.ts"
+  );
+  assertEquals(
+    new Set(defs.map((def) => def.name)).size,
+    10 + BROWSER_LIFECYCLE_ACTIONS.length +
+      Object.keys(BROWSER_PAGE_COMMANDS).length,
+  );
+  assertEquals(defs.length, new Set(defs.map((def) => def.name)).size);
   assertEquals(defs.some((d) => d.name === "browser_close"), true);
 });
 
@@ -549,9 +585,14 @@ Deno.test("executor: browser_snapshot includes links in output", async () => {
     denyList: [],
     classifications: {},
   });
-  const tools = createBrowserTools({ page: mockPage, domainPolicy: policy });
+  const tools = createBrowserTools({
+    page: mockPage,
+    domainPolicy: policy,
+    dnsChecker: allowAllDns,
+  });
   const executor = createBrowserToolExecutor({ tools });
 
+  assertEquals((await tools.navigate("https://example.com/")).ok, true);
   const result = await executor("browser_snapshot", {});
   assertEquals(typeof result, "string");
   assertEquals(result!.includes("Links on page"), true);

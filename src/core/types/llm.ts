@@ -139,6 +139,10 @@ export interface LlmProviderRegistry {
     level: ClassificationLevel,
     provider: LlmProvider,
   ): void;
+  /** Resolve an explicitly authorized classification route without a default fallback. */
+  getClassificationOverride?(
+    level: ClassificationLevel,
+  ): LlmProvider | undefined;
   /**
    * Get the provider for a given classification level.
    * Falls back to getDefault() if no override is registered for this level.

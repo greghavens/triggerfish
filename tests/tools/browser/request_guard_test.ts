@@ -11,12 +11,49 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { HTTPRequest, Page } from "puppeteer-core";
 import {
+  createBrowserResourceSources,
   enforceBrowserRequestPolicy,
   installBrowserRequestGuard,
 } from "../../../src/tools/browser/tools/tools_request_guard.ts";
 import { createDomainPolicy } from "../../../src/tools/browser/domains.ts";
 import type { DnsChecker } from "../../../src/tools/browser/tools/tools.ts";
 import { initLogger, shutdownLogger } from "../../../src/core/logger/mod.ts";
+
+Deno.test("cached page output retains the grants of contributing frames and network resources", () => {
+  let document = "https://main.invalid/";
+  const main = { url: () => document };
+  const child = { url: () => "https://frame.invalid/" };
+  const page = {
+    mainFrame: () => main,
+    frames: () => [main, child],
+    on() {},
+  } as unknown as Page;
+  const denied = new Set<string>();
+  const sources = createBrowserResourceSources(page, {
+    ...createOpenPolicy(),
+    isAllowed: (url) => !denied.has(new URL(url).hostname),
+  });
+  const mainResult = sources.bind(false);
+  const capture = sources.bind();
+  sources.recordRequest({
+    frame: () => child,
+    url: () => "https://media.invalid/image",
+    redirectChain: () => [{ url: () => "https://assets.invalid/redirect" }],
+  } as unknown as HTTPRequest);
+  denied.add("assets.invalid");
+  assert(!capture());
+  assert(mainResult());
+  denied.clear();
+  sources.record("wss://events.invalid/stream");
+  document = "https://other.invalid/";
+  const newMainResult = sources.bind(false);
+  denied.add("events.invalid");
+  assert(!mainResult());
+  assert(!capture());
+  assert(newMainResult());
+  document = "https://main.invalid/other";
+  assert(!sources.bind(false)());
+});
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
