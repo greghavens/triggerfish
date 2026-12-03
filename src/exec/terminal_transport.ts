@@ -22,15 +22,24 @@ export async function startTerminal(
   rows: number,
   cols: number,
   current: () => boolean = () => true,
+  options: {
+    readonly network?: boolean;
+    readonly proxy?: string;
+  } = {},
 ): Promise<TerminalTransport> {
   if (
     Deno.build.os !== "linux" || typeof command !== "string" ||
     command.includes("\0") || !command.isWellFormed() ||
     command.length > 8192 ||
-    ![rows, cols].every((n) => Number.isInteger(n) && n >= 1 && n <= 512)
+    ![rows, cols].every((n) => Number.isInteger(n) && n >= 1 && n <= 512) ||
+    (options.network !== undefined && typeof options.network !== "boolean") ||
+    (options.proxy !== undefined &&
+      (typeof options.proxy !== "string" || options.proxy.length > 2048))
   ) throw unavailable();
   const bytes = new TextEncoder().encode(command);
   if (bytes.length > 8192 || !current()) throw unavailable();
+  const network = options.network === true;
+  const proxy = network && options.proxy ? options.proxy : "";
 
   // Only fixed programs and dimensions are visible to the host bootstrap.
   // User input is released over a pipe after PID 1 proves sandbox startup.
@@ -45,6 +54,8 @@ export async function startTerminal(
       String(rows),
       String(cols),
       String(terminalOutputLimit),
+      ...(network ? ["network"] : []),
+      ...(proxy ? ["proxy", proxy] : []),
     ],
     clearEnv: true,
     cwd: "/",

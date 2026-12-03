@@ -122,6 +122,16 @@ import { emptyLinkedSentinelGraphDigest } from "../sentinel/linked_empty_case.ts
 import { withSentinelSourceSnapshotLock } from "../sentinel/source_snapshot_lock.ts";
 import { parseSentinelLinkedSeedTask } from "../sentinel/linked_seed_task.ts";
 import {
+  openSentinelPentestStore,
+  type PentestIntent,
+} from "../sentinel/pentest.ts";
+import { startSentinelFindingRetest } from "./sentinel_pentest_tools.ts";
+import {
+  readLiveTrafficStatus,
+  startLiveTrafficRecorder,
+  stopLiveTrafficRecorder,
+} from "../sentinel/live_traffic.ts";
+import {
   parseSentinelLinkedCaseSources,
   type SentinelLinkedCaseSource,
 } from "../sentinel/linked_case_sources.ts";
@@ -578,6 +588,13 @@ export const operatorRunTool: ToolDefinition = {
         "cancel",
         "resume",
         "assign",
+        "add_pentest_intent",
+        "start_finding_retest",
+        "deepen_finding",
+        "rerun_pentest_intent",
+        "live_traffic_status",
+        "live_traffic_start",
+        "live_traffic_stop",
         "tasks",
         "worker_limit",
         "set_worker_limit",
@@ -1188,7 +1205,7 @@ export const operatorRunTool: ToolDefinition = {
     seedTask: {
       type: "object",
       description:
-        "Optional first linked Sentinel investigation with kind (trace or impact) and nodeId (an exact asset ID from the published child graph).",
+        "Optional first linked Sentinel action with kind (trace, impact, or exploit) and nodeId (an exact asset ID from the published child graph). An exploit seed also requires objective text.",
     },
     timeoutSeconds: {
       type: "integer",
@@ -5566,6 +5583,304 @@ ${
             display: committed.display,
           })
           : unavailable;
+      }
+      if (action === "add_pentest_intent") {
+        const { runId, text, targetId, requestId } = args;
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          typeof runId !== "string" || !digestPattern.test(runId) ||
+          typeof text !== "string" || !text.trim() || text.length > 4096 ||
+          /[\p{Cc}\p{Cf}]/u.test(text) ||
+          redactCredentialText(text) !== text ||
+          typeof requestId !== "string" || !digestPattern.test(requestId) ||
+          (targetId !== undefined &&
+            (typeof targetId !== "string" || !targetId.trim() ||
+              targetId.length > 4096)) ||
+          Object.keys(args).some((key) =>
+            ![
+              "action",
+              "kind",
+              "id",
+              "revision",
+              "runId",
+              "text",
+              "targetId",
+              "requestId",
+            ].includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (
+          !state || state.revision !== ref.revision ||
+          state.plan.runId !== runId.toLowerCase()
+        ) return unavailable;
+        const store = openSentinelPentestStore(path);
+        const exactRequest = requestId.toLowerCase();
+        const prior = store.listIntents(ref.id, state.plan.runId).find(
+          (intent) => intent.requestId === exactRequest,
+        );
+        if (prior) return safeProjection({ intent: prior });
+        const draft = {
+          runId: state.plan.runId,
+          evidenceRevision: state.revision,
+          text: text.trim(),
+          ...(typeof targetId === "string" && { targetId: targetId.trim() }),
+          requestId: exactRequest,
+        };
+        if (
+          !await options.confirm(
+            `Queue this exact pentest intent?\n${
+              JSON.stringify({ run: ref, intent: draft })
+            }`,
+          )
+        ) return "Error: The operator declined the run action.";
+        if (
+          !await context.authorizeOwnerRunCall(args) ||
+          readSentinelAssessment(path)?.revision !== ref.revision
+        ) return unavailable;
+        const intent: PentestIntent | undefined = store.addIntent({
+          caseId: ref.id,
+          ...draft,
+        });
+        return intent ? safeProjection({ intent }) : unavailable;
+      }
+      if (action === "start_finding_retest") {
+        const { runId, findingId, note, requestId } = args;
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          typeof runId !== "string" || !digestPattern.test(runId) ||
+          typeof findingId !== "string" ||
+          !/^worker-finding:[a-f0-9]{64}$/.test(findingId) ||
+          typeof note !== "string" || !note.trim() || note.length > 4096 ||
+          /[\p{Cc}\p{Cf}]/u.test(note) ||
+          redactCredentialText(note) !== note ||
+          typeof requestId !== "string" || !digestPattern.test(requestId) ||
+          Object.keys(args).some((key) =>
+            ![
+              "action",
+              "kind",
+              "id",
+              "revision",
+              "runId",
+              "findingId",
+              "note",
+              "requestId",
+            ].includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (
+          !state || state.revision !== ref.revision ||
+          state.plan.runId !== runId.toLowerCase()
+        ) return unavailable;
+        const exactRequest = requestId.toLowerCase();
+        const store = openSentinelPentestStore(path);
+        const prior = store.listRetests(findingId).find((retest) =>
+          retest.requestId === exactRequest
+        );
+        if (prior) return safeProjection({ retest: prior });
+        const draft = {
+          runId: state.plan.runId,
+          evidenceRevision: state.revision,
+          findingId,
+          note: note.trim(),
+          requestId: exactRequest,
+        };
+        if (
+          !await options.confirm(
+            `Start a live retest conversation for this exact finding?\n${
+              JSON.stringify({ run: ref, retest: draft })
+            }`,
+          )
+        ) return "Error: The operator declined the run action.";
+        if (!await context.authorizeOwnerRunCall(args)) return unavailable;
+        const retest = startSentinelFindingRetest(
+          path,
+          findingId,
+          draft.note,
+          exactRequest,
+        );
+        return retest ? safeProjection({ retest }) : unavailable;
+      }
+      if (action === "rerun_pentest_intent") {
+        const { intentId, requestId } = args;
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          (intentId !== undefined &&
+            (typeof intentId !== "string" || !intentId.length ||
+              intentId.length > 256)) ||
+          typeof requestId !== "string" || !digestPattern.test(requestId) ||
+          Object.keys(args).some((key) =>
+            !["action", "kind", "id", "revision", "intentId", "requestId"]
+              .includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (!state?.plan.runId || state.revision !== ref.revision) {
+          return unavailable;
+        }
+        const store = openSentinelPentestStore(path);
+        const before = store.listIntents(ref.id, state.plan.runId);
+        if (
+          intentId !== undefined &&
+          !before.some((intent) => intent.id === intentId)
+        ) return unavailable;
+        if (
+          !await options.confirm(
+            `Reopen ${
+              intentId === undefined
+                ? "every blocked or claimed pentest intent"
+                : intentId
+            } for this exact case revision?\n${
+              JSON.stringify({ run: ref, requestId })
+            }`,
+          )
+        ) return "Error: The operator declined the run action.";
+        if (!await context.authorizeOwnerRunCall(args)) return unavailable;
+        const reset = store.resetIntents(
+          ref.id,
+          state.plan.runId,
+          intentId as string | undefined,
+        );
+        return safeProjection({ run: ref, reopened: reset });
+      }
+      if (action === "deepen_finding") {
+        const { findingId, note, requestId } = args;
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          typeof findingId !== "string" ||
+          !/^worker-finding:[a-f0-9]{64}$/.test(findingId) ||
+          typeof note !== "string" || !note.trim() || note.length > 4096 ||
+          /[\p{Cc}\p{Cf}]/u.test(note) ||
+          redactCredentialText(note) !== note ||
+          typeof requestId !== "string" || !digestPattern.test(requestId) ||
+          Object.keys(args).some((key) =>
+            ![
+              "action",
+              "kind",
+              "id",
+              "revision",
+              "findingId",
+              "note",
+              "requestId",
+            ]
+              .includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (!state?.plan.runId || state.revision !== ref.revision) {
+          return unavailable;
+        }
+        const journal = openSentinelWorkerFindingStore(path);
+        let finding;
+        try {
+          finding = journal.readFinding(findingId);
+        } finally {
+          journal.close();
+        }
+        if (!finding || finding.caseId !== ref.id) return unavailable;
+        if (
+          !await options.confirm(
+            `Queue this exact live follow-up for the recorded finding?\n${
+              JSON.stringify({ run: ref, findingId, note })
+            }`,
+          )
+        ) return "Error: The operator declined the run action.";
+        if (!await context.authorizeOwnerRunCall(args)) return unavailable;
+        const intent = openSentinelPentestStore(path).addIntent({
+          caseId: ref.id,
+          runId: state.plan.runId,
+          evidenceRevision: state.revision,
+          text: note.trim(),
+          targetId: finding.targetId,
+          requestId: requestId.toLowerCase(),
+        });
+        return intent ? safeProjection({ run: ref, intent }) : unavailable;
+      }
+      if (
+        action === "live_traffic_status" || action === "live_traffic_start" ||
+        action === "live_traffic_stop"
+      ) {
+        const { runId, hostname, port } = args;
+        const starting = action === "live_traffic_start";
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          (runId !== undefined &&
+            (typeof runId !== "string" || !digestPattern.test(runId))) ||
+          (hostname !== undefined &&
+            (typeof hostname !== "string" || !hostname.length ||
+              hostname.length > 253)) ||
+          (port !== undefined &&
+            (typeof port !== "number" || !Number.isSafeInteger(port) ||
+              port < 1024 || port > 65535)) ||
+          Object.keys(args).some((key) =>
+            ![
+              "action",
+              "kind",
+              "id",
+              "revision",
+              "runId",
+              "hostname",
+              "port",
+            ].includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (!state || state.revision !== ref.revision) return unavailable;
+        if (starting && !state.plan.runId) return unavailable;
+        if (starting) {
+          if (
+            runId !== undefined &&
+            state.plan.runId !== runId.toLowerCase()
+          ) return unavailable;
+          if (
+            !await options.confirm(
+              `Start a live recording proxy for this exact case revision?\n${
+                JSON.stringify({
+                  run: ref,
+                  address: {
+                    hostname: hostname ?? "127.0.0.1",
+                    port: port ?? 8788,
+                  },
+                })
+              }`,
+            )
+          ) return "Error: The operator declined the run action.";
+          if (!await context.authorizeOwnerRunCall(args)) return unavailable;
+          const started = startLiveTrafficRecorder({
+            snapshotPath: path,
+            caseId: ref.id,
+            runId: state.plan.runId as string,
+            revision: state.revision,
+            ...(typeof hostname === "string" && { hostname }),
+            ...(typeof port === "number" && { port }),
+          });
+          return safeProjection({ status: started.status });
+        }
+        const status = action === "live_traffic_stop"
+          ? stopLiveTrafficRecorder(path)
+          : readLiveTrafficStatus(path);
+        return safeProjection({ status });
       }
       if (
         action === "assessment_templates" ||

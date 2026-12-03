@@ -33,6 +33,7 @@ export const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "write_file",
   "edit_file",
   "run_command",
+  "nmap_scan",
   ...TERMINAL_TOOL_NAMES,
   ...Object.keys(BROWSER_PAGE_COMMANDS),
   // Browser automation

@@ -13,6 +13,7 @@
  */
 
 import type { Browser, Page } from "puppeteer-core";
+import puppeteer from "puppeteer-core";
 import type {
   ClassificationLevel,
   Result,
@@ -111,6 +112,12 @@ export interface BrowserManager {
     agentId: string,
     sessionTaint: ClassificationLevel,
   ): Promise<Result<BrowserInstance, string>>;
+  /** Attach to an already-running browser through its CDP endpoint. */
+  attachExternal?(
+    agentId: string,
+    sessionTaint: ClassificationLevel,
+    endpoint: string,
+  ): Promise<Result<BrowserInstance, string>>;
   /** Close the browser for a specific agent. */
   close(agentId: string): Promise<void>;
   /** Native lifecycle actions operate only on this manager's configured agent. */
@@ -148,6 +155,7 @@ interface BrowserGeneration {
 /** Internal state for a running browser instance. */
 interface RunningBrowser {
   readonly direct: boolean;
+  readonly owned: boolean;
   readonly launchId: string;
   readonly browser: Browser;
   readonly page: Page;
@@ -203,6 +211,7 @@ async function finalizeBrowserLaunch(
   strategy: string,
   launchId: string,
   egressProxy: EgressProxy,
+  owned = true,
 ): Promise<BrowserInstance> {
   const vp = config.viewport ?? DEFAULT_VIEWPORT;
   await page.setViewport({ width: vp.width, height: vp.height });
@@ -215,6 +224,7 @@ async function finalizeBrowserLaunch(
     instance,
     egressProxy,
     direct: strategy === "direct",
+    owned,
     launchId,
   });
   browser.on("disconnected", () => {
@@ -390,13 +400,95 @@ export function createBrowserManager(
       }
     },
 
+    async attachExternal(
+      agentId: string,
+      sessionTaint: ClassificationLevel,
+      endpoint: string,
+    ): Promise<Result<BrowserInstance, string>> {
+      const url = (() => {
+        try {
+          return new URL(endpoint);
+        } catch {
+          return undefined;
+        }
+      })();
+      if (
+        !url || (url.protocol !== "http:" && url.protocol !== "https:") ||
+        url.username || url.password || url.search || url.hash ||
+        endpoint.length > 2048
+      ) {
+        return { ok: false, error: "Use one exact HTTP(S) CDP endpoint." };
+      }
+      const currentWatermark = await retrieveWatermark(config.storage, agentId);
+      if (
+        currentWatermark !== null &&
+        !canAccessProfile(currentWatermark, sessionTaint)
+      ) {
+        return {
+          ok: false,
+          error:
+            `Profile watermark ${currentWatermark} exceeds session taint ${sessionTaint}`,
+        };
+      }
+      const existing = instances.get(agentId);
+      if (existing) return { ok: true, value: existing.instance };
+      const watermark = await escalateWatermark(
+        config.storage,
+        agentId,
+        sessionTaint,
+      );
+      let browser: Browser;
+      let page: Page;
+      try {
+        browser = await puppeteer.connect({
+          browserURL: endpoint,
+          defaultViewport: null,
+        });
+        const pages = await browser.pages();
+        page = pages[0] ?? await browser.newPage();
+      } catch {
+        return { ok: false, error: "Attach to the CDP endpoint failed." };
+      }
+      const noop = {
+        url: "",
+        stopAccepting: () => {},
+        close: () => Promise.resolve(),
+      };
+      try {
+        return {
+          ok: true,
+          value: await finalizeBrowserLaunch(
+            agentId,
+            `${config.profileBaseDir}/${agentId}/profile`,
+            watermark,
+            browser,
+            page,
+            instances,
+            generations,
+            config,
+            "direct",
+            crypto.randomUUID(),
+            noop,
+            false,
+          ),
+        };
+      } catch {
+        browser.disconnect();
+        return { ok: false, error: "Browser initialization failed" };
+      }
+    },
+
     async close(agentId: string): Promise<void> {
       const running = instances.get(agentId);
       if (!running) return;
 
       try {
-        await closeOwnedBrowser(running.browser);
-        await recordExit(agentId, running, running.browser.process()?.pid);
+        if (running.owned) {
+          await closeOwnedBrowser(running.browser);
+          await recordExit(agentId, running, running.browser.process()?.pid);
+        } else {
+          running.browser.disconnect();
+        }
       } finally {
         await running.egressProxy.close();
       }
@@ -418,6 +510,12 @@ export function createBrowserManager(
             "No verified managed process exit; reopen and close the browser to recover",
           );
         }
+        return;
+      }
+      if (!running.owned) {
+        running.browser.disconnect();
+        await running.egressProxy.close();
+        if (instances.get(agentId) === running) instances.delete(agentId);
         return;
       }
       const child = running.browser.process();
@@ -509,6 +607,8 @@ export function createBrowserManager(
   return {
     ...manager,
     launch: (id, level) => serialize(id, () => manager.launch(id, level)),
+    attachExternal: (id, level, endpoint) =>
+      serialize(id, () => manager.attachExternal!(id, level, endpoint)),
     close: (id) => serialize(id, () => manager.close(id)),
     terminate: (id, level, live) =>
       serialize(id, () => manager.terminate!(id, level, live)),

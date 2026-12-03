@@ -26,6 +26,7 @@ import {
   persistFileContent,
   queryFilesystem,
 } from "./executor_filesystem.ts";
+import { scanNetworkTarget } from "./executor_network.ts";
 import { globWorkspaceFiles } from "./executor_workspace_glob.ts";
 
 import {
@@ -249,6 +250,8 @@ export function dispatchFilesystemTool(
       );
     case "run_command":
       return invokeCommandWithCwdTracking(input, opts.execTools, cwdTracker);
+    case "nmap_scan":
+      return scanNetworkTarget(input);
     case "search_files":
       return queryFilesystem(
         resolveFilesystemInput(input, cwdTracker),

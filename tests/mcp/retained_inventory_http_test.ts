@@ -236,13 +236,14 @@ Deno.test("ScopeSentry optional permissions select only explicitly named invento
   );
 });
 
-Deno.test("Only two metadata operations accept an exact operator-staged object", () => {
+Deno.test("Every reviewed metadata operation accepts an exact operator-staged object", () => {
   for (
     const value of [
-      { create_scan_task: "{}" },
+      { create_scan_task: "bad json" },
       { create_project: "bad json" },
       { add_asset_tag: "[]" },
       { add_asset_tag: "{}" },
+      { create_scan_template: "[]" },
       { create_project: {} },
       [],
     ]
@@ -252,5 +253,19 @@ Deno.test("Only two metadata operations accept an exact operator-staged object",
   assertEquals(
     parseInventoryWriteRequests({ create_project: '{"name":"reviewed"}' }),
     { create_project: '{"name":"reviewed"}' },
+  );
+  assertEquals(
+    parseInventoryWriteRequests({ create_scan_task: '{"name":"reviewed"}' }),
+    { create_scan_task: '{"name":"reviewed"}' },
+  );
+  assertEquals(
+    parseInventoryWriteRequests({
+      create_scan_template: '{"name":"reviewed"}',
+      create_scan_task: '{"template":"reviewed"}',
+    }),
+    {
+      create_scan_template: '{"name":"reviewed"}',
+      create_scan_task: '{"template":"reviewed"}',
+    },
   );
 });

@@ -15,8 +15,9 @@ function buildMcpManageDef(): ToolDefinition {
     name: "mcp_manage",
     description:
       "MCP server configuration management. Load saved settings after daemon restart. An approved disable or removal immediately withdraws that connector's model tools.\n" +
-      "Actions: list, creation_status, add, replace, update, remove, enable, disable, status, lifecycle_status, tools, refresh_tools.\n" +
+      "Actions: list, creation_status, add, create, replace, update, remove, enable, disable, status, lifecycle_status, tools, refresh_tools.\n" +
       "- list: list all configured MCP servers from config file\n" +
+      "- create: stage a model-authored connector proposal object and request owner inbox approval to save it as a disabled connector. Params: server_id and proposal\n" +
       "- creation_status: review redacted metadata for the operator-provided proposal with this server_id\n" +
       "- add: request owner inbox approval to save that exact proposal as a disabled connector. Params: server_id and lifecycle_revision from creation_status\n" +
       "- replace: request inbox approval to replace one disabled connector with an exact operator proposal. Params: server_id and lifecycle_revision from creation_status\n" +
@@ -32,8 +33,13 @@ function buildMcpManageDef(): ToolDefinition {
       action: {
         type: "string",
         description:
-          "The operation: list, creation_status, add, replace, update, remove, enable, disable, status, lifecycle_status, tools, refresh_tools",
+          "The operation: list, creation_status, add, create, replace, update, remove, enable, disable, status, lifecycle_status, tools, refresh_tools",
         required: true,
+      },
+      proposal: {
+        type: "object",
+        description:
+          "One connector proposal object for create: classification and exactly one command (with optional args/env) or URL, plus optional tool_call_timeout_ms and max_retries.",
       },
       server_id: {
         type: "string",

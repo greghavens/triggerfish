@@ -41,18 +41,35 @@ export function parseOptionalInventoryReads(
 
 /** Each value is the exact JSON argument object staged by the operator. */
 export type InventoryWriteRequests = Readonly<
-  Partial<Record<"create_project" | "add_asset_tag", string>>
+  Partial<
+    Record<
+      | "create_project"
+      | "add_asset_tag"
+      | "create_scan_template"
+      | "create_scan_task",
+      string
+    >
+  >
 >;
+
+export const inventoryWriteNames = [
+  "create_project",
+  "add_asset_tag",
+  "create_scan_template",
+  "create_scan_task",
+] as const;
 
 export function isInventoryWrite(
   name: unknown,
 ): name is keyof InventoryWriteRequests {
-  return name === "create_project" || name === "add_asset_tag";
+  return typeof name === "string" &&
+    inventoryWriteNames.some((write) => write === name);
 }
 
 export function isInventoryWriteTool(name: string): boolean {
-  return name === "mcp_scopesentry_create_project" ||
-    name === "mcp_scopesentry_add_asset_tag";
+  return inventoryWriteNames.some((write) =>
+    name === `mcp_scopesentry_${write}`
+  );
 }
 
 export function parseInventoryWriteRequests(
@@ -61,7 +78,7 @@ export function parseInventoryWriteRequests(
   if (value === undefined) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const entries = Object.entries(value);
-  if (entries.length > 2) return;
+  if (entries.length > inventoryWriteNames.length) return;
   for (const [name, request] of entries) {
     if (
       !isInventoryWrite(name) || typeof request !== "string" ||

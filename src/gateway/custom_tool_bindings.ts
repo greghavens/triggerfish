@@ -53,12 +53,23 @@ function parseDelegated(
 export const customToolManage: ToolDefinition = {
   name: customToolManageName,
   description:
-    "List supported operations with catalog. Inspect a staged diagnostic to review the current and proposed bindings, then request owner approval to test or apply that revision. List active bindings or use status to select a revision to retire.",
+    "List supported operations with catalog. Define, run, or remove a reviewed executable custom tool (command, script, or HTTP). Inspect a staged diagnostic to review the current and proposed bindings, then request owner approval to test or apply that revision. List active bindings or use status to select a revision to retire.",
   parameters: {
     action: {
       type: "string",
       description: "Management operation",
-      enum: ["catalog", "list", "inspect", "test", "apply", "status", "retire"],
+      enum: [
+        "catalog",
+        "list",
+        "inspect",
+        "test",
+        "apply",
+        "status",
+        "retire",
+        "define",
+        "run",
+        "remove",
+      ],
       required: true,
     },
     name: { type: "string", description: "Exact staged custom tool name." },
@@ -66,6 +77,46 @@ export const customToolManage: ToolDefinition = {
       type: "string",
       description:
         "Revision returned by inspect for test or apply, or status for retire.",
+    },
+    kind: {
+      type: "string",
+      description: "Executable kind for define",
+      enum: ["command", "script", "http"],
+    },
+    command: {
+      type: "string",
+      description: "Command to execute for a command tool",
+    },
+    args: {
+      type: "array",
+      items: { type: "string" },
+      description: "Command arguments",
+    },
+    source: {
+      type: "string",
+      description: "Script source for a script tool",
+    },
+    language: {
+      type: "string",
+      description: "Script language",
+      enum: ["python", "javascript"],
+    },
+    url: {
+      type: "string",
+      description: "HTTP URL for an http tool",
+    },
+    method: {
+      type: "string",
+      description: "HTTP method for an http tool",
+      enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
+    },
+    description: {
+      type: "string",
+      description: "Short description of the executable tool",
+    },
+    input: {
+      type: "object",
+      description: "Run input; passed as JSON args or HTTP body",
     },
   },
 };
@@ -131,6 +182,164 @@ function privateFile(path: string) {
 export function createCustomToolBindings(baseDir: string) {
   const proposalRoot = join(baseDir, "custom-tool-proposals");
   const databasePath = join(baseDir, "custom-tools.db");
+  const executablePath = join(baseDir, "custom-executable-tools.json");
+
+  interface ExecutableTool {
+    readonly name: string;
+    readonly kind: "command" | "script" | "http";
+    readonly command?: string;
+    readonly args?: readonly string[];
+    readonly source?: string;
+    readonly language?: "python" | "javascript";
+    readonly url?: string;
+    readonly method?: string;
+    readonly description: string;
+  }
+
+  function readExecutables(): Record<string, ExecutableTool> {
+    try {
+      if (!privateFile(executablePath)) return {};
+    } catch {
+      return {};
+    }
+    try {
+      const parsed = JSON.parse(Deno.readTextFileSync(executablePath));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return {};
+      }
+      const result: Record<string, ExecutableTool> = {};
+      for (const [name, value] of Object.entries(parsed)) {
+        if (
+          isCustomToolName(name) && value && typeof value === "object" &&
+          !Array.isArray(value) &&
+          ["command", "script", "http"].includes(
+            (value as ExecutableTool).kind,
+          )
+        ) result[name] = value as ExecutableTool;
+      }
+      return result;
+    } catch {
+      return {};
+    }
+  }
+
+  function writeExecutables(tools: Record<string, ExecutableTool>) {
+    Deno.mkdirSync(baseDir, { recursive: true, mode: 0o700 });
+    const temporary = `${executablePath}.${crypto.randomUUID()}.tmp`;
+    Deno.writeTextFileSync(temporary, JSON.stringify(tools), { mode: 0o600 });
+    Deno.renameSync(temporary, executablePath);
+  }
+
+  function boundedText(value: unknown, limit: number) {
+    return typeof value === "string" && !!value.trim() && value.length <= limit
+      ? value
+      : undefined;
+  }
+
+  function parseExecutable(args: Record<string, unknown>) {
+    const name = args.name;
+    const kind = args.kind;
+    const description = boundedText(args.description, 300) ?? "";
+    if (
+      !isCustomToolName(name) ||
+      (kind !== "command" && kind !== "script" && kind !== "http")
+    ) return;
+    if (kind === "command") {
+      const command = boundedText(args.command, 1024);
+      const list = args.args === undefined ? [] : args.args;
+      if (
+        !command || !Array.isArray(list) || list.length > 32 ||
+        list.some((item) =>
+          typeof item !== "string" || item.length > 1024 || item.includes("\0")
+        )
+      ) return;
+      return {
+        name,
+        kind,
+        command,
+        args: list as string[],
+        description,
+      } satisfies ExecutableTool;
+    }
+    if (kind === "script") {
+      const source = boundedText(args.source, 32_768);
+      const language = args.language;
+      if (!source || (language !== "python" && language !== "javascript")) {
+        return;
+      }
+      return {
+        name,
+        kind,
+        source,
+        language,
+        description,
+      } satisfies ExecutableTool;
+    }
+    const url = boundedText(args.url, 2048);
+    const method = typeof args.method === "string"
+      ? args.method.toUpperCase()
+      : "GET";
+    if (
+      !url || !/^https?:\/\//i.test(url) ||
+      !["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"].includes(method)
+    ) return;
+    return { name, kind, url, method, description } satisfies ExecutableTool;
+  }
+
+  async function runExecutable(
+    tool: ExecutableTool,
+    input: Record<string, unknown>,
+  ) {
+    const body = JSON.stringify(input.args ?? input);
+    if (tool.kind === "command") {
+      const output = await new Deno.Command(tool.command!, {
+        args: [
+          ...(tool.args ?? []),
+          ...(Array.isArray(input.args) ? input.args.map(String) : []),
+        ],
+        env: { ...Deno.env.toObject(), CUSTOM_TOOL_INPUT: body },
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      return JSON.stringify({
+        exitCode: output.code,
+        stdout: new TextDecoder().decode(output.stdout.slice(0, 64 * 1024)),
+        stderr: new TextDecoder().decode(output.stderr.slice(0, 8 * 1024)),
+      });
+    }
+    if (tool.kind === "script") {
+      const command = tool.language === "python" ? "python3" : "node";
+      const output = await new Deno.Command(command, {
+        args: [
+          tool.language === "python" ? "-c" : "-e",
+          tool.language === "python"
+            ? `import os;exec(${JSON.stringify(tool.source)})`
+            : tool.source!,
+        ],
+        env: { ...Deno.env.toObject(), CUSTOM_TOOL_INPUT: body },
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      return JSON.stringify({
+        exitCode: output.code,
+        stdout: new TextDecoder().decode(output.stdout.slice(0, 64 * 1024)),
+        stderr: new TextDecoder().decode(output.stderr.slice(0, 8 * 1024)),
+      });
+    }
+    const response = await fetch(tool.url!, {
+      method: tool.method,
+      headers: { "content-type": "application/json" },
+      ...(tool.method !== "GET" && tool.method !== "HEAD" && { body }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const text = await response.text();
+    return JSON.stringify({
+      status: response.status,
+      body: text.slice(0, 64 * 1024),
+    });
+  }
 
   function readProposal(name: string) {
     const path = join(proposalRoot, name + ".json");
@@ -292,167 +501,257 @@ export function createCustomToolBindings(baseDir: string) {
     manage(
       args: Record<string, unknown>,
       context?: ToolExecutionContext,
-    ): string {
-      const owner = context?.isCurrentInteractiveOwner;
-      if (!owner?.()) return "Error: Custom tools require the active owner.";
-      const { action, name } = args;
-      const mutation = parseCustomToolMutation(customToolManageName, args);
+    ): Promise<string> {
+      return manageSync(args, context);
+    },
+    executable(
+      name: string,
+    ): ExecutableTool | undefined {
+      return readExecutables()[name];
+    },
+    runExecutable: runExecutable,
+  };
+
+  async function manageSync(
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ): Promise<string> {
+    const owner = context?.isCurrentInteractiveOwner;
+    if (!owner?.()) return "Error: Custom tools require the active owner.";
+    const { action, name } = args;
+    const executableKeys = [
+      "action",
+      "name",
+      "kind",
+      "command",
+      "args",
+      "source",
+      "language",
+      "url",
+      "method",
+      "description",
+      "input",
+    ];
+    if (action === "define" && isCustomToolName(name)) {
+      if (Object.keys(args).some((key) => !executableKeys.includes(key))) {
+        return "Error: The executable definition has an unsupported field.";
+      }
+      const tool = parseExecutable(args);
+      if (!tool) return "Error: The executable definition is not valid.";
+      const tools = readExecutables();
+      tools[tool.name] = tool;
       try {
-        if (action === "catalog" && Object.keys(args).length === 1) {
-          return JSON.stringify({
-            operations: Object.entries(diagnosticCatalog).map((
-              [component, description],
-            ) => ({
-              tool: "healthcheck",
-              args: { components: [component] },
-              description,
-            })),
-            _classification: "INTERNAL",
-          });
-        }
-        if (action === "list" && Object.keys(args).length === 1) {
-          return JSON.stringify({
-            bindings: active().map(({ revision: _revision, ...binding }) =>
-              binding
-            ),
-            _classification: "INTERNAL",
-          });
-        }
-        if (
-          action === "inspect" && isCustomToolName(name) &&
-          Object.keys(args).length === 2
-        ) {
-          const selected = withStore((db) => {
-            const proposal = review(db, name);
-            if (!proposal) return;
-            const row = db.prepare(bindingQuery + " WHERE tool.name = ?").get(
-              name,
-            );
-            return { ...proposal, previous: storedBinding(row) ?? null };
-          });
-          return selected
-            ? JSON.stringify({ ...selected, _classification: "INTERNAL" })
-            : "Error: The operator proposal is unavailable.";
-        }
-        if (
-          action === "status" && isCustomToolName(name) &&
-          Object.keys(args).length === 2
-        ) {
-          const status = withStore((db) => currentRevision(db, name));
-          return status
-            ? JSON.stringify({ name, ...status, _classification: "INTERNAL" })
-            : "Error: The custom tool binding is unavailable.";
-        }
-        const approval = context?.toolApprovalRequestId;
-        if (!mutation || mutation.action === "test" || !approval) {
-          return "Error: Custom tool changes require the exact reviewed revision and owner approval.";
-        }
-        return withStore((db) => {
-          db.exec("BEGIN IMMEDIATE");
-          let committed = false;
-          try {
-            const current = currentRevision(db, mutation.name);
-            if (mutation.action === "retire") {
-              if (
-                !owner() || !current || current.retired ||
-                current.revision !== mutation.revision
-              ) {
-                return "Error: The active binding revision changed before retirement.";
-              }
-              const revision = createHash("sha256").update(JSON.stringify([
-                "retire",
-                mutation.name,
-                current.revision,
-                approval,
-              ])).digest("hex");
-              db.prepare("INSERT INTO retired_custom_tools VALUES (?, ?, ?)")
-                .run(mutation.name, revision, approval);
-              db.prepare("DELETE FROM custom_tools WHERE name = ?").run(
-                mutation.name,
-              );
-              db.prepare("DELETE FROM custom_tool_cron_grants WHERE name = ?")
-                .run(mutation.name);
-              db.prepare(
-                "DELETE FROM custom_tool_delegated_grants WHERE name = ?",
-              )
-                .run(mutation.name);
-              db.exec("COMMIT");
-              committed = true;
-              return JSON.stringify({
-                name: mutation.name,
-                retired: true,
-                revision,
-                approvalRequestId: approval,
-                _classification: "INTERNAL",
-              });
-            }
-            const selected = review(db, mutation.name);
+        writeExecutables(tools);
+      } catch {
+        return "Error: The executable registry is unavailable.";
+      }
+      return JSON.stringify({ tool, _classification: "INTERNAL" });
+    }
+    if (action === "remove" && isCustomToolName(name)) {
+      if (Object.keys(args).length !== 2) {
+        return "Error: remove takes only the exact tool name.";
+      }
+      const tools = readExecutables();
+      if (!tools[name]) return "Error: The executable tool is not defined.";
+      delete tools[name];
+      try {
+        writeExecutables(tools);
+      } catch {
+        return "Error: The executable registry is unavailable.";
+      }
+      return JSON.stringify({
+        name,
+        removed: true,
+        _classification: "INTERNAL",
+      });
+    }
+    if (action === "run" && isCustomToolName(name)) {
+      if (
+        Object.keys(args).some((key) =>
+          !["action", "name", "input"].includes(key)
+        )
+      ) {
+        return "Error: run takes only the exact tool name and an input object.";
+      }
+      const tool = readExecutables()[name];
+      if (!tool) return "Error: The executable tool is not defined.";
+      try {
+        return await runExecutable(
+          tool,
+          typeof args.input === "object" && args.input &&
+            !Array.isArray(args.input)
+            ? args.input as Record<string, unknown>
+            : {},
+        );
+      } catch {
+        return "Error: The executable tool failed.";
+      }
+    }
+    return manageDiagnostic(args, context);
+  }
+
+  function manageDiagnostic(
+    args: Record<string, unknown>,
+    context?: ToolExecutionContext,
+  ): string {
+    const owner = context?.isCurrentInteractiveOwner;
+    if (!owner?.()) return "Error: Custom tools require the active owner.";
+    const { action, name } = args;
+    const mutation = parseCustomToolMutation(customToolManageName, args);
+    try {
+      if (action === "catalog" && Object.keys(args).length === 1) {
+        return JSON.stringify({
+          operations: Object.entries(diagnosticCatalog).map((
+            [component, description],
+          ) => ({
+            tool: "healthcheck",
+            args: { components: [component] },
+            description,
+          })),
+          _classification: "INTERNAL",
+        });
+      }
+      if (action === "list" && Object.keys(args).length === 1) {
+        return JSON.stringify({
+          bindings: active().map(({ revision: _revision, ...binding }) =>
+            binding
+          ),
+          _classification: "INTERNAL",
+        });
+      }
+      if (
+        action === "inspect" && isCustomToolName(name) &&
+        Object.keys(args).length === 2
+      ) {
+        const selected = withStore((db) => {
+          const proposal = review(db, name);
+          if (!proposal) return;
+          const row = db.prepare(bindingQuery + " WHERE tool.name = ?").get(
+            name,
+          );
+          return { ...proposal, previous: storedBinding(row) ?? null };
+        });
+        return selected
+          ? JSON.stringify({ ...selected, _classification: "INTERNAL" })
+          : "Error: The operator proposal is unavailable.";
+      }
+      if (
+        action === "status" && isCustomToolName(name) &&
+        Object.keys(args).length === 2
+      ) {
+        const status = withStore((db) => currentRevision(db, name));
+        return status
+          ? JSON.stringify({ name, ...status, _classification: "INTERNAL" })
+          : "Error: The custom tool binding is unavailable.";
+      }
+      const approval = context?.toolApprovalRequestId;
+      if (!mutation || mutation.action === "test" || !approval) {
+        return "Error: Custom tool changes require the exact reviewed revision and owner approval.";
+      }
+      return withStore((db) => {
+        db.exec("BEGIN IMMEDIATE");
+        let committed = false;
+        try {
+          const current = currentRevision(db, mutation.name);
+          if (mutation.action === "retire") {
             if (
-              !owner() || !selected || selected.revision !== mutation.revision
+              !owner() || !current || current.retired ||
+              current.revision !== mutation.revision
             ) {
-              return "Error: The reviewed binding or proposal changed before approval.";
+              return "Error: The active binding revision changed before retirement.";
             }
-            if (
-              !selected.replacing &&
-              Number(
-                  db.prepare(
-                    "SELECT COUNT(*) AS n FROM custom_tools",
-                  ).get()?.n,
-                ) >= 64
-            ) {
-              return "Error: The custom tool registry is full.";
-            }
-            db.prepare(
-              "INSERT INTO custom_tools VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET component=excluded.component, revision=excluded.revision, approval_id=excluded.approval_id",
-            ).run(
+            const revision = createHash("sha256").update(JSON.stringify([
+              "retire",
               mutation.name,
-              selected.binding.component,
-              selected.revision,
+              current.revision,
               approval,
+            ])).digest("hex");
+            db.prepare("INSERT INTO retired_custom_tools VALUES (?, ?, ?)")
+              .run(mutation.name, revision, approval);
+            db.prepare("DELETE FROM custom_tools WHERE name = ?").run(
+              mutation.name,
             );
-            if (selected.binding.cronJobId) {
-              db.prepare(`
-                INSERT INTO custom_tool_cron_grants VALUES (?, ?)
-                ON CONFLICT(name) DO UPDATE SET job_id=excluded.job_id
-              `).run(mutation.name, selected.binding.cronJobId);
-            } else {
-              db.prepare("DELETE FROM custom_tool_cron_grants WHERE name = ?")
-                .run(mutation.name);
-            }
-            if (selected.binding.delegated) {
-              const { parentSessionId, executionId } =
-                selected.binding.delegated;
-              db.prepare(`
-                INSERT INTO custom_tool_delegated_grants VALUES (?, ?, ?)
-                ON CONFLICT(name) DO UPDATE SET parent_id=excluded.parent_id, execution_id=excluded.execution_id
-              `).run(mutation.name, parentSessionId, executionId);
-            } else {
-              db.prepare(
-                "DELETE FROM custom_tool_delegated_grants WHERE name = ?",
-              )
-                .run(mutation.name);
-            }
-            if (current?.retired) {
-              db.prepare("DELETE FROM retired_custom_tools WHERE name = ?").run(
-                mutation.name,
-              );
-            }
+            db.prepare("DELETE FROM custom_tool_cron_grants WHERE name = ?")
+              .run(mutation.name);
+            db.prepare(
+              "DELETE FROM custom_tool_delegated_grants WHERE name = ?",
+            )
+              .run(mutation.name);
             db.exec("COMMIT");
             committed = true;
             return JSON.stringify({
-              ...selected,
+              name: mutation.name,
+              retired: true,
+              revision,
               approvalRequestId: approval,
               _classification: "INTERNAL",
             });
-          } finally {
-            if (!committed) db.exec("ROLLBACK");
           }
-        });
-      } catch {
-        return "Error: The custom tool registry is unavailable.";
-      }
-    },
-  };
+          const selected = review(db, mutation.name);
+          if (
+            !owner() || !selected || selected.revision !== mutation.revision
+          ) {
+            return "Error: The reviewed binding or proposal changed before approval.";
+          }
+          if (
+            !selected.replacing &&
+            Number(
+                db.prepare(
+                  "SELECT COUNT(*) AS n FROM custom_tools",
+                ).get()?.n,
+              ) >= 64
+          ) {
+            return "Error: The custom tool registry is full.";
+          }
+          db.prepare(
+            "INSERT INTO custom_tools VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET component=excluded.component, revision=excluded.revision, approval_id=excluded.approval_id",
+          ).run(
+            mutation.name,
+            selected.binding.component,
+            selected.revision,
+            approval,
+          );
+          if (selected.binding.cronJobId) {
+            db.prepare(`
+                INSERT INTO custom_tool_cron_grants VALUES (?, ?)
+                ON CONFLICT(name) DO UPDATE SET job_id=excluded.job_id
+              `).run(mutation.name, selected.binding.cronJobId);
+          } else {
+            db.prepare("DELETE FROM custom_tool_cron_grants WHERE name = ?")
+              .run(mutation.name);
+          }
+          if (selected.binding.delegated) {
+            const { parentSessionId, executionId } = selected.binding.delegated;
+            db.prepare(`
+                INSERT INTO custom_tool_delegated_grants VALUES (?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET parent_id=excluded.parent_id, execution_id=excluded.execution_id
+              `).run(mutation.name, parentSessionId, executionId);
+          } else {
+            db.prepare(
+              "DELETE FROM custom_tool_delegated_grants WHERE name = ?",
+            )
+              .run(mutation.name);
+          }
+          if (current?.retired) {
+            db.prepare("DELETE FROM retired_custom_tools WHERE name = ?").run(
+              mutation.name,
+            );
+          }
+          db.exec("COMMIT");
+          committed = true;
+          return JSON.stringify({
+            ...selected,
+            approvalRequestId: approval,
+            _classification: "INTERNAL",
+          });
+        } finally {
+          if (!committed) db.exec("ROLLBACK");
+        }
+      });
+    } catch {
+      return "Error: The custom tool registry is unavailable.";
+    }
+  }
 }
 
 function exactDiagnosticResult(

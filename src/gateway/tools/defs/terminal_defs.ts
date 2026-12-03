@@ -26,7 +26,7 @@ const prompt = optional("string", "Prompt pattern used to detect completion.");
 const definitions: Record<TerminalName, Omit<ToolDefinition, "name">> = {
   shell_open: {
     description:
-      "Start an interactive process in an isolated terminal. Use its session ID for subsequent terminal operations.",
+      "Start an interactive process in an isolated terminal. Set network to share the host network namespace with the supplied policy proxy. Use its session ID for subsequent terminal operations.",
     parameters: {
       command: {
         type: "string",
@@ -46,6 +46,14 @@ const definitions: Record<TerminalName, Omit<ToolDefinition, "name">> = {
       startup_grace_ms: optional(
         "integer",
         "Startup grace period in milliseconds.",
+      ),
+      network: optional(
+        "boolean",
+        "Share the host network namespace for this terminal.",
+      ),
+      proxy: optional(
+        "string",
+        "HTTP(S) proxy URL exported as HTTP_PROXY and HTTPS_PROXY in network mode.",
       ),
     },
   },

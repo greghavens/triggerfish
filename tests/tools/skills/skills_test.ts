@@ -67,6 +67,7 @@ Deno.test("SkillLoader: discovers all bundled skills", async () => {
 
   const names = skills.map((s) => s.name).sort();
   assertEquals(names, [
+    "api-recon",
     "deep-research",
     "git-branch-management",
     "integration-builder",

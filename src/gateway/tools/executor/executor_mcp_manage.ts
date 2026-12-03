@@ -10,6 +10,8 @@
 
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { dirname, join } from "@std/path";
+import { stringify as stringifyYaml } from "@std/yaml";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import {
   type ClassificationLevel,
@@ -22,6 +24,7 @@ import { parseMcpLifecycleIntent } from "../../../core/mcp_lifecycle_intent.ts";
 import {
   type McpConnectorProposal,
   readMcpConnectorProposal,
+  validMcpConnectorProposalSource,
 } from "./mcp_connector_proposal.ts";
 import {
   parseRetainedInventoryEndpoint,
@@ -123,6 +126,50 @@ function proposalDestination(
   const servers = configServers(config);
   const exists = Object.hasOwn(servers, id);
   return replace ? exists && servers[id]?.enabled === false : !exists;
+}
+
+/** Stage a model-authored connector object and submit it for exact owner approval. */
+async function executeCreate(
+  ctx: McpManageContext,
+  input: Record<string, unknown>,
+  revisionFor: LifecycleRevision,
+  dispatch?: ToolExecutionContext,
+): Promise<string> {
+  const id = input.server_id;
+  const proposal = input.proposal;
+  if (
+    typeof id !== "string" || !serverIdPattern.test(id) ||
+    !proposal || typeof proposal !== "object" || Array.isArray(proposal) ||
+    Object.keys(input).some((key) =>
+      !["action", "server_id", "proposal"].includes(key)
+    )
+  ) return "Error: Provide a server_id and one connector proposal object.";
+  const source = stringifyYaml(proposal as Record<string, unknown>);
+  if (!validMcpConnectorProposalSource(source, id)) {
+    return "Error: The connector proposal is not valid configuration.";
+  }
+  const root = join(dirname(ctx.configPath), "mcp-proposals");
+  try {
+    await Deno.mkdir(root, { recursive: true, mode: 0o700 });
+    await Deno.writeTextFile(join(root, `${id}.yaml`), source, { mode: 0o600 });
+  } catch {
+    return "Error: The connector proposal could not be staged.";
+  }
+  const config = readConfigYaml(ctx.configPath);
+  const staged = readMcpConnectorProposal(ctx.configPath, id);
+  if (!config.ok || !staged) {
+    return "Error: The staged connector proposal is unavailable.";
+  }
+  return await executeProposal(
+    ctx,
+    {
+      action: "add",
+      server_id: id,
+      revision: revisionFor(config.value, id, staged.source),
+    },
+    revisionFor,
+    dispatch,
+  );
 }
 
 /** Save one exact operator proposal as disabled after owner approval. */
@@ -610,7 +657,7 @@ export function createMcpManageExecutor(
 
     const action = input.action as string | undefined;
     if (!action) {
-      return "Error: mcp_manage requires an 'action' parameter (list, add, replace, update, remove, enable, disable, status, creation_status, lifecycle_status, tools, refresh_tools).";
+      return "Error: mcp_manage requires an 'action' parameter (list, create, add, replace, update, remove, enable, disable, status, creation_status, lifecycle_status, tools, refresh_tools).";
     }
 
     const serverId = input.server_id as string | undefined;
@@ -624,6 +671,8 @@ export function createMcpManageExecutor(
       case "add":
       case "replace":
         return await executeProposal(ctx, input, revisionFor, context);
+      case "create":
+        return await executeCreate(ctx, input, revisionFor, context);
       case "creation_status":
         return await executeCreationStatus(ctx, input, revisionFor, context);
       case "update":
@@ -649,7 +698,7 @@ export function createMcpManageExecutor(
           context?.isCurrentInteractiveOwner,
         );
       default:
-        return `Error: Unknown action "${action}". Valid actions: list, add, replace, update, remove, enable, disable, status, creation_status, lifecycle_status, tools, refresh_tools.`;
+        return `Error: Unknown action "${action}". Valid actions: list, create, add, replace, update, remove, enable, disable, status, creation_status, lifecycle_status, tools, refresh_tools.`;
     }
   };
 }

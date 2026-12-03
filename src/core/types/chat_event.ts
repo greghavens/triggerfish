@@ -52,6 +52,8 @@ export type ChatEvent =
     readonly text: string;
     readonly taint?: ClassificationLevel;
     readonly sentinelRecheckCommand?: string;
+    readonly sentinelRetestCommand?: string;
+    readonly sentinelTrafficCommand?: string;
   }
   | {
     readonly type: "response_chunk";
@@ -81,7 +83,8 @@ export type ChatEvent =
   | { readonly type: "side_cancelled" }
   | {
     readonly type: "owner_question";
-    readonly annotation?: import("./browser_annotation.ts").BrowserAnnotationImage;
+    readonly annotation?:
+      import("./browser_annotation.ts").BrowserAnnotationImage;
     readonly nonce: string;
     readonly message: string;
   }
@@ -95,6 +98,8 @@ export type ChatEvent =
     readonly type: "error";
     readonly message: string;
     readonly sentinelRecheckCommand?: string;
+    readonly sentinelRetestCommand?: string;
+    readonly sentinelTrafficCommand?: string;
   }
   | { readonly type: "vision_start"; readonly imageCount: number }
   | { readonly type: "vision_complete"; readonly imageCount: number }

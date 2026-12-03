@@ -77,6 +77,7 @@ import {
 import type { SentinelAgentOptions } from "./sentinel_agent.ts";
 
 import { sentinelOperatingConstraintsAllow } from "../sentinel/operating_constraints.ts";
+import { openSentinelPentestStore } from "../sentinel/pentest.ts";
 
 function allowedFindingContext(
   path: string,
@@ -409,6 +410,17 @@ export const sentinelFindingWriteTools: readonly ToolDefinition[] = [
       trafficDigest: {
         type: "string",
         description: "Exact digest paired with trafficEvidenceId.",
+      },
+      poc: {
+        type: "string",
+        description:
+          "Optional reusable proof of concept (code, request transcript, or command) observed in this run.",
+      },
+      probeIds: {
+        type: "array",
+        description:
+          "Optional exact sentinel_pentest_probe IDs that confirmed this finding.",
+        items: { type: "string" },
       },
     },
   },
@@ -1037,6 +1049,26 @@ export function executeSentinelWorkerFindingTool(
               observation_id: id,
             });
           };
+          const persistPentestArtifact = (findingId: string) => {
+            const poc = args.poc;
+            const probes = args.probeIds;
+            if (poc === undefined && probes === undefined) return;
+            if (typeof poc !== "string" || !poc.trim() || poc.length > 8192) {
+              return;
+            }
+            const ids = probes === undefined ? [] : probes;
+            if (
+              !Array.isArray(ids) || ids.length > 16 ||
+              ids.some((id) => typeof id !== "string")
+            ) return;
+            openSentinelPentestStore(scope.snapshotPath).recordArtifact({
+              findingId,
+              targetId: asset,
+              proofOfConcept: poc,
+              probeIds: ids as string[],
+              requestId: receipt.requestId,
+            });
+          };
           if (
             initial && typeof title === "string" &&
             (args.trafficEvidenceId !== undefined ||
@@ -1159,6 +1191,7 @@ export function executeSentinelWorkerFindingTool(
               receipt.requestId,
               notify,
             );
+            if (initial && saved) persistPentestArtifact(saved.record.id);
             return saved && { _classification: "INTERNAL", ...saved };
           }
           const record = initial && typeof title === "string"
@@ -1179,6 +1212,7 @@ export function executeSentinelWorkerFindingTool(
               notify(recheck);
               if (recheck.outcome === "pass") notify({ id: recheck.findingId });
             });
+          if (record && initial) persistPentestArtifact(record.id);
           return record && { _classification: "INTERNAL", record };
         },
       ),

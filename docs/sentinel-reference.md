@@ -1712,3 +1712,45 @@ Markdown investigation reports support English, Spanish, Korean, Simplified
 Chinese, and Japanese. Select a language in Tidepool’s export menu or pass
 `--language=en|es|ko|zh|ja` to `sentinel assess-export`. Evidence and notes
 keep their original text.
+
+## Live pentest intents, probes, and finding retests
+
+Operators can queue a free-text pentest objective for an assessment run with
+`operator_runs` `action: "add_pentest_intent"`. The objective is stored with
+the exact case, run, and evidence revision. A worker can list the queue with
+`sentinel_pentest_intents` and atomically claim the oldest open objective with
+`sentinel_claim_intent`. Use `action: "rerun_pentest_intent"` to reopen one
+claim or every non-open claim after a blocked attempt.
+
+`sentinel_pentest_probe` sends one authorized HTTP request to the assigned
+asset and stores the response digest and a bounded excerpt. Use it to confirm a
+suspected behavior before calling `sentinel_report_finding`. A failed probe can
+be retried with a different encoding, method, parameter, path, or target
+condition; the worker prompt records that retry discipline.
+
+`sentinel_report_finding` accepts an optional `poc` and an optional list of
+`sentinel_pentest_probe` IDs. The proof of concept and probe references are
+retained with the finding and are available to the reporter through
+`sentinel_finding_retest_context`.
+
+Start a live finding retest with `operator_runs` `action:
+"start_finding_retest"`, the exact `worker-finding:` receipt, a note, and a
+request UUID. In Tidepool, use **Start live retest** on the finding. The
+retester reads `sentinel_finding_retest_context`, runs the original
+proof-of-concept conditions, and saves exactly one verdict with
+`sentinel_record_finding_retest_result`: `reproduced`, `fixed`, or
+`inconclusive`. A `fixed` verdict resolves the finding disposition
+automatically. The retester prompt is `RETESTER_DEFAULT_PROMPT`.
+
+Use `sentinel_live_traffic_exchanges` to read exchanges captured by the live
+recording proxy. Start, stop, and inspect the recorder with `operator_runs`
+actions `live_traffic_start`, `live_traffic_stop`, and `live_traffic_status`;
+Tidepool shows the recording status, proxy address, and captured exchange
+count in the Traffic evidence panel. The proxy records absolute-form HTTP
+requests and returns a clear error for CONNECT tunnels.
+
+The model-facing `nmap_scan` tool scans one host and a bounded port list. It
+uses `nmap` when the binary is installed and falls back to a bounded TCP
+connect scan. `shell_open` accepts `network: true` to share the host network
+namespace, plus an optional HTTP(S) `proxy` exported to the terminal; combine
+it with the live proxy address for a recorded session.

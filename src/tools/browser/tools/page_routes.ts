@@ -7,10 +7,19 @@ type Rule = {
   scope: object;
   pattern: string;
   status: number | null;
+  body: string | null;
+  contentType: string | null;
   matcher: RE2JS;
   current(): boolean;
 };
 const staticResources = new Set(["image", "media", "font"]);
+const MAX_ROUTE_BODY = 64 * 1024;
+const contentTypes = [
+  "application/json",
+  "application/xml",
+  "text/html",
+  "text/plain",
+] as const;
 export function isPageRoute(name: string) {
   return name === "browser_route" || name === "browser_route_list" ||
     name === "browser_unroute";
@@ -45,18 +54,27 @@ export function createPageRoutes(page: Page) {
     match(request: HTTPRequest) {
       if (
         !rules.size || request.frame() !== page.mainFrame() ||
-        request.isNavigationRequest() ||
-        !staticResources.has(request.resourceType())
+        request.isNavigationRequest()
       ) return;
       const url = URL.parse(request.url());
       if (
         !url || url.origin !== URL.parse(page.url())?.origin ||
         url.pathname.length > 4096
       ) return;
+      const replaceable = [...rules.values()].some((rule) =>
+        rule.body !== null
+      );
+      if (!replaceable && !staticResources.has(request.resourceType())) return;
       prune();
       for (const rule of rules.values()) {
         if (rule.matcher.matcher(url.pathname).matches()) {
-          return { status: rule.status };
+          return {
+            status: rule.status,
+            ...(rule.body === null ? {} : {
+              body: rule.body,
+              contentType: rule.contentType ?? "application/json",
+            }),
+          };
         }
       }
     },
@@ -86,7 +104,11 @@ export function createPageRoutes(page: Page) {
           )
         );
         return JSON.stringify({
-          routes: visible.map(({ pattern, status }) => ({ pattern, status })),
+          routes: visible.map(({ pattern, status, body, contentType }) => ({
+            pattern,
+            status,
+            ...(body !== null && { body, contentType }),
+          })),
         });
       }
       if (name === "browser_unroute") {
@@ -114,12 +136,36 @@ export function createPageRoutes(page: Page) {
         throw new BrowserCommandRefused("Browser route authority unavailable.");
       }
       const pattern = patternFrom(input.pattern);
+      const body = input.body === undefined
+        ? null
+        : typeof input.body === "string" && input.body.length <= MAX_ROUTE_BODY
+        ? input.body
+        : undefined;
+      if (body === undefined) {
+        throw new BrowserCommandRefused(
+          "Use a replacement body of at most 64 KiB.",
+        );
+      }
+      const contentType = body === null
+        ? null
+        : contentTypes.find((value) => value === input.content_type) ??
+          (input.content_type === undefined ? "application/json" : undefined);
+      if (contentType === undefined) {
+        throw new BrowserCommandRefused(
+          "Use a supported response content type.",
+        );
+      }
       const status = input.status ?? null;
       if (
         status !== null &&
         (typeof status !== "number" || !Number.isInteger(status) ||
-          status < 400 || status > 599)
+          status < 200 || status > 599)
       ) {
+        throw new BrowserCommandRefused(
+          "Use an HTTP status between 200 and 599.",
+        );
+      }
+      if (body === null && (status === null || status < 400)) {
         throw new BrowserCommandRefused(
           "Use a 4xx or 5xx status to simulate a failed asset response.",
         );
@@ -138,6 +184,8 @@ export function createPageRoutes(page: Page) {
         scope,
         pattern,
         status,
+        body,
+        contentType,
         matcher: RE2JS.compile(expression),
         current: ownerCurrent,
       };

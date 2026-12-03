@@ -42,7 +42,11 @@ export interface BrowserRequestGuardOptions {
   readonly resourceSources?: ReturnType<typeof createBrowserResourceSources>;
   readonly assetFailure?: (
     request: HTTPRequest,
-  ) => { status: number | null } | undefined;
+  ) => {
+    status: number | null;
+    body?: string;
+    contentType?: string;
+  } | undefined;
 }
 
 type Sources = { readonly origins: Set<string>; overflow: boolean };
@@ -336,12 +340,12 @@ async function dispatchInterceptedRequest(
         if (failure.status === null) await abortInterceptedRequest(request);
         else {await request.respond({
             status: failure.status,
-            contentType: "text/plain",
+            contentType: failure.contentType ?? "text/plain",
             headers: {
               "cache-control": "no-store",
               "x-content-type-options": "nosniff",
             },
-            body: "",
+            body: failure.body ?? "",
           });}
         return;
       }

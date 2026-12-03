@@ -2,15 +2,19 @@
   import type { FindingEvidencePart } from "./finding_evidence_download.js";
   import type { SentinelGraph, SentinelNode } from "./types.js";
   import { sentinelWorkspaceText, type WorkspaceLanguage } from "./workspace_language.js";
+  import { onMount } from "svelte";
+  import { offTopic, onTopic, send } from "../../lib/stores/websocket.svelte.js";
 
   type PayloadPart = "headers" | "request" | "response";
-  let { graph, onFocus, onDownload, onDownloadEvidence, downloadDisabled = false, language = "en" }: {
+  let { graph, onFocus, onDownload, onDownloadEvidence, downloadDisabled = false, language = "en", caseId = "main", revision }: {
     graph: SentinelGraph | null;
     onFocus: (id: string) => void;
     onDownload?: (findingId: string, trafficLinkId: string, payloadPart: PayloadPart) => void;
     onDownloadEvidence?: (findingId: string, payloadPart: FindingEvidencePart) => void;
     downloadDisabled?: boolean;
     language?: WorkspaceLanguage;
+    caseId?: string;
+    revision?: number;
   } = $props();
 
   const t = $derived(sentinelWorkspaceText(language));
@@ -61,6 +65,45 @@
   function resetPage() {
     limit = 20;
   }
+
+  let liveStatus = $state<{ active: boolean; address?: string; exchangeCount: number }>();
+  let liveStatusText = $state("");
+  let livePending = $state<string>();
+
+  function receiveLive(message: Record<string, unknown>) {
+    if (!livePending || message.sentinelTrafficCommand !== livePending) return;
+    livePending = undefined;
+    const text = String(message.type === "error" ? message.message : message.text);
+    if (!text.startsWith("{")) {
+      liveStatusText = text;
+      return;
+    }
+    try {
+      const status = JSON.parse(text).status;
+      if (status && typeof status === "object") {
+        liveStatus = status;
+        liveStatusText = status.active
+          ? `${status.address ?? ""} · ${status.exchangeCount ?? 0}`
+          : t("Recorder stopped");
+      }
+    } catch {
+      liveStatusText = t("The gateway returned an invalid recorder status.");
+    }
+  }
+
+  function liveCommand(verb: "status" | "start" | "stop") {
+    if (revision === undefined) return;
+    const command = `/sentinel-traffic ${caseId} ${revision} ${verb}`;
+    livePending = command;
+    liveStatusText = t("Checking recorder");
+    send({ type: "message", content: command });
+  }
+
+  onMount(() => {
+    onTopic("chat", receiveLive);
+    if (revision !== undefined) liveCommand("status");
+    return () => offTopic("chat", receiveLive);
+  });
 </script>
 
 <section class="traffic" aria-labelledby="traffic-heading">
@@ -68,6 +111,25 @@
     <h2 id="traffic-heading">{t("Traffic evidence")}</h2>
     {#if evidence.length}<span>{t("Observations")} · {evidence.length}</span>{/if}
   </header>
+  <div class="live-recorder">
+    <p>
+      {t("Live proxy")} · #{liveStatus?.active ? t("Recording") : t("Stopped")}
+      {#if liveStatus?.address} · <code>{liveStatus.address}</code>{/if}
+      {#if liveStatus} · {liveStatus.exchangeCount} {t("captured exchanges")}{/if}
+    </p>
+    {#if revision !== undefined}
+      <button type="button" disabled={!!livePending} onclick={() => liveCommand("start")}>
+        {t("Start live recording")}
+      </button>
+      <button type="button" disabled={!!livePending} onclick={() => liveCommand("stop")}>
+        {t("Stop live recording")}
+      </button>
+      <button type="button" disabled={!!livePending} onclick={() => liveCommand("status")}>
+        {t("Refresh recorder status")}
+      </button>
+    {/if}
+    {#if liveStatusText}<p role="status">{liveStatusText}</p>{/if}
+  </div>
   {#if evidence.length}
     <div class="filters">
       <label>

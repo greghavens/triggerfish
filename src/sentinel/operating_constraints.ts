@@ -8,6 +8,7 @@ const supportedKinds = {
   defense_coverage: true,
   impact: true,
   trace: true,
+  exploit: true,
   case: true,
   incident_correlation: true,
   review_finding: true,

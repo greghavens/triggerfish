@@ -3,11 +3,14 @@ export const prepareTerminal = String.raw`
 import os, sys, resource, select, termios, signal, struct, fcntl
 # Keep only the three protocol descriptors even under socket activation.
 os.closerange(3,2147483647)
+network = "network" in sys.argv[1:]
+proxy = sys.argv[sys.argv.index("proxy")+1] if "proxy" in sys.argv else ""
 
 # Capture precisely the system Python modules needed by the inner PTY bridge,
 # before importing the host-only manifest builder and seccomp compiler.
 modules = {m.__file__ for m in sys.modules.values() if getattr(m, "__file__", None)}
 import ctypes, errno, re, stat, subprocess
+import urllib.request, json, ssl, http.client, socket
 
 def system_file(path, roots):
     real = os.path.realpath(path)
@@ -69,6 +72,25 @@ for dest in modules:
     real = add(dest, dest, lib_roots)
     if real.endswith(".so"):
         elf.add(real)
+
+# A network-enabled terminal needs name resolution and trusted roots. These are
+# read-only host files, not a writable network configuration surface.
+dir_mounts = []
+if network:
+    for dest in ("/etc/resolv.conf","/etc/hosts","/etc/nsswitch.conf","/etc/gai.conf"):
+        try:
+            add(dest, dest, ("/etc",))
+        except (OSError,ValueError):
+            pass
+    for dest in ("/etc/ssl","/etc/ca-certificates","/etc/pki","/etc/crypto-policies"):
+        if os.path.isdir(dest):
+            dir_mounts.append(dest)
+    for major in ("/usr/lib/python3.12","/usr/lib64/python3.12","/usr/lib/python3.13","/usr/lib64/python3.13","/usr/lib/python3.14","/usr/lib64/python3.14"):
+        if os.path.isdir(major):
+            dir_mounts.append(major)
+    for dest in ("/usr/lib64","/usr/lib"):
+        if os.path.isdir(dest):
+            dir_mounts.append(dest)
 
 # ldd inspects only root-owned system executables and extension modules above.
 # Preserve the SONAME path used by the loader without sharing library directories.
@@ -143,6 +165,13 @@ for name in """
     symlink symlinkat link linkat flock
 """.split():
     rule(name)
+if network:
+    for name in """
+        socket connect bind listen accept accept4 shutdown
+        sendto recvfrom sendmsg recvmsg sendmmsg recvmmsg
+        getsockname getpeername setsockopt getsockopt socketpair
+    """.split():
+        rule(name)
 # Terminal ioctls only. TIOCSTI (input injection) and TIOCLINUX are excluded.
 requests = {0x802c542a,0x402c542b,0x402c542c,0x402c542d,0x80045430,0x40045431,0x5441,0x5451,0x5450}
 for key in ("TCGETS","TCSETS","TCSETSW","TCSETSF","TCGETA","TCSETA","TCSETAW","TCSETAF",
@@ -174,13 +203,19 @@ os.set_inheritable(fd,True)
 
 # Child processes cannot widen affinity (the seccomp allowlist excludes it).
 os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
-args = [bwrap,"--unshare-cgroup-try","--unshare-user","--unshare-pid","--unshare-net","--unshare-ipc","--unshare-uts",
+args = [bwrap,"--unshare-cgroup-try","--unshare-user","--unshare-pid",*("" if network else ["--unshare-net"]),"--unshare-ipc","--unshare-uts",
         "--disable-userns","--assert-userns-disabled","--uid","65534","--gid","65534",
         "--cap-drop","ALL","--new-session","--die-with-parent","--as-pid-1",
         "--clearenv","--hostname","terminal","--symlink","usr/bin","/bin",
         "--symlink","usr/lib","/lib","--symlink","usr/lib64","/lib64"]
 for dst, src in sorted(mounts.items()):
     args.extend(("--ro-bind",src,dst))
+for dst in dir_mounts:
+    args.extend(("--ro-bind",dst,dst))
+if proxy:
+    for key in ("HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy"):
+        args.extend(("--setenv",key,proxy))
+    args.extend(("--setenv","NO_PROXY","127.0.0.1,localhost"))
 args.extend(("--dev","/dev","--size","4194304","--tmpfs","/dev/shm",
              "--remount-ro","/dev","--size","16777216","--tmpfs","/tmp","--chdir","/tmp","--remount-ro","/",
              "--seccomp",str(fd),"--","/usr/bin/python3","-I","-S","-B","-c",*sys.argv[1:]))
@@ -220,6 +255,14 @@ size = int.from_bytes(exact(4),"big")
 if size > 8192:
     sys.exit(125)
 command = exact(size).decode("utf-8")
+proxy = sys.argv[sys.argv.index("proxy")+1] if "proxy" in sys.argv else ""
+child_env = {"TERM":"xterm-256color","HOME":"/tmp","PATH":"/usr/bin:/bin"}
+if "network" in sys.argv:
+    if proxy:
+        for key in ("HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy"):
+            child_env[key] = proxy
+        child_env["NO_PROXY"] = "127.0.0.1,localhost"
+    child_env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-certificates.crt"
 read_ack, write_ack = os.pipe2(os.O_CLOEXEC)
 signal.signal(signal.SIGINT,signal.SIG_IGN)
 pid,master = os.forkpty()
@@ -229,7 +272,7 @@ if pid == 0:
         fcntl.ioctl(0,termios.TIOCSWINSZ,struct.pack("HHHH",int(sys.argv[1]),int(sys.argv[2]),0,0))
         signal.signal(signal.SIGINT,signal.SIG_DFL)
         signal.signal(signal.SIGPIPE,signal.SIG_DFL)
-        os.execve("/bin/sh",["sh","-c",command] if command else ["sh","-i"],{"TERM":"xterm-256color","HOME":"/tmp","PATH":"/usr/bin:/bin"})
+        os.execve("/bin/sh",["sh","-c",command] if command else ["sh","-i"],child_env)
     except BaseException:
         os.write(write_ack,b"F")
         os._exit(125)

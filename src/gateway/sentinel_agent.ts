@@ -418,6 +418,11 @@ import {
   sentinelFindingReadTools,
   sentinelFindingWriteTools,
 } from "./sentinel_worker_findings.ts";
+import {
+  executeSentinelPentestTool,
+  isSentinelPentestTool,
+  sentinelPentestTools,
+} from "./sentinel_pentest_tools.ts";
 
 import {
   executeSentinelGraphFactTool,
@@ -5703,6 +5708,7 @@ export function sentinelBuiltinToolDefinitions(): readonly ToolDefinition[] {
     sharedWorkerReviewTool,
     intermediateWorkflowObservationTool,
     ...sentinelFindingWriteTools,
+    ...sentinelPentestTools,
     proposeWorkerGoalTool,
     proveWorkerGoalTool,
     sentinelFindingTrafficAttachTool,
@@ -5783,7 +5789,7 @@ function createAgent(
     ? buildTodoToolDefinitions().map((tool) => ({
       ...tool,
       description:
-        `${tool.description} Sentinel planner checklist only. It is scoped to this case and evidence revision and does not change assignments or goals. Keep confidential values out of checklist text.`,
+        `${tool.description} Sentinel planner checklist only. It is scoped to this case and evidence revision and does not change assignments or goals. Keep confidential values out of checklist text. For a serial exploit chain, keep one step per todo and dispatch only the step whose prerequisites are already saved.`,
     }))
     : [];
   const operatorRunReader =
@@ -5865,6 +5871,7 @@ function createAgent(
       ...tools,
       assessmentTool,
       workerTool,
+      ...sentinelPentestTools,
       ...(operatorRunReader ? [operatorRunReader.definition] : []),
     ]
     : options.assessmentRevision !== undefined &&
@@ -6090,6 +6097,9 @@ function createAgent(
     sentinelPublishGraphFact.name,
     workerNarrativeCommit.name,
     ...sentinelFindingWriteTools.map(({ name }) => name),
+    "sentinel_pentest_probe",
+    "sentinel_claim_intent",
+    "sentinel_record_finding_retest_result",
     proposeWorkerGoalTool.name,
     proveWorkerGoalTool.name,
     sentinelFindingTrafficAttachTool.name,
@@ -8200,6 +8210,16 @@ function createAgent(
         } catch {
           return "Error: The goal proposal could not be recorded.";
         }
+      }
+      if (isSentinelPentestTool(name)) {
+        const result = await executeSentinelPentestTool(
+          options,
+          name,
+          args,
+          turn.signal,
+        );
+        return result ??
+          "Error: The pentest intent, probe, or retest is unavailable.";
       }
       if (isSentinelWorkerFindingTool(name)) {
         if (

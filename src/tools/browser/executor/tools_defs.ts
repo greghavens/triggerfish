@@ -178,12 +178,16 @@ export function buildBrowserToolDefinitions(): readonly ToolDefinition[] {
     {
       name: "browser_attach",
       description:
-        "Resume control of this agent's running managed browser using the session ID from browser_session_list.",
+        "Resume control of this agent's running managed browser using the session ID from browser_session_list, or attach to an already-running external browser through its exact HTTP(S) CDP endpoint.",
       parameters: {
         session_id: {
           type: "string",
           description: "Managed browser session ID",
-          required: true,
+        },
+        cdp: {
+          type: "string",
+          description:
+            "External browser CDP endpoint, for example http://127.0.0.1:9222",
         },
       },
     },

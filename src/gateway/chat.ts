@@ -2314,6 +2314,116 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       }
       if (
         typeof content === "string" &&
+        /^\/sentinel-retest(?:\s|$)/.test(content)
+      ) {
+        const args =
+          /^\/sentinel-retest ([a-zA-Z0-9_-]+) ([1-9][0-9]*) (worker-finding:[a-f0-9]{64}) ([a-f0-9-]{36})(?: (.{1,1000}))?$/
+            .exec(content);
+        if (!args || !config.operatorRunExecutor) {
+          sendEvent({
+            type: "error",
+            message:
+              "Use /sentinel-retest <case> <revision> <finding ID> <request ID> [note].",
+          });
+          return;
+        }
+        const release = await acquireTurnMutex(state);
+        state.activeSessionId = state.ownerSessionId;
+        try {
+          const [, id, revision, finding, requestId, note] = args;
+          const result = await orchestrator.executeOperatorTool({
+            name: operatorRunTool.name,
+            args: {
+              kind: "sentinel",
+              id,
+              revision: Number(revision),
+              action: "start_finding_retest",
+              findingId: finding,
+              requestId,
+              note: note ??
+                "Retest this finding from the original proof of concept.",
+            },
+          }, {
+            session: getSession(),
+            targetClassification: ownerTargetClassification,
+            signal,
+          });
+          if (signal?.aborted) return;
+          if (result.ok) {
+            sendEvent({
+              type: "response",
+              text: result.value,
+              sentinelRetestCommand: content,
+              taint: getSessionTaint(),
+            });
+          } else {
+            sendEvent({ type: "error", message: result.error });
+          }
+        } catch {
+          sendEvent({
+            type: "error",
+            message: "The finding retest is unavailable.",
+          });
+        } finally {
+          release();
+        }
+        return;
+      }
+      if (
+        typeof content === "string" &&
+        /^\/sentinel-traffic(?:\s|$)/.test(content)
+      ) {
+        const args =
+          /^\/sentinel-traffic ([a-zA-Z0-9_-]+) ([1-9][0-9]*) (status|start|stop)$/
+            .exec(content);
+        if (!args || !config.operatorRunExecutor) {
+          sendEvent({
+            type: "error",
+            message:
+              "Use /sentinel-traffic <case> <revision> <status|start|stop>.",
+          });
+          return;
+        }
+        const release = await acquireTurnMutex(state);
+        state.activeSessionId = state.ownerSessionId;
+        try {
+          const [, id, revision, verb] = args;
+          const result = await orchestrator.executeOperatorTool({
+            name: operatorRunTool.name,
+            args: {
+              kind: "sentinel",
+              id,
+              revision: Number(revision),
+              action: `live_traffic_${verb}`,
+            },
+          }, {
+            session: getSession(),
+            targetClassification: ownerTargetClassification,
+            signal,
+          });
+          if (signal?.aborted) return;
+          if (result.ok) {
+            sendEvent({
+              type: "response",
+              text: result.value,
+              sentinelTrafficCommand: content,
+              taint: getSessionTaint(),
+            });
+          } else {
+            sendEvent({ type: "error", message: result.error });
+          }
+        } catch {
+          sendEvent({
+            type: "error",
+            message: "The live traffic recorder is unavailable.",
+          });
+        } finally {
+          release();
+        }
+        return;
+      }
+      if (
+        typeof content === "string" &&
         /^\/sentinel-recheck(?:\s|$)/.test(content)
       ) {
         const args =

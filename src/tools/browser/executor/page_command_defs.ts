@@ -1,4 +1,3 @@
-import { browserProjections } from "../../../core/security/browser_projections.ts";
 import { BROWSER_PREFERENCES } from "../../../core/security/browser_preferences.ts";
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 import type { BrowserPageCommand } from "../../../core/security/browser_page_commands.ts";
@@ -216,19 +215,26 @@ const specs: Record<BrowserPageCommand, Spec> = {
   },
   browser_state_save: {
     description:
-      "Read an origin-bound preference snapshot and last load outcomes for the current HTTPS document. Includes finite theme/language values from local storage, session storage and managed preference cookies.",
-    parameters: { url },
+      "Read an origin-bound preference snapshot and last load outcomes for the current HTTPS document. Includes finite theme/language values from local storage, session storage and managed preference cookies. Set mode to auth to export the reusable authentication state (cookies, local storage and session storage).",
+    parameters: {
+      url,
+      mode: {
+        type: "string",
+        enum: ["preferences", "auth"],
+        description: "Snapshot kind (default preferences)",
+      },
+    },
   },
   browser_state_load: {
     description:
-      "Merge the supplied version-1 preference snapshot for this HTTPS origin. Omitted keys stay intact. Use browser_state_save for verified per-store outcomes and current values.",
+      "Merge the supplied snapshot for this HTTPS origin. Omitted keys stay intact. A preferences snapshot (version 1) updates approved theme/language values; an auth snapshot (version 2) restores the exported cookies, local storage and session storage. Use browser_state_save for verified per-store outcomes and current values.",
     parameters: {
       url,
       state: {
         type: "object",
         required: true,
         description:
-          "The state object returned by browser_state_save, including version, origin, localstorage, sessionstorage and cookies.",
+          "The state object returned by browser_state_save. Version 1 holds localstorage, sessionstorage and cookies preferences; version 2 holds the full auth arrays and stores.",
       },
     },
   },
@@ -263,24 +269,42 @@ const specs: Record<BrowserPageCommand, Spec> = {
   },
   browser_eval: {
     description:
-      "Read one listed page or visible element projection in the selected document. Element projections take a single ID, class or tag selector.",
+      "Read one listed page or visible element projection in the selected document, or evaluate a caller-supplied JavaScript expression in the isolated page realm. Element projections take a single ID, class or tag selector. Supply exactly one of expression or script.",
     parameters: {
       url,
       expression: {
-        ...string("One supported page or element projection expression"),
-        enum: Object.keys(browserProjections),
+        type: "string",
+        description:
+          "One supported page or element projection expression (for example document.title or el => el.id).",
+      },
+      script: {
+        type: "string",
+        description:
+          "Caller-supplied JavaScript expression or element function evaluated in the isolated page realm. Returns a bounded JSON value.",
       },
       selector: { ...selector, required: false },
     },
   },
   browser_run_code: {
     description:
-      "Read a managed page title, current URL without query or fragment, or viewport size using a supported async page expression. Example: async page => { return await page.title(); }",
+      "Run a caller-supplied Playwright-style routine against the managed page, or read the title, current URL without query or fragment, or viewport size using a supported async page expression. Supply exactly one of code, script or file.",
     parameters: {
       url,
-      code: string(
-        "Async page expression for page.title(), page.url() or page.viewportSize()",
-      ),
+      code: {
+        type: "string",
+        description:
+          "Async page expression for page.title(), page.url() or page.viewportSize().",
+      },
+      script: {
+        type: "string",
+        description:
+          "Caller-supplied async page routine, for example async page => { return await page.title(); }.",
+      },
+      file: {
+        type: "string",
+        description:
+          "Workspace-relative JavaScript file containing the routine.",
+      },
     },
   },
   browser_highlight: {
@@ -326,11 +350,21 @@ const specs: Record<BrowserPageCommand, Spec> = {
   },
   browser_route: {
     description:
-      "Block same-origin image, media or font requests in the selected document. Supply an optional 4xx or 5xx status to simulate an empty error response.",
+      "Intercept same-origin requests in the selected document. Block image, media or font requests, optionally with a 4xx or 5xx status, or replace a matching API response with the supplied body and content type.",
     parameters: {
       url,
       pattern: string("Path glob beginning with / or **/"),
-      status: { ...number("HTTP error status"), required: false },
+      status: { ...number("HTTP status"), required: false },
+      body: {
+        type: "string",
+        description:
+          "Replacement response body (up to 64 KiB). When supplied, the rule matches any same-origin request instead of only static assets.",
+      },
+      content_type: {
+        type: "string",
+        description:
+          "Replacement response content type (default application/json)",
+      },
     },
   },
   browser_route_list: {

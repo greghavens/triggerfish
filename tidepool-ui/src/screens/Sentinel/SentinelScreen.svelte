@@ -2733,6 +2733,7 @@
               </section>
             {/if}
             <TrafficEvidence graph={displayGraph} language={workspaceLanguage} onFocus={focusDisplayedNode}
+              caseId={caseId} revision={displayedRevision}
               onDownload={startTrafficDownload} onDownloadEvidence={startFindingEvidenceDownload} downloadDisabled={!online || !!pending || displayedRevision === undefined} />
           {/if}
         </div>

@@ -126,6 +126,10 @@ class Session {
         this.options.rows,
         this.options.cols,
         call,
+        {
+          network: this.options.network,
+          ...(this.options.proxy && { proxy: this.options.proxy }),
+        },
       );
     } catch {
       throw new TerminalRequestError("Isolated terminal unavailable.");

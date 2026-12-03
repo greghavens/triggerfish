@@ -1396,6 +1396,7 @@ const taskKinds = [
   "defense_coverage",
   "impact",
   "trace",
+  "exploit",
   "case",
   "incident_correlation",
   "review_finding",
@@ -1407,6 +1408,7 @@ const taskKinds = [
 const scopedKinds = new Set<AdaptiveTaskKind>([
   "impact",
   "trace",
+  "exploit",
   "review_finding",
   "report_finding",
   "review_evidence",

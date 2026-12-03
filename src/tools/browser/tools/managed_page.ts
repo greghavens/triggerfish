@@ -492,7 +492,7 @@ export function createManagedPage(
         if (!selected()) {
           throw new BrowserCommandRefused("The selected tab changed.");
         }
-      });
+      }, context);
     }
     if (name === "browser_show_annotate") {
       const current = () =>

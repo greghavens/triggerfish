@@ -28,6 +28,9 @@
   let pending = $state<{ command: string; queue: boolean }>();
   let timer: ReturnType<typeof setTimeout>;
   let queued = $state<string>();
+  let retestNote = $state("");
+  let retestStatus = $state("");
+  let retestPending = $state<string>();
   const requestIds = new Map<string, string>();
   const prefix = $derived(`/sentinel-recheck ${caseId} ${revision} ${findingId}`);
   const disabled = $derived(!!pending || getThinking() || getConnectionState() !== "connected");
@@ -61,7 +64,29 @@
     run(`${prefix} queue ${key} ${id}`, true);
   }
 
+  function startRetest() {
+    if (disabled) return;
+    retestStatus = "";
+    const id = crypto.randomUUID();
+    const command = `/sentinel-retest ${caseId} ${revision} ${findingId} ${id} ${
+      retestNote.trim() || "Retest this finding from the original proof of concept."
+    }`;
+    retestPending = command;
+    send({ type: "message", content: command });
+    timer = setTimeout(() => {
+      retestPending = undefined;
+      retestStatus = t("No response received. You can retry this request.");
+    }, 120000);
+  }
+
   function receive(message: Record<string, unknown>) {
+    if (retestPending && message.sentinelRetestCommand === retestPending) {
+      retestPending = undefined;
+      retestStatus = String(
+        message.type === "error" ? message.message : message.text,
+      );
+      return;
+    }
     if (!pending || message.sentinelRecheckCommand !== pending.command) return;
     const wasQueue = pending.queue;
     finish();
@@ -104,6 +129,17 @@
   <button type="button" {disabled} onclick={() => lookup()}>
     {t("Find eligible evidence for a recheck")}
   </button>
+  <div class="live-retest">
+    <label>
+      <span>{t("Retest note")}</span>
+      <input bind:value={retestNote} placeholder={t("What changed or what to verify")} />
+    </label>
+    <button type="button" disabled={disabled || !!retestPending} onclick={startRetest}>
+      {t("Start live retest")}
+    </button>
+    {#if retestPending}<p role="status">{t("Starting retest")}</p>{/if}
+    {#if retestStatus}<p role="status">{retestStatus}</p>{/if}
+  </div>
   {#if pending}
     <p role="status">{t(pending.queue ? "Awaiting recheck confirmation" : "Checking evidence")}</p>
   {/if}

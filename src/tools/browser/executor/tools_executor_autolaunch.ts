@@ -217,10 +217,15 @@ export function createAutoLaunchBrowserExecutor(
       return "Error: Managed browser lifecycle operation unavailable.";
     };
     if (!owner || !commit || !await authorize()) return refuse();
+    const external = name === "browser_attach" ? args.cdp : undefined;
     if (
       name === "browser_attach"
-        ? Object.keys(args).length !== 1 ||
-          typeof args.session_id !== "string" || args.session_id !== binding.id
+        ? external !== undefined
+          ? Object.keys(args).length !== 1 || typeof external !== "string" ||
+            !external.length || external.length > 2048
+          : Object.keys(args).length !== 1 ||
+            typeof args.session_id !== "string" ||
+            args.session_id !== binding.id
         : Object.keys(args).length !== 0
     ) return refuse();
     if (name === "browser_detach" && !binding.id) return refuse();
@@ -232,6 +237,21 @@ export function createAutoLaunchBrowserExecutor(
     commit(async (approved) => {
       if (approved !== output || !await authorize()) {
         throw new Error("Browser authority changed");
+      }
+      if (name === "browser_attach" && typeof external === "string") {
+        const attached = await manager.attachExternal?.(
+          agentId,
+          label,
+          external,
+        );
+        if (!attached?.ok) {
+          throw new Error(attached?.error ?? "Browser attach failed");
+        }
+        if (detached) {
+          view++;
+          detached = false;
+        }
+        return;
       }
       if (name === "browser_attach" || name === "browser_detach") {
         const next = name === "browser_detach";

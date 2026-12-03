@@ -240,9 +240,38 @@ export function buildExecFileDefinitions(): readonly ToolDefinition[] {
   ];
 }
 
+function buildNetworkScanDef(): ToolDefinition {
+  return {
+    name: "nmap_scan",
+    description:
+      "Scan one authorized host for open TCP ports and lightweight service hints. Uses nmap when it is installed and a bounded TCP connect scan otherwise.",
+    parameters: {
+      target: {
+        type: "string",
+        description: "Hostname, IP address, or URL to scan",
+        required: true,
+      },
+      ports: {
+        type: "string",
+        description:
+          "Port list such as 22,80,443 or 1-1024, or top for common service ports (default top)",
+      },
+      service_detection: {
+        type: "boolean",
+        description: "Ask nmap for light service and version detection",
+      },
+      timeout_ms: {
+        type: "integer",
+        description:
+          "Per-scan timeout in milliseconds (100–60000, default 10000)",
+      },
+    },
+  };
+}
+
 /** Command execution tools: run_command (stays in parent process). */
 export function buildExecCommandDefinitions(): readonly ToolDefinition[] {
-  return [buildRunCommandDef()];
+  return [buildRunCommandDef(), buildNetworkScanDef()];
 }
 
 /**

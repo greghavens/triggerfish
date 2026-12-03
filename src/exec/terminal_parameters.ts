@@ -91,6 +91,8 @@ export function openParameters(args: Args) {
     "startup_grace_ms",
     "prompt_regex",
     "watch",
+    "network",
+    "proxy",
   ]);
   const command = string(args.command, "command", 8192);
   if (!command.trim() || command.includes("\0")) {
@@ -110,10 +112,29 @@ export function openParameters(args: Args) {
       "Only monitor mode accepts a required nonempty watch list.",
     );
   }
+  const network = flag(args.network, "network", false);
+  const proxy = args.proxy === undefined ? undefined : (() => {
+    const value = string(args.proxy, "proxy", 2048);
+    try {
+      const url = new URL(value);
+      return url.protocol === "http:" || url.protocol === "https:"
+        ? value
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  if (args.proxy !== undefined && (!network || !proxy)) {
+    throw new TerminalRequestError(
+      "A terminal proxy requires network mode and one HTTP(S) URL.",
+    );
+  }
   return {
     command,
     mode,
     watch,
+    network,
+    ...(proxy && { proxy }),
     rows: number(args.rows, "rows", 2, 100, 24),
     cols: number(args.cols, "cols", 2, 240, 80),
     quiet: number(args.quiet_ms, "quiet_ms", 1, 120000, 8000),
