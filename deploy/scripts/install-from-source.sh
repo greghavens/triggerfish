@@ -2,12 +2,12 @@
 # Triggerfish Install Script
 #
 # Installs Deno (if needed), clones the repo, compiles, and runs first-time setup.
-# Usage: curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | bash
+# Usage: curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | bash
 set -e
 
 REPO_URL="https://github.com/greghavens/triggerfish.git"
 SRC_DIR="${HOME}/.triggerfish/src"
-BRANCH="${TRIGGERFISH_BRANCH:-master}"
+BRANCH="${TRIGGERFISH_BRANCH:-main}"
 
 echo ""
 echo "  Triggerfish Installer"

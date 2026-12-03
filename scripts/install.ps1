@@ -3,7 +3,7 @@
 # Downloads a pre-built binary from GitHub Releases, verifies its checksum,
 # and installs it. No Deno or git required.
 #
-# Usage: irm https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 

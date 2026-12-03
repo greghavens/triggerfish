@@ -34,14 +34,14 @@ Ja. Setzen Sie die Umgebungsvariable `TRIGGERFISH_DATA_DIR` auf den gewuenschten
 Der Installer versucht zuerst `/usr/local/bin`. Wenn dies Root-Zugriff erfordert, faellt er auf `~/.local/bin` zurueck. Wenn Sie den systemweiten Speicherort moechten, fuehren Sie mit `sudo` erneut aus:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Wie deinstalliere ich Triggerfish?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 Dies stoppt den Daemon, entfernt die Dienstdefinition (systemd-Unit oder launchd-plist), loescht die Binaerdatei und entfernt das gesamte `~/.triggerfish/`-Verzeichnis einschliesslich aller Daten.
@@ -234,7 +234,7 @@ Sessions, die auf eine bestimmte Stufe getaintet sind, verwenden das entsprechen
 ### Wie fuehre ich Triggerfish in Docker aus?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 Dies laedt das Docker-Wrapper-Skript und die Compose-Datei herunter, zieht das Image und fuehrt den Einrichtungsassistenten aus.

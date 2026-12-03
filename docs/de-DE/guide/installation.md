@@ -7,15 +7,15 @@ Triggerfish wird mit einem einzigen Befehl auf macOS, Linux, Windows und Docker 
 ::: code-group
 
 ```bash [macOS / Linux]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | bash
 ```
 
 ```powershell [Windows]
-irm https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.ps1 | iex
 ```
 
 ```bash [Docker]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 :::
@@ -35,7 +35,7 @@ Nach Abschluss des Installers haben Sie einen voll funktionsfaehigen Agenten. Ke
 
 ```bash
 # Bash
-curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
+curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
 
 # PowerShell
 $env:TRIGGERFISH_VERSION = "v0.1.0"; irm .../scripts/install.ps1 | iex
@@ -60,7 +60,7 @@ Die Docker-Bereitstellung bietet einen `triggerfish`-CLI-Wrapper, der Ihnen die 
 Der Installer zieht das Image, installiert den CLI-Wrapper und startet den Einrichtungsassistenten:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 Oder starten Sie den Installer aus einem lokalen Checkout:

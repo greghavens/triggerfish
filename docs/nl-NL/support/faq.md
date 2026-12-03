@@ -34,14 +34,14 @@ Ja. Stel de omgevingsvariabele `TRIGGERFISH_DATA_DIR` in op uw gewenste pad voor
 Het installatieprogramma probeert eerst `/usr/local/bin`. Als dit root-toegang vereist, valt het terug op `~/.local/bin`. Als u de systeembrede locatie wilt, voer het opnieuw uit met `sudo`:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Hoe verwijder ik Triggerfish?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 Dit stopt de daemon, verwijdert de servicedefinitie (systemd-unit of launchd-plist), verwijdert het binaire bestand en verwijdert de volledige map `~/.triggerfish/` inclusief alle gegevens.
@@ -234,7 +234,7 @@ Sessies besmet met een specifiek niveau gebruiken het bijbehorende model. Niveau
 ### Hoe voer ik Triggerfish uit in Docker?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 Dit downloadt het Docker-wrapperscript en het compose-bestand, haalt de afbeelding op en voert de installatiewizard uit.

@@ -10,7 +10,7 @@
 set -e
 
 IMAGE="${TRIGGERFISH_IMAGE:-ghcr.io/greghavens/triggerfish:latest}"
-BRANCH="${TRIGGERFISH_BRANCH:-master}"
+BRANCH="${TRIGGERFISH_BRANCH:-main}"
 BASE_URL="https://raw.githubusercontent.com/greghavens/triggerfish/${BRANCH}/deploy/docker"
 CONFIG_DIR="${HOME}/.triggerfish/docker"
 

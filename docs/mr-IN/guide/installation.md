@@ -9,15 +9,15 @@ Triggerfish macOS, Linux, Windows आणि Docker वर एकाच कमा
 ::: code-group
 
 ```bash [macOS / Linux]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | bash
 ```
 
 ```powershell [Windows]
-irm https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.ps1 | iex
 ```
 
 ```bash [Docker]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 :::
@@ -40,7 +40,7 @@ curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy
 
 ```bash
 # Bash
-curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
+curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
 
 # PowerShell
 $env:TRIGGERFISH_VERSION = "v0.1.0"; irm .../scripts/install.ps1 | iex
@@ -67,7 +67,7 @@ Docker डिप्लॉयमेंट एक `triggerfish` CLI wrapper प्
 इंस्टॉलर इमेज pull करतो, CLI wrapper इंस्टॉल करतो आणि सेटअप विझार्ड चालवतो:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 किंवा स्थानिक checkout मधून इंस्टॉलर चालवा:

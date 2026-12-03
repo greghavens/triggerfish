@@ -9,15 +9,15 @@ Triggerfish macOS, Linux, Windows ಮತ್ತು Docker ನಲ್ಲಿ ಒಂ�
 ::: code-group
 
 ```bash [macOS / Linux]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | bash
 ```
 
 ```powershell [Windows]
-irm https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.ps1 | iex
 ```
 
 ```bash [Docker]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 :::
@@ -38,7 +38,7 @@ curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy
 
 ```bash
 # Bash
-curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
+curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
 
 # PowerShell
 $env:TRIGGERFISH_VERSION = "v0.1.0"; irm .../scripts/install.ps1 | iex
@@ -65,7 +65,7 @@ Docker ನಿಯೋಜನೆ `triggerfish` CLI wrapper ಒದಗಿಸುತ್�
 ಇನ್‌ಸ್ಟಾಲರ್ image ಎಳೆಯುತ್ತದೆ, CLI wrapper ಸ್ಥಾಪಿಸುತ್ತದೆ ಮತ್ತು ಸೆಟಪ್ ವಿಝಾರ್ಡ್ ಚಲಾಯಿಸುತ್ತದೆ:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 ಸ್ಥಳೀಯ ಚೆಕ್‌ಔಟ್‌ನಿಂದ ಇನ್‌ಸ್ಟಾಲರ್ ಚಲಾಯಿಸಿ:

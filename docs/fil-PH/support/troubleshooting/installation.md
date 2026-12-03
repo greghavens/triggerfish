@@ -18,7 +18,7 @@ Sinusubukan muna ng installer ang `/usr/local/bin`, pagkatapos ay bumabagsak sa 
 
 ```bash
 # Option 1: Patakbuhin gamit ang sudo para sa system-wide install
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Option 2: Gumawa ng ~/.local/bin at idagdag sa PATH
 mkdir -p ~/.local/bin

@@ -18,7 +18,7 @@ Installer முதலில் `/usr/local/bin` try செய்கிறது
 
 ```bash
 # Option 1: System-wide install க்கு sudo உடன் இயக்கவும்
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Option 2: ~/.local/bin உருவாக்கி PATH க்கு சேர்க்கவும்
 mkdir -p ~/.local/bin

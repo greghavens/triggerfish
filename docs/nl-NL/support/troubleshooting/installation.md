@@ -18,7 +18,7 @@ Het installatieprogramma probeert eerst `/usr/local/bin`, dan terugvallen op `~/
 
 ```bash
 # Optie 1: Uitvoeren met sudo voor systeembrede installatie
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Optie 2: ~/.local/bin aanmaken en aan PATH toevoegen
 mkdir -p ~/.local/bin

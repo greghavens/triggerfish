@@ -7,15 +7,15 @@ Triggerfish는 macOS, Linux, Windows, Docker에서 단일 명령으로 설치됩
 ::: code-group
 
 ```bash [macOS / Linux]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | bash
 ```
 
 ```powershell [Windows]
-irm https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.ps1 | iex
 ```
 
 ```bash [Docker]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 :::
@@ -35,7 +35,7 @@ curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy
 
 ```bash
 # Bash
-curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
+curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
 
 # PowerShell
 $env:TRIGGERFISH_VERSION = "v0.1.0"; irm .../scripts/install.ps1 | iex
@@ -60,7 +60,7 @@ Docker 배포는 네이티브 바이너리와 동일한 명령 경험을 제공�
 설치 프로그램이 이미지를 풀링하고, CLI 래퍼를 설치하며, 설정 마법사를 실행합니다:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 또는 로컬 체크아웃에서 설치 프로그램을 실행합니다:

@@ -34,14 +34,14 @@
 يحاول المُثبّت `/usr/local/bin` یاخیرً. إذا تدرخواست آن صخیرحيات الجذر، يعود به `~/.local/bin`. إذا أردت الموقع روی مستوى النظام، أعد التشغيل باستخدام `sudo`:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### چگونه أزيل Triggerfish؟
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 يوقف این الخدمة الخلدرة، ويزيل تعريف الخدمة (وحدة systemd یا ملف plist لـ launchd)، ويحذف الملف التندرذي، ويزيل مجلد `~/.triggerfish/` کامخیرً بما در آن تمام البيانات.
@@ -234,7 +234,7 @@ models:
 ### چگونه أشغّل Triggerfish در Docker؟
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 يقوم این بتنزيل سكربت Docker المُغلّف وملف compose، ويسحب الصورة، ويشغّل باالج راه‌اندازی.

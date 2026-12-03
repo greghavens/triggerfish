@@ -973,7 +973,7 @@ export default defineConfig({
 
     editLink: {
       pattern:
-        "https://github.com/greghavens/triggerfish/edit/master/docs/:path",
+        "https://github.com/greghavens/triggerfish/edit/main/docs/:path",
       text: "Edit this page on GitHub",
     },
   },

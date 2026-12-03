@@ -3,7 +3,7 @@
 #
 # Stops the daemon, removes the service, binary, source, config, and logs.
 # Usage: bash ~/.triggerfish/src/scripts/uninstall.sh
-#   or:  curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+#   or:  curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 set -e
 
 echo ""

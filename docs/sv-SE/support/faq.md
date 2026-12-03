@@ -34,14 +34,14 @@ Ja. Ange miljövariabeln `TRIGGERFISH_DATA_DIR` till önskad sökväg innan du s
 Installationsverktyget provar `/usr/local/bin` först. Om det kräver root-åtkomst faller det tillbaka till `~/.local/bin`. Om du vill ha platsen för hela systemet, kör om med `sudo`:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Hur avinstallerar jag Triggerfish?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 Det stoppar daemonen, tar bort tjänstedefinitionen (systemd-enhet eller launchd plist), tar bort binären och tar bort hela `~/.triggerfish/`-katalogen inklusive all data.
@@ -234,7 +234,7 @@ Sessioner märkta till en specifik nivå använder den motsvarande modellen. Niv
 ### Hur kör jag Triggerfish i Docker?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 Det laddar ner Docker-omskriptets skript och compose-fil, hämtar avbildningen och kör installationsguiden.

@@ -18,7 +18,7 @@
 
 ```bash
 # الخيار 1: التشغيل بـ sudo للتثبيت على مستوى النظام
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # الخيار 2: إنشاء ~/.local/bin وإضافته إلى PATH
 mkdir -p ~/.local/bin

@@ -34,14 +34,14 @@ Docker deployments `/data` استعمال کرتے ہیں۔ `TRIGGERFISH_DATA_DI
 Installer پہلے `/usr/local/bin` try کرتا ہے۔ اگر اس کے لیے root access چاہیے تو `~/.local/bin` پر fallback کرتا ہے۔ اگر آپ system-wide location چاہتے ہیں تو `sudo` سے دوبارہ چلائیں:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Triggerfish کیسے uninstall کریں؟
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 یہ daemon بند کرتا ہے، service definition (systemd unit یا launchd plist) remove کرتا ہے، binary delete کرتا ہے، اور تمام data سمیت پوری `~/.triggerfish/` directory ہٹاتا ہے۔
@@ -234,7 +234,7 @@ models:
 ### Docker میں Triggerfish کیسے چلائیں؟
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 یہ Docker wrapper script اور compose file download کرتا ہے، image pull کرتا ہے، اور setup wizard چلاتا ہے۔

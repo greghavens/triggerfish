@@ -34,14 +34,14 @@ Ya. Tetapkan pemboleh ubah persekitaran `TRIGGERFISH_DATA_DIR` ke laluan yang an
 Pemasang mencuba `/usr/local/bin` dahulu. Jika itu memerlukan akses root, ia jatuh balik ke `~/.local/bin`. Jika anda mahu lokasi seluruh sistem, jalankan semula dengan `sudo`:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Bagaimana cara menyahpasang Triggerfish?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 Ini menghentikan daemon, membuang definisi perkhidmatan (unit systemd atau plist launchd), memadam binari, dan membuang keseluruhan direktori `~/.triggerfish/` termasuk semua data.
@@ -234,7 +234,7 @@ Sesi yang ditaint ke tahap tertentu akan menggunakan model yang sepadan. Peringk
 ### Bagaimana cara menjalankan Triggerfish dalam Docker?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 Ini memuat turun skrip pembungkus Docker dan fail compose, menarik imej, dan menjalankan wizard persediaan.

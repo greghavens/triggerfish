@@ -18,7 +18,7 @@
 
 ```bash
 # אפשרות 1: הריצו עם sudo להתקנה ברמת המערכת
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # אפשרות 2: צרו ~/.local/bin והוסיפו ל-PATH
 mkdir -p ~/.local/bin

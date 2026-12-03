@@ -18,7 +18,7 @@ L'installer prova prima `/usr/local/bin`, poi ripiega su `~/.local/bin`. Se ness
 
 ```bash
 # Opzione 1: Eseguire con sudo per installazione a livello di sistema
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Opzione 2: Creare ~/.local/bin e aggiungerlo al PATH
 mkdir -p ~/.local/bin

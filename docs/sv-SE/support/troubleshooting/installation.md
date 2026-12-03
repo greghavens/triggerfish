@@ -18,7 +18,7 @@ Installationsprogrammet försöker `/usr/local/bin` först och faller sedan till
 
 ```bash
 # Alternativ 1: Kör med sudo för systeminstallation
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Alternativ 2: Skapa ~/.local/bin och lägg till i PATH
 mkdir -p ~/.local/bin

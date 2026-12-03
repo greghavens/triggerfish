@@ -34,14 +34,14 @@ Docker deployments `~/.triggerfish/` க்கு பதிலாக `/data` ப
 Installer முதலில் `/usr/local/bin` try செய்கிறது. Root access தேவைப்பட்டால், `~/.local/bin` க்கு fallback ஆகிறது. System-wide location வேண்டுமென்றால், `sudo` உடன் மீண்டும் இயக்கவும்:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Triggerfish uninstall எவ்வாறு செய்வது?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 இது daemon நிறுத்துகிறது, service definition (systemd unit அல்லது launchd plist) நீக்குகிறது, binary delete செய்கிறது, மற்றும் அனைத்து data உட்பட முழு `~/.triggerfish/` directory நீக்குகிறது.
@@ -234,7 +234,7 @@ Specific level க்கு tainted sessions corresponding model பயன்ப
 ### Docker இல் Triggerfish எவ்வாறு இயக்குவது?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 இது Docker wrapper script மற்றும் compose file download செய்கிறது, image pull செய்கிறது, மற்றும் setup wizard இயக்குகிறது.

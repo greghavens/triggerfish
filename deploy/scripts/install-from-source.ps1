@@ -1,13 +1,13 @@
 # Triggerfish Install Script for Windows
 #
 # Installs Deno (if needed), clones the repo, compiles, and runs first-time setup.
-# Usage: irm https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/scripts/install-from-source.ps1 | iex
+# Usage: irm https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/scripts/install-from-source.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 
 $RepoUrl = "https://github.com/greghavens/triggerfish.git"
 $SrcDir = Join-Path $env:USERPROFILE ".triggerfish\src"
-$Branch = if ($env:TRIGGERFISH_BRANCH) { $env:TRIGGERFISH_BRANCH } else { "master" }
+$Branch = if ($env:TRIGGERFISH_BRANCH) { $env:TRIGGERFISH_BRANCH } else { "main" }
 $ServiceName = "Triggerfish"
 
 Write-Host ""

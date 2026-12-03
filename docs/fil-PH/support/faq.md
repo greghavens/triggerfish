@@ -34,14 +34,14 @@ Oo. I-set ang `TRIGGERFISH_DATA_DIR` environment variable sa gusto mong path bag
 Sinusubukan muna ng installer ang `/usr/local/bin`. Kung kailangan ng root access, bumabagsak ito sa `~/.local/bin`. Kung gusto mo ang system-wide na location, patakbuhin ulit gamit ang `sudo`:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Paano ko i-uninstall ang Triggerfish?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 Hihinto nito ang daemon, aalisin ang service definition (systemd unit o launchd plist), ide-delete ang binary, at aalisin ang buong `~/.triggerfish/` directory kasama ang lahat ng data.
@@ -234,7 +234,7 @@ Ang mga sessions na naka-taint sa isang specific level ay gagamit ng kaukulang m
 ### Paano ko patakbuhin ang Triggerfish sa Docker?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 Dina-download nito ang Docker wrapper script at compose file, pinu-pull ang image, at pinapatakbo ang setup wizard.

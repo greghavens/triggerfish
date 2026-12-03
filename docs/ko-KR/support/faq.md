@@ -34,14 +34,14 @@ Docker 배포는 대신 `/data`를 사용합니다. `TRIGGERFISH_DATA_DIR` 환�
 설치 프로그램은 먼저 `/usr/local/bin`을 시도합니다. root 액세스가 필요한 경우 `~/.local/bin`으로 대체됩니다. 시스템 전체 위치를 원하시면 `sudo`로 다시 실행하십시오:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Triggerfish를 제거하려면 어떻게 합니까?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 이 명령은 daemon을 중지하고, 서비스 정의(systemd unit 또는 launchd plist)를 제거하고, 바이너리를 삭제하고, 모든 데이터를 포함한 `~/.triggerfish/` 디렉토리 전체를 제거합니다.
@@ -234,7 +234,7 @@ models:
 ### Docker에서 Triggerfish를 실행하려면 어떻게 합니까?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 이 명령은 Docker 래퍼 스크립트와 compose 파일을 다운로드하고, 이미지를 pull하고, 설정 마법사를 실행합니다.

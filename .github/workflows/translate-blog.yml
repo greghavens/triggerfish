@@ -2,7 +2,7 @@ name: Translate Blog Posts
 
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths:
       - "docs/blog/*.md"
       - "!docs/blog/index.md"
@@ -85,7 +85,7 @@ jobs:
 
           Create the blog directory under each locale if it doesn't exist (e.g., docs/fr-FR/blog/).
 
-          After creating all translations, commit them and push to master with the message:
+          After creating all translations, commit them and push to main with the message:
           "docs: translate blog post(s) into 24 locales"
           EOF
           gh issue create \

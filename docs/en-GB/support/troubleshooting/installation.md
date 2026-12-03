@@ -18,7 +18,7 @@ The installer tries `/usr/local/bin` first, then falls back to `~/.local/bin`. I
 
 ```bash
 # Option 1: Run with sudo for system-wide install
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Option 2: Create ~/.local/bin and add to PATH
 mkdir -p ~/.local/bin

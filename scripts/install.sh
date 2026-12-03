@@ -4,7 +4,7 @@
 # Downloads a pre-built binary from GitHub Releases, verifies its checksum,
 # and installs it. No Deno or git required.
 #
-# Usage: curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | bash
+# Usage: curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | bash
 set -e
 
 REPO="greghavens/triggerfish"

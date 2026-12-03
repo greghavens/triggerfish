@@ -18,7 +18,7 @@
 
 ```bash
 # 옵션 1: 시스템 전체 설치를 위해 sudo로 실행
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # 옵션 2: ~/.local/bin 생성 및 PATH에 추가
 mkdir -p ~/.local/bin

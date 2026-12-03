@@ -18,7 +18,7 @@ Pemasang mencuba `/usr/local/bin` terlebih dahulu, kemudian jatuh balik ke `~/.l
 
 ```bash
 # Pilihan 1: Jalankan dengan sudo untuk pemasangan seluruh sistem
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Pilihan 2: Cipta ~/.local/bin dan tambah ke PATH
 mkdir -p ~/.local/bin

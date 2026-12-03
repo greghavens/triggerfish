@@ -7,15 +7,15 @@ Triggerfish 可在 macOS、Linux、Windows 和 Docker 上通过一条命令完�
 ::: code-group
 
 ```bash [macOS / Linux]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | bash
 ```
 
 ```powershell [Windows]
-irm https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.ps1 | iex
 ```
 
 ```bash [Docker]
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 :::
@@ -35,7 +35,7 @@ curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy
 
 ```bash
 # Bash
-curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
+curl -fsSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | TRIGGERFISH_VERSION=v0.7.19 bash
 
 # PowerShell
 $env:TRIGGERFISH_VERSION = "v0.1.0"; irm .../scripts/install.ps1 | iex
@@ -60,7 +60,7 @@ Docker 部署提供了一个 `triggerfish` CLI 包装器，为您提供与原生
 安装程序会拉取镜像、安装 CLI 包装器并运行设置向导：
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | sh
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | sh
 ```
 
 或从本地检出运行安装程序：

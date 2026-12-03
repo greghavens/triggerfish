@@ -2,7 +2,7 @@
 #
 # Stops the daemon, removes the binary, source, config, and logs.
 # Usage: powershell ~/.triggerfish/src/scripts/uninstall.ps1
-#   or:  irm https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.ps1 | iex
+#   or:  irm https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 

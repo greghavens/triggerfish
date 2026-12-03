@@ -41,14 +41,14 @@ Installer ಮೊದಲು `/usr/local/bin` try ಮಾಡುತ್ತದೆ. Root
 ಗೆ fallback ಮಾಡುತ್ತದೆ. System-wide location ಬೇಕಾದರೆ `sudo` ಜೊತೆ re-run ಮಾಡಿ:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Triggerfish uninstall ಹೇಗೆ ಮಾಡಬೇಕು?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 ಇದು daemon ನಿಲ್ಲಿಸಿ, service definition (systemd unit ಅಥವಾ launchd plist) ತೆಗೆದುಹಾಕಿ,
@@ -281,7 +281,7 @@ Specific level ಗೆ taint ಆದ sessions corresponding model ಬಳಸುತ�
 ### Docker ನಲ್ಲಿ Triggerfish ಚಲಾಯಿಸುವ ವಿಧಾನ?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 ಇದು Docker wrapper script ಮತ್ತು compose file ಡೌನ್ಲೋಡ್ ಮಾಡಿ, image pull ಮಾಡಿ,

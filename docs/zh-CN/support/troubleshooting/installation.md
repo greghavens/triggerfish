@@ -18,7 +18,7 @@
 
 ```bash
 # 选项 1：使用 sudo 进行系统级安装
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # 选项 2：创建 ~/.local/bin 并添加到 PATH
 mkdir -p ~/.local/bin

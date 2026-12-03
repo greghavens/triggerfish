@@ -24,7 +24,7 @@ til `~/.local/bin`. Hvis ingen fungerer:
 
 ```bash
 # Alternativ 1: Kjør med sudo for systemomfattende installasjon
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Alternativ 2: Opprett ~/.local/bin og legg til PATH
 mkdir -p ~/.local/bin

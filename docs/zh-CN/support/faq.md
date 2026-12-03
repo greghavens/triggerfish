@@ -34,14 +34,14 @@ Docker 部署使用 `/data` 代替。您可以通过 `TRIGGERFISH_DATA_DIR` 环�
 安装程序首先尝试 `/usr/local/bin`。如果需要 root 权限，会回退到 `~/.local/bin`。如果需要系统级安装，请使用 `sudo` 重新运行：
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### 如何卸载 Triggerfish？
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 这将停止守护进程、移除服务定义（systemd unit 或 launchd plist）、删除二进制文件，并移除整个 `~/.triggerfish/` 目录及其所有数据。
@@ -234,7 +234,7 @@ models:
 ### 如何在 Docker 中运行 Triggerfish？
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 这将下载 Docker 包装脚本和 compose 文件，拉取镜像并运行安装向导。

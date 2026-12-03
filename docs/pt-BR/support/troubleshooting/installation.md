@@ -18,7 +18,7 @@ El instalador intenta `/usr/local/bin` primero, luego recurre a `~/.local/bin`. 
 
 ```bash
 # Opción 1: Ejecutar con sudo para instalación en todo el sistema
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Opción 2: Crear ~/.local/bin y agregar al PATH
 mkdir -p ~/.local/bin

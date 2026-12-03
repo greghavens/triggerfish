@@ -18,7 +18,7 @@ Installer ಮೊದಲು `/usr/local/bin` try ಮಾಡಿ `~/.local/bin` ಗ�
 
 ```bash
 # Option 1: System-wide install ಗಾಗಿ sudo ಜೊತೆ ಚಲಾಯಿಸಿ
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # Option 2: ~/.local/bin create ಮಾಡಿ PATH ಗೆ add ಮಾಡಿ
 mkdir -p ~/.local/bin

@@ -34,14 +34,14 @@ Triggerfish רץ על macOS (Intel ו-Apple Silicon), Linux (x64 ו-arm64) ו-Wi
 המתקין מנסה קודם `/usr/local/bin`. אם זה דורש גישת root, הוא חוזר ל-`~/.local/bin`. אם אתם רוצים את המיקום ברמת המערכת, הריצו שוב עם `sudo`:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### כיצד להסיר את Triggerfish?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 זה עוצר את ה-daemon, מסיר את הגדרת השירות (יחידת systemd או plist של launchd), מוחק את הבינארי ומסיר את כל ספריית `~/.triggerfish/` כולל כל הנתונים.
@@ -234,7 +234,7 @@ models:
 ### כיצד להריץ Triggerfish ב-Docker?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 זה מוריד את סקריפט העטיפה של Docker וקובץ compose, מושך את התמונה ומריץ את אשף ההגדרה.

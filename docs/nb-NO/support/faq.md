@@ -42,14 +42,14 @@ faller den tilbake til `~/.local/bin`. Hvis du vil ha den systembredte
 plasseringen, kjør på nytt med `sudo`:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Hvordan avinstallerer jeg Triggerfish?
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 Dette stopper daemon, fjerner tjenestedefinisjonen (systemd-enhet eller launchd-plist),
@@ -280,7 +280,7 @@ uten eksplisitte overstyrninger faller tilbake til primærmodellen.
 ### Hvordan kjøres Triggerfish i Docker?
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 Dette laster ned Docker-innpakningsskriptet og compose-filen, henter bildet og

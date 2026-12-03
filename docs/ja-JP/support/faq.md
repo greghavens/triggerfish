@@ -40,14 +40,14 @@ systemdまたはlaunchdを使用している場合は、サービス定義を更
 `~/.local/bin`にフォールバックします。システム全体の場所が必要な場合は`sudo`で再実行してください：
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh | sudo bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh | sudo bash
 ```
 
 ### Triggerfishをアンインストールするには？
 
 ```bash
 # Linux / macOS
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/uninstall.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/uninstall.sh | bash
 ```
 
 これはデーモンを停止し、サービス定義（systemdユニットまたはlaunchd plist）を削除し、
@@ -275,7 +275,7 @@ models:
 ### DockerでTriggerfishを実行するには？
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/deploy/docker/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/deploy/docker/install.sh | bash
 ```
 
 これはDockerラッパースクリプトとcomposeファイルをダウンロードし、イメージをプルして、

@@ -18,7 +18,7 @@
 
 ```bash
 # 選項 1：使用 sudo 進行全系統安裝
-sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/master/scripts/install.sh)"
+sudo bash -c "$(curl -sSL https://raw.githubusercontent.com/greghavens/triggerfish/main/scripts/install.sh)"
 
 # 選項 2：建立 ~/.local/bin 並加入 PATH
 mkdir -p ~/.local/bin
