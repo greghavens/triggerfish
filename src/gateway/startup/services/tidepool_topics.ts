@@ -54,6 +54,7 @@ export function registerTidepoolTopicHandlers(
   readTrafficDownloadPage?: ChatSession["readSentinelTrafficDownloadPage"],
   readWorkerNarrative?: ChatSession["readSentinelWorkerNarrative"],
   runSavedWorkflow?: ChatSession["runSavedWorkflow"],
+  readCaseEvidence?: ChatSession["readSentinelCaseEvidence"],
 ): void {
   tidepoolHost.registerTopicHandler(
     "sentinel",
@@ -63,6 +64,7 @@ export function registerTidepoolTopicHandlers(
       readDiscoverySource,
       readTrafficDownloadPage,
       readWorkerNarrative,
+      readCaseEvidence,
     ),
   );
   registerLogsHandler(tidepoolHost);

@@ -434,6 +434,7 @@ export function createTidepoolSentinelHandler(
   readDiscoverySource?: ChatSession["readSentinelDiscoverySource"],
   readTrafficDownloadPage?: ChatSession["readSentinelTrafficDownloadPage"],
   readWorkerNarrative?: ChatSession["readSentinelWorkerNarrative"],
+  readCaseEvidence?: ChatSession["readSentinelCaseEvidence"],
 ) {
   function readCaseOverview(ids: readonly string[], checkPending = false) {
     return ["main", ...ids].map((id) => {
@@ -467,9 +468,15 @@ export function createTidepoolSentinelHandler(
         Number.isSafeInteger(message.requestId)
       ? message.requestId
       : undefined;
+    const caseEvidence = message.type === "search_case_evidence" ||
+      message.type === "case_evidence_detail";
     const send = (event: Record<string, unknown>) => {
       if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ requestId, ...event }));
+        socket.send(JSON.stringify({
+          requestId,
+          ...(caseEvidence && { operation: "case_evidence" }),
+          ...event,
+        }));
       }
     };
     try {
@@ -479,6 +486,56 @@ export function createTidepoolSentinelHandler(
       }
       const path = resolveSentinelCasePath(bootstrap.baseDir, caseId);
       switch (message.type) {
+        case "search_case_evidence":
+        case "case_evidence_detail": {
+          const {
+            type,
+            revision,
+            evidenceKind,
+            query,
+            scopes,
+            limit,
+            digest,
+            offset,
+            trafficFilters,
+          } = message;
+          if (!readCaseEvidence || requestId === undefined) {
+            throw new SentinelAssignmentError(
+              "Case evidence search is unavailable.",
+            );
+          }
+          const closed = new AbortController();
+          const close = () => closed.abort();
+          socket.addEventListener("close", close, { once: true });
+          try {
+            const reply = await readCaseEvidence({
+              action: type,
+              kind: "sentinel",
+              id: caseId,
+              revision,
+              evidenceKind,
+              ...(query !== undefined && { query }),
+              scopes,
+              limit,
+              ...(type === "case_evidence_detail" && { digest }),
+              ...(offset !== undefined && { offset }),
+              ...(trafficFilters !== undefined && { trafficFilters }),
+            }, closed.signal);
+            if (!reply?.isCurrent()) {
+              throw new SentinelAssignmentError(
+                "The selected case evidence is unavailable.",
+              );
+            }
+            send({
+              topic: "sentinel",
+              type: "sentinel_case_evidence",
+              result: reply.result,
+            });
+          } finally {
+            socket.removeEventListener("close", close);
+          }
+          return;
+        }
         case "worker_recheck_lineage": {
           const { revision, taskId } = message;
           const unavailable = () =>

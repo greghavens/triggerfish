@@ -17,6 +17,7 @@
 
   const t = $derived(sentinelWorkspaceText(language));
   const size = 20;
+  let search = $state("");
   let severity = $state("");
   let asset = $state("");
   let task = $state("");
@@ -67,7 +68,10 @@
   const assets = $derived(uniqueNodes(rows.flatMap((row) => row.assets)));
   const tasks = $derived(uniqueNodes(rows.flatMap((row) => row.tasks)));
   const statuses = $derived([...new Set(tasks.flatMap((node) => node.status ?? []))].sort());
+  const query = $derived(search.trim().toLowerCase());
   const matching = $derived(rows.filter((row) =>
+    (!query || [row.finding.label, row.finding.sourceId ?? row.finding.id]
+      .some((field) => field.toLowerCase().includes(query))) &&
     (!disposition || (byId.get(row.finding.sourceId ?? row.finding.id)?.[0]?.disposition ?? "open") === disposition) &&
     (!severity || row.finding.severity === severity) &&
     (!asset || row.assets.some((node) => node.id === asset)) &&
@@ -84,6 +88,9 @@
   <section aria-label={t("Findings")}>
     <h2>{t("Findings")}</h2>
     <div class="filters">
+      <label>{t("Search findings")}
+        <input type="search" bind:value={search} oninput={() => page = 0} />
+      </label>
       <label>{t("Severity")}
         <select bind:value={severity} onchange={() => page = 0}>
           <option value="">{t("Any")}</option>

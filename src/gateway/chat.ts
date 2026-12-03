@@ -1678,6 +1678,48 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
     }),
     approvalInbox: config.hookRunner.toolApprovalInbox,
     closeTerminals: () => terminals?.close() ?? Promise.resolve(),
+    async readSentinelCaseEvidence(request, signal) {
+      const { action, id, revision } = request;
+      if (
+        action !== "search_case_evidence" &&
+          action !== "case_evidence_detail" ||
+        typeof id !== "string" || !isSentinelCaseId(id) ||
+        typeof revision !== "number" || !Number.isSafeInteger(revision) ||
+        revision < 1
+      ) return;
+      // The Tidepool host binds the authenticated socket to its chat facade.
+      const recipient = captureOwnerSocket();
+      const sourceSignal = AbortSignal.any([signal, questionLifetime.signal]);
+      const owner = state.ownerSessionId;
+      const current = () =>
+        recipient() && !sourceSignal.aborted &&
+        state.activeSessionId === owner &&
+        state.ownerSessionId === owner;
+      if (!current()) return;
+      const path = id === "main"
+        ? snapshotPath
+        : config.resolveSentinelChatCase?.(id);
+      if (!path) return;
+      const reader = operatorRunReaderForCase(path);
+      if (!reader) return;
+      let fence:
+        | { isCurrent(): boolean; authorize(): Promise<boolean> }
+        | undefined;
+      const text = await reader.execute(
+        request,
+        sourceSignal,
+        (proof) => fence = proof,
+      );
+      if (
+        !fence || !current() || !text.startsWith("{") ||
+        !await fence.authorize() || !fence.isCurrent() || !current()
+      ) return;
+      const verified = fence;
+      return {
+        result: JSON.parse(text),
+        isCurrent: () => current() && verified.isCurrent(),
+      };
+    },
     async readSentinelTrafficDownloadPage(request) {
       if (!config.operatorRunExecutor) return;
       const {

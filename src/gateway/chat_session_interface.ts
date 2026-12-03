@@ -57,6 +57,13 @@ export interface ChatSession {
   readonly approvalInbox?: ApprovalInboxSocketService;
   readonly sideQuestions?: SideQuestionService;
   readonly sentinelSnapshotPath?: string;
+  /** Read an exact evidence page through the owner and case policy gates. */
+  readonly readSentinelCaseEvidence?: (
+    request: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => Promise<
+    { readonly result: unknown; readonly isCurrent: () => boolean } | undefined
+  >;
   readonly readSentinelDiscoverySource?: (
     request: SentinelDiscoverySourceRequest,
   ) => Promise<unknown>;

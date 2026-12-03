@@ -22,6 +22,7 @@
   import FindingsTable from "./FindingsTable.svelte";
   import ProvenanceGraph from "./ProvenanceGraph.svelte";
   import InventoryImport from "./InventoryImport.svelte";
+  import CaseEvidenceSearch from "./CaseEvidenceSearch.svelte";
   import {
     humanize,
     type SentinelAdaptive,
@@ -321,7 +322,17 @@
   let error = $state("");
   let caseId = $state("main");
   type CaseOverviewEntry = { id: string; status: string; revision?: number; coordinator?: string; pendingInputs?: boolean };
+  const caseStatusLabels = {
+    running: "Running", paused: "Paused", stopped: "Stopped", completed: "Goal completed",
+    not_started: "Not started", unavailable: "Unavailable",
+  } as const;
   let caseOverview = $state.raw<readonly CaseOverviewEntry[]>();
+  let caseSearch = $state("");
+  let caseStatusFilter = $state("");
+  const matchingCases = $derived(caseOverview?.filter((entry) =>
+    (!caseStatusFilter || entry.status === caseStatusFilter) &&
+    entry.id.toLowerCase().includes(caseSearch.trim().toLowerCase())
+  ) ?? []);
   let caseList = $state<readonly string[]>([]);
   let newCaseOpen = $state(false);
   let caseDraft = $state("");
@@ -677,6 +688,7 @@
   }
 
   function receive(message: Record<string, unknown>) {
+    if (message.operation === "case_evidence") return;
     if (typeof message.caseId === "string" && message.caseId !== caseId) return;
     if (typeof message.requestId === "number") {
       const id = message.requestId;
@@ -1836,41 +1848,58 @@
         <section class="panel" aria-label={t("Case overview")}>
           <button type="button" class="button" disabled={!online || !!pending}
             onclick={() => request("case_overview")}>{t("Refresh case overview")}</button>
-          <ul>
-            {#each caseOverview as candidate (candidate.id)}
-              <li>
-                <button type="button" class="focus-link"
-                  disabled={candidate.id === caseId || !!pending || candidate.status === "unavailable"}
-                  onclick={() => selectCase(candidate.id)}>{candidate.id}</button>
-                · {t(candidate.status === "running" ? "Running" : candidate.status === "paused" ? "Paused" : candidate.status === "stopped" ? "Stopped" : candidate.status === "completed" ? "Goal completed" : candidate.status === "not_started" ? "Not started" : "Unavailable")}{candidate.coordinator === "waiting"
-                  ? ` · ${t("Waiting for coordinator")}`
-                  : candidate.coordinator === "pending" ? ` · ${t("Pending discovery")}`
-                  : candidate.coordinator === "scheduled" ? ` · ${t("Coordinator assigned")}` : ""}{candidate.revision !== undefined ? ` · ${t("Revision")} ${candidate.revision}` : ""}
-                {#if candidate.pendingInputs}
-                  · {t("Changed inputs at last check")}
-                {/if}
-                {#if candidate.id !== caseId && (candidate.status === "running" || candidate.status === "paused")}
-                  {@const action = candidate.status === "running" ? "pause" : "resume"}
-                  <button type="button" class="focus-link" disabled={!online || !!pending}
-                    aria-label={`${t(action === "pause" ? "Pause" : "Resume")} ${candidate.id}`}
-                    onclick={() => request("case_lifecycle", { targetCase: candidate.id, action })}>
-                    {t(action === "pause" ? "Pause" : "Resume")}
-                  </button>
-                  <button type="button" class="focus-link" disabled={!online || !!pending}
-                    aria-label={`${t("Stop")} ${candidate.id}`}
-                    onclick={() => request("case_lifecycle", { targetCase: candidate.id, action: "stop" })}>
-                    {t("Stop")}
-                  </button>
-                {:else if candidate.status === "stopped"}
-                  <button type="button" class="focus-link" disabled={!online || !!pending}
-                    aria-label={`${t("Continue")} ${candidate.id}`}
-                    onclick={() => request("case_lifecycle", { targetCase: candidate.id, action: "continue" })}>
-                    {t("Continue")}
-                  </button>
-                {/if}
-              </li>
-            {/each}
-          </ul>
+          <div class="case-controls">
+            <label class="case-field"><span>{t("Search by case ID")}</span>
+              <input type="search" bind:value={caseSearch} />
+            </label>
+            <label class="case-field"><span>{t("Case status")}</span>
+              <select bind:value={caseStatusFilter}>
+                <option value="">{t("Any")}</option>
+                {#each Object.entries(caseStatusLabels) as [value, label]}
+                  <option {value}>{t(label)}</option>
+                {/each}
+              </select>
+            </label>
+          </div>
+          {#if matchingCases.length}
+            <ul>
+              {#each matchingCases as candidate (candidate.id)}
+                <li>
+                  <button type="button" class="focus-link"
+                    disabled={candidate.id === caseId || !!pending || candidate.status === "unavailable"}
+                    onclick={() => selectCase(candidate.id)}>{candidate.id}</button>
+                  · {t(caseStatusLabels[candidate.status as keyof typeof caseStatusLabels] ?? "Unavailable")}{candidate.coordinator === "waiting"
+                    ? ` · ${t("Waiting for coordinator")}`
+                    : candidate.coordinator === "pending" ? ` · ${t("Pending discovery")}`
+                    : candidate.coordinator === "scheduled" ? ` · ${t("Coordinator assigned")}` : ""}{candidate.revision !== undefined ? ` · ${t("Revision")} ${candidate.revision}` : ""}
+                  {#if candidate.pendingInputs}
+                    · {t("Changed inputs at last check")}
+                  {/if}
+                  {#if candidate.id !== caseId && (candidate.status === "running" || candidate.status === "paused")}
+                    {@const action = candidate.status === "running" ? "pause" : "resume"}
+                    <button type="button" class="focus-link" disabled={!online || !!pending}
+                      aria-label={`${t(action === "pause" ? "Pause" : "Resume")} ${candidate.id}`}
+                      onclick={() => request("case_lifecycle", { targetCase: candidate.id, action })}>
+                      {t(action === "pause" ? "Pause" : "Resume")}
+                    </button>
+                    <button type="button" class="focus-link" disabled={!online || !!pending}
+                      aria-label={`${t("Stop")} ${candidate.id}`}
+                      onclick={() => request("case_lifecycle", { targetCase: candidate.id, action: "stop" })}>
+                      {t("Stop")}
+                    </button>
+                  {:else if candidate.status === "stopped"}
+                    <button type="button" class="focus-link" disabled={!online || !!pending}
+                      aria-label={`${t("Continue")} ${candidate.id}`}
+                      onclick={() => request("case_lifecycle", { targetCase: candidate.id, action: "continue" })}>
+                      {t("Continue")}
+                    </button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p role="status">{t("No matching cases")}</p>
+          {/if}
         </section>
       {/if}
       {#if newCaseOpen}
@@ -2169,6 +2198,17 @@
           onClearPreview={clearImportPreview}
         />
       {/key}
+      {#if displayedRevision !== undefined}
+        {#key `${caseId}:${displayedRevision}`}
+          <CaseEvidenceSearch
+            {caseId}
+            revision={displayedRevision}
+            {cases}
+            {t}
+            allocateRequestId={() => ++requestSequence}
+          />
+        {/key}
+      {/if}
       {#if decisionDetail}
         {@const detail = decisionDetail}
         <section class="panel" aria-label={t(detail.kind === "hint" ? "Case hint" : "Analyst decision")} bind:this={decisionPanel} tabindex="-1">

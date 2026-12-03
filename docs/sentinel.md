@@ -51,7 +51,8 @@ for supported formats and examples.
 
 ## Review a finding
 
-1. In the findings table, filter by severity, affected asset, or task status.
+1. In the findings table, search by finding title or ID, or filter by severity,
+   affected asset, or task status.
 2. Open a finding in the **Provenance graph**. Follow its links to the affected
    asset, the evidence that supports it, and the controls associated with it.
    Check the evidence before recording a decision.
@@ -64,6 +65,18 @@ for supported formats and examples.
 If an affected asset is a shared dependency, use an impact query to see which
 other assets depend on it. Use a trace query to see how a finding, asset, or
 piece of evidence is connected to the rest of the case.
+
+## Search saved evidence
+
+Select a case and evidence revision, then open **Search case evidence**. Pick
+the evidence type and enter a search term, or leave the field blank to browse.
+Select a result to read the saved record. To compare results, use **Include
+another revision** to add a revision from the selected case or an approved
+linked case.
+
+For traffic, open **Traffic filters** to search by HTTP method, status, or
+reviewed content. Route, body, and header filters use the information retained
+with the case. Open a matching result to see its recorded metadata.
 
 ## Use Sentinel from chat
 

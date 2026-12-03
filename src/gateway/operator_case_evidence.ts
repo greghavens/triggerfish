@@ -24,6 +24,8 @@ import {
   projectSentinelTrafficMetadata,
   readSentinelTrafficAssetScope,
   readSentinelTrafficReceiptPage,
+  type SentinelTrafficReceiptQuery,
+  validSentinelTrafficReceiptQuery,
 } from "../sentinel/traffic_receipts.ts";
 import { querySentinelWorkerObservations } from "../sentinel/adaptive_store.ts";
 import { readSentinelWorkerEvidenceScope } from "./sentinel_worker_evidence_scope.ts";
@@ -40,6 +42,10 @@ const nativeTools = {
 } as const;
 export const caseEvidenceKinds = Object.keys(nativeTools);
 type Kind = keyof typeof nativeTools;
+type TrafficFilters = Pick<
+  SentinelTrafficReceiptQuery,
+  "urlContains" | "method" | "status" | "bodyContains" | "headerContains"
+>;
 type Selection = {
   id: string;
   revision: number;
@@ -92,6 +98,19 @@ function parseSelection(raw: unknown, kind: Kind): Selection | undefined {
   };
 }
 
+function parseTrafficFilters(raw: unknown): TrafficFilters | undefined {
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  if (
+    Object.keys(raw).some((key) =>
+      !["urlContains", "method", "status", "bodyContains", "headerContains"]
+        .includes(key)
+    )
+  ) return;
+  const filters = raw as TrafficFilters;
+  if (validSentinelTrafficReceiptQuery(filters)) return filters;
+}
+
 /** A source page contains only the fields the corresponding read can disclose. */
 function readPage(
   baseDir: string,
@@ -100,6 +119,7 @@ function readPage(
   query: string,
   limit: number,
   detailOffset: number,
+  trafficFilters: TrafficFilters,
 ): Page | undefined {
   const { id, revision, offset = 0, cursor } = selection;
   const path = resolveSentinelCasePath(baseDir, id);
@@ -173,6 +193,7 @@ function readPage(
     const assets = readSentinelTrafficAssetScope(path, revision);
     if (!assets || assets.runId !== runId) return;
     const page = readSentinelTrafficReceiptPage(path, revision, {
+      ...trafficFilters,
       limit,
       cursor,
       metadataContains: query || undefined,
@@ -293,8 +314,17 @@ function readWindow(
   limit: number,
   detail: boolean,
   detailOffset: number,
+  trafficFilters: TrafficFilters,
 ) {
-  const page = readPage(baseDir, scope, kind, query, limit, detailOffset);
+  const page = readPage(
+    baseDir,
+    scope,
+    kind,
+    query,
+    limit,
+    detailOffset,
+    trafficFilters,
+  );
   if (!page) return;
   let witnesses: Row[] = [];
   const { total, ...fields } = page;
@@ -303,7 +333,15 @@ function readWindow(
     ? total
     : undefined;
   if (!detail && verifiedTotal !== undefined && total !== page.rows.length) {
-    const full = readPage(baseDir, { ...scope, offset: 0 }, kind, query, 20, 0);
+    const full = readPage(
+      baseDir,
+      { ...scope, offset: 0 },
+      kind,
+      query,
+      20,
+      0,
+      trafficFilters,
+    );
     if (
       !full || full.runId !== page.runId || full.total !== verifiedTotal ||
       full.rows.length !== verifiedTotal
@@ -313,7 +351,15 @@ function readWindow(
     const continuation = page.nextCursor
       ? { ...scope, cursor: page.nextCursor }
       : { ...scope, offset: page.nextOffset! };
-    const next = readPage(baseDir, continuation, kind, query, 1, 0);
+    const next = readPage(
+      baseDir,
+      continuation,
+      kind,
+      query,
+      1,
+      0,
+      trafficFilters,
+    );
     if (!next?.rows.length || next.runId !== page.runId) return;
     witnesses = next.rows;
   }
@@ -344,6 +390,7 @@ export async function executeCaseEvidence(
     offset: detailOffset = 0,
   } = args;
   const detail = action === "case_evidence_detail";
+  const trafficFilters = parseTrafficFilters(args.trafficFilters);
   const consoleEnvelope = context?.authorizeSentinelCaseRead !== undefined &&
     args.kind === "sentinel" && isSentinelCaseId(args.id) &&
     Number.isSafeInteger(args.revision);
@@ -351,6 +398,8 @@ export async function executeCaseEvidence(
   if (
     !context?.authenticatedOwnerSessionId || !context.isOwnerSourceCurrent ||
     !context.bindResponseSource || !authorize || !context.ceiling ||
+    !trafficFilters ||
+    (args.trafficFilters !== undefined && evidenceKind !== "traffic") ||
     typeof evidenceKind !== "string" ||
     !Object.hasOwn(nativeTools, evidenceKind) ||
     !Array.isArray(scopes) || scopes.length < 1 ||
@@ -375,6 +424,7 @@ export async function executeCaseEvidence(
         "limit",
         "digest",
         "offset",
+        "trafficFilters",
         ...(consoleEnvelope ? ["kind", "id", "revision"] : []),
       ].includes(key)
     )
@@ -461,6 +511,7 @@ export async function executeCaseEvidence(
           args: {
             revision,
             limit,
+            ...trafficFilters,
             ...(query && { metadataContains: query }),
             ...(scope.cursor && { cursor: scope.cursor }),
           },
@@ -488,6 +539,7 @@ export async function executeCaseEvidence(
         limit,
         detail,
         Number(detailOffset),
+        trafficFilters,
       );
       if (!page) return unavailable;
       const project = (row: Row) => {
@@ -590,6 +642,7 @@ export async function executeCaseEvidence(
                 limit,
                 detail,
                 Number(detailOffset),
+                trafficFilters,
               ),
             )
           );

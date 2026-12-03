@@ -1783,6 +1783,11 @@ export const operatorRunTool: ToolDefinition = {
       description:
         "Evidence family to search across one to four explicit Sentinel revisions. Reopen a match using case_evidence_detail with its digest and the original query, limit and source page. For output, offset advances within the exact retained observation.",
     },
+    trafficFilters: {
+      type: "object",
+      description:
+        "Optional saved traffic filters: method, status, urlContains, bodyContains, and headerContains. The content filters search reviewed routes, bodies, and headers. Use the same filters when reopening a match.",
+    },
     scopes: {
       type: "array",
       description:
@@ -1902,6 +1907,7 @@ export const sentinelOperatorCaseReadParameters = [
   "linkedFinding",
   "scopes",
   "evidenceKind",
+  "trafficFilters",
   "digest",
 ] as const;
 
@@ -1919,7 +1925,9 @@ export function sentinelOperatorCaseReadParameterAllowed(
   ) {
     return action === "case_local_tool_usage";
   }
-  if (["scopes", "evidenceKind", "digest"].includes(parameter)) {
+  if (
+    ["scopes", "evidenceKind", "digest", "trafficFilters"].includes(parameter)
+  ) {
     return action === "search_case_evidence" ||
       action === "case_evidence_detail";
   }

@@ -404,6 +404,7 @@ export async function launchTidepoolService(
     chatSession.readSentinelTrafficDownloadPage,
     chatSession.readSentinelWorkerNarrative,
     chatSession.runSavedWorkflow,
+    chatSession.readSentinelCaseEvidence,
   );
 
   return tidepoolHost;
