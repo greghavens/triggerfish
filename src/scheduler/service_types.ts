@@ -45,6 +45,9 @@ export interface SchedulerExecutionIdentity {
 
 /** Options passed to OrchestratorFactory.create() to configure the session type. */
 export interface OrchestratorCreateOptions {
+  readonly subagentModel?:
+    import("../agent/providers/subagent_model.ts").SubagentModelSelection;
+  readonly subagentToolNames?: readonly string[];
   /** Trusted scheduled agent binding. The role remains read-only. */
   readonly eventRecipient?: {
     readonly tools: readonly string[];

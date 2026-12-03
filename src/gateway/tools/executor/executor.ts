@@ -80,7 +80,7 @@ async function routeToolCall(
   );
   if (fsResult !== null) return fsResult;
 
-  const agentResult = dispatchAgentTool(name, input, ctx.opts);
+  const agentResult = dispatchAgentTool(name, input, ctx.opts, context);
   if (agentResult !== null) return agentResult;
 
   return dispatchCronTool(name, input, ctx.opts.cronManager) ??

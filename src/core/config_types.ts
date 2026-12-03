@@ -274,6 +274,8 @@ export interface TriggerFishConfig {
     };
     readonly vision?: string;
     readonly live_route_allowlists?: ModelProfileAllowlists;
+    /** External model providers an owner may select for each subagent classification. */
+    readonly subagent_allowlists?: ModelProfileAllowlists;
     readonly providers: Readonly<
       Record<string, { readonly model: string; readonly apiKey?: string }>
     >;

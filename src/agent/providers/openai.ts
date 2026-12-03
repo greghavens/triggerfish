@@ -7,6 +7,7 @@
  */
 
 import OpenAI from "openai";
+import { completeCodexModel, isOpenAiCodexModel } from "./openai_codex.ts";
 import type {
   LlmCompletionResult,
   LlmMessage,
@@ -215,6 +216,7 @@ async function* consumeOpenAiStream(
 export function createOpenAiProvider(config: OpenAiConfig = {}): LlmProvider {
   const model = config.model ?? "gpt-4o";
   const maxTokens = config.maxTokens ?? resolveModelInfo(model).outputLimit;
+  const codex = isOpenAiCodexModel(model);
 
   // Defer client creation to first use — OpenAI SDK throws on instantiation
   // if no API key is available, but the provider may be registered before
@@ -237,7 +239,7 @@ export function createOpenAiProvider(config: OpenAiConfig = {}): LlmProvider {
 
   return {
     name: "openai",
-    supportsStreaming: true,
+    supportsStreaming: !codex,
     model,
     contextWindow: resolveModelInfo(model).contextWindow,
 
@@ -247,6 +249,16 @@ export function createOpenAiProvider(config: OpenAiConfig = {}): LlmProvider {
       options: Record<string, unknown>,
     ): Promise<LlmCompletionResult> {
       const signal = extractOpenAiAbortSignal(options);
+      if (codex) {
+        return await completeCodexModel(
+          getClient(),
+          model,
+          maxTokens,
+          messages,
+          tools,
+          signal,
+        );
+      }
       const params = buildOpenAiRequestParams(
         model,
         maxTokens,

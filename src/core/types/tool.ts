@@ -57,7 +57,10 @@ export interface ToolExecutionContext {
   readonly annotateBrowserPage?: (
     image: import("./browser_annotation.ts").BrowserAnnotationImage,
     current: () => boolean,
-  ) => Promise<readonly import("./browser_annotation.ts").BrowserAnnotationMark[] | undefined>;
+  ) => Promise<
+    | readonly import("./browser_annotation.ts").BrowserAnnotationMark[]
+    | undefined
+  >;
   /** Snapshot source-authorized workspace bytes for one exact browser document. */
   readonly prepareBrowserFiles?: (
     paths: readonly string[],
@@ -110,6 +113,11 @@ export interface ToolExecutionContext {
     publish: (isCurrent: () => boolean) => Promise<void>,
   ) => Promise<void>;
   readonly isCurrentInteractiveOwner?: () => boolean;
+  /** Trusted parent-session authority for a specifically selected subagent model. */
+  readonly subagentAuthority?: {
+    readonly classification: ClassificationLevel;
+    readonly isCurrent: () => boolean;
+  };
   readonly ownerSessionId?: string;
   readonly toolApprovalRequestId?: string;
   readonly reauthorizeOwnerApproval?: () => Promise<boolean>;

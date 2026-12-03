@@ -57,7 +57,8 @@ export interface ToolExecutorOptions {
   readonly subagentFactory?: (
     task: string,
     tools?: string,
-    spawnOpts?: { readonly maxIterations?: number },
+    spawnOpts?:
+      import("../../startup/factory/subagent.ts").SubagentSpawnOptions,
   ) => Promise<string>;
   readonly secretExecutor?: SubsystemExecutor;
   readonly triggerExecutor?: SubsystemExecutor;

@@ -112,16 +112,40 @@ export async function dispatchToSubsystems(
 /** Handle subagent tool call. */
 export async function dispatchSubagentTask(
   input: Record<string, unknown>,
-  factory: (task: string, tools?: string) => Promise<string>,
+  factory: NonNullable<ToolExecutorOptions["subagentFactory"]>,
+  context?: ToolExecutionContext,
 ): Promise<string> {
   const task = input.task;
   if (typeof task !== "string" || task.length === 0) {
     return "Error: subagent requires a non-empty 'task' argument (string).";
   }
-  const toolsArg = typeof input.tools === "string" ? input.tools : undefined;
+  const { agent, task_name: taskName, context: taskContext, tools } = input;
+  if (
+    (agent !== undefined && agent !== "claude" && agent !== "codex") ||
+    (taskName !== undefined &&
+      (typeof taskName !== "string" ||
+        !/^[a-z][a-z0-9_]{0,63}$/.test(taskName))) ||
+    (taskContext !== undefined &&
+      (typeof taskContext !== "string" || taskContext.length > 16_000)) ||
+    (tools !== undefined && (typeof tools !== "string" || tools.length > 4096))
+  ) return "Error: Invalid subagent assignment.";
+  const authority = context?.subagentAuthority;
+  if (agent && !authority?.isCurrent()) {
+    return "Error: Selecting a subagent model requires the authorized owner session.";
+  }
+  const requestedTools = typeof tools === "string" ? tools : undefined;
+  const message = taskName === undefined && taskContext === undefined
+    ? task
+    : JSON.stringify({ name: taskName, task, context: taskContext });
   try {
-    return await factory(task, toolsArg);
+    return await factory(message, requestedTools, {
+      signal: context?.signal,
+      ...(agent && authority && { model: { ...authority, agent } }),
+    });
   } catch (err) {
+    if (agent) {
+      return "Error: The requested subagent model is unavailable for this assignment.";
+    }
     return `Error spawning sub-agent: ${
       err instanceof Error ? err.message : String(err)
     }`;
@@ -143,10 +167,11 @@ export function dispatchAgentTool(
   name: string,
   input: Record<string, unknown>,
   opts: ToolExecutorOptions,
+  context?: ToolExecutionContext,
 ): Promise<string> | string | null {
   if (name === "subagent") {
     return opts.subagentFactory
-      ? dispatchSubagentTask(input, opts.subagentFactory)
+      ? dispatchSubagentTask(input, opts.subagentFactory, context)
       : "Sub-agent spawning is not available in this context.";
   }
   if (name === "agents_list") {

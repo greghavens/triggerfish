@@ -1,3 +1,4 @@
+import { pinSubagentModel } from "../../../agent/providers/subagent_model.ts";
 import { delegatedSubagentIdentity } from "./delegated_agent_recovery.ts";
 import { withReviewedAgentModel } from "../../../agent/providers/reviewed_agent_model.ts";
 import { isCustomToolName } from "../../../core/custom_tool_intent.ts";
@@ -149,6 +150,21 @@ export function createOrchestratorFactory(
 
       const isTrigger = options?.isTrigger ?? false;
       const eventRecipient = options?.eventRecipient;
+      const selectedSubagentModel = options?.subagentModel;
+      const subagentTools = options?.subagentToolNames;
+      if (
+        (selectedSubagentModel || subagentTools) &&
+        options?.delegatedKind !== "subagent"
+      ) {
+        throw new Error(
+          "A subagent assignment requires the delegated subagent role.",
+        );
+      }
+      const subagentRegistry = selectedSubagentModel && pinSubagentModel(
+        infra.registry,
+        selectedSubagentModel,
+        config.models.subagent_allowlists,
+      );
       const eventTools = new Set([
         "read_file",
         "list_directory",
@@ -222,6 +238,13 @@ export function createOrchestratorFactory(
           session,
           recoveryTaint,
           "Restore trusted recovery scope",
+        );
+      }
+      if (selectedSubagentModel) {
+        session = updateTaint(
+          session,
+          selectedSubagentModel.classification,
+          "Parent subagent assignment",
         );
       }
       if (eventRecipient) {
@@ -370,8 +393,9 @@ export function createOrchestratorFactory(
           ? [scheduledGoalReportTool]
           : []),
       ].filter(({ name }) =>
-        !eventRecipient ||
-        (eventTools.has(name) && eventRecipient.tools.includes(name))
+        (!eventRecipient ||
+          (eventTools.has(name) && eventRecipient.tools.includes(name))) &&
+        (!subagentTools || subagentTools.includes(name))
       );
       const delegatedDiagnostic = options?.delegatedKind === "subagent" &&
           recoverySessionId
@@ -581,13 +605,14 @@ export function createOrchestratorFactory(
             },
           }
           : infra.hookRunner,
-        providerRegistry: eventRecipient?.profile
-          ? withReviewedAgentModel(
-            infra.registry,
-            () => eventRecipient.isCurrent() ? eventRecipient.profile : null,
-            config.models.live_route_allowlists,
-          )
-          : infra.registry,
+        providerRegistry: subagentRegistry ??
+          (eventRecipient?.profile
+            ? withReviewedAgentModel(
+              infra.registry,
+              () => eventRecipient.isCurrent() ? eventRecipient.profile : null,
+              config.models.live_route_allowlists,
+            )
+            : infra.registry),
         spinePath: infra.spinePath,
         maxIterations: options?.maxIterations,
         maxToolResponseChars: isTrigger ? 8_000 : undefined,

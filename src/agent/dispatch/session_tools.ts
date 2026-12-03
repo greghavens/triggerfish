@@ -1,4 +1,5 @@
 /** Session-bound model-facing tools. Each registered callable owns its complete policy lifecycle. */
+import { captureOwnerSocket } from "../../core/owner_socket.ts";
 import { needsBrowserProfileAuthority } from "../../core/security/browser_preferences.ts";
 import { prepareWorkspaceBrowserFiles } from "./browser_file_transfer.ts";
 import { allowsSourceBoundCall } from "./source_bound_turn.ts";
@@ -215,6 +216,18 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
                 ) {
                   ctx.bindBrowserCacheRecipient?.(browserOwner.scope);
                 }
+                const subagentRecipient =
+                  tool === "subagent" && input.agent !== undefined
+                    ? captureOwnerSocket()
+                    : undefined;
+                const subagentClassification = tool === "subagent" &&
+                    input.agent !== undefined && !ctx.workflowStep &&
+                    ctx.projectedAuditArgs === undefined &&
+                    subagentRecipient?.() &&
+                    config.isOwnerSession?.() === true &&
+                    !config.isTriggerSession?.()
+                  ? config.getSessionTaint?.() ?? ctx.session.taint
+                  : undefined;
                 return await executor(tool, input, {
                   ...context,
                   signal,
@@ -225,6 +238,16 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
                       ("path" in input || "paths" in input)) ||
                     tool === "ask_user_question",
                   isDispatchCurrent: current,
+                  ...(subagentClassification !== undefined && {
+                    subagentAuthority: {
+                      classification: subagentClassification,
+                      isCurrent: () =>
+                        current() && subagentRecipient?.() === true &&
+                        config.isOwnerSession?.() === true &&
+                        (config.getSessionTaint?.() ?? ctx.session.taint) ===
+                          subagentClassification,
+                    },
+                  }),
                   ...((tool === "browser_upload" || tool === "browser_drop") &&
                     {
                       prepareBrowserFiles: (

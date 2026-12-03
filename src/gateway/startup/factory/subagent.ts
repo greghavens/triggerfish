@@ -7,6 +7,7 @@ import { withExactToolApprovalRun } from "../../../core/tool_approval_service.ts
  * @module
  */
 
+import type { SubagentModelSelection } from "../../../agent/providers/subagent_model.ts";
 import type { Workspace } from "../../../exec/workspace_types.ts";
 import {
   bindLiveExecution,
@@ -23,6 +24,11 @@ import {
 } from "./delegated_agent_recovery.ts";
 
 const log = createLogger("delegated-execution");
+const subagentContract = [
+  "## Delegated assignment",
+  "Complete the assigned task in the shared workspace. An assignment may include a task name and context supplied by the parent.",
+  "Follow the task's constraints and respect changes made by other agents. Report what you completed, what you verified, and any blockers to the parent.",
+].join("\n");
 
 /** Options for building a subagent factory. */
 export interface SubagentFactoryOptions {
@@ -45,6 +51,7 @@ export interface SubagentSpawnOptions {
   /** Internal execution anchor and authorized runner, never parsed from model arguments. */
   readonly recovery?: DelegatedSubagentRecovery;
   readonly signal?: AbortSignal;
+  readonly model?: SubagentModelSelection;
 }
 
 /**
@@ -66,11 +73,20 @@ export function buildSubagentFactory(
 ) => Promise<string> {
   return async (
     task: string,
-    _tools?: string,
+    tools?: string,
     spawnOpts?: SubagentSpawnOptions,
   ): Promise<string> => {
     const maxIterations = spawnOpts?.maxIterations ?? opts?.maxIterations;
     const recovery = spawnOpts?.recovery;
+    const model = spawnOpts?.model;
+    const toolNames = tools === undefined ? undefined : [
+      ...new Set(tools.split(",").map((name) => name.trim()).filter(Boolean)),
+    ];
+    if (
+      spawnOpts?.signal?.aborted || (model && (recovery || !model.isCurrent()))
+    ) {
+      return "Error: The subagent assignment is no longer authorized.";
+    }
     const identity = recovery && await delegatedSubagentIdentity(
       recovery.parentSessionId,
       recovery.executionId,
@@ -80,6 +96,9 @@ export function buildSubagentFactory(
       identity?.channelId ?? "subagent",
       {
         delegatedKind: "subagent",
+        systemPromptSections: [subagentContract],
+        ...(toolNames !== undefined && { subagentToolNames: toolNames }),
+        ...(model && { subagentModel: model, ceiling: model.classification }),
         ...(opts?.executionTracePath && { executionChecklistRunId: runId }),
         maxIterations,
         workspace: opts?.workspace,
@@ -107,7 +126,8 @@ export function buildSubagentFactory(
       sessionId: session.id,
       ...(recovery && { sourceId: recovery.parentSessionId }),
     };
-    const ceiling = recovery?.targetClassification ?? session.taint;
+    const ceiling = model?.classification ?? recovery?.targetClassification ??
+      session.taint;
     let admitted = false;
     let terminal: ExecutionTraceTerminalStatus | undefined;
     let live: ReturnType<typeof bindLiveExecution> | undefined;
@@ -149,6 +169,9 @@ export function buildSubagentFactory(
           () => recovery.run(identity.executionId, orchestrator, options),
         )
         : await orchestrator.executeAgentTurn(options);
+      if (model && !model.isCurrent()) {
+        return "Error: The subagent assignment is no longer authorized.";
+      }
       if (live?.cancelled) return "Sub-agent error: Run cancelled by operator.";
       if (result.ok) terminal = "completed";
       if (!result.ok) return `Sub-agent error: ${result.error}`;

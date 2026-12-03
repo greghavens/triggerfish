@@ -175,3 +175,18 @@ Enterprise admins have additional controls over the exec environment:
 - **Set resource limits** per agent (disk quota, CPU time, memory ceiling)
 - **Require approval** for all exec operations above a classification threshold
 - **Custom command denylist** beyond the default dangerous-command list
+
+## Choosing a subagent model
+
+The owner can ask Triggerfish to delegate a task to Claude or Codex. The
+`subagent` tool accepts `agent: claude` or `agent: codex`, a task, an optional
+task name, and relevant parent context. A comma-separated `tools` argument can
+narrow the delegated tool profile. The subagent uses the same workspace policy,
+tool hooks, cancellation, and result delivery as other Triggerfish subagents.
+
+Configure the Claude model under `models.providers.anthropic` and the Codex
+model under `models.providers.openai`. In `models.subagent_allowlists`, include
+the corresponding provider at each classification allowed to send assignments
+to it. For example, `{ INTERNAL: [anthropic, openai] }` enables both choices for
+INTERNAL assignments. The named model runs through Triggerfish using the provider
+API. It requires provider credentials and access to the configured model.
