@@ -63,6 +63,7 @@ export function createProviderRegistry(): LlmProviderRegistry {
   let defaultName: string | undefined;
   let defaultModel: string | undefined;
   let defaultVariant: string | undefined;
+  let systemOne: import("../core/types/system_one.ts").SystemOneProvider | undefined;
   let publicCompaction: LlmProvider | undefined;
 
   const registry: LlmProviderRegistry = {
@@ -123,6 +124,7 @@ export function createProviderRegistry(): LlmProviderRegistry {
       additionalModels = newModels;
       classificationOverrides = newRoutes;
       registry.setDefault(primary.name, primary.model, primary.variant);
+      systemOne = replacement.getSystemOne?.();
       publicCompaction = replacement.getPublicCompactionModel?.();
     },
 
@@ -141,6 +143,9 @@ export function createProviderRegistry(): LlmProviderRegistry {
       defaultModel = model;
       defaultVariant = variant;
     },
+
+    setSystemOne(provider) { systemOne = provider; },
+    getSystemOne: () => systemOne,
 
     setPublicCompactionModel(provider) {
       publicCompaction = provider;

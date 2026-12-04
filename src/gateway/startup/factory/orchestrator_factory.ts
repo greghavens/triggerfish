@@ -1,3 +1,4 @@
+import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
 import { pinSubagentModel } from "../../../agent/providers/subagent_model.ts";
 import { delegatedSubagentIdentity } from "./delegated_agent_recovery.ts";
 import { withReviewedAgentModel } from "../../../agent/providers/reviewed_agent_model.ts";
@@ -687,6 +688,7 @@ export function createOrchestratorFactory(
             },
           }
           : infra.hookRunner,
+        replyReviewer: configuredReplyReviewer(config.plugins?.["jev-no-bullshit"]),
         providerRegistry: ownerChat?.providerRegistry ?? subagentRegistry ??
           (eventRecipient?.profile
             ? withReviewedAgentModel(

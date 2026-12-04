@@ -173,12 +173,7 @@ interface PageArguments {
   outline?: string;
   preview?: boolean;
 }
-async function inIsolatedMain<T>(
-  page: Page,
-  check: () => void,
-  fn: (doc: Document, arg: PageArguments) => T,
-  arg: PageArguments,
-): Promise<T> {
+export async function isolatedMainDocument(page: Page) {
   const frame = page.mainFrame();
   if (
     !("isolatedRealm" in frame) || typeof frame.isolatedRealm !== "function"
@@ -186,7 +181,16 @@ async function inIsolatedMain<T>(
   const realm = frame.isolatedRealm() as {
     evaluateHandle: (f: () => Document) => Promise<JSHandle<Document>>;
   };
-  const doc = await realm.evaluateHandle(() => document);
+  return await realm.evaluateHandle(() => document);
+}
+
+async function inIsolatedMain<T>(
+  page: Page,
+  check: () => void,
+  fn: (doc: Document, arg: PageArguments) => T,
+  arg: PageArguments,
+): Promise<T> {
+  const doc = await isolatedMainDocument(page);
   try {
     check();
     return await doc.evaluate(fn, arg);

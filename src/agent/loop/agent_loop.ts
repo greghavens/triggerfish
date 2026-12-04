@@ -8,6 +8,7 @@
  * @module
  */
 
+import { reviewReply } from "../../plugin/reply_review.ts";
 import type {
   ClassificationLevel,
   Result,
@@ -290,6 +291,17 @@ async function forceTextOnlyResponse(
               "The worker reached its iteration limit while applying operator guidance",
           };
         }
+      }
+    }
+    if (!deadline && !signal?.aborted) {
+      const feedback = await reviewReply(ctx, completion.content);
+      if (feedback) {
+        addModelUsage(ctx.tokens, completion.usage);
+        ctx.history.push({ role: "assistant", content: completion.content }, {
+          role: "user",
+          content: feedback,
+        });
+        completion = await complete();
       }
     }
   } catch (error) {

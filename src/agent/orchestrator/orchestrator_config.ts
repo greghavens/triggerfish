@@ -39,6 +39,7 @@ export const SOFT_LIMIT_ITERATIONS = 20;
 
 /** Configuration for creating an orchestrator. */
 export interface OrchestratorConfig {
+  readonly replyReviewer?: false | "bundled" | "installed";
   readonly hookRunner: HookRunner;
   readonly toolApprovalContext?: ToolApprovalContext;
   readonly providerRegistry: LlmProviderRegistry;

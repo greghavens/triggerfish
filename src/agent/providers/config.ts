@@ -25,6 +25,7 @@ import type {
   ProviderConnections,
 } from "../../core/model_connection_config.ts";
 import { createGatewayProvider, usesGatewayTransport } from "./gateway.ts";
+import { resolveSystemOne } from "./system_one.ts";
 import { type RetryOptions, withRetry } from "./retry.ts";
 
 /** Provider block from triggerfish.yaml. */
@@ -47,6 +48,7 @@ export interface ClassificationModelRef {
 export interface ModelsConfig {
   readonly primary: PrimaryModelRef;
   readonly live_route_allowlists?: ModelProfileAllowlists;
+  readonly system_one?: import("../../core/model_connection_config.ts").SystemOneConfig;
   readonly public_compaction_model?: ClassificationModelRef;
   /** Optional vision model for describing images when the primary model lacks vision. */
   readonly vision?: string;
@@ -80,6 +82,8 @@ export function loadProvidersFromConfig(
     withRetry(provider, retryPolicy);
   const log = createLogger("providers");
   const providers = modelsConfig.providers;
+
+  registry.setSystemOne?.(resolveSystemOne(modelsConfig));
 
   for (const [name, connection] of Object.entries(providers ?? {})) {
     const defaultModel = (name === modelsConfig.primary.provider

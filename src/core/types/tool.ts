@@ -54,6 +54,7 @@ export interface BrowserFileTransfer {
 }
 
 export interface ToolExecutionContext {
+  readonly askSystemOne?: import("./system_one.ts").AskSystemOne;
   /** Ask the initiating authenticated owner to mark an immutable browser image. */
   readonly annotateBrowserPage?: (
     image: import("./browser_annotation.ts").BrowserAnnotationImage,

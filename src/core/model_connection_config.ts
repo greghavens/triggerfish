@@ -1,3 +1,10 @@
+/** Typed decision model used by browser control, compaction and plugins. */
+export interface SystemOneConfig {
+  readonly enabled?: boolean;
+  readonly provider?: string;
+  readonly model?: string;
+}
+
 export interface ModelVariantConfig {
   readonly contextWindow?: number;
   readonly maxTokens?: number;

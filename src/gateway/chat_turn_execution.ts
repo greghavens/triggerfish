@@ -124,6 +124,7 @@ export function assembleOrchestratorConfig(
     getOfferedToolPrompt: config.getOfferedToolPrompt,
     planManager: config.planManager,
     enableStreaming: config.enableStreaming,
+    replyReviewer: config.replyReviewer,
     debug: config.debug,
     visionProvider: config.visionProvider,
     toolClassifications: config.toolClassifications,

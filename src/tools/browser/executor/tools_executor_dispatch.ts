@@ -18,6 +18,7 @@ import {
   dispatchClick,
   dispatchClose,
   dispatchDescribe,
+  dispatchDescribedControl,
   dispatchNavigate,
   dispatchScroll,
   dispatchSelect,
@@ -71,6 +72,19 @@ async function routeBrowserToolCall(
   isCurrent: () => boolean,
   context?: ToolExecutionContext,
 ): Promise<string | null> {
+  if (
+    input.target !== undefined &&
+    (name === "browser_click" || name === "browser_type" ||
+      name === "browser_select")
+  ) {
+    return dispatchDescribedControl(
+      name,
+      tools,
+      input,
+      isCurrent,
+      context?.askSystemOne,
+    );
+  }
   switch (name) {
     case "browser_navigate":
       return dispatchNavigate(tools, input, context);

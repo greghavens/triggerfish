@@ -1,3 +1,5 @@
+import { pruneToolHistory, selectCheckpointText } from "../compactor/system_one_compaction.ts";
+import { authorizedSystemOne } from "../dispatch/system_one.ts";
 import {readAttachmentTool} from "../../core/image/attachment_inspection.ts";
 import { toolIsAvailable } from "../dispatch/session_tools.ts";
 import { imageModelRoute, resolveActiveToolList } from "./loop_types.ts";
@@ -221,18 +223,38 @@ function alignCompactorBudgetToSession(state: OrchestratorState): void {
 }
 
 /** Auto-compact history if approaching context limits. */
-function autoCompactHistory(
+async function autoCompactHistory(
   history: HistoryEntry[],
-  compactor: {
-    compact(h: HistoryEntry[], t?: number): readonly HistoryEntry[];
-  },
+  state: OrchestratorState,
   systemPromptTokens: number,
-): void {
-  const compacted = compactor.compact(history, systemPromptTokens);
-  if (compacted.length < history.length) {
-    history.length = 0;
-    history.push(...compacted);
+  session: SessionState,
+  signal?: AbortSignal,
+): Promise<void> {
+  const compactor = state.compactor;
+  let compacted = compactor.compact(history, systemPromptTokens);
+  if (compacted === history) return;
+  const ask = authorizedSystemOne(state.config, session, signal ?? new AbortController().signal, () => state.config.isToolSessionCurrent?.(session.id) ?? true);
+  if (ask) {
+    const original = [...history];
+    try {
+      let pruned: readonly HistoryEntry[] = original;
+      if (original.some(entry => entry.tool_calls?.length)) {
+        pruned = await pruneToolHistory(original, ask);
+      } else if (original.every(entry => typeof entry.content === "string" && ["user","assistant"].includes(entry.role))) {
+        const recent = original.at(-1)!;
+        const content = await selectCheckpointText(original.slice(0,-1), ask);
+        if (content) pruned = [{role:"user",content},recent];
+      }
+      // Use the paired transcript only when it fits the current context window.
+      if (compactor.compact(pruned, systemPromptTokens) === pruned) compacted = pruned;
+    } catch {
+      signal?.throwIfAborted();
+      log.debug("System One pruning unavailable");
+    }
+    signal?.throwIfAborted();
+    if (original.length !== history.length || original.some((entry,i) => history[i] !== entry)) return;
   }
+  history.splice(0, history.length, ...compacted);
 }
 
 /** Persist a user message to the message store. */
@@ -356,7 +378,7 @@ async function prepareAgentTurnContext(
   systemPrompt += visionAddendum;
 
   alignCompactorBudgetToSession(state);
-  autoCompactHistory(history, state.compactor, countTokens(systemPrompt));
+  await autoCompactHistory(history, state, countTokens(systemPrompt), session, signal);
   return { systemPrompt, history, activeUser };
 }
 

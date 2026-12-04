@@ -53,6 +53,7 @@ export interface PluginWorker {
   readonly execute: (
     name: string,
     input: Record<string, unknown>,
+    askSystemOne?: import("../core/types/system_one.ts").AskSystemOne,
   ) => Promise<string | null>;
   /** Terminate the worker. A later execute() respawns it. */
   readonly terminate: () => void;
@@ -165,7 +166,10 @@ export function createPluginWorker(opts: PluginWorkerOptions): PluginWorker {
   let ready: Promise<Result<void, string>> | null = null;
   let idCounter = 0;
 
-  function rpc(msg: Record<string, unknown>): Promise<RpcResponse> {
+  function rpc(
+    msg: Record<string, unknown>,
+    transfer: Transferable[] = [],
+  ): Promise<RpcResponse> {
     if (!worker) {
       return Promise.resolve({
         id: 0,
@@ -173,7 +177,7 @@ export function createPluginWorker(opts: PluginWorkerOptions): PluginWorker {
         error: "Plugin worker is not running",
       });
     }
-    return sendWorkerRequest(worker, pending, msg, ++idCounter);
+    return sendWorkerRequest(worker, pending, msg, ++idCounter, transfer);
   }
 
   function teardown(reason: string): void {
@@ -230,18 +234,35 @@ export function createPluginWorker(opts: PluginWorkerOptions): PluginWorker {
   }
 
   return {
-    execute: async (name, input) => {
+    execute: async (name, input, askSystemOne) => {
       const readiness = await ensureReady();
       if (!readiness.ok) {
         teardown(readiness.error);
         return `Plugin ${opts.pluginName} error: ${readiness.error}`;
       }
+      const channel = askSystemOne ? new MessageChannel() : undefined;
+      if (channel && askSystemOne) {
+        channel.port1.onmessage = async ({ data, ports }) => {
+          const reply = ports[0];
+          if (!reply) return;
+          try {
+            reply.postMessage({
+              result: await askSystemOne(data.state, data.questions),
+            });
+          } catch {
+            reply.postMessage({ error: "System One request failed" });
+          } finally {
+            reply.close();
+          }
+        };
+      }
       const resp = await rpc({
+        ...(channel && { systemOne: channel.port2 }),
         op: "exec",
         name,
         input,
         taint: opts.getSessionTaint(),
-      });
+      }, channel ? [channel.port2] : []).finally(() => channel?.port1.close());
       if (!resp.ok) {
         return `Plugin ${opts.pluginName} error: ${
           resp.error ?? "sandbox execution failed"
@@ -259,6 +280,7 @@ function sendWorkerRequest(
   pending: Map<number, PendingRpc>,
   msg: Record<string, unknown>,
   id: number,
+  transfer: Transferable[] = [],
 ): Promise<RpcResponse> {
   return new Promise<RpcResponse>((resolve) => {
     const timer = setTimeout(() => {
@@ -270,7 +292,7 @@ function sendWorkerRequest(
       });
     }, RPC_TIMEOUT_MS);
     pending.set(id, { resolve, timer });
-    worker.postMessage({ ...msg, id });
+    worker.postMessage({ ...msg, id }, transfer);
   });
 }
 

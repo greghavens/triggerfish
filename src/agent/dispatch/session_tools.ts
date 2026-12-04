@@ -1,3 +1,4 @@
+import { authorizedSystemOne } from "./system_one.ts";
 import {inspectFile} from "../../core/image/attachment_inspection.ts";
 /** Session-bound model-facing tools. Each registered callable owns its complete policy lifecycle. */
 import { captureOwnerSocket } from "../../core/owner_socket.ts";
@@ -240,6 +241,9 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
                       ("path" in input || "paths" in input)) ||
                     tool === "ask_user_question",
                   isDispatchCurrent: current,
+                  ...((["browser_click", "browser_type", "browser_select"].includes(tool) || tool.startsWith("plugin_")) && {
+                    askSystemOne: authorizedSystemOne(config, ctx.session, signal, current),
+                  }),
                   ...(subagentClassification !== undefined && {
                     subagentAuthority: {
                       classification: subagentClassification,

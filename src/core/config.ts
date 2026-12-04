@@ -92,6 +92,14 @@ export function enforceConfig(
   const connectionError = validateModelConnections(models.providers);
   if (connectionError) return { ok: false, error: connectionError };
 
+  const systemOne = models.system_one;
+  if (systemOne !== undefined && (!modelRecord(systemOne) ||
+    (systemOne.enabled !== undefined && typeof systemOne.enabled !== "boolean") ||
+    (systemOne.model !== undefined && !validModelId(systemOne.model)) ||
+    (systemOne.provider !== undefined && !isModelProfileName(systemOne.provider)))) {
+    return {ok: false, error: "Invalid models.system_one provider, model or enabled setting"};
+  }
+
   const compaction = models.public_compaction_model;
   if (
     compaction !== undefined && (!modelRecord(compaction) ||

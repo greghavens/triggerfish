@@ -219,6 +219,7 @@ export function recordToolCallsAndDetectLoop(
 
 /** Mutable nudge counter passed between iterations. */
 export interface NudgeState {
+  reviewed?: boolean;
   count: number;
   /**
    * Number of premature-EOS retries already attempted on this turn.

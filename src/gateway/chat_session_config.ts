@@ -142,6 +142,7 @@ export interface ChatSessionConfig {
   /** Plan manager for plan mode state tracking. */
   readonly planManager?: PlanManager;
   /** Enable streaming responses from the LLM provider. Default: true. */
+  readonly replyReviewer?: false | "bundled" | "installed";
   readonly enableStreaming?: boolean;
   /** Enable verbose logging of LLM responses to stderr. */
   readonly debug?: boolean;

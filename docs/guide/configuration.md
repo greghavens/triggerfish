@@ -693,6 +693,27 @@ or transport-specific `providerOptions`. For example, a `deep` variant on
 `models.public_compaction_model` references a configured provider and model
 for unconstrained PUBLIC history summarization.
 
+### System One models
+
+Triggerfish Gateway enables ARC Decisions automatically when it is the primary provider. It uses the gateway license and defaults to `arc-decisions-0.1`. To disable it, set `models.system_one.enabled` to `false`.
+
+To use Jev directly with another primary model, add these entries to your existing `models` section:
+
+```yaml
+system_one:
+  provider: typesafe
+  model: jev-latest
+providers:
+  typesafe:
+    apiKey: secret:provider:typesafe:apiKey
+```
+
+A direct TypeSafe connection also accepts `TYPESAFE_API_KEY`. To use another System One-compatible service, set `provider` to its configured provider name and supply its full POST URL in `models.providers.<name>.endpoint` and token in `apiKey`.
+
+The managed browser can click, fill a field, or select an option by control description. Context compaction can keep relevant tool calls and results verbatim. The bundled jev-no-bullshit reviewer checks proposed replies against recorded actions and can request one revision per turn. It requires Python 3.10 or later. Set `plugins.jev-no-bullshit.enabled: false` to disable review independently.
+
+These auxiliary requests use unconstrained PUBLIC sessions. Explicit classification routes take precedence. Plugins can declare `systemOne: true` in their manifest and use the third argument of their tool executor, `askSystemOne(state, questions)`, when the host supplies it.
+
 ## Project configuration
 
 ```yaml

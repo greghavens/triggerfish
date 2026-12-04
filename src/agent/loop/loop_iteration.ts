@@ -8,6 +8,7 @@
  * @module
  */
 
+import { reviewReply } from "../../plugin/reply_review.ts";
 import { SOURCE_READ_REQUIRED } from "../dispatch/source_bound_turn.ts";
 import type { Result } from "../../core/types/classification.ts";
 import { parseNativeToolCalls } from "../dispatch/tool_format.ts";
@@ -222,6 +223,14 @@ async function handleNoToolCallsIteration(
     }
   }
 
+  const feedback = await reviewReply(ctx, finalText, iter.completion.model);
+  if (feedback) {
+    ctx.history.push({ role: "assistant", content: finalText }, {
+      role: "user",
+      content: feedback,
+    });
+    return { action: "continue" };
+  }
   const result = await deliverFinalResponse(
     finalText,
     ctx.toolPersistence

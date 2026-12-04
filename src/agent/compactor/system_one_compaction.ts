@@ -1,0 +1,126 @@
+import {
+  collectToolCalls,
+  compact,
+  type Message,
+  type ToolUse,
+} from "fast-jev-compaction";
+import type { HistoryEntry } from "../orchestrator/orchestrator_types.ts";
+import { extractText } from "../../core/image/content.ts";
+import type { AskSystemOne } from "../../core/types/system_one.ts";
+
+function nativeCall(value: unknown): ToolUse {
+  const call = value as {
+    id?: string;
+    function?: { name?: string; arguments?: string };
+  };
+  if (!call?.id || !call.function?.name) {
+    throw new Error("Unrecognized tool call");
+  }
+  return {
+    tool_use_id: call.id,
+    tool: call.function.name,
+    input: { arguments: call.function.arguments ?? "" },
+  };
+}
+
+/** Apply paired call decisions to original records, retaining attachments and native metadata. */
+export async function pruneToolHistory(
+  history: readonly HistoryEntry[],
+  ask: AskSystemOne,
+) {
+  const messages: Message[] = history.map((entry) => ({
+    role: entry.role === "assistant" ? "assistant" : "user",
+    text: entry.role === "tool" ? "" : extractText(entry.content),
+    toolUses: (entry.tool_calls ?? []).map(nativeCall),
+    ...(entry.tool_call_id &&
+      {
+        toolResults: [{
+          tool_use_id: entry.tool_call_id,
+          text: extractText(entry.content),
+        }],
+      }),
+  }));
+  const ids = messages.flatMap((message) =>
+    message.toolUses.map((call) => call.tool_use_id)
+  );
+  const resultIds = messages.flatMap((message) =>
+    message.toolResults?.map((result) => result.tool_use_id) ?? []
+  );
+  if (
+    new Set(ids).size !== ids.length ||
+    new Set(resultIds).size !== resultIds.length
+  ) {
+    throw new Error("Ambiguous tool call IDs in history");
+  }
+  const calls = collectToolCalls(messages, 6);
+  const result = await compact(messages, { ask }, {
+    preserveRecentMessages: 6,
+  });
+  const decisions = new Map(result.decisions.map((d) => [d.id, d.action]));
+  const drop = new Map<number, Set<string>>();
+  const results = new Map<number, HistoryEntry | null>();
+  for (const call of calls) {
+    const action = decisions.get(call.id);
+    if (action === "drop_call") {
+      const removed = drop.get(call.callIndex) ?? new Set<string>();
+      removed.add(call.tool_use_id);
+      drop.set(call.callIndex, removed);
+      results.set(call.resultIndex, null);
+    } else if (action === "drop_result") {
+      const entry = history[call.resultIndex];
+      const text = extractText(entry.content);
+      if (text.length > 420) {
+        results.set(call.resultIndex, {
+          ...entry,
+          content: text.slice(0, 300) +
+            "\n[Tool result truncated during compaction]",
+        });
+      }
+    }
+  }
+  return history.flatMap((entry, index) => {
+    if (results.has(index)) return results.get(index) ?? [];
+    const removed = drop.get(index);
+    if (!removed) return entry;
+    const calls = entry.tool_calls!.filter((call) =>
+      !removed.has(nativeCall(call).tool_use_id)
+    );
+    if (calls.length) return { ...entry, tool_calls: calls };
+    if (!entry.content.length) return [];
+    const { tool_calls: _calls, ...text } = entry;
+    return text;
+  });
+}
+
+/** Durable owner checkpoints store one text record. Select verbatim passages for that format. */
+export async function selectCheckpointText(
+  history: readonly HistoryEntry[],
+  ask: AskSystemOne,
+) {
+  const passages = history.map(({ role, content }) =>
+    role + ": " + extractText(content)
+  );
+  // Oversized projections go to the existing summarizer, which budgets its own digest.
+  if (passages.length < 3 || passages.join("\n").length > 64000) return;
+  const questions = Object.fromEntries(
+    passages.slice(0, -1).map((_, i) => ["m" + i, {
+      type: "noul" as const,
+      instructions:
+        `Does passage ${i} contain a constraint, decision, fact or unfinished work still needed to continue the latest request?`,
+    }]),
+  );
+  const { answers } = await ask({ passages }, questions);
+  const selected = passages.filter((_, i) => {
+    if (i === passages.length - 1) return true;
+    const answer = answers["m" + i];
+    if (!answer || !("noul" in answer)) {
+      throw new Error("Missing passage judgment");
+    }
+    return answer.noul >= 0.5;
+  });
+  const text = "[Conversation excerpts — continue from here]\n" +
+    selected.join("\n\n");
+  return selected.length < passages.length && text.length <= 8000
+    ? text
+    : undefined;
+}

@@ -8,6 +8,7 @@
  * @module
  */
 
+import { reviewEnabled } from "../../plugin/reply_review.ts";
 import type {
   LlmCompletionResult,
   LlmStreamChunk,
@@ -117,7 +118,7 @@ function authorizeReplyChunks(ctx: AgentLoopContext) {
   const { onReplyChunk, signal, session, targetClassification } = ctx;
   const { config, sourceBoundTurn } = ctx.state;
   if (
-    !onReplyChunk || ctx.toolPersistence || ctx.workerBoundary ||
+    !onReplyChunk || reviewEnabled(ctx) || ctx.toolPersistence || ctx.workerBoundary ||
     sourceBoundTurn?.active || !config.hookRunner.canStreamOutput?.()
   ) return undefined;
 

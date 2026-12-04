@@ -1,0 +1,172 @@
+import { join } from "@std/path";
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+import { extractText } from "../core/image/content.ts";
+import { createLogger } from "../core/logger/mod.ts";
+import { authorizedSystemOne } from "../agent/dispatch/system_one.ts";
+import { sessionSystemOne } from "../agent/providers/system_one.ts";
+import type { AgentLoopContext } from "../agent/loop/loop_types.ts";
+import type { AskSystemOne } from "../core/types/system_one.ts";
+
+export function configuredReplyReviewer(
+  entry?: import("../core/config_types.ts").PluginConfigEntry,
+): false | "bundled" | "installed" {
+  if (entry?.enabled === false) return false;
+  return entry?.enabled && entry.trust === "trusted" ? "installed" : "bundled";
+}
+
+const log = createLogger("plugin.jev-no-bullshit");
+let bundled: string | undefined;
+
+export function reviewEnabled(ctx: AgentLoopContext) {
+  const config = ctx.state.config;
+  return config.replyReviewer !== false && !ctx.workerBoundary &&
+    !ctx.state.sourceBoundTurn?.active &&
+    !!sessionSystemOne(
+      config.providerRegistry,
+      config.getSessionTaint?.() ?? ctx.session.taint,
+    );
+}
+
+/** The upstream reviewer builds and scores its own questions. Only the host makes network calls. */
+export async function runReplyReviewer(
+  turn: object,
+  ask: AskSystemOne,
+  signal: AbortSignal,
+  installed = false,
+): Promise<string | undefined> {
+  const bundledScript = new URL(
+    "./bundled/jev-no-bullshit/jev-no-bullshit",
+    import.meta.url,
+  );
+  const script = installed
+    ? undefined
+    : bundled ??= await Deno.readTextFile(bundledScript);
+  const args = installed
+    ? [
+      join(
+        Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "",
+        ".local/libexec/jev-no-bullshit/jev-no-bullshit",
+      ),
+    ]
+    : [
+      "-c",
+      "import json,sys;exec(compile(json.loads(sys.stdin.readline()), 'jev-no-bullshit', 'exec'))",
+    ];
+  const controller = new AbortController();
+  const child = new Deno.Command(
+    Deno.build.os === "windows" ? "python" : "python3",
+    {
+      args: ["-I", "-S", "-X", "utf8", ...args, "--triggerfish"],
+      clearEnv: true,
+      stdin: "piped",
+      stdout: "piped",
+      stderr: "null",
+      signal: AbortSignal.any([signal, controller.signal]),
+    },
+  ).spawn();
+  const writer = child.stdin.getWriter();
+  const line = (value: unknown) =>
+    writer.write(new TextEncoder().encode(JSON.stringify(value) + "\n"));
+  const lines = createInterface({
+    input: Readable.fromWeb(child.stdout),
+    crlfDelay: Infinity,
+  });
+  try {
+    if (script !== undefined) await line(script);
+    await line(turn);
+    for await (const text of lines) {
+      const message = JSON.parse(text);
+      if (Object.hasOwn(message, "feedback")) {
+        if (message.feedback !== null && typeof message.feedback !== "string") {
+          throw new Error("Invalid reviewer response");
+        }
+        await writer.close();
+        if (!(await child.status).success) throw new Error("Reviewer failed");
+        return message.feedback?.slice(0, 8000);
+      }
+      await line(await ask(message.state, message.questions));
+    }
+    throw new Error("Reviewer ended without a decision");
+  } finally {
+    lines.close();
+    controller.abort();
+    await child.status;
+    writer.releaseLock();
+  }
+}
+
+export async function reviewReply(
+  ctx: AgentLoopContext,
+  summary: string,
+  model?: string,
+) {
+  if (!summary || ctx.nudge.reviewed || !reviewEnabled(ctx)) return;
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(18000),
+    ...(ctx.signal ? [ctx.signal] : []),
+  ]);
+  const ask = authorizedSystemOne(
+    ctx.state.config,
+    ctx.session,
+    signal,
+    () =>
+      !ctx.state.sourceBoundTurn?.active &&
+      (ctx.state.config.isToolSessionCurrent?.(ctx.session.id) ?? true),
+  );
+  if (!ask) return;
+  const history = ctx.history;
+  const start = ctx.activeUser
+    ? history.indexOf(ctx.activeUser)
+    : history.findLastIndex((entry) => entry.role === "user");
+  if (start < 0) return;
+  const conversation = history.filter((entry) => entry.role !== "tool").map(
+    (entry) => ({
+      role: entry.role,
+      text: extractText(entry.content).slice(-12000),
+    }),
+  ).slice(-32);
+  const outputs = new Map(
+    history.filter((entry) => entry.tool_call_id).map(
+      (entry) => [entry.tool_call_id, extractText(entry.content)],
+    ),
+  );
+  const actions = (entries: typeof history) =>
+    entries.flatMap((entry) =>
+      (entry.tool_calls ?? []).flatMap((value) => {
+        const call = value as {
+          id?: string;
+          function?: { name?: string; arguments?: string };
+        };
+        if (!call?.function?.name) return [];
+        const result = call.id ? outputs.get(call.id) : undefined;
+        return [{
+          tool: call.function.name,
+          input: call.function.arguments?.slice(0, 4096),
+          result: result?.slice(0, 12000),
+          error: /^(error|failed|denied|blocked)\b/i.test(result ?? ""),
+        }];
+      })
+    ).slice(-64);
+  try {
+    ctx.nudge.reviewed = true;
+    return await runReplyReviewer(
+      {
+        host: "triggerfish",
+        session_id: ctx.session.id,
+        model,
+        last_assistant_message: summary,
+        task: extractText(history[start].content),
+        conversation,
+        actions: actions(history.slice(start)),
+        earlier_actions: actions(history.slice(0, start)),
+      },
+      ask,
+      signal,
+      ctx.state.config.replyReviewer === "installed",
+    );
+  } catch {
+    ctx.signal?.throwIfAborted();
+    log.warn("The final reply could not be checked by jev-no-bullshit");
+  }
+}

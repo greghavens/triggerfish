@@ -91,6 +91,46 @@ export async function dispatchDescribe(
   return await describeBrowserPage(prompt, snap.value.screenshot, isCurrent);
 }
 
+/** Use the authorized decision model for semantic targets. Form values stay in the browser. */
+export async function dispatchDescribedControl(
+  name: "browser_click" | "browser_type" | "browser_select",
+  tools: BrowserTools,
+  input: Record<string, unknown>,
+  current: () => boolean,
+  ask?: ToolExecutionContext["askSystemOne"],
+) {
+  if (
+    input.selector !== undefined || typeof input.target !== "string" ||
+    !input.target.trim() || input.target.length > 500
+  ) {
+    return "Error: Provide one control description or selector.";
+  }
+  if (!tools.actOnTarget || !ask) {
+    return "Error: Target selection requires System One. Use a selector.";
+  }
+  const field = name === "browser_type" ? input.text : input.value;
+  if (name !== "browser_click" && typeof field !== "string") {
+    return "Error: Missing text or option value.";
+  }
+  const action = name === "browser_click" ? { kind: "click" as const } : {
+    kind: name === "browser_type" ? "type" as const : "select" as const,
+    value: field as string,
+  };
+  try {
+    await tools.actOnTarget(
+      action,
+      input.target,
+      (state, questions) => ask(state, questions, current),
+      current,
+    );
+    if (action.kind === "type") return "Typed into " + input.target;
+    if (action.kind === "select") return "Selected option in " + input.target;
+    return "Clicked: " + input.target;
+  } catch {
+    return "Error: Could not act on a current browser target. Use a selector.";
+  }
+}
+
 /** Handle browser_click: validate selector and click. */
 export async function dispatchClick(
   tools: BrowserTools,

@@ -13,6 +13,7 @@
  * @module
  */
 
+import { actOnDescribedControl } from "./system_one_control.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { needsBrowserProfileAuthority } from "../../../core/security/browser_preferences.ts";
 import {
@@ -386,6 +387,8 @@ export function createBrowserTools(config: BrowserToolsConfig): BrowserTools {
     snapshot(includeScreenshot) {
       return captureBrowserSnapshot(page, includeScreenshot);
     },
+
+    actOnTarget: (action, target, ask, current) => actOnDescribedControl(page, action, target, ask, current),
 
     async click(
       selector: string,

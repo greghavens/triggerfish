@@ -36,6 +36,13 @@ function buildSnapshotDef(): ToolDefinition {
   };
 }
 
+const describedTarget = {
+  type: "string",
+  required: false,
+  description:
+    "Describe the visible control when using System One. Supply target or selector.",
+};
+
 function buildClickDef(): ToolDefinition {
   return {
     name: "browser_click",
@@ -44,13 +51,14 @@ function buildClickDef(): ToolDefinition {
       "and Puppeteer text selectors. To click by visible text use: a::-p-text(Deepgram). " +
       "NEVER use :contains() — it is not a valid CSS selector.",
     parameters: {
+      target: describedTarget,
       selector: {
         type: "string",
         description:
           "Selector for the element. Use CSS (#id, .class, tag[attr]) or " +
           "Puppeteer text selector (::-p-text(visible text)) to match by content. " +
           "Do NOT use :contains() — it is invalid.",
-        required: true,
+        required: false,
       },
     },
   };
@@ -61,10 +69,11 @@ function buildTypeDef(): ToolDefinition {
     name: "browser_type",
     description: "Type text into an input element by CSS selector.",
     parameters: {
+      target: describedTarget,
       selector: {
         type: "string",
         description: "CSS selector of the input element",
-        required: true,
+        required: false,
       },
       text: { type: "string", description: "The text to type", required: true },
     },
@@ -76,10 +85,11 @@ function buildSelectDef(): ToolDefinition {
     name: "browser_select",
     description: "Select a value in a dropdown by CSS selector.",
     parameters: {
+      target: describedTarget,
       selector: {
         type: "string",
         description: "CSS selector of the select element",
-        required: true,
+        required: false,
       },
       value: {
         type: "string",
@@ -224,7 +234,7 @@ When the user says "open Brave", "open Chrome", or "open a browser tab", use bro
 
 ### Clicking Elements
 
-Use CSS selectors: \`#id\`, \`.class\`, \`button[type="submit"]\`, \`a[href="/path"]\`.
+With System One, pass a visible control description as target to browser_click, browser_type or browser_select. For an exact element, use CSS selectors: \`#id\`, \`.class\`, \`button[type="submit"]\`, \`a[href="/path"]\`.
 
 To click by visible text, use Puppeteer text selectors:
 - \`a::-p-text(Deepgram)\` — click a link containing "Deepgram"

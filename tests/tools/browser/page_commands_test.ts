@@ -31,7 +31,7 @@ Deno.test({
     const dir = await Deno.makeTempDir();
     const html =
       `<!doctype html><meta charset=utf-8><p id="title">Visible sample</p>
-      <input type="checkbox" id="check"><input id="field"><button id="button">click</button>
+      <input type="checkbox" id="check"><input id="field" placeholder="Search"><select aria-label="Region" id="region"><option>East</option><option>West</option></select><button id="button">click</button>
       <button id="confirm" onclick="document.querySelector('#answer').textContent=String(confirm('OK?'))">confirm</button><span id="answer"></span>
       <div draggable="true" id="source">from</div><div id="drop">to</div>
       <script>
@@ -107,6 +107,21 @@ Deno.test({
         "Error:",
       );
       assert((await tools.navigate(first)).ok);
+      const choose = (label: string): NonNullable<import("../../../src/core/types/system_one.ts").AskSystemOne> =>
+        async (state, questions) => {
+          const target = questions.target;
+          assert(target.type === "choice");
+          assert(!JSON.stringify({state, questions}).includes("private field value"));
+          const id = Object.keys(target.criteria).find(id => target.criteria[id] === label);
+          assert(id);
+          return {answers:{target:{type:"choice", choice:id, confidence:1, probabilities:{[id]:1}}}};
+        };
+      assertStringIncludes(await run("browser_click", {url:first, target:"the plain click button"}, {askSystemOne:choose("click")}) ?? "", "Clicked:");
+      assertStringIncludes(await run("browser_type", {url:first, target:"search box",text:"private field value"}, {askSystemOne:choose("Search")}) ?? "", "Typed into");
+      assertStringIncludes(await run("browser_select", {url:first, target:"region", value:"West"}, {askSystemOne:choose("Region")}) ?? "", "Selected");
+      assertEquals(await page.$eval("#region", el => (el as HTMLSelectElement).value),"West");
+      assertEquals(await page.$eval("#field", el => (el as HTMLInputElement).value),"private field value");
+      await page.$eval("#field", el => { (el as HTMLInputElement).value = ""; });
       await page.evaluate(() => {
         console.log("console fixture");
         console.warn("warning fixture", 17);

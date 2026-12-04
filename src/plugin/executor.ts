@@ -17,6 +17,7 @@ const log = createLogger("plugin-executor");
 type SubsystemExecutor = (
   name: string,
   input: Record<string, unknown>,
+  context?: import("../core/types/tool.ts").ToolExecutionContext,
 ) => Promise<string | null>;
 
 /**
@@ -31,6 +32,7 @@ export function createPluginExecutor(
   return async (
     name: string,
     input: Record<string, unknown>,
+    context?: import("../core/types/tool.ts").ToolExecutionContext,
   ): Promise<string | null> => {
     const decoded = decodePluginToolName(name, registry.getPluginNames());
     if (!decoded) return null;
@@ -51,6 +53,12 @@ export function createPluginExecutor(
       tool: decoded.toolName,
     });
 
-    return await plugin.executor(decoded.toolName, input);
+    return await plugin.executor(
+      decoded.toolName,
+      input,
+      plugin.loaded.exports.manifest.systemOne
+        ? context?.askSystemOne
+        : undefined,
+    );
   };
 }

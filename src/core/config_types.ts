@@ -280,6 +280,7 @@ export interface TriggerFishConfig {
       readonly model?: string;
     };
     readonly vision?: string;
+    readonly system_one?: import("./model_connection_config.ts").SystemOneConfig;
     /** Optional summarizer for PUBLIC history when routing is otherwise unconstrained. */
     readonly public_compaction_model?: {
       readonly provider: string;

@@ -31,6 +31,7 @@ interface WorkerRequest {
   readonly taint?: ClassificationLevel;
   readonly name?: string;
   readonly input?: Record<string, unknown>;
+  readonly systemOne?: MessagePort;
 }
 
 /** Serializable subset of a plugin's exports sent back on load. */
@@ -99,9 +100,25 @@ async function handleInit(
 async function handleExec(
   name: string,
   input: Record<string, unknown>,
+  port?: MessagePort,
 ): Promise<string | null> {
   if (!executor) throw new Error("Plugin executor not initialized before exec");
-  return await executor(name, input);
+  const ask: import("../core/types/system_one.ts").AskSystemOne | undefined =
+    port && ((state, questions) =>
+      new Promise((resolve, reject) => {
+        const reply = new MessageChannel();
+        reply.port1.onmessage = ({ data }) => {
+          reply.port1.close();
+          if (data.error) reject(new Error(data.error));
+          else resolve(data.result);
+        };
+        port.postMessage({ state, questions }, [reply.port2]);
+      }));
+  try {
+    return await executor(name, input, ask);
+  } finally {
+    port?.close();
+  }
 }
 
 async function dispatchRequest(req: WorkerRequest): Promise<unknown> {
@@ -113,7 +130,7 @@ async function dispatchRequest(req: WorkerRequest): Promise<unknown> {
       return await handleInit(req.pluginName ?? "", req.config ?? {});
     case "exec":
       currentTaint = req.taint ?? currentTaint;
-      return await handleExec(req.name ?? "", req.input ?? {});
+      return await handleExec(req.name ?? "", req.input ?? {}, req.systemOne);
     default:
       throw new Error(`Plugin worker received unknown operation: ${req.op}`);
   }

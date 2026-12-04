@@ -20,6 +20,7 @@ import type { ToolDefinition } from "../core/types/tool.ts";
 export type PluginToolExecutor = (
   name: string,
   input: Record<string, unknown>,
+  askSystemOne?: import("../core/types/system_one.ts").AskSystemOne,
 ) => Promise<string | null>;
 
 /** Legacy sandbox requests are recognized but cannot execute in-process. */
@@ -44,6 +45,8 @@ export interface PluginManifest {
   /** Requested trust level. Must be granted by user config to take effect. */
   readonly trust: PluginTrustLevel;
   /** Declared network needs; trusted in-process execution does not enforce this list. */
+  /** Request the host-mediated decision model during an authorized invocation. */
+  readonly systemOne?: boolean;
   readonly declaredEndpoints: readonly string[];
 }
 

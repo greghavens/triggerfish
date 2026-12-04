@@ -124,6 +124,7 @@ export function validatePluginManifest(
       description: m.description as string,
       classification: classResult.value,
       trust,
+      ...(m.systemOne === true && {systemOne:true}),
       declaredEndpoints: m.declaredEndpoints as string[],
     },
   };

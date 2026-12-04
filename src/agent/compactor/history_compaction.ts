@@ -1,3 +1,9 @@
+import {
+  pruneToolHistory,
+  selectCheckpointText,
+} from "./system_one_compaction.ts";
+import { sessionSystemOne } from "../providers/system_one.ts";
+import type { AskSystemOne } from "../../core/types/system_one.ts";
 /**
  * Session history compaction strategies.
  *
@@ -102,6 +108,37 @@ export async function compactSessionHistory(
       ? providerRegistry.getPublicCompactionModel?.()
       : undefined;
   const provider = utility ?? ordinary;
+  const systemOne = sessionSystemOne(providerRegistry, taint);
+  if (systemOne && history.length > 2) {
+    const prior = [...history];
+    const ask: AskSystemOne = (state, questions) =>
+      systemOne.ask(state, questions, signal, sessionId);
+    let compacted: readonly HistoryEntry[] | undefined;
+    try {
+      if (history.some((entry) => entry.tool_calls?.length)) {
+        compacted = await pruneToolHistory(prior, ask);
+      } else {
+        const content = await selectCheckpointText(prior, ask);
+        if (content) compacted = [{ role: "user", content }];
+      }
+    } catch {
+      signal?.throwIfAborted();
+      log.debug("System One compaction unavailable");
+    }
+    signal?.throwIfAborted();
+    if (prior.length !== history.length || prior.some((entry, i) => history[i] !== entry)) {
+      throw new Error("History changed during compaction");
+    }
+    if (compacted && estimateHistoryTokens(compacted) < tokensBefore) {
+      history.splice(0, history.length, ...compacted);
+      return {
+        messagesBefore,
+        messagesAfter: history.length,
+        tokensBefore,
+        tokensAfter: estimateHistoryTokens(history),
+      };
+    }
+  }
 
   if (!provider) {
     log.debug(
