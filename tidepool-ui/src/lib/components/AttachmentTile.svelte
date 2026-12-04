@@ -27,7 +27,7 @@
       const source = reply.source as ImageContentBlock["source"] | undefined;
       if (source?.type !== "base64") return;
       const preview = attachment.kind === "file"
-        ? await documentThumbnail(source.data)
+        ? await documentThumbnail(source.data,attachment.name)
         : (await withThumbnail({ type: "image", source })).thumbnail;
       if (active) restored = preview;
     }

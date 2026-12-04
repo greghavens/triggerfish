@@ -106,13 +106,14 @@ async function readAttachment(
   }
   const data = Buffer.from(bytes).toString("base64");
   const mime = chatImageMediaType(name);
+  const origin = await Deno.realPath(path);
   return mime && data
     ? {
       type: "image",
-      name,
+      name, origin,
       source: { type: "base64", media_type: mime, data },
     }
-    : { type: "file", name, data };
+    : { type: "file", name, data, origin };
 }
 
 export async function resolveCliChatContent(

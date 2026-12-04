@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import ClassificationSources from "./ClassificationSources.svelte";
+  import type { SourceSettings } from "../../../../src/core/types/source_settings.ts";
   import SectionContent from "./SectionContent.svelte";
   import HexLoader from "../../lib/components/HexLoader.svelte";
   import {
@@ -19,7 +21,7 @@
   <div class="settings-main">
     <div class="settings-header">
       <h1>{settingsLabels[getActiveSection()]}</h1>
-      <span class="readonly-badge">Read Only</span>
+      {#if getActiveSection()!=="classification"}<span class="readonly-badge">Read Only</span>{/if}
     </div>
     <div class="settings-body">
       {#if getLoading()}
@@ -27,7 +29,9 @@
           <HexLoader />
         </div>
       {:else if getSectionData()}
-        <SectionContent section={getActiveSection()} data={getSectionData()!} />
+        {#if getActiveSection()==="classification" && getSectionData()?.sourceSettings}
+          <ClassificationSources settings={getSectionData()!.sourceSettings as SourceSettings}/>
+        {:else}<SectionContent section={getActiveSection()} data={getSectionData()!} />{/if}
       {/if}
     </div>
   </div>

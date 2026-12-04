@@ -480,6 +480,8 @@ export interface TriggerFishConfig {
     };
   };
   readonly filesystem?: {
+    readonly clipboard?: string;
+    readonly uploads?: string;
     readonly default?: string;
     readonly paths?: Readonly<Record<string, string>>;
   };

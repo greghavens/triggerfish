@@ -1,5 +1,7 @@
 /// <reference lib="deno.worker" />
+import {visualAttachment,resizePixels} from "./visual_attachment.ts";
 import { PDFiumLibrary, type PDFiumPage } from "@hyzyla/pdfium/inline";
+import {OfficeParser} from "officeparser/slim";
 import { Ream } from "reamkit";
 import jpeg from "jpeg-js";
 import type { DocumentRequest, DocumentResult } from "./document_processing.ts";
@@ -42,14 +44,42 @@ async function processDocument(
     atob(request.data),
     (c) => c.charCodeAt(0),
   );
+  const extension=request.name?.split(".").at(-1)?.toLowerCase();
+  if(extension==="rtf" || extension==="odt" || extension==="ods" || extension==="odp"){
+    const ast=await OfficeParser.parseOffice(data,{fileType:extension,ocr:false,extractAttachments:true});
+    const converted=await ast.to(extension==="ods"?"xlsx":extension==="odp"?"pptx":"docx");
+    const value:unknown=converted.value; if(!(value instanceof Uint8Array))throw Error("Document conversion failed"); data=value;
+  }
+  if(/\.(heic|heif|svg)$/i.test(request.name??"")){
+    const pixels=await visualAttachment(data,request);
+    const bitmap=resizePixels(pixels,request.mode==="thumbnail"?244:1440,request.mode==="thumbnail");
+    if(request.mode==="thumbnail") result.thumbnail={side:bitmap.width,pixels:bitmap.data};
+    else {const jpegData=base64(jpeg.encode(bitmap,82).data);if(jpegData.length<=request.imageLimit)result.reading.pages.push({number:1,jpeg:jpegData});else result.reading.status="limited";}
+    return result;
+  }
   if (!new TextDecoder().decode(data.subarray(0, 1024)).includes("%PDF-")) {
     const office = Ream.parse(data);
     if (
-      request.mode === "read" &&
+      request.mode === "read" && request.page===undefined &&
       office.sheet?.sheets.some((sheet) =>
         sheet.grid.cells.some((cell) => cell.rawValue || cell.inlineText)
       )
     ) {
+      if(request.sheet || request.start || request.count || request.column){
+        const sheet=request.sheet?office.sheet.sheets.find(s=>s.name===request.sheet):office.sheet.sheets[0];
+        if(!sheet)throw Error("Worksheet not found");
+        const cells=sheet.grid.cells;
+        const value=(c:typeof cells[number])=>c.type==="s"?office.sheet!.sharedStrings[Number(c.rawValue)]??"":c.inlineText??c.rawValue;
+        const headerRow=cells.reduce((n,c)=>Math.min(n,c.row),Infinity);
+        const column=request.column?cells.find(c=>c.row===headerRow && value(c)===request.column)?.column:undefined;
+        if(request.column && column===undefined)throw Error("Column not found");
+        const first=headerRow+(request.start??1),end=first+(request.count??100);
+        const rows=new Map<number,string[]>();
+        for(const c of cells)if((c.row===headerRow || c.row>=first && c.row<end) && (column===undefined || column===c.column)){
+          const row=rows.get(c.row)??[];row.push(value(c));rows.set(c.row,row);
+        }
+        result.excerpt=[sheet.name,...[...rows].map(([i,row])=>"Row "+(i+1)+": "+JSON.stringify(row))].join("\n").slice(0,request.textLimit);return result;
+      }
       const markdown = new TextDecoder().decode(await office.convert("md"));
       if (markdown.trim()) {
         result.excerpt = markdown.slice(0, request.textLimit);
@@ -67,7 +97,8 @@ async function processDocument(
     const pdf = await pdfium.loadDocument(data);
     try {
       let text = "", imageBudget = request.imageLimit;
-      for (let i = 0; i < pdf.getPageCount(); i++) {
+      if(request.page && request.page>pdf.getPageCount()) throw Error("Page exceeds document length");
+      for (let i = (request.page??1)-1; i < (request.page??pdf.getPageCount()); i++) {
         const page = pdf.getPage(i);
         try {
           if (request.mode === "thumbnail") {
@@ -80,7 +111,8 @@ async function processDocument(
             const space = Math.max(0, request.textLimit - text.length);
             text += entry.slice(0, space);
             if (entry.length > space) result.reading.status = "limited";
-          } else {
+          }
+          if (!words || request.visual) {
             if (result.reading.pages.length < 8 && imageBudget > 0) {
               const image = base64(
                 jpeg.encode(await renderPage(page, false), 80).data,

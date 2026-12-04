@@ -53,6 +53,8 @@ export interface ConfirmModeState {
 
 /** Mutable refs shared between the WS router and the keypress loop. */
 export interface WsRouterState {
+  intakeNonce?: string;
+  clipboardRequest?: {id:string;finish:(ticket?:string,error?:string)=>void};
   ownerQuestionNonce?: string;
   isProcessing: boolean;
   passwordMode: PasswordModeState | null;

@@ -1,3 +1,4 @@
+import {deployedInputLevel} from "../core/security/chat_intake.ts";
 import { registerSentinelInteractiveTurn } from "./sentinel_interactive_turns.ts";
 import { readSentinelAssessment } from "../sentinel/assessment_store.ts";
 import { observeSentinelAssessmentInterruption } from "../sentinel/assessment_interruptions.ts";
@@ -134,6 +135,7 @@ export function createSentinelSocketMode(
       const sendCurrent: ChatEventSender = (event) => {
         if (!signal.aborted && generation === turnGeneration) send(event);
       };
+      if(enabled && ["RESTRICTED","CONFIDENTIAL"].includes(deployedInputLevel(content))){sendCurrent({type:"error",message:"This input exceeds Sentinel’s INTERNAL session classification."});return true;}
       const attached = chatAttachments(content).length > 0;
       const text = extractText(content).trim();
       if (attached) {

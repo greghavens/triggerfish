@@ -1,3 +1,4 @@
+import {configureChatIntake} from "../../core/security/chat_intake.ts";
 /**
  * Configuration bootstrap phase for gateway startup.
  *
@@ -317,5 +318,6 @@ export async function bootstrapConfigAndLogging(): Promise<BootstrapResult> {
     }
   }
   const finalLog = reinitializeLoggerFromConfig(config, fileWriter);
+  configureChatIntake(config, baseDir);
   return { baseDir, config, log: finalLog };
 }

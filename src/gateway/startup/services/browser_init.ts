@@ -49,6 +49,7 @@ export function buildBrowserDomainPolicyFromConfig(
   });
   return {
     ...deployment,
+    getClassification(url:string) { return createBrowserDomainPolicy({allowList:[], denyList:[], classifications:Object.fromEntries((config.web?.domains?.classifications ?? []).map(c => [c.pattern,c.classification]))}).getClassification(url); },
     isAllowed(url: string) {
       return deployment.isAllowed(url) &&
         enforceSkillDomainRestriction(url, getActiveSkillDomains) === null;

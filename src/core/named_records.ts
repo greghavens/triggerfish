@@ -16,6 +16,7 @@ export interface NamedRecord {
   readonly pinnedAt: string | null;
   readonly agentProfile?: NamedConversationAgentProfile | null;
   readonly updatedAt: string;
+  readonly archived?: boolean;
   readonly deleted: boolean;
 }
 
@@ -25,6 +26,7 @@ export interface NamedRecordChange {
   readonly name?: string;
   readonly pinned?: boolean;
   readonly agentProfile?: NamedConversationAgentProfile | null;
+  readonly archived?: boolean;
   readonly deleted?: true;
 }
 
@@ -121,16 +123,17 @@ export function namedConversations(baseDir: string) {
     read(id: string) {
       return use((db) => load(db, id), undefined);
     },
-    list(limit: number, offset: number) {
+    list(limit: number, offset: number, includeArchived = false) {
       return use(
         (db) =>
           db.prepare(`
           SELECT data FROM named_records WHERE collection=?
             AND json_extract(data,'$.deleted')=0
+            AND (? OR COALESCE(json_extract(data,'$.archived'),0)=0)
             ORDER BY json_extract(data,'$.pinnedAt') DESC NULLS LAST,
               json_extract(data,'$.updatedAt') DESC, id ASC
             LIMIT ? OFFSET ?
-        `).all(collection, limit, offset)
+        `).all(collection, Number(includeArchived), limit, offset)
             .map((row) => JSON.parse(String(row.data)) as NamedRecord),
         [],
       );
@@ -154,7 +157,7 @@ export function namedConversations(baseDir: string) {
               new Set(changes.map(({ id }) => id)).size !== changes.length ||
               changes.some((change, i) =>
                 (prior[i]?.version ?? 0) !== change.expectedVersion ||
-                prior[i]?.deleted || (change.deleted && !prior[i])
+                prior[i]?.deleted || ((change.deleted || change.archived !== undefined) && !prior[i])
               )
             ) {
               db.exec("ROLLBACK");
@@ -176,6 +179,7 @@ export function namedConversations(baseDir: string) {
                   ? prior[i]?.agentProfile
                   : change.agentProfile,
               }),
+              ...((change.archived ?? prior[i]?.archived) && { archived: true }),
               updatedAt: now,
               deleted: change.deleted === true,
             }));

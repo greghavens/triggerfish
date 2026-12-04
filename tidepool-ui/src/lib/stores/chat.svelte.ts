@@ -2,6 +2,7 @@
  * Chat store — messages, tool calls, thinking state, images.
  */
 
+import {markClipboardText} from "../../../../src/core/image/content.ts";
 import type { ChatHistoryWireEntry } from "../../../../src/core/types/chat_event.ts";
 import type {
   ChatMessage,
@@ -151,7 +152,8 @@ function dispatchNextTurn(): void {
 }
 
 /** Send a user message. */
-export function sendMessage(text: string): void {
+export function sendMessage(text: string,pasted=false,clipboardTicket?:string): void {
+  if(pasted){const content=markClipboardText(buildChatContent(text,_pendingAttachments),clipboardTicket);_pendingAttachments=[];queue.push({content,text:extractText(content)});dispatchNextTurn();return;}
   if (!text.trim() && _pendingAttachments.length === 0) return;
 
   const trimmed = text.trim();

@@ -8,9 +8,10 @@ import {
   type ImageContentBlock,
 } from "../../../src/core/image/content.ts";
 
-export function droppedNativeFile(file: { name: string; data: string }): File {
+const paths = new WeakMap<File,string>();
+export function droppedNativeFile(file: { name: string; data: string; origin?:string }): File {
   const bytes = Uint8Array.from(atob(file.data), (char) => char.charCodeAt(0));
-  return new File([bytes], file.name);
+  const item=new File([bytes],file.name); if(file.origin) paths.set(item,file.origin); return item;
 }
 
 export function readChatFile(file: File, pasted = false): Promise<ChatAttachment> {
@@ -20,17 +21,18 @@ export function readChatFile(file: File, pasted = false): Promise<ChatAttachment
     reader.onload = async () => {
       const url = String(reader.result);
       const data = url.slice(url.indexOf(",") + 1);
+      const origin=pasted?"clipboard":paths.get(file);
       const mimeType = chatImageMediaType(file.name, file.type);
       if (data && mimeType) {
         resolve(await withThumbnail({
-          type: "image",
+          type: "image",origin,
           ...(!pasted && { name: file.name }),
           source: { type: "base64", media_type: mimeType, data },
         }));
       } else {
-        const attachment = { type: "file" as const, name: file.name, data };
+        const attachment = { type: "file" as const, name: file.name, data,origin };
         const thumbnail = file.type === "application/pdf" || previewableDocument(attachment)
-          ? await documentThumbnail(data) : undefined;
+          ? await documentThumbnail(data,file.name) : undefined;
         resolve({ ...attachment, ...(thumbnail && { thumbnail }) });
       }
     };

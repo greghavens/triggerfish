@@ -13,6 +13,9 @@ export interface ChatSummary {
   name: string;
   updatedAt: string;
   pinnedAt: string | null;
+  version: number;
+  archived?: boolean;
+  deleted?: boolean;
 }
 
 interface Thread {
@@ -50,6 +53,7 @@ let records = $state<ChatSummary[]>([]);
 let threads = $state<Record<string, Thread>>({});
 let creating = $state(false);
 let problem = $state("");
+export const pastedDrafts = new Map<string,string | undefined>();
 const drafts = new Map<string, string>();
 const draftAttachments = $state<Record<string, ChatAttachment[]>>({});
 export function getDraftAttachments(id: string): readonly ChatAttachment[] {
@@ -63,7 +67,17 @@ let nextMessageId = 0;
 
 export function getTabs() { return tabs; }
 export function getSelectedChat() { return selected; }
-export function getChatHistory() { return records; }
+export function getChatHistory(archived = false) {
+  return records.filter(record => Boolean(record.archived) === archived);
+}
+export function updateChat(record: ChatSummary, action: "delete" | "archive" | "restore") {
+  if (!isConnected()) {
+    problem = "Reconnect to update this chat.";
+    return;
+  }
+  problem = "";
+  request(action, record.id, { version: record.version });
+}
 export function getThread(id: string) { return threads[id]; }
 export function getCreatingChat() { return creating; }
 export function getChatProblem() { return problem; }
@@ -175,7 +189,7 @@ function applyEvent(chat: Thread, event: Record<string, unknown>) {
 onTopic("chats", (message) => {
   if (message.type === "list" && Array.isArray(message.records)) {
     records = message.records;
-    const available = new Set(records.map(({ id }) => id));
+    const available = new Set(getChatHistory().map(({ id }) => id));
     tabs = tabs.filter((id) => id === OWNER_CHAT || available.has(id));
     if (selected && !tabs.includes(selected)) selected = tabs[0];
     for (const id of tabs) if (id !== OWNER_CHAT) request("open", id);
@@ -184,12 +198,27 @@ onTopic("chats", (message) => {
   }
   if ((message.type === "record" || message.type === "created") && message.record) {
     const record = message.record as ChatSummary;
-    records = [record, ...records.filter((item) => item.id !== record.id)].sort((a, b) =>
+    if (record.archived || record.deleted) {
+      closeChat(record.id);
+      delete threads[record.id];
+      chatCanvas(record.id).receive({ type: "canvas_clear" });
+      if (record.deleted) {
+        pastedDrafts.delete(record.id);
+        drafts.delete(record.id);
+        delete draftAttachments[record.id];
+      }
+    }
+    const others = records.filter(item => item.id !== record.id);
+    records = record.deleted ? others : [record, ...others].sort((a, b) =>
       (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? "") || b.updatedAt.localeCompare(a.updatedAt));
     if (message.type === "created") {
       creating = false;
       openChat(record.id);
     }
+    return;
+  }
+  if (message.type === "record_error") {
+    problem = String(message.message);
     return;
   }
   const id = message.chatId;
@@ -274,6 +303,9 @@ onTopic("chats", (message) => {
       break;
     }
     case "cleared":
+      drafts.delete(id);
+      pastedDrafts.delete(id);
+      delete draftAttachments[id];
       chat.messages = [];
       chat.partial = "";
       chat.tools = [];

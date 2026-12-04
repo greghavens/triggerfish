@@ -7,6 +7,8 @@ import type {
   ModelContentBlock,
 } from "./content.ts";
 
+export const readableDocument=(file:FileContentBlock)=>previewableDocument(file)||/\.(csv|tsv|ipynb|zip|mp3|wav|m4a)$/i.test(file.name);
+
 const MAX_EXCERPT_CHARS = 24_000;
 const MAX_FILE_EXCERPT_CHARS = 8_000;
 const truncatedExcerpt = "\n[Excerpt truncated]";
@@ -19,14 +21,14 @@ export async function prepareChatFiles(
   let remaining = MAX_EXCERPT_CHARS;
   let imageBudget = 4 * 1024 * 1024;
   let documentsLeft =
-    content.filter((b) => b.type === "file" && previewableDocument(b)).length;
+    content.filter((b) => b.type === "file" && readableDocument(b)).length;
   const prepared: ContentBlock[] = [];
   for (const block of content) {
     if (block.type !== "file") {
       prepared.push(block);
       continue;
     }
-    if (previewableDocument(block)) {
+    if (readableDocument(block)) {
       const limit = Math.floor(remaining / documentsLeft);
       const result = block.documentReading
         ? { reading: block.documentReading, excerpt: block.excerpt }
@@ -114,7 +116,7 @@ export function modelChatContent(content: MessageContent) {
           }]`,
         }, {
           type: "image",
-          source: { type: "base64", media_type: "image/jpeg", data: page.jpeg },
+          source: { type: "base64", media_type: page.mediaType??"image/jpeg", data: page.jpeg },
         });
       }
       if (block.documentReading?.omittedPages) {
@@ -129,6 +131,6 @@ export function modelChatContent(content: MessageContent) {
     if (block.type === "image") {
       return [{ type: "image", source: block.source }];
     }
-    return [block];
+    return [{type:"text",text:block.text}];
   });
 }

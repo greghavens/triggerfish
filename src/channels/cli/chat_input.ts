@@ -35,7 +35,9 @@ export interface ChatReplState {
   pendingImages: ImageContentBlock[];
   lastCtrlCTime: number;
   isPasting: boolean;
-  pasteStart?: number;
+  pasteBuffer?: string;
+  clipboardTicket?: string;
+  pastedText?: boolean;
   inputHistory: import("../../cli/chat/history.ts").InputHistory;
 }
 
@@ -106,7 +108,7 @@ export async function applyClipboardPaste(
         "KB) \u2014 will send with next message",
     );
     setTimeout(() => screen.clearStatus(), 3000);
-    return [...pendingImages, imgResult.value];
+    return [...pendingImages, {...imgResult.value,origin:"clipboard"}];
   }
   log.warn("Clipboard image read failed", {
     operation: "applyClipboardPaste",
@@ -162,7 +164,13 @@ export function respondToEnterKeypress(
 ): EnterKeypressResult {
   const text = rs.editor.text.trim();
   if (!text && !rs.pendingImages.length) return { shouldExit: false };
-  if (/^\/answer(?:\s|$)/.test(text)) {
+  if(deps.state.intakeNonce) {
+    const match=/^(ok|cancel|ignore classification)( remember)?$/i.exec(text);
+    if(!match) {deps.screen.writeOutput("Enter OK, Cancel, or Ignore Classification.");return {shouldExit:false};}
+    deps.ws.send(JSON.stringify({type:"input_decision",nonce:deps.state.intakeNonce,choice:match[1].toLowerCase().split(" ")[0],remember:!!match[2]}));
+    delete deps.state.intakeNonce;rs.editor=rs.editor.clear();deps.screen.redrawInput(rs.editor);return {shouldExit:false};
+  }
+  if (typeof content === "string" && /^\/answer(?:\s|$)/.test(text)) {
     const answer = text.slice(7).trim();
     const nonce = deps.state.ownerQuestionNonce;
     if (nonce && answer) {
@@ -179,7 +187,7 @@ export function respondToEnterKeypress(
 
   const message = content ?? buildChatContent(text, rs.pendingImages);
   echoSubmittedText(chatMessageText(message), deps.screen);
-  if (text) recordInputHistory(rs, text, opts.historyFilePath, deps.log);
+  if (text && typeof message === "string") recordInputHistory(rs, text, opts.historyFilePath, deps.log);
 
   rs.editor = rs.editor.clear();
   deps.screen.redrawInput(rs.editor);
@@ -207,7 +215,7 @@ export function dispatchEnterIdleMode(
   config: TriggerFishConfig,
   content: MessageContent,
 ): EnterKeypressResult {
-  const cmd = dispatchSlashCommand(text, deps, {
+  const cmd = dispatchSlashCommand(typeof content === "string" ? text : "", deps, {
     config,
     displayMode: rs.displayMode,
   });

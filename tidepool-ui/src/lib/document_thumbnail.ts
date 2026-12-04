@@ -1,3 +1,4 @@
+import svgWasmUrl from "../../../src/core/image/assets/resvg.wasm?url&inline";
 import DocumentWorker from "../../../src/core/image/document_worker.ts?worker&inline";
 import fontUrl from "../../../src/core/image/fonts/LiberationSans-Regular.ttf?url&inline";
 import { encodeThumbnail } from "./thumbnail_encoding.js";
@@ -5,11 +6,12 @@ import { runDocumentWorker } from "../../../src/core/image/document_processing.t
 
 // Decode one local draft at a time, including during a multi-file drop.
 let pending = Promise.resolve();
-export function documentThumbnail(data: string): Promise<string | undefined> {
+export function documentThumbnail(data: string,name?:string): Promise<string | undefined> {
   const work = pending.then(async () => {
     const font = data.startsWith("JVBERi0") ? undefined : new Uint8Array(await (await fetch(fontUrl)).arrayBuffer());
     const result = await runDocumentWorker(new DocumentWorker(), {
-      data, font, mode: "thumbnail", textLimit: 0, imageLimit: 0,
+      svgWasm:name?.toLowerCase().endsWith(".svg")?new Uint8Array(await (await fetch(svgWasmUrl)).arrayBuffer()):undefined,
+      name,data, font, mode: "thumbnail", textLimit: 0, imageLimit: 0,
     });
     if (!result.thumbnail) return undefined;
     const { side, pixels } = result.thumbnail;

@@ -1,3 +1,4 @@
+import {readAttachmentTool} from "../../core/image/attachment_inspection.ts";
 import { toolIsAvailable } from "../dispatch/session_tools.ts";
 import { imageModelRoute, resolveActiveToolList } from "./loop_types.ts";
 import { createSavedSourceAuthorization } from "../dispatch/saved_source_authorization.ts";
@@ -643,6 +644,9 @@ export async function orchestrateAgentTurn(
     };
   }
   const { activeUser } = ctx;
+  if(!protectContext && ctx.history.some(entry=>entry.role==="user" && Array.isArray(entry.content) && entry.content.some(b=>b.type==="file"))) {
+    turnState={...turnState,baseTools:[...turnState.baseTools,readAttachmentTool]};
+  }
   return orchestrateAgentLoop({
     state: turnState,
     session: turnSession,

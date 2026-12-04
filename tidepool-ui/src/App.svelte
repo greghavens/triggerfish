@@ -12,6 +12,7 @@
   import SecretPromptModal from "./SecretPromptModal.svelte";
   import CredentialPromptModal from "./CredentialPromptModal.svelte";
   import TriggerPromptModal from "./TriggerPromptModal.svelte";
+  import InputClassificationModal from "./InputClassificationModal.svelte";
   import ConfirmPromptModal from "./ConfirmPromptModal.svelte";
   import { getActiveScreen } from "./lib/stores/nav.svelte.js";
   import { getModalKind } from "./lib/stores/modal.svelte.js";
@@ -65,3 +66,5 @@
     overflow: hidden;
   }
 </style>
+
+<InputClassificationModal />

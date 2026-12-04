@@ -1,3 +1,4 @@
+import {approveChatIntake,approveClipboard,clearIntakeChoices} from "../../../core/security/chat_intake.ts";
 import type { ChatSession } from "../../chat_types.ts";
 import { createSentinelSocketMode } from "../../sentinel_socket_mode.ts";
 import { chatCommandName } from "../../../core/chat_command.ts";
@@ -55,6 +56,7 @@ import {
   readNamedConversationContext,
   resetNamedConversation,
   startNamedConversationTurn,
+  stopNamedConversationTurns,
 } from "../../named_conversation_turns.ts";
 import { isValidSessionId } from "../tools/tool_infra_session.ts";
 
@@ -82,7 +84,7 @@ export function registerTidepoolChats(options: {
   storage: StorageProvider;
   registry: LlmProviderRegistry;
   hookRunner: ChatSessionConfig["hookRunner"];
-  ownerChat?: Pick<ChatSession, "loadChatPreviewSource">;
+  ownerChat?: Pick<ChatSession, "loadChatPreviewSource" | "approveClipboardDraft">;
   sentinelChat?: Pick<
     ChatSession,
     | "sentinelSnapshotPath"
@@ -245,9 +247,13 @@ export function registerTidepoolChats(options: {
     let nameOnFinish: (() => void) | undefined;
     let persistTaint: (() => Promise<void>) | undefined;
     const text = extractText(content);
-    publish(id, { type: "started", content: text, attachments: chatAttachments(content), timestamp: Date.now() });
     try {
-      const { entries, taint, floorKey, contextId } = await history(record);
+      const { entries, taint: previous, floorKey, contextId } = await history(record);
+      const taint = await approveChatIntake(content,contextId,previous,"RESTRICTED",()=>false,signal,id);
+      if (!current()) return;
+      if (taint!==previous) await options.storage.set(floorKey,taint);
+      publish(id,{type:"model",...modelStatus(record,taint)});
+      publish(id,{type:"started",content:text,attachments:chatAttachments(content),timestamp:Date.now()});
       const titleSubject = entries.find((entry) => entry.role === "user")?.text ??
         chatMessageText(content);
       const { offered, readProfile } = registryFor(record);
@@ -363,6 +369,30 @@ export function registerTidepoolChats(options: {
       if (current()) send(socket, { requestId: request.requestId, ...message });
     };
     void (async () => {
+      if (action === "clipboard") {
+        if (id === "owner") {
+          if(!options.ownerChat?.approveClipboardDraft) throw Error("Clipboard classification is unavailable.");
+          const decision=await options.ownerChat.approveClipboardDraft();
+          respond({type:"clipboard_result",...decision});
+        } else {
+          const saved=isValidSessionId(id) && records.read(id);
+          if(!saved || saved.deleted || saved.archived || !subscriptions.has(id)) throw Error("Open the chat before pasting.");
+          const reservation=startNamedConversationTurn(baseDir,id);
+          if(!reservation) throw Error("Wait for the active turn to finish before pasting.");
+          try {
+            const context=await readNamedConversationContext(options.storage,id);
+            const {taint}=await history(saved);
+            const decision=await approveClipboard(context.contextId,taint,"RESTRICTED",()=>false,reservation.signal,id);
+            if(reservation.signal.aborted || !current()) throw Error("Clipboard approval expired.");
+            if(decision.level!==taint) {
+              await options.storage.set(context.floorKey,decision.level);
+              publish(id,{type:"model",...modelStatus(saved,decision.level)});
+            }
+            respond({type:"clipboard_result",...decision});
+          } finally {reservation.finish();}
+        }
+        return;
+      }
       if (action === "attachment_preview") {
         const { messageId, index } = request;
         if (typeof messageId !== "string" || !isValidSessionId(messageId) ||
@@ -382,13 +412,16 @@ export function registerTidepoolChats(options: {
       if (action === "list") {
         respond({
           type: "list",
-          records: records.list(Number.MAX_SAFE_INTEGER, 0),
+          records: records.list(Number.MAX_SAFE_INTEGER, 0, true),
         });
         return;
       }
       if (action === "create") {
+        const id = crypto.randomUUID();
+        // Persist the starting floor before the record can be opened by another client.
+        await options.storage.set("tidepool:context-floor:" + id, "PUBLIC");
         const record = records.apply(crypto.randomUUID(), [{
-          id: crypto.randomUUID(),
+          id,
           expectedVersion: 0,
           name: untitled,
         }])?.[0];
@@ -401,6 +434,33 @@ export function registerTidepoolChats(options: {
       if (!record || record.deleted) {
         throw new Error("This chat is unavailable.");
       }
+      if (action === "delete" || action === "archive" || action === "restore") {
+        if (request.version !== record.version) {
+          publishRecord(record);
+          throw new Error("This chat has changed. Try the action again.");
+        }
+        const updated = records.apply(crypto.randomUUID(), [{
+          id,
+          expectedVersion: record.version,
+          ...(action === "delete" ? { deleted: true as const } : { archived: action === "archive" }),
+        }])?.[0];
+        if (!updated) throw new Error("Could not update this chat. Try again.");
+        if (updated.archived || updated.deleted) {
+          stopNamedConversationTurns(baseDir, id);
+          titles.get(id)?.abort();
+          for (const [client, ids] of clients) {
+            ids.delete(id);
+            const sessions = modes.get(client);
+            const mode = sessions?.get(id);
+            mode?.turn?.abort();
+            mode?.chat.reset();
+            sessions?.delete(id);
+          }
+        }
+        publishRecord(updated);
+        return;
+      }
+      if (record.archived) throw new Error("Restore this chat to open it.");
       if (action === "sentinel") {
         if (!subscriptions.has(id)) throw new Error("Open the chat first.");
         const content = parseChatContent(request.content);
@@ -479,7 +539,8 @@ export function registerTidepoolChats(options: {
       } else if (action === "open") {
         const { entries, taint, contextId } = await history(record);
         const canvas = await canvasFor(id, contextId).read();
-        if (!current() || records.read(id)?.deleted) return;
+        const latest = records.read(id);
+        if (!current() || !latest || latest.deleted || latest.archived) return;
         subscriptions.add(id);
         const turn = active.get(id);
         respond({
@@ -516,6 +577,7 @@ export function registerTidepoolChats(options: {
           ) return;
           if (action === "clear") {
             titles.get(id)?.abort();
+            clearIntakeChoices((await readNamedConversationContext(options.storage,id)).contextId);
             await resetNamedConversation(options.storage, id);
             publish(id, { type: "canvas", event: { type: "canvas_clear" } });
             publish(id, { type: "cleared", ...modelStatus(record, "PUBLIC") });
@@ -588,7 +650,7 @@ export function registerTidepoolChats(options: {
       }
     })().catch((error: unknown) => {
       respond({
-        type: action === "sentinel" ? "sentinel_error" : "error",
+        type: action === "clipboard" ? "clipboard_result" : ["archive", "delete", "restore"].includes(String(action)) ? "record_error" : action === "sentinel" ? "sentinel_error" : "error",
         chatId: id,
         message: error instanceof Error
           ? error.message

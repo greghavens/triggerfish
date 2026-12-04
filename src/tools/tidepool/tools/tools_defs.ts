@@ -74,10 +74,10 @@ function buildRenderFileParams(): ToolDefinition["parameters"] {
         "MIME type (e.g. 'image/png', 'application/pdf', 'text/plain')",
       required: true,
     },
+    files:{type:"array",description:"When the user asks for grouped output, supply the generated files to package into a downloadable ZIP. Use relative filenames to retain project directories.",items:{type:"object",required:["path"],properties:{path:{type:"string"},text:{type:"string"},base64:{type:"string"}}}},
     data: {
       type: "string",
-      description: "Base64-encoded file data",
-      required: true,
+      description: "Base64-encoded file data, or supply files to create a ZIP.",
     },
   };
 }

@@ -14,12 +14,16 @@ import type { Result } from "../types/classification.ts";
 
 /** A text content block. */
 export interface TextContentBlock {
+  readonly clipboardTicket?: string;
+  readonly origin?: "clipboard";
   readonly type: "text";
   readonly text: string;
 }
 
 /** An image content block with base64-encoded data. */
 export interface ImageContentBlock {
+  readonly clipboardTicket?: string;
+  readonly origin?: string;
   readonly type: "image";
   readonly name?: string;
   readonly thumbnail?: string;
@@ -33,6 +37,8 @@ export interface ImageContentBlock {
 
 /** An original file attached to a chat message. */
 export interface FileContentBlock {
+  readonly clipboardTicket?: string;
+  readonly origin?: string;
   readonly documentReading?: DocumentReading;
   readonly thumbnail?: string;
   readonly type: "file";
@@ -117,10 +123,12 @@ export function parseChatContent(value: unknown): MessageContent | undefined {
   let attachments = 0;
   let textLength = 0;
   for (const block of value) {
+    const origin = typeof block?.origin === "string" && block.origin.length <= 4096 && !/[\p{Cc}]/u.test(block.origin) ? block.origin : undefined;
+    const clipboard = origin === "clipboard" && typeof block.clipboardTicket === "string" && /^[a-f0-9-]{36}$/.test(block.clipboardTicket) ? {clipboardTicket:block.clipboardTicket} : {};
     if (block?.type === "text" && typeof block.text === "string") {
       textLength += block.text.length;
       if (textLength > MAX_CHAT_MESSAGE_BYTES) return;
-      if (block.text.trim()) blocks.push({ type: "text", text: block.text });
+      if (block.text.trim()) blocks.push({ type: "text", text: block.text, ...clipboard, ...(origin==="clipboard" && {origin}) });
       continue;
     }
     if (++attachments > MAX_CHAT_ATTACHMENTS) return;
@@ -137,7 +145,7 @@ export function parseChatContent(value: unknown): MessageContent | undefined {
       if (!validAttachmentName(block.name) || !validBase64(block.data)) return;
       total += base64ByteLength(block.data);
       if (total > MAX_IMAGE_BYTES) return;
-      blocks.push({ type: "file", name: block.name, data: block.data, ...(thumbnail && { thumbnail }) });
+      blocks.push({ type: "file", name: block.name, data: block.data, ...clipboard, ...(origin && {origin}), ...(thumbnail && { thumbnail }) });
       continue;
     }
     const source = block?.source;
@@ -151,6 +159,8 @@ export function parseChatContent(value: unknown): MessageContent | undefined {
     if (total > MAX_IMAGE_BYTES) return;
     blocks.push({
       type: "image",
+      ...clipboard,
+      ...(origin && {origin}),
       ...(block.name !== undefined && { name: block.name }),
       ...(thumbnail && { thumbnail }),
       ...(thumbnail && block.thumbnailVersion === 2 && { thumbnailVersion: 2 }),
@@ -192,6 +202,11 @@ export function chatAttachments(
         { original: { messageId, index } }),
     }];
   });
+}
+
+export function markClipboardText(content: MessageContent, clipboardTicket?:string): MessageContent {
+  if (typeof content==="string") return [{type:"text",text:content,origin:"clipboard", ...(clipboardTicket && {clipboardTicket})}];
+  return content.map(b=>b.type==="text"?{...b,origin:"clipboard" as const, ...(clipboardTicket && {clipboardTicket})}:b);
 }
 
 export function buildChatContent(

@@ -1,3 +1,4 @@
+import { editableSourceSettings } from "./source_settings.ts";
 import { createModelManagement } from "./model_management.ts";
 import type { ChatSession } from "../../chat_session_interface.ts";
 import {
@@ -92,7 +93,7 @@ export function registerTidepoolTopicHandlers(
   registerHealthHandler(tidepoolHost, coreInfra, bootstrap);
   registerAgentsHandler(tidepoolHost, coreInfra, toolInfra);
   registerMemoryHandler(tidepoolHost, toolInfra);
-  registerSettingsHandler(tidepoolHost, bootstrap);
+  registerSettingsHandler(tidepoolHost, bootstrap, coreInfra);
   registerWorkflowsHandler(tidepoolHost, {
     storage: coreInfra.storage,
     factory: coreInfra.factory,
@@ -178,13 +179,14 @@ function registerMemoryHandler(
 function registerSettingsHandler(
   tidepoolHost: Awaited<ReturnType<typeof startTidepoolHost>>,
   bootstrap: BootstrapResult,
+  core: CoreInfraResult,
 ): void {
   const configHandler = createTidepoolConfigHandler(
     bootstrap.config as unknown as Record<string, unknown>,
   );
   tidepoolHost.registerTopicHandler(
     "settings",
-    createSettingsTopicDispatcher(configHandler),
+    createSettingsTopicDispatcher(editableSourceSettings(configHandler, bootstrap.config, bootstrap.baseDir, core.fsPathMap)),
   );
 }
 

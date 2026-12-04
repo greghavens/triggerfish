@@ -215,6 +215,7 @@ export async function orchestrateOwnerAgentTurn(
   },
   refreshCommittedHistory?: ProcessMessageOptions["refreshCommittedHistory"],
   onReplyChunk?: ProcessMessageOptions["onReplyChunk"],
+  admit?: () => Promise<void>,
 ): Promise<void> {
   const release = await acquireTurnMutex(state);
   state.ownerCompactionActive = !recovery &&
@@ -229,6 +230,7 @@ export async function orchestrateOwnerAgentTurn(
   state.activeSessionId = state.ownerSessionId;
   let trace: ReturnType<typeof openExecutionTraces> | undefined;
   try {
+    await admit?.();
     const owner = getSession();
     const scope: ExecutionTraceScope | undefined = recovery?.tracePath
       ? {

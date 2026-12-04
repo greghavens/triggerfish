@@ -1,3 +1,4 @@
+import {replyToIntake} from "../../core/security/chat_intake.ts";
 /**
  * Chat WebSocket handler for the gateway.
  *
@@ -8,7 +9,7 @@
  * @module
  */
 
-import { withChatSocket } from "../../core/owner_socket.ts";
+import { authenticatedChatEndpoint, withChatSocket } from "../../core/owner_socket.ts";
 import type { ChatClientMessage, ChatSession } from "../chat.ts";
 import { createSentinelSocketMode } from "../sentinel_socket_mode.ts";
 import { createSideQuestionSocket } from "../side_question.ts";
@@ -331,6 +332,15 @@ function handleChatSocketMessage(
       return;
     }
     let msg = JSON.parse(data) as ChatClientMessage;
+  if(msg.type==="input_decision"){replyToIntake(msg.nonce,msg.choice,msg.remember);return;}
+    if (msg.type === "clipboard") {
+      const {requestId} = msg;
+      if(typeof requestId !== "string" || requestId.length > 64 || !authenticatedChatEndpoint()) return;
+      const respond = (fields:object) => sendSafeWebSocket(socket,{type:"clipboard_result",requestId,...fields});
+      if(!chat.approveClipboardDraft) respond({message:"Clipboard classification unavailable."});
+      else void chat.approveClipboardDraft().then(respond,error=>respond({message:error instanceof Error ? error.message : "Clipboard approval failed."}));
+      return;
+    }
     if (msg.type === "message") {
       const content = parseChatContent(msg.content);
       if (!content) throw new Error("Invalid chat content");

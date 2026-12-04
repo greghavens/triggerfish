@@ -23,10 +23,14 @@
   },
   "dependencies": {
     "@hyzyla/pdfium": "3.0.1",
+    "@resvg/resvg-wasm": "2.6.2",
     "dompurify": "^3.4.0",
+    "fflate": "0.8.3",
     "jpeg-js": "0.4.4",
     "katex": "0.19.1",
+    "libheif-js": "1.23.5",
     "marked": "^15.0.0",
+    "officeparser": "8.9.0",
     "reamkit": "1.37.0"
   },
   "overrides": {

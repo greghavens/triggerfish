@@ -12,7 +12,7 @@
   import { statusToColor } from "./lib/types.js";
   import type { ScreenId, StatusColor } from "./lib/types.js";
 
-  import { getSelectedChat, getChatHistory, openChat, OWNER_CHAT } from "./lib/stores/chats.svelte.js";
+  import ChatHistory from "./screens/Chat/ChatHistory.svelte";
   import { SECTIONS, settingsLabels, getActiveSection, requestSection } from "./lib/stores/settings.svelte.js";
   import { getWorkflowView, selectRunHistory, selectSavedWorkflows } from "./lib/stores/workflows.svelte.js";
 
@@ -43,10 +43,6 @@
   const sections = new Set<ScreenId>(["chat", "workflows", "tools", "settings"]);
   function destinations(screen: ScreenId) {
     switch (screen) {
-      case "chat":
-        return [{ id: OWNER_CHAT, name: "Owner chat" }, ...getChatHistory()].map(({ id, name }) => ({
-          label: name, active: getSelectedChat() === id, open: () => openChat(id),
-        }));
       case "workflows":
         return [
           { label: "Run history", active: getWorkflowView() === "history", open: selectRunHistory },
@@ -115,11 +111,14 @@
       {#if hasChildren}
         <div id={`nav-children-${screen}`} class="nav-children" class:chat-history={screen === "chat"} hidden={!expanded}>
           {#if isActive}
-            {#if screen === "chat"}<span class="group-label">Chat history</span>{/if}
+            {#if screen === "chat"}
+              <ChatHistory />
+            {:else}
             {#each destinations(screen) as item}
               <button class="destination" aria-current={item.active ? "page" : undefined}
                 title={item.label} onclick={item.open}>{item.label}</button>
             {/each}
+            {/if}
           {/if}
         </div>
       {/if}
@@ -196,14 +195,13 @@
     margin-bottom: var(--space-1);
   }
 
-  .group-label { display: block; padding: var(--space-1) var(--space-2); color: var(--fg2); font-size: var(--text-meta); }
-  .destination {
+  .nav-children :global(.destination) {
     display: block; width: 100%; padding: 7px var(--space-2); overflow: hidden;
     white-space: nowrap; text-overflow: ellipsis; text-align: left;
     border-radius: var(--radius-sm); color: var(--fg2);
   }
-  .destination:hover { color: var(--fg); background: var(--bg4); }
-  .destination[aria-current="page"] { color: var(--fg); background: var(--bg3); }
+  .nav-children :global(.destination:hover) { color: var(--fg); background: var(--bg4); }
+  .nav-children :global(.destination[aria-current="page"]) { color: var(--fg); background: var(--bg3); }
 
   .nav-label {
     font-size: var(--text-control);

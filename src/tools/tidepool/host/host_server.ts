@@ -138,7 +138,7 @@ function wireMessageListener(
 
       if (
         (topic === "sentinel" || topic === "workflows" ||
-          topic === "management" || topic === "models" || topic === "chats") &&
+          topic === "management" || topic === "settings" || topic === "models" || topic === "chats") &&
         (!upgradeKey || !socketCurrent())
       ) {
         socket.send(JSON.stringify({

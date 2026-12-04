@@ -20,6 +20,9 @@ export interface SideQuestionEntry {
 
 /** Events sent over the chat wire protocol. */
 export type ChatEvent =
+  | {type:"clipboard_result";requestId:string;level?:ClassificationLevel;ticket?:string;message?:string}
+  | {type:"input_classification_closed";nonce:string}
+  | {type:"input_classification"; nonce:string; source:string; current:string; level:string; chatId?:string}
   | { readonly type: "connection_setup"; readonly provider?: string }
   | {
     readonly type: "coding_started";
@@ -218,6 +221,8 @@ export interface ChatHistoryWireEntry {
 
 /** Messages the client can send. */
 export type ChatClientMessage =
+  | {type:"clipboard";requestId:string}
+  | {type:"input_decision"; nonce:string; choice:string; remember?:boolean}
   | { readonly type: "coding"; readonly request: unknown }
   | {
     readonly type: "message";

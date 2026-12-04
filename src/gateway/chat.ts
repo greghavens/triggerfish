@@ -70,6 +70,7 @@ import {
 } from "../agent/dispatch/security_pipeline.ts";
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
 import { withNonOutputHooks } from "../core/policy/hooks/hook_runner.ts";
+import { approveChatIntake, approveClipboard, clearIntakeChoices } from "../core/security/chat_intake.ts";
 /**
  * Chat session factory — creates and returns the ChatSession interface.
  *
@@ -3018,6 +3019,11 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           }
           : undefined,
         onReplyChunk,
+        async () => {
+          const before = getSessionTaint();
+          const level = await approveChatIntake(content,state.ownerSessionId,before,ownerTargetClassification,l=>!!config.checkBumpersBlock?.(l),signal);
+          if(level!==before) { escalateTaint(level,"Classified chat input"); sendEvent({type:"taint_changed",level}); }
+        },
       );
     },
     registerChannel: (channelType, channelConfig) =>
@@ -3042,6 +3048,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         handleModelCommand,
       ),
     clear() {
+      clearIntakeChoices(state.ownerSessionId);
       questionLifetime.abort();
       questionLifetime = new AbortController();
       void terminals?.close().catch(() =>
@@ -3154,6 +3161,21 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
     },
     get workspacePath() {
       return config.getWorkspacePath?.() ?? config.workspacePath ?? "";
+    },
+    async approveClipboardDraft() {
+      const owner = state.ownerSessionId;
+      const signal = questionLifetime.signal;
+      const release = await acquireTurnMutex(state);
+      try {
+        if (signal.aborted || state.activeSessionId !== owner || state.ownerSessionId !== owner) throw Error("The active session changed.");
+        const decision = await approveClipboard(owner,getSessionTaint(),ownerTargetClassification,l=>!!config.checkBumpersBlock?.(l),signal);
+        if(signal.aborted || !authenticatedChatEndpoint()) throw Error("Clipboard approval expired.");
+        if (decision.level !== getSessionTaint()) {
+          escalateTaint(decision.level,"Clipboard paste approved");
+          config.broadcastChatEvent?.({type:"taint_changed",level:getSessionTaint()});
+        }
+        return decision;
+      } finally { release(); }
     },
     get sessionTaint() {
       return getSessionTaint();

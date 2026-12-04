@@ -3,20 +3,25 @@ import type { FileContentBlock } from "./content.ts";
 /** A document's model input, derived only from the attached bytes. */
 export interface DocumentReading {
   status: "read" | "unreadable" | "password" | "limited";
-  pages: { number: number; jpeg: string }[];
+  pages: { number: number; jpeg: string; mediaType?: "image/png"|"image/jpeg" }[];
   omittedPages?: number;
 }
 
 export function previewableDocument(
   file: Pick<FileContentBlock, "name" | "data">,
 ): boolean {
-  return /\.(pdf|docx?|pptx?|xlsx?)$/i.test(file.name) ||
+  return /\.(pdf|docx?|pptx?|xlsx?|heic|heif|svg|odt|odp|ods|rtf)$/i.test(file.name) ||
     file.data.startsWith("JVBERi0");
 }
 
 export interface DocumentRequest {
   data: string;
   mode: "thumbnail" | "read";
+  page?: number;
+  visual?: boolean;
+  name?:string;
+  sheet?:string; start?:number; count?:number; column?:string;
+  svgWasm?:Uint8Array;
   font?: Uint8Array;
   textLimit: number;
   imageLimit: number;

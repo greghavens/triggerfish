@@ -1,3 +1,4 @@
+import {replyToIntake} from "../../../core/security/chat_intake.ts";
 /**
  * A2UI chat message dispatch.
  *
@@ -51,6 +52,7 @@ export function dispatchClientChatMessage(
     ? rawData
     : new TextDecoder().decode(rawData as ArrayBuffer);
   const msg = JSON.parse(text) as ChatClientMessage;
+  if(msg.type==="input_decision"){replyToIntake(msg.nonce,msg.choice,msg.remember);return;}
   if (msg.type === "coding") {
     const send = (
       event: import("../../../core/types/chat_event.ts").ChatEvent | {

@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-pick-chat-files"
+description = "Select chat attachments with the system file picker."
+commands.allow = ["pick_chat_files"]

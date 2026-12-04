@@ -35,6 +35,9 @@ const CONNECTING_HTML: &str = r#"<!DOCTYPE html>
 
 /// Build and run the Tauri application.
 pub fn run() {
+    // GTK uses the program name for the Wayland toplevel's desktop entry.
+    #[cfg(target_os = "linux")]
+    gtk::glib::set_prgname(Some("dev.triggerfish.tidepool"));
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "linux"))]
     let builder = builder.on_webview_event(file_drop::handle);
@@ -43,6 +46,7 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             notifications::show_native_notification,
+            file_drop::pick_chat_files,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main")

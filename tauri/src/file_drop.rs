@@ -66,7 +66,7 @@ fn read_files(paths: Vec<PathBuf>) -> Result<Vec<Value>, &'static str> {
             return Err(LIMIT);
         }
         remaining -= bytes.len();
-        files.push(json!({ "name": name, "data": STANDARD.encode(bytes) }));
+        files.push(json!({ "name": name, "origin": path.canonicalize().map_err(|_| UNREADABLE)?, "data": STANDARD.encode(bytes) }));
     }
     Ok(files)
 }
@@ -138,4 +138,18 @@ pub fn connect(window: &tauri::WebviewWindow) -> tauri::Result<()> {
             dispatch(&webview, json!({ "phase": "leave" }));
         });
     })
+}
+
+#[tauri::command]
+pub async fn pick_chat_files(webview: Webview<Wry>) -> Result<Vec<Value>, String> {
+    if !is_chat_page(&webview) {
+        return Err("Open the chat to select files.".into());
+    }
+    let Some(selection) = rfd::AsyncFileDialog::new().pick_files().await else {
+        return Ok(Vec::new());
+    };
+    let paths = selection.into_iter().map(|file| file.path().to_owned()).collect();
+    tauri::async_runtime::spawn_blocking(move || read_files(paths)).await
+        .map_err(|_| "File selection failed.".to_string())?
+        .map_err(String::from)
 }

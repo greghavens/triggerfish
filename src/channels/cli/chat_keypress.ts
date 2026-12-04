@@ -1,3 +1,4 @@
+import {markClipboardText} from "../../core/image/content.ts";
 import { droppedChatReferences, resolveCliChatContent } from "./chat_files.ts";
 import type { MessageContent } from "../../core/image/content.ts";
 /**
@@ -50,6 +51,22 @@ export function respondToEscInterrupt(
 ): void {
   sendCancelMessage(ws, log);
   screen.writeOutput("  \x1b[33m\u26a0 Interrupted\x1b[0m");
+}
+
+/** Keep pasted data outside the editor until the gateway accepts its source. */
+function requestClipboard(rs:ChatReplState,deps:ChatReplDeps,insert:(ticket?:string)=>void) {
+  if(deps.ws.readyState!==WebSocket.OPEN){deps.screen.writeOutput("Reconnect before pasting.");return;}
+  const previous=rs.editor;
+  const id=crypto.randomUUID();
+  rs.editor=rs.editor.clear();
+  deps.screen.redrawInput(rs.editor);
+  deps.state.clipboardRequest={id,finish(ticket,error){
+    rs.editor=previous;
+    if(!error) insert(ticket);
+    else if(error!=="Input cancelled.")deps.screen.writeOutput(error);
+    deps.screen.redrawInput(rs.editor);
+  }};
+  deps.ws.send(JSON.stringify({type:"clipboard",requestId:id}));
 }
 
 /** Handle Ctrl+C: cancel or exit depending on processing state. */
@@ -139,28 +156,34 @@ export async function routeInputKeypress(
   loopOpts: KeypressLoopOpts,
 ): Promise<"exit" | void> {
   const { key, char } = keypress;
+  if(deps.state.clipboardRequest && !deps.state.intakeNonce && key!=="ctrl+c") return;
+  if(rs.isPasting && key!=="paste_end") {
+    rs.pasteBuffer=(rs.pasteBuffer??"")+(key==="enter" || key==="shift+enter" ? "\n" : char??"");
+    return;
+  }
   switch (key) {
     case "paste_start":
       rs.isPasting = true;
-      rs.pasteStart = rs.editor.cursor;
+      rs.pasteBuffer = "";
       break;
 
     case "paste_end": {
-      const start = rs.pasteStart;
-      rs.pasteStart = undefined;
-      rs.isPasting = false;
-      if (start !== undefined && start < rs.editor.cursor) {
-        const { text, cursor } = rs.editor;
-        const references = await droppedChatReferences(text.slice(start, cursor));
-        if (references) {
-          const before = text.slice(0, start);
-          const after = text.slice(cursor);
-          const prefix = before && !/\s$/.test(before) ? " " : "";
-          rs.editor = rs.editor.setText(before + prefix + references + " " + after);
-          for (let i = 0; i < after.length; i++) rs.editor = rs.editor.moveCursor("left");
-        }
+      const text=rs.pasteBuffer;
+      rs.pasteBuffer=undefined;
+      rs.isPasting=false;
+      if(!text) break;
+      const references=await droppedChatReferences(text);
+      if(references){
+        const prefix=rs.editor.cursor && !/\s/.test(rs.editor.text[rs.editor.cursor-1]) ? " " : "";
+        rs.editor=rs.editor.insert(prefix+references+" ");
+        deps.screen.redrawInput(rs.editor);
+      } else {
+        requestClipboard(rs,deps,ticket=>{
+          rs.editor=rs.editor.insert(text);
+          rs.pastedText=true;
+          rs.clipboardTicket=ticket;
+        });
       }
-      deps.screen.redrawInput(rs.editor);
       break;
     }
 
@@ -180,6 +203,11 @@ export async function routeInputKeypress(
         deps.screen.writeOutput(error instanceof Error ? error.message : "Could not attach the file.");
         deps.screen.redrawInput(rs.editor);
         break;
+      }
+      if(!deps.state.intakeNonce && rs.pastedText) {
+        content=markClipboardText(content,rs.clipboardTicket);
+        rs.pastedText=false;
+        rs.clipboardTicket=undefined;
       }
       const result = respondToEnterKeypress(rs, deps, {
         config: loopOpts.config,
@@ -227,13 +255,14 @@ export async function routeInputKeypress(
       deps.screen.redrawInput(rs.editor);
       break;
 
-    case "ctrl+v":
-      rs.pendingImages = await applyClipboardPaste(
-        rs.pendingImages,
-        deps.screen,
-        deps.log,
-      );
+    case "ctrl+v": {
+      const images=await applyClipboardPaste(rs.pendingImages,deps.screen,deps.log);
+      if(images.length>rs.pendingImages.length) {
+        const image=images[images.length-1];
+        requestClipboard(rs,deps,clipboardTicket=>rs.pendingImages.push({...image,clipboardTicket}));
+      }
       break;
+    }
 
     case "ctrl+o":
       toggleDisplayMode(rs, deps.screen);

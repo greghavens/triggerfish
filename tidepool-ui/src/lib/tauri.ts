@@ -30,3 +30,8 @@ export async function showNativeNotification(
     console.warn("Native notification dispatch failed", err);
   }
 }
+
+export async function pickChatFiles():Promise<{name:string;data:string;origin:string}[]> {
+  const api=(globalThis as typeof globalThis & {__TAURI__:{core:{invoke<T>(command:string):Promise<T>}}}).__TAURI__;
+  return await api.core.invoke("pick_chat_files");
+}

@@ -505,6 +505,9 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
           document.querySelector('[role="tab"][aria-selected="true"]')
             ?.textContent?.trim() === "New chat"
         );
+        await page.waitForSelector('.thread-panel .taint-badge[data-level="PUBLIC"]');
+        const newId = await page.$eval('[role=tab][aria-selected="true"]', tab => tab.getAttribute("data-chat")!);
+        assertEquals(await storage.get("tidepool:context-floor:" + newId), "PUBLIC");
         await page.waitForSelector(".chat-panel button.send-btn");
         // Wait until the new chat subscription has loaded before the first send.
         await page.waitForFunction(() =>

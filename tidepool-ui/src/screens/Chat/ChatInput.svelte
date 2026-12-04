@@ -15,9 +15,10 @@
   import BrowserAnnotation from "./BrowserAnnotation.svelte";
   import { getOwnerQuestion, replyToOwnerQuestion } from "../../lib/stores/chat.svelte.js";
   import { chatCommandName, submitChatInput } from "../../lib/chat_submit.js";
-  import { getDraft, getDraftAttachments, setDraft, setDraftAttachments, getThread, OWNER_CHAT, stopThread } from "../../lib/stores/chats.svelte.js";
+  import { approveClipboardPaste } from "../../lib/clipboard_intake.js";
+  import { pastedDrafts, getDraft, getDraftAttachments, setDraft, setDraftAttachments, getThread, OWNER_CHAT, stopThread } from "../../lib/stores/chats.svelte.js";
   import { isConnected } from "../../lib/stores/websocket.svelte.js";
-  import { isNativeApp } from "../../lib/tauri.js";
+  import { pickChatFiles, isNativeApp } from "../../lib/tauri.js";
 
   let { chatId }: { chatId?: string } = $props();
   let inputText = $state("");
@@ -60,7 +61,8 @@
     if (!isConnected() || readingFiles) return;
     if (!inputText.trim() && attachments.length === 0) return;
     const id = draftId;
-    if (!submitChatInput(inputText, chatId)) return;
+    if (!submitChatInput(inputText, chatId, pastedDrafts.has(id), pastedDrafts.get(id))) return;
+    pastedDrafts.delete(id);
     inputText = "";
     setDraft(id, "");
     if (textareaEl) textareaEl.style.height = "auto";
@@ -80,6 +82,7 @@
   }
 
   function handleInput(): void {
+    if (!textareaEl?.value) pastedDrafts.delete(draftId);
     if (textareaEl) setDraft(draftId, textareaEl.value);
     if (textareaEl) {
       textareaEl.style.height = "auto";
@@ -109,7 +112,7 @@
     return false;
   }
 
-  async function attachFiles(files: readonly File[], pasted = false): Promise<void> {
+  async function attachFiles(files: readonly File[], pasted = false, clipboardTicket?:string): Promise<void> {
     if (!files.length) return;
     const id = chatId;
     if (files.some((file) => !validAttachmentName(file.name))) {
@@ -122,12 +125,18 @@
     readingFiles++;
     try {
       const added = await Promise.all(files.map((file) => readChatFile(file, pasted)));
-      if (fits(id, added.length, bytes)) setPending(id, [...pending(id), ...added]);
+      if (fits(id, added.length, bytes)) setPending(id, [...pending(id), ...added.map(file => clipboardTicket ? {...file,clipboardTicket} : file)]);
     } catch {
       if (id === chatId) attachmentError = "Could not read the selected files.";
     } finally {
       readingFiles--;
     }
+  }
+
+  async function openFilePicker() {
+    if(!isNativeApp()){filePicker.click();return;}
+    try{await attachFiles((await pickChatFiles()).map(droppedNativeFile));}
+    catch{attachmentError="Could not open the file picker.";}
   }
 
   function handleFileSelection(event: Event): void {
@@ -154,6 +163,18 @@
     void attachFiles(Array.from(event.dataTransfer?.files ?? []));
   }
 
+  async function admitPaste(insert: (ticket?:string) => void | Promise<void>) {
+    const input=textareaEl;
+    readingFiles++;
+    attachmentError="";
+    try {
+      const ticket=await approveClipboardPaste(draftId);
+      if (input.isConnected && input === textareaEl) await insert(ticket);
+    } catch(error) {
+      if(input.isConnected && error instanceof Error && error.message!=="Input cancelled.") attachmentError=error.message;
+    } finally {readingFiles--;}
+  }
+
   function handlePaste(event: ClipboardEvent): void {
     awaitingNativePaste = undefined;
     const clipboard = event.clipboardData;
@@ -165,9 +186,19 @@
         if (file) files.push(file);
       }
     }
+    const text=clipboard.getData("text/plain");
     if (files.length) {
       event.preventDefault();
-      void attachFiles(files, true);
+      void admitPaste(ticket => attachFiles(files,true,ticket));
+    } else if (text) {
+      event.preventDefault();
+      const input=textareaEl;
+      const value=input.value, start=input.selectionStart, end=input.selectionEnd;
+      void admitPaste(ticket => {
+        input.setRangeText(text,input.value===value?start:input.selectionStart,input.value===value?end:input.selectionEnd,"end");
+        pastedDrafts.set(draftId,ticket);
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+      });
     } else if (event.isTrusted && isNativeApp() && !clipboard.getData("text/plain")) {
       awaitingNativePaste = { chatId, expires: Date.now() + 1500 };
     }
@@ -207,7 +238,7 @@
     const data = (event as CustomEvent<unknown>).detail;
     if (typeof data !== "string" || !data) return;
     const image: ImageContentBlock = {
-      type: "image",
+      type: "image",origin:"clipboard",
       source: { type: "base64", media_type: "image/png", data },
     };
     const bytes = attachmentBytes(image);
@@ -215,8 +246,10 @@
     attachmentError = "";
     readingFiles++;
     try {
-      const preview = await withThumbnail(image);
-      if (fits(target.chatId, 1, bytes)) setPending(target.chatId, [...pending(target.chatId), preview]);
+      await admitPaste(async clipboardTicket => {
+        const preview = await withThumbnail({...image,clipboardTicket});
+        if (fits(target.chatId, 1, bytes)) setPending(target.chatId, [...pending(target.chatId), preview]);
+      });
     } finally {
       readingFiles--;
     }
@@ -267,7 +300,7 @@
 
   <div class="input-bar">
     <input type="file" multiple hidden bind:this={filePicker} onchange={handleFileSelection} />
-    <button type="button" class="attach-btn" title="Attach files" aria-label="Attach files" onclick={() => filePicker.click()}>
+    <button type="button" class="attach-btn" title="Attach files" aria-label="Attach files" onclick={openFilePicker}>
       <Icon name="plus" size={20} />
     </button>
     <textarea

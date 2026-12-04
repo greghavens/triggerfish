@@ -1,3 +1,4 @@
+import {markClipboardText} from "../../../src/core/image/content.ts";
 import { tick } from "svelte";
 import { buildChatContent } from "./chat_content.js";
 import { chatCommandName } from "../../../src/core/chat_command.ts";
@@ -16,14 +17,14 @@ const ownerCommands = new Set([
 ]);
 
 /** Dispatch keyboard, send-button, and command picker submissions in the selected tab. */
-export function submitChatInput(input: string, chatId?: string): boolean {
+export function submitChatInput(input: string, chatId?: string, pasted=false,clipboardTicket?:string): boolean {
   const text = input.trim();
   const name = chatCommandName(text);
-  if (!name) {
-    if (!chatId) sendMessage(input);
+  if (!name || pasted) {
+    if (!chatId) sendMessage(input,pasted,clipboardTicket);
     else if (getThread(chatId)?.loaded) {
       const content = buildChatContent(input, getDraftAttachments(chatId));
-      sendThreadMessage(chatId, content);
+      sendThreadMessage(chatId, pasted?markClipboardText(content,clipboardTicket):content);
       setDraftAttachments(chatId, []);
     }
     else return false;

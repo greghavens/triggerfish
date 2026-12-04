@@ -75,3 +75,32 @@ Deno.test("text PDFs, scanned pages and unreadable files have distinct model inp
     [files[0]],
   );
 });
+
+Deno.test("OpenDocument and RTF attachments preserve document, sheet and slide content",async()=>{
+  for(const [name,phrase] of [["word.odt","cobalt binder"],["word.rtf","cobalt binder"],["slides.odp","amber slide"],["sheet.ods","Cobalt"]]){
+    const content=await prepareChatFiles([await fixture(name)]);
+    assert(typeof content!=="string" && content[0].type==="file");
+    assertStringIncludes(content[0].excerpt??"",phrase,name);
+  }
+});
+
+Deno.test("on-demand page images and converted photos and diagrams reach vision",async()=>{
+  const {readDocument}=await import("../../src/core/image/read_document.ts");
+  for(const file of [await fixture("lesson-b.pdf"),await fixture("photo.heic"),
+    {type:"file" as const,name:"diagram.svg",data:btoa('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="50"><rect width="40" height="50" fill="red"/></svg>')}]){
+    const result=await readDocument(file,1000,3_000_000,{page:1,visual:true});
+    assert(result.reading.pages[0]?.jpeg.startsWith("/9j/"),file.name);
+  }
+});
+
+Deno.test("ZIP members, notebook outputs and delimited rows are accessible independently",async()=>{
+  const {zipSync}=await import("npm:fflate@0.8.3");
+  const {inspectFile}=await import("../../src/core/image/attachment_inspection.ts");
+  const csv='Name,Quantity\r\n"red, green",12\r\nblue,27\r\n';
+  const file:FileContentBlock={type:"file",name:"assignment.zip",data:zipSync({"assignment/data.csv":new TextEncoder().encode(csv)}).toBase64()};
+  const text=await inspectFile(file,{member:"assignment/data.csv",start:2,count:1,column:"Quantity"},async()=>undefined);
+  assertStringIncludes(text,'Row 2: "27"');
+  const artifact={type:"file" as const,name:"lab.ipynb",data:btoa(JSON.stringify({cells:[{cell_type:"code",source:["print(3)"],outputs:[{text:["3"]}]}]}))};
+  const result=await inspectFile(artifact,{start:1,count:1},async()=>undefined);
+  assertStringIncludes(result,"print(3)\n3");
+});

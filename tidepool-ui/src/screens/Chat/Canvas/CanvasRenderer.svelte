@@ -139,7 +139,7 @@
           body = `<img src="data:${mime};base64,${data}" alt="${esc(filename)}" />`;
         } else if (mime === "application/pdf") {
           body = `<embed src="data:${mime};base64,${data}" type="application/pdf" width="100%" height="600px" />`;
-        } else {
+        } else if (mime !== "application/zip") {
           try {
             const text = atob(data);
             body = `<pre><code>${esc(text)}</code></pre>`;
@@ -166,7 +166,7 @@
   onload={(event) => loaded(event, id)}
   {srcdoc}
   title="Canvas"
-  sandbox="allow-scripts"
+  sandbox={payload.type==="canvas_render_file"?"allow-downloads":"allow-scripts"}
   class="canvas-frame"
   class:raw={payload.type === "canvas_render_html"}
 ></iframe>

@@ -1,0 +1,6 @@
+{
+  "identifier": "chat-file-picker",
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:18790/"] },
+  "permissions": ["allow-pick-chat-files"]
+}

@@ -50,10 +50,10 @@ export function buildDomainSecurityConfig(
   return {
     allowlist: webConfig?.domains?.allowlist ?? [],
     denylist: webConfig?.domains?.denylist ?? [],
-    classificationMap: (webConfig?.domains?.classifications ?? []).map((c) => ({
+    get classificationMap() {return (config.web?.domains?.classifications ?? []).map((c) => ({
       pattern: c.pattern,
       classification: c.classification as ClassificationLevel,
-    })),
+    }));},
   };
 }
 

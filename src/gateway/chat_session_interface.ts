@@ -151,6 +151,7 @@ export interface ChatSession {
   readonly workspacePath: string;
   /** Read the current owner session taint. */
   readonly sessionTaint: ClassificationLevel;
+  approveClipboardDraft?(): Promise<{level:ClassificationLevel;ticket?:string}>;
   /**
    * Route a `secret_prompt_response` from the Tidepool browser client to the
    * waiting `secret_save` tool executor.

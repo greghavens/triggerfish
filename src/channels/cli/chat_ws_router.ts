@@ -138,6 +138,20 @@ function dispatchChatEvent(
   resolveConnected: () => void,
 ): void {
   switch (evt.type) {
+    case "clipboard_result": {
+      const pending=ctx.state.clipboardRequest;
+      if(pending && pending.id===evt.requestId) {
+        delete ctx.state.clipboardRequest;
+        pending.finish(evt.ticket,evt.level ? undefined : evt.message ?? "Clipboard approval failed.");
+      }
+      return;
+    }
+    case "input_classification":
+      ctx.state.intakeNonce=evt.nonce;
+      return renderSideOutput(ctx,evt.source+" is classified "+evt.level+". Adding it will raise this session from "+evt.current+" to "+evt.level+". Enter "+(evt.level==="INTERNAL"?"OK, Cancel, or Ignore Classification":"OK or Cancel")+". Append ' remember' to remember this choice for the remainder of this session.");
+    case "input_classification_closed":
+      if(ctx.state.intakeNonce===evt.nonce) delete ctx.state.intakeNonce;
+      return;
     case "owner_question":
       ctx.state.ownerQuestionNonce = evt.nonce;
       return renderSideOutput(

@@ -1,3 +1,4 @@
+import {inspectFile} from "../../core/image/attachment_inspection.ts";
 /** Session-bound model-facing tools. Each registered callable owns its complete policy lifecycle. */
 import { captureOwnerSocket } from "../../core/owner_socket.ts";
 import { needsBrowserProfileAuthority } from "../../core/security/browser_preferences.ts";
@@ -428,6 +429,7 @@ async function describeAuthorizedPage(
   screenshot: string,
   signal: AbortSignal,
   isCurrent: () => boolean,
+  mediaType = "image/png",
 ): Promise<string | undefined> {
   const taint = config.getSessionTaint?.() ?? session.taint;
   const configured = config.providerRegistry;
@@ -476,7 +478,7 @@ async function describeAuthorizedPage(
     content: [
       {
         type: "image",
-        source: { type: "base64", media_type: "image/png", data: screenshot },
+        source: { type: "base64", media_type: mediaType, data: screenshot },
       },
       { type: "text", text: prompt },
     ],
@@ -506,6 +508,23 @@ function sessionToolHandler(
   ctx: ToolRegistryContext,
 ): ToolExecutor | undefined {
   const state = ctx.orchestratorState;
+  if(name==="read_attachment") {
+    return async (_tool,args)=>{
+      const history=state.histories.get(ctx.sessionKey);
+      const current=()=>!!history && history===state.histories.get(ctx.sessionKey) && !ctx.signal?.aborted && (ctx.configuredCurrent?.()??true) && (state.config.isToolSessionCurrent?.(ctx.session.id)??true);
+      if(!current() || ctx.workflowStep || ctx.workerBoundary) return "Attachment unavailable.";
+      for(const entry of [...history!].reverse()){
+        if(entry.role!=="user" || typeof entry.content==="string")continue;
+        const file=entry.content.find(b=>b.type==="file" && b.name===args.name);
+        if(file?.type!=="file")continue;
+        try{
+          const text=await inspectFile(file,args,(image,question)=>describeAuthorizedPage(state.config,ctx.session,question,image.source.data,ctx.signal??new AbortController().signal,current,image.source.media_type));
+          return current()?text:"Attachment unavailable.";
+        }catch{return "The requested attachment selection could not be read.";}
+      }
+      return "Attachment not found in this session.";
+    };
+  }
   if (name === "read_more") {
     return (_name, args) => readCachedToolResult(args, ctx);
   }
