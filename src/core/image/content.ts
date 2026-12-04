@@ -36,6 +36,46 @@ export type MessageContent = string | readonly ContentBlock[];
 /** Maximum image size accepted by imageBlock (10 MB). */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
+export const CHAT_IMAGE_MEDIA_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+
+/** Read a chat message from the wire, with a bounded total image payload. */
+export function parseChatContent(value: unknown): MessageContent | undefined {
+  if (typeof value === "string") return value.trim() || undefined;
+  if (!Array.isArray(value) || value.length === 0) return;
+  const blocks: ContentBlock[] = [];
+  let total = 0;
+  for (const block of value) {
+    if (block?.type === "text" && typeof block.text === "string") {
+      if (block.text.trim()) blocks.push({ type: "text", text: block.text });
+      continue;
+    }
+    const source = block?.source;
+    if (
+      block?.type !== "image" || source?.type !== "base64" ||
+      !CHAT_IMAGE_MEDIA_TYPES.some((type) => type === source.media_type) ||
+      typeof source.data !== "string" || source.data.length === 0 ||
+      source.data.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(source.data)
+    ) return;
+    total += source.data.length / 4 * 3 -
+      (source.data.endsWith("==") ? 2 : source.data.endsWith("=") ? 1 : 0);
+    if (total > MAX_IMAGE_BYTES) return;
+    blocks.push({
+      type: "image",
+      source: { type: "base64", media_type: source.media_type, data: source.data },
+    });
+  }
+  return blocks.length ? blocks : undefined;
+}
+
+export function chatMessageText(content: MessageContent): string {
+  return extractText(content) || (hasImages(content) ? "Image attached" : "");
+}
+
 /**
  * Normalize message content to an array of content blocks.
  *

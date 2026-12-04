@@ -94,6 +94,7 @@ export interface LlmProvider {
    * failover or classification routing swaps providers mid-session.
    */
   readonly model?: string;
+  readonly variant?: string;
   /** Model context window size in tokens, if known. */
   readonly contextWindow?: number;
   /** Send messages to the LLM and receive a completion response. */

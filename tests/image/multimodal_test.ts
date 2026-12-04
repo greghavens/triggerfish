@@ -9,7 +9,63 @@ import {
   estimateTokens,
 } from "../../src/agent/compactor/compactor.ts";
 import type { HistoryEntry } from "../../src/agent/orchestrator/orchestrator_types.ts";
+import { buildLlmMessages, imageModelRoute } from "../../src/agent/loop/loop_types.ts";
+import type { LlmProvider } from "../../src/core/types/llm.ts";
 import type { ContentBlock } from "../../src/core/image/content.ts";
+
+Deno.test("image history preserves text when switching to a different model", () => {
+  const provider = (name: string, model: string): LlmProvider => ({
+    name,
+    model,
+    supportsStreaming: false,
+    complete: () => Promise.reject(new Error("The test does not call a provider")),
+  });
+  const original = provider("fixture", "vision");
+  const replacement = provider("fixture", "text");
+  const cloud = provider("triggerfish", "auto");
+  const image: ContentBlock = {
+    type: "image",
+    source: { type: "base64", media_type: "image/png", data: "aW1hZ2U=" },
+  };
+  const user: HistoryEntry = {
+    role: "user",
+    content: [{ type: "text", text: "Original question" }, image],
+    imageModelRoute: imageModelRoute(original),
+  };
+  const history: HistoryEntry[] = [
+    user,
+    { role: "assistant", content: "Original answer" },
+    { role: "user", content: "Follow-up question" },
+  ];
+  const messages = buildLlmMessages("System prompt", history, replacement);
+  assertEquals(messages.slice(1).map(({ content }) => content), [
+    "Original question\n\n[Earlier image omitted for this model.]",
+    "Original answer",
+    "Follow-up question",
+  ]);
+  for (const vision of [original, cloud]) {
+    assertEquals(buildLlmMessages("System prompt", history, vision)[1], {
+      role: "user",
+      content: user.content,
+    });
+  }
+  assertEquals(buildLlmMessages("System prompt", [user], replacement, user)[1], {
+    role: "user",
+    content: user.content,
+  });
+  const large = (text: string): HistoryEntry => ({
+    ...user,
+    content: [
+      { type: "text", text },
+      { type: "image", source: { ...image.source, data: "A".repeat(8 * 1024 * 1024) } },
+    ],
+  });
+  const older = large("Older image");
+  const newer = large("Newer image");
+  const limited = buildLlmMessages("System prompt", [older, newer], original, newer);
+  assertEquals(limited[1]?.content, "Older image\n\n[Earlier image omitted for this model.]");
+  assertEquals(limited[2]?.content, newer.content);
+});
 
 // ─── Compactor token estimation ─────────────────────────────────
 

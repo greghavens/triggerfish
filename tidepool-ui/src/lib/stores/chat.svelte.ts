@@ -1,3 +1,4 @@
+import { chatMessageText, type ImageContentBlock, type MessageContent } from "../../../../src/core/image/content.ts";
 /**
  * Chat store — messages, tool calls, thinking state, images.
  */
@@ -61,7 +62,7 @@ let _thinking: boolean = $state(false);
 let _partialText: string = $state("");
 
 /** Pending pasted images (base64). */
-let _pendingImages: string[] = $state([]);
+let _pendingImages: ImageContentBlock[] = $state([]);
 
 /** Current todo list items. */
 let _todoItems: TodoItem[] = $state([]);
@@ -105,7 +106,7 @@ export function getPartialText(): string {
 }
 
 /** Get pending pasted images. */
-export function getPendingImages(): string[] {
+export function getPendingImages(): ImageContentBlock[] {
   return _pendingImages;
 }
 
@@ -171,33 +172,15 @@ export function sendMessage(text: string): void {
     return;
   }
 
-  // Build content
-  let content: unknown;
-  if (_pendingImages.length > 0) {
-    const parts: unknown[] = [];
-    for (const img of _pendingImages) {
-      parts.push({
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: "image/png",
-          data: img,
-        },
-      });
-    }
-    if (text.trim()) {
-      parts.push({ type: "text", text: text.trim() });
-    }
-    content = parts;
-    _pendingImages = [];
-  } else {
-    content = text.trim();
-  }
+  const content: MessageContent = _pendingImages.length > 0
+    ? [..._pendingImages, ...(trimmed ? [{ type: "text" as const, text: trimmed }] : [])]
+    : trimmed;
+  _pendingImages = [];
 
   _messages.push({
     id: genId(),
     role: "user",
-    text: typeof content === "string" ? content : text.trim(),
+    text: chatMessageText(content),
     timestamp: Date.now(),
   });
 
@@ -229,8 +212,8 @@ export function clearChat(): void {
 }
 
 /** Add a pasted image. */
-export function addPendingImage(base64: string): void {
-  _pendingImages = [..._pendingImages, base64];
+export function addPendingImage(image: ImageContentBlock): void {
+  _pendingImages = [..._pendingImages, image];
 }
 
 /** Remove a pending image. */

@@ -1,5 +1,5 @@
 import { toolIsAvailable } from "../dispatch/session_tools.ts";
-import { resolveActiveToolList } from "./loop_types.ts";
+import { imageModelRoute, resolveActiveToolList } from "./loop_types.ts";
 import { createSavedSourceAuthorization } from "../dispatch/saved_source_authorization.ts";
 /**
  * Agent turn — entry point and preconditions.
@@ -22,8 +22,8 @@ import {
 import { createLogger } from "../../core/logger/mod.ts";
 import type { SessionState } from "../../core/types/session.ts";
 import type { MessageContent } from "../../core/image/content.ts";
-import { extractText } from "../../core/image/content.ts";
-import { countTokens } from "../compactor/compactor_tokens.ts";
+import { extractText, hasImages } from "../../core/image/content.ts";
+import { countContentTokens, countTokens } from "../compactor/compactor_tokens.ts";
 import { buildFullSystemPrompt } from "../orchestrator/system_prompt.ts";
 import { orchestrateVisionFallback } from "../orchestrator/vision_fallback.ts";
 import { orchestrateAgentLoop } from "./agent_loop.ts";
@@ -93,7 +93,11 @@ function recordToHistoryEntry(
 ): HistoryEntry | null {
   switch (record.role) {
     case "user":
-      return { role: "user", content: record.content };
+      return {
+        role: "user",
+        content: record.vision_text ?? record.multimodal_content ?? record.content,
+        ...(record.image_model_route && { imageModelRoute: record.image_model_route }),
+      };
     case "assistant":
       // Assistant turns that requested tools are persisted for trace export
       // only. Their paired tool results are dropped on restore (see below),
@@ -230,15 +234,20 @@ async function persistUserMessage(
   sessionKey: string,
   message: MessageContent,
   sessionTaint: ClassificationLevel,
-): Promise<void> {
+  imageRoute?: string,
+): Promise<ConversationRecord | undefined> {
   if (!config.messageStore) return;
   const text = extractText(message);
-  await config.messageStore.append({
+  return await config.messageStore.append({
     session_id: sessionKey,
     role: "user",
     content: text,
+    ...(typeof message !== "string" && hasImages(message) && {
+      multimodal_content: message,
+      image_model_route: imageRoute,
+    }),
     classification: sessionTaint,
-    token_count: countTokens(text),
+    token_count: countContentTokens(message),
   });
 }
 
@@ -303,21 +312,41 @@ async function prepareAgentTurnContext(
   // A new user message ends the previous turn, and reasoning is only
   // meaningful within the turn that produced it.
   expirePreviousTurnReasoning(history);
-  const activeUser: HistoryEntry = { role: "user", content: message };
+  const registry = state.config.providerRegistry;
+  const provider = hasImages(message)
+    ? registry.getForClassification(sessionTaint) ??
+      (registry.requireExactClassification ? undefined : registry.getDefault())
+    : undefined;
+  const imageRoute = provider && imageModelRoute(provider);
+  const activeUser: HistoryEntry = {
+    role: "user",
+    content: message,
+    ...(imageRoute && { imageModelRoute: imageRoute }),
+  };
   history.push(activeUser);
 
+  let saved: ConversationRecord | undefined;
   if (!protectPrompt) {
-    await persistUserMessage(state.config, sessionKey, message, sessionTaint);
+    saved = await persistUserMessage(
+      state.config,
+      sessionKey,
+      message,
+      sessionTaint,
+      state.visionProvider ? undefined : imageRoute,
+    );
     await recordUserMessageLineage(state.config, session, message);
   }
-
   const visionAddendum = await orchestrateVisionFallback(
     state,
     message,
     history,
     signal,
   );
-  if (visionAddendum) systemPrompt += visionAddendum;
+  const projected = visionAddendum ? history.at(-1)?.content : undefined;
+  if (saved && typeof projected === "string") {
+    await state.config.messageStore?.setVisionText?.(sessionKey, saved.sequence, projected);
+  }
+  systemPrompt += visionAddendum;
 
   alignCompactorBudgetToSession(state);
   autoCompactHistory(history, state.compactor, countTokens(systemPrompt));
@@ -612,6 +641,7 @@ export async function orchestrateAgentTurn(
     session: turnSession,
     systemPrompt: ctx.systemPrompt,
     history: ctx.history,
+    activeUser,
     sessionKey,
     targetClassification,
     signal,

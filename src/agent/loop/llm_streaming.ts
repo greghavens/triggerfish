@@ -140,7 +140,7 @@ async function runLlmProviderCall(
     `iter${iterations} provider`,
     `taint=${taint} provider=${provider.name}`,
   );
-  const messages = buildLlmMessages(ctx.systemPrompt, ctx.history);
+  const messages = buildLlmMessages(ctx.systemPrompt, ctx.history, provider, ctx.activeUser);
   traceLog(
     ctx.state,
     `iter${iterations} sending`,

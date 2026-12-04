@@ -172,6 +172,8 @@ export interface ProcessMessageResult {
 export interface HistoryEntry {
   readonly role: string;
   readonly content: MessageContent;
+  /** Model binding under which this user image was attached. */
+  readonly imageModelRoute?: string;
   /**
    * Native tool calls emitted by the assistant on this turn.
    *

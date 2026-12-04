@@ -24,7 +24,8 @@ import type {
   OrchestratorState,
   TokenAccumulator,
 } from "../orchestrator/orchestrator.ts";
-import type { LlmMessage } from "../llm.ts";
+import type { LlmMessage, LlmProvider } from "../llm.ts";
+import { extractText, hasImages, MAX_IMAGE_BYTES } from "../../core/image/content.ts";
 
 // ─── Debug logging ───────────────────────────────────────────────────────────
 
@@ -69,11 +70,39 @@ export function logFirstIterationDetails(
 // ─── LLM message helpers ────────────────────────────────────────────────────
 
 /** Build the LLM messages array from system prompt and history. */
+export function imageModelRoute(provider: LlmProvider): string {
+  return JSON.stringify([provider.name, provider.model ?? "", provider.variant ?? ""]);
+}
+
 export function buildLlmMessages(
   systemPrompt: string,
   history: readonly HistoryEntry[],
+  provider?: LlmProvider,
+  activeUser?: HistoryEntry,
 ): LlmMessage[] {
-  return [{ role: "system", content: systemPrompt }, ...history];
+  const route = provider && imageModelRoute(provider);
+  let remainingImageBytes = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
+  const messages = history.toReversed().map((item) => {
+    const { imageModelRoute: attachedRoute, ...entry } = item;
+    if (!provider || entry.role !== "user" || typeof entry.content === "string" || !hasImages(entry.content)) return entry;
+    const imageBytes = entry.content.reduce(
+      (total, block) => total + (block.type === "image" ? block.source.data.length : 0),
+      0,
+    );
+    // The current attachment belongs to this turn. Historical attachments
+    // follow only the same route, or Cloud, which can select a vision model.
+    if (item === activeUser ||
+      (imageBytes <= remainingImageBytes && (attachedRoute === route || provider.name === "triggerfish"))) {
+      remainingImageBytes -= imageBytes;
+      return entry;
+    }
+    const text = extractText(entry.content);
+    return {
+      ...entry,
+      content: text ? text + "\n\n[Earlier image omitted for this model.]" : "[Earlier image omitted for this model.]",
+    };
+  }).reverse();
+  return [{ role: "system", content: systemPrompt }, ...messages];
 }
 
 /** Resolve the live tool list for this iteration, applying skill and role filtering. */
@@ -208,6 +237,7 @@ export interface AgentLoopContext {
   readonly session: SessionState;
   readonly systemPrompt: string;
   history: HistoryEntry[];
+  readonly activeUser?: HistoryEntry;
   readonly sessionKey: string;
   readonly targetClassification: ClassificationLevel;
   readonly signal: AbortSignal | undefined;

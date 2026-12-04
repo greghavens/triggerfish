@@ -1,3 +1,4 @@
+import { hasImages, MAX_IMAGE_BYTES, parseChatContent } from "../../core/image/content.ts";
 /**
  * Chat WebSocket handler for the gateway.
  *
@@ -23,6 +24,7 @@ const log = createLogger("gateway");
 
 /** Maximum size of an incoming chat WebSocket message (256 KB). */
 const MAX_CHAT_MESSAGE_BYTES = 256 * 1024;
+const MAX_CHAT_FRAME_BYTES = MAX_CHAT_MESSAGE_BYTES + Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
 
 interface ChatConnectionState {
   readonly questions?: ReturnType<typeof createOwnerQuestionSocket>;
@@ -298,19 +300,35 @@ function handleChatSocketMessage(
 ): void {
   try {
     const data = parseSocketEventData(event);
-    if (data.length > MAX_CHAT_MESSAGE_BYTES) {
+    if (data.length > MAX_CHAT_FRAME_BYTES) {
       log.warn("Chat WebSocket message rejected: exceeds size limit", {
         operation: "handleChatSocketMessage",
         byteLength: data.length,
-        limitBytes: MAX_CHAT_MESSAGE_BYTES,
+        limitBytes: MAX_CHAT_FRAME_BYTES,
       });
       sendSafeWebSocket(socket, {
         type: "error",
-        message: "Message too large: exceeds 256KB limit",
+        message: "Message too large. Images can total up to 10 MB.",
       });
       return;
     }
-    const msg = JSON.parse(data) as ChatClientMessage;
+    let msg = JSON.parse(data) as ChatClientMessage;
+    if (msg.type === "message") {
+      const content = parseChatContent(msg.content);
+      if (!content) throw new Error("Invalid chat content");
+      if (data.length > MAX_CHAT_MESSAGE_BYTES) {
+        const imageBytes = typeof content === "string" ? 0 : content.reduce(
+          (total, block) => total + (block.type === "image" ? block.source.data.length : 0),
+          0,
+        );
+        if (!hasImages(content) || data.length - imageBytes > MAX_CHAT_MESSAGE_BYTES) {
+          throw new Error("Chat text exceeds size limit");
+        }
+      }
+      msg = { ...msg, content };
+    } else if (data.length > MAX_CHAT_MESSAGE_BYTES) {
+      throw new Error("Chat control message exceeds size limit");
+    }
     routeChatSocketMessage(msg, chat, socket, abortRef);
   } catch (err) {
     log.warn("Chat WebSocket message parse failed", {

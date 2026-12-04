@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { CHAT_IMAGE_MEDIA_TYPES, MAX_IMAGE_BYTES, type ImageContentBlock } from "../../../../src/core/image/content.ts";
+  import { isNativeApp } from "../../lib/tauri.js";
   import Icon from "../../lib/components/Icon.svelte";
   import { sendMessage, cancelGeneration, getThinking, getSentinelMode, getPendingImages, removePendingImage, addPendingImage } from "../../lib/stores/chat.svelte.js";
   import { getTaint } from "../../lib/stores/session.svelte.js";
@@ -8,11 +10,20 @@
 
   let inputText = $state("");
   let textareaEl: HTMLTextAreaElement;
+  let pasteError = $state("");
+  let readingImages = $state(false);
+  let awaitingNativePaste = 0;
+  $effect(() => {
+    if (!isNativeApp()) return;
+    window.addEventListener("tidepool-native-image-paste", nativeImagePasted);
+    return () => window.removeEventListener("tidepool-native-image-paste", nativeImagePasted);
+  });
 
   const taintColor = $derived(classificationColor(getTaint()));
   const sideCommand = $derived(/^\/btw(?:\s|$)/.test(inputText.trim()));
 
   function handleSend(): void {
+    if (readingImages) return;
     if (getThinking() && !sideCommand) {
       cancelGeneration();
       return;
@@ -24,6 +35,12 @@
   }
 
   function handleKeydown(e: KeyboardEvent): void {
+    const pasteShortcut =
+      (e.ctrlKey && !e.shiftKey && (e.code === "KeyV" || e.key.toLowerCase() === "v")) ||
+      (e.shiftKey && !e.ctrlKey && e.key === "Insert");
+    if (e.isTrusted && isNativeApp() && !getSentinelMode() && !e.altKey && !e.metaKey && pasteShortcut) {
+      awaitingNativePaste = Date.now() + 1500;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -37,25 +54,70 @@
     }
   }
 
-  function handlePaste(e: ClipboardEvent): void {
-    if (getSentinelMode()) return;
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (const item of items) {
-      if (item.type.startsWith("image/")) {
-        e.preventDefault();
-        const file = item.getAsFile();
-        if (!file) continue;
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = reader.result as string;
-          const base64 = result.split(",")[1];
-          addPendingImage(base64);
-        };
-        reader.readAsDataURL(file);
+  function pendingBytes(): number {
+    return getPendingImages().reduce((total, { source }) =>
+      total + source.data.length * .75 -
+        (source.data.endsWith("==") ? 2 : source.data.endsWith("=") ? 1 : 0), 0);
+  }
+
+  function readImage(file: File): Promise<ImageContentBlock> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = reject;
+      reader.onload = () => {
+        const data = String(reader.result).split(",", 2)[1];
+        if (!data) return reject(new Error("Clipboard image was empty."));
+        resolve({ type: "image", source: { type: "base64", media_type: file.type, data } });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function handlePaste(e: ClipboardEvent): Promise<void> {
+    awaitingNativePaste = 0;
+    const clipboard = e.clipboardData;
+    if (!clipboard || getSentinelMode()) return;
+    const files = [...(clipboard.files ?? [])].filter((file) => file.type.startsWith("image/"));
+    if (!files.length) {
+      if (e.isTrusted && isNativeApp() && !clipboard.getData("text/plain")) {
+        awaitingNativePaste = Date.now() + 1500;
       }
+      return;
+    }
+    e.preventDefault();
+    if (readingImages) return;
+    if (files.some((file) => !CHAT_IMAGE_MEDIA_TYPES.some((type) => type === file.type))) {
+      pasteError = "Use a PNG, JPEG, WebP, or GIF image.";
+      return;
+    }
+    if (pendingBytes() + files.reduce((total, file) => total + file.size, 0) > MAX_IMAGE_BYTES) {
+      pasteError = "Images can total up to 10 MB per message.";
+      return;
+    }
+    pasteError = "";
+    readingImages = true;
+    try {
+      const images = await Promise.all(files.map(readImage));
+      if (!getSentinelMode()) for (const image of images) addPendingImage(image);
+    } catch {
+      pasteError = "Could not read the image from the clipboard.";
+    } finally {
+      readingImages = false;
     }
   }
+
+  function nativeImagePasted(event: Event): void {
+    if (awaitingNativePaste < Date.now() || document.activeElement !== textareaEl || getSentinelMode()) return;
+    awaitingNativePaste = 0;
+    const data = (event as CustomEvent<unknown>).detail;
+    if (typeof data !== "string" || pendingBytes() + data.length * .75 > MAX_IMAGE_BYTES) {
+      pasteError = "The clipboard image could not be read or exceeds 10 MB.";
+      return;
+    }
+    pasteError = "";
+    addPendingImage({ type: "image", source: { type: "base64", media_type: "image/png", data } });
+  }
+
 </script>
 
 <div class="input-area">
@@ -93,6 +155,7 @@
     </div>
   {/if}
 
+  {#if pasteError}<p class="mode-status" role="alert">{pasteError}</p>{/if}
   {#if getSentinelMode()}
     <div class="mode-status" role="status">Sentinel mode · /sentinel to exit</div>
   {/if}

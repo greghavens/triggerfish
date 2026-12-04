@@ -173,7 +173,6 @@ function makeConversationRecord(
   return {
     message_id: `msg-${Math.random().toString(36).slice(2, 8)}`,
     session_id: "test-session",
-    role: overrides.role,
     content: overrides.content ?? "test content",
     classification: overrides.classification ?? "PUBLIC",
     timestamp: overrides.timestamp ?? new Date().toISOString(),

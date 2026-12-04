@@ -1,3 +1,4 @@
+import { parseChatContent } from "../../../core/image/content.ts";
 /**
  * A2UI chat message dispatch.
  *
@@ -146,21 +147,17 @@ export function dispatchClientChatMessage(
     });
     return;
   }
-  if (msg.type === "message" && isNonEmptyContent(msg.content)) {
-    void executeAgentTurnFromSocket(
-      msg.content,
-      ctx,
-      msg.supportsOwnerQuestions === true,
-    );
+  if (msg.type === "message") {
+    const content = parseChatContent(msg.content);
+    if (!content) {
+      trySendSocketPayload(ctx.socket, JSON.stringify({
+        type: "error",
+        message: "Enter a message or attach a supported image of up to 10 MB.",
+      }));
+      return;
+    }
+    void executeAgentTurnFromSocket(content, ctx, msg.supportsOwnerQuestions === true);
   }
-}
-
-/** Check whether message content is non-empty (string or non-empty array). */
-function isNonEmptyContent(content: MessageContent): boolean {
-  return (
-    typeof content === "string" ||
-    (Array.isArray(content) && content.length > 0)
-  );
 }
 
 /** Handle a cancel message by aborting the current agent turn. */

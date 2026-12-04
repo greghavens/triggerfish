@@ -1,4 +1,6 @@
 mod health;
+#[cfg(target_os = "linux")]
+mod image_paste;
 mod notifications;
 mod session_key;
 mod tray;
@@ -41,6 +43,9 @@ pub fn run() {
         .setup(|app| {
             let window = app.get_webview_window("main")
                 .expect("main window not found");
+
+            #[cfg(target_os = "linux")]
+            image_paste::connect(&window)?;
 
             // Try to load the gateway URL with the session key.
             // If the key is unavailable, show the connecting page.

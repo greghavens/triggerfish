@@ -64,6 +64,7 @@ export interface AgentLoopOptions {
   readonly session: SessionState;
   readonly systemPrompt: string;
   readonly history: HistoryEntry[];
+  readonly activeUser?: HistoryEntry;
   readonly sessionKey: string;
   readonly targetClassification: ClassificationLevel;
   readonly signal: AbortSignal | undefined;
@@ -234,7 +235,7 @@ async function forceTextOnlyResponse(
       ctx.state.sourceBoundTurn?.active &&
       !await ctx.state.sourceBoundTurn.authorize()
     ) throw new Error("The current tool source is unavailable.");
-    const messages = buildLlmMessages(ctx.systemPrompt, ctx.history);
+    const messages = buildLlmMessages(ctx.systemPrompt, ctx.history, provider, ctx.activeUser);
     return await provider.complete(messages, [], {
       sessionId: ctx.sessionKey,
       signal,

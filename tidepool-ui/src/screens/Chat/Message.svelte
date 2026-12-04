@@ -112,6 +112,12 @@
     margin: 8px 0;
   }
 
+  .message-content :global(.chat-math) {
+    margin: 8px 0;
+    overflow-x: auto;
+    word-break: normal;
+  }
+
   .message-content :global(ul),
   .message-content :global(ol) {
     margin: 4px 0;
