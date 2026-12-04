@@ -36,12 +36,16 @@ Deno.test({
           if (viewport.scrollWidth > viewport.clientWidth) throw Error("Horizontal transcript overflow");
           const region = document.querySelector(".chat-screen")!.getBoundingClientRect();
           const panel = document.querySelector(".session-panel")!.getBoundingClientRect();
-          return { pane: region.width, sideBySide: panel.left >= list.right, panelWidth: panel.width,
+          const main = document.querySelector(".chat-main")!.getBoundingClientRect();
+          return { topInset: list.top - main.top, panelGap: panel.left - list.right,
+            pane: region.width, sideBySide: panel.left >= list.right, panelWidth: panel.width,
             outerRight: region.right - panel.right, left: column.left - list.left, right: list.right - column.right,
             composerLeft: composer.left - list.left, composerRight: list.right - composer.right };
         });
         const inset = Math.max(16, Math.min(100, (bounds.pane - 736) / 2));
+        assertEquals(bounds.topInset, 16);
         if (bounds.sideBySide) {
+          assertEquals(bounds.panelGap, 16);
           assertEquals(bounds.panelWidth, 176);
           assertEquals(bounds.outerRight, 16);
         }
@@ -171,6 +175,7 @@ Deno.test({
         const meter = document.querySelector('.scroll-position[role="meter"]');
         return meter && Number(meter.getAttribute("aria-valuenow")) > 0 && meter.querySelector(".in-view");
       });
+      await checkChatGeometry(5120);
       await page.$eval(".message-list", (node) => { node.scrollTop = node.scrollHeight; });
       await page.waitForSelector(".scroll-position", {hidden: true});
       for (const [name, result] of [

@@ -61,7 +61,8 @@
     display: flex;
     flex: 1;
     min-height: 0;
-    --session-rail: calc(var(--session-panel-width) + var(--screen-inset));
+    column-gap: var(--screen-inset);
+    --session-rail: calc(var(--session-panel-width) + 2 * var(--screen-inset));
     --chat-end-gutter: var(--screen-inset);
   }
 

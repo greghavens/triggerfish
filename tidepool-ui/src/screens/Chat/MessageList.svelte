@@ -84,8 +84,8 @@
 </div>
 
 <style>
-  .transcript { container-type: inline-size; position: relative; flex: 1; min-height: 0; }
-  .message-list { height: 100%; overflow-y: auto; overflow-x: hidden; padding-block: var(--screen-inset); }
+  .transcript { container-type: inline-size; position: relative; flex: 1; min-height: 0; margin-block-start: var(--screen-inset); }
+  .message-list { height: 100%; overflow-y: auto; overflow-x: hidden; padding-block-end: var(--screen-inset); }
   .message-column { display: flex; flex-direction: column; gap: var(--space-2); }
   .message-column :global(pre) { white-space: pre-wrap; overflow-wrap: anywhere; }
   .scroll-position {
