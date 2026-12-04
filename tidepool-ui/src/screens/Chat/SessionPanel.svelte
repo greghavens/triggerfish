@@ -13,6 +13,7 @@
   const canvas = $derived(chatCanvas(chatId));
   const outputs = $derived(sentinel ? [] : canvas.renders);
   const messages = $derived(owner ? getMessages() : (sentinel ? thread?.sentinelMessages : thread?.messages) ?? []);
+  const images = $derived(messages.filter(message => message.generatedImageId));
   const triggers = $derived(messages.filter(message => message.triggerSource));
   const tools = $derived(owner ? getToolCalls() : thread?.tools ?? []);
   const files = $derived.by(() => {
@@ -36,13 +37,22 @@
     return Array.from(latest.values());
   });
 
+  const empty = $derived(!outputs.length && !images.length && !files.length && !triggers.length);
+
+  function showGeneratedImage(id: string, messageId: string) {
+    const image = document.getElementById("generated-image-" + id);
+    if (!image) return jumpToTurn("message-" + messageId);
+    image.focus({ preventScroll: true });
+    image.scrollIntoView({ block: "center" });
+  }
+
   function jumpToTurn(anchor: string) {
     document.getElementById(anchor)?.scrollIntoView({ block: "center" });
   }
 </script>
 
 {#snippet items()}
-  {#if !outputs.length && !files.length && !triggers.length}
+  {#if empty}
     <p class="empty">No outputs or code changes yet.</p>
   {/if}
   {#if outputs.length}
@@ -53,6 +63,14 @@
           <button title={output.label} aria-pressed={canvas.visible && canvas.activeId === output.id} onclick={() => canvas.show(output.id)}>{output.label}</button>
           <button class="remove" aria-label={`Delete ${output.label}`} onclick={() => canvas.remove(chatId, output.id)}><Icon name="close" size={13} /></button>
         </div>
+      {/each}
+    </section>
+  {/if}
+  {#if images.length}
+    <section>
+      <h2>Generated images</h2>
+      {#each images as message, index (message.generatedImageId)}
+        <button onclick={() => showGeneratedImage(message.generatedImageId!, message.id)}>Image {index + 1}</button>
       {/each}
     </section>
   {/if}
@@ -78,7 +96,7 @@
 
 <aside class="session-panel" aria-label="Session results">
   <div class="wide">
-    {#if !outputs.length && !files.length && !triggers.length}<h2 class="panel-title">Session results</h2>{/if}
+    {#if empty}<h2 class="panel-title">Session results</h2>{/if}
     {@render items()}
   </div>
   <details>

@@ -21,7 +21,7 @@
   });
 </script>
 
-{#if src}<img {src} alt="Generated illustration" />{/if}
+{#if src}<img id={"generated-image-" + messageId} tabindex="-1" {src} alt="Generated illustration" />{/if}
 
 <style>
   img { display: block; max-inline-size: 100%; block-size: auto; }

@@ -209,6 +209,10 @@ Deno.test("Selected Canvas source has priority and every listed output remains r
     JSON.parse(results.read!({ id: "b", offset: 20000 })).source,
     html.slice(20000),
   );
+  const imageOnly = chatResults([], [{ generatedImageId: "professor" }])!;
+  const imageContext = JSON.parse(imageOnly.content.split("\n")[1]);
+  assertEquals(imageContext.generatedImages, ["professor"]);
+  assertEquals(imageContext.outputs, []);
   assertEquals(chatResults([], []), undefined);
 });
 

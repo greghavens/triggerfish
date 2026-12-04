@@ -103,9 +103,38 @@ Deno.test({
             !!img.getBoundingClientRect().width;
         }, { timeout: 10000 });
       await loaded();
+      async function checkImageLink(selector: string) {
+        const button = await page.waitForSelector(selector, { visible: true });
+        assertEquals(
+          await button!.evaluate((b) =>
+            b.closest("section")?.querySelector("h2")?.textContent
+          ),
+          "Generated images",
+        );
+        await button!.focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() =>
+          document.activeElement === document.querySelector(".message.assistant img")
+        );
+        assertEquals(
+          await page.$$eval(
+            ".session-panel section h2",
+            (headings) =>
+              headings.some((h) => h.textContent === "Canvas outputs"),
+          ),
+          false,
+        );
+      }
+      await checkImageLink(".session-panel .wide section button");
       await page.setViewport({ width: 580, height: 700 });
       await page.reload();
       await loaded();
+      const summary = await page.waitForSelector(".session-panel summary", {
+        visible: true,
+      });
+      await summary!.focus();
+      await page.keyboard.press("Enter");
+      await checkImageLink(".session-panel details section button");
       const image = await page.$eval(
         ".message.assistant img",
         (el) => el.getAttribute("src"),
