@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { clickOutside } from "../actions/clickOutside.js";
 
   interface MenuItem {
@@ -15,10 +16,19 @@
   }
 
   let { items, x, y, onclose }: Props = $props();
+  let menu: HTMLDivElement;
+  onMount(() => {
+    const previous = document.activeElement;
+    menu.querySelector("button")?.focus();
+    return () => { if (menu.contains(document.activeElement) && previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+  });
 </script>
 
+<svelte:window onkeydown={(event) => { if (event.key === "Escape") onclose(); }} />
+
 <div
-  class="context-menu glass"
+  bind:this={menu}
+  class="context-menu surface-panel"
   style:left="{x}px"
   style:top="{y}px"
   use:clickOutside={onclose}
@@ -39,18 +49,18 @@
     position: fixed;
     z-index: 900;
     min-width: 160px;
-    padding: 4px;
+    padding: var(--space-1);
     border-radius: var(--radius);
   }
 
   .context-item {
     display: block;
     width: 100%;
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
     text-align: left;
     border-radius: var(--radius-sm);
     color: var(--fg);
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .context-item:hover {
@@ -59,7 +69,7 @@
   }
 
   .danger:hover {
-    background: rgba(255, 107, 138, 0.15);
+    background: var(--surface-danger);
     color: var(--status-red);
   }
 </style>

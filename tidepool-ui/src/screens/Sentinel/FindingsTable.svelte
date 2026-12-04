@@ -292,11 +292,11 @@
 {/if}
 
 <style>
-  section { padding: 1rem; border: 1px solid var(--border, #374151); border-radius: 0.75rem; }
-  h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+  section { padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); }
+  h2 { margin: 0 0 0.75rem; font-size: var(--text-section); }
   .filters, .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
   label { display: grid; gap: 0.25rem; min-width: 0; }
-  select { max-width: min(22rem, 100%); background-color: var(--bg-secondary, #202631); color: var(--text-primary, #fff); }
+  select { max-width: min(22rem, 100%); background-color: var(--bg3); color: var(--fg); }
   .review { margin-top: 1rem; overflow-wrap: anywhere; }
   form { display: grid; gap: 0.5rem; justify-items: start; }
   .table { overflow: auto; margin: 0.75rem 0; }
@@ -307,7 +307,7 @@
   .asset-branches ul { display: flex; flex-wrap: wrap; gap: .35rem 1rem; list-style: none; padding: 0; }
   .asset-branches [aria-current] { color: var(--accent); }
   table { width: 100%; border-collapse: collapse; text-align: start; }
-  th, td { text-align: start; padding: 0.45rem; vertical-align: top; border-bottom: 1px solid var(--border, #374151); }
+  th, td { text-align: start; padding: 0.45rem; vertical-align: top; border-bottom: 1px solid var(--border); }
   button { color: inherit; font: inherit; cursor: pointer; }
   button:disabled { cursor: default; opacity: 0.5; }
 </style>

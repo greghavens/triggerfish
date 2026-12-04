@@ -25,7 +25,7 @@
   {/if}
 
   {#if getTeams().length > 0}
-    <button class="group-header collapsible" onclick={() => (teamsExpanded = !teamsExpanded)}>
+    <button class="group-header collapsible" aria-expanded={teamsExpanded} onclick={() => (teamsExpanded = !teamsExpanded)}>
       <span>{teamsExpanded ? "▼" : "▶"}</span> Teams
     </button>
     {#if teamsExpanded}
@@ -47,7 +47,7 @@
   {/if}
 
   {#if historySessions.length > 0}
-    <button class="group-header collapsible" onclick={() => (historyExpanded = !historyExpanded)}>
+    <button class="group-header collapsible" aria-expanded={historyExpanded} onclick={() => (historyExpanded = !historyExpanded)}>
       <span>{historyExpanded ? "▼" : "▶"}</span> History
     </button>
     {#if historyExpanded}
@@ -73,12 +73,12 @@
   }
 
   .group-header {
-    padding: 8px 12px;
-    font-size: 11px;
+    padding: var(--space-2) var(--space-3);
+    font-size: var(--text-meta);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--fg3);
+    color: var(--fg2);
     border-bottom: 1px solid var(--border);
     background: var(--bg2);
     position: sticky;
@@ -90,7 +90,7 @@
     cursor: pointer;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
     width: 100%;
     text-align: left;
   }
@@ -100,9 +100,9 @@
   }
 
   .empty {
-    padding: 32px 16px;
+    padding: 32px var(--space-4);
     text-align: center;
-    color: var(--fg3);
-    font-size: 13px;
+    color: var(--fg2);
+    font-size: var(--text-control);
   }
 </style>

@@ -34,25 +34,25 @@
     border: 1px solid var(--border);
     border-radius: var(--radius);
     overflow: hidden;
-    margin-bottom: 4px;
+    margin-bottom: var(--space-1);
   }
 
   .todo-header {
-    padding: 6px 10px;
-    font-size: 11px;
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-meta);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--fg3);
+    color: var(--fg2);
     border-bottom: 1px solid var(--border);
   }
 
   .todo-item {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    font-size: 13px;
+    gap: var(--space-2);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-control);
   }
 
   .todo-item.done {

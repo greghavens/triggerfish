@@ -12,10 +12,8 @@
   import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import { cancelGeneration, getThinking, getSentinelMode, getPendingAttachments, setPendingAttachments } from "../../lib/stores/chat.svelte.js";
-  import { getTaint } from "../../lib/stores/session.svelte.js";
   import BrowserAnnotation from "./BrowserAnnotation.svelte";
   import { getOwnerQuestion, replyToOwnerQuestion } from "../../lib/stores/chat.svelte.js";
-  import { classificationColor } from "../../lib/types.js";
   import { chatCommandName, submitChatInput } from "../../lib/chat_submit.js";
   import { getDraft, getDraftAttachments, setDraft, setDraftAttachments, getThread, OWNER_CHAT, stopThread } from "../../lib/stores/chats.svelte.js";
   import { isConnected } from "../../lib/stores/websocket.svelte.js";
@@ -45,7 +43,6 @@
 
   const thread = $derived(chatId ? getThread(chatId) : undefined);
   const thinking = $derived(chatId ? !!(thread?.running || thread?.pending) : getThinking());
-  const taintColor = $derived(classificationColor(chatId ? thread?.taint ?? "PUBLIC" : getTaint()));
   const sentinel = $derived(chatId ? thread?.sentinel : getSentinelMode());
   const attachments = $derived(chatId ? getDraftAttachments(chatId) : getPendingAttachments());
   const ownerQuestion = $derived(chatId ? null : getOwnerQuestion());
@@ -234,7 +231,7 @@
   ondrop={handleFileDrop}
 />
 
-<div class="input-area" class:dropping>
+<div class="input-area chat-column" class:dropping>
   {#if ownerQuestion}
     {#key ownerQuestion.nonce}
       {@const annotation = ownerQuestion.annotation}
@@ -268,12 +265,13 @@
     <div class="mode-status" role="status">Sentinel mode · /sentinel to exit</div>
   {/if}
 
-  <div class="input-bar" style:box-shadow="0 -2px 0 0 {taintColor} inset">
+  <div class="input-bar">
     <input type="file" multiple hidden bind:this={filePicker} onchange={handleFileSelection} />
     <button type="button" class="attach-btn" title="Attach files" aria-label="Attach files" onclick={() => filePicker.click()}>
       <Icon name="plus" size={20} />
     </button>
     <textarea
+      aria-label="Message"
       bind:this={textareaEl}
       bind:value={inputText}
       onkeydown={handleKeydown}
@@ -298,12 +296,12 @@
 
 <style>
   .input-area {
-    padding: 12px 16px;
+    padding-block: var(--space-3);
   }
 
   .mode-status {
-    margin-bottom: 6px;
-    font-size: 12px;
+    margin-bottom: var(--space-1);
+    font-size: var(--text-meta);
     color: var(--fg2);
   }
 
@@ -312,8 +310,8 @@
   .attach-btn {
     display: grid;
     place-items: center;
-    width: 36px;
-    height: 36px;
+    width: var(--control-height);
+    height: var(--control-height);
     flex-shrink: 0;
     border-radius: 50%;
     color: var(--fg2);
@@ -332,35 +330,39 @@
   .input-bar {
     display: flex;
     align-items: flex-end;
-    gap: 8px;
+    gap: var(--space-2);
     background: var(--bg3);
     border: 1px solid var(--border);
-    border-radius: 24px;
-    padding: 8px;
-    transition: box-shadow var(--transition-normal);
+    border-radius: var(--radius-lg);
+    padding: var(--space-2);
+    transition: border-color var(--transition-normal);
   }
 
-  .input-bar:focus-within {
-    border-color: var(--accent);
+  .input-bar:has(textarea:focus) {
+    border-color: var(--composer-focus-border);
+  }
+
+  @media (forced-colors: active) {
+    .input-bar:has(textarea:focus) { border-color: Highlight; }
   }
 
   textarea {
+    --focus-ring: none; /* The composer border indicates text focus. */
     flex: 1;
     min-width: 0;
     border: none;
     background: none;
     resize: none;
-    padding: 4px 0;
-    font-size: 14px;
-    line-height: 1.4;
+    padding: var(--space-1) 0;
+    font-size: var(--text-body);
+    line-height: var(--leading-body);
     color: var(--fg);
     max-height: 120px;
-    outline: none;
   }
 
   .send-btn {
-    width: 36px;
-    height: 36px;
+    width: var(--control-height);
+    height: var(--control-height);
     border-radius: 50%;
     display: flex;
     align-items: center;

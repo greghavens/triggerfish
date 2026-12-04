@@ -7,6 +7,8 @@
  * @module
  */
 
+import { recordedFileChange } from "../core/conversation/file_change.ts";
+import { maxClassification } from "../core/types/classification.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import { attachmentBytes, chatAttachments, MAX_IMAGE_BYTES } from "../core/image/content.ts";
 import type {
@@ -50,10 +52,22 @@ export async function loadChatImage(
 
 /** Project just the visible messages from a context snapshot. */
 export function chatHistoryEntries(records: readonly ConversationRecord[]): ChatHistoryEntry[] {
-  return records.flatMap((record) => {
+  const entries: ChatHistoryEntry[] = [];
+  for (const record of records) {
     const entry = mapRecordToHistoryEntry(record);
-    return entry ? [entry] : [];
-  });
+    if (entry) entries.push(entry);
+    if (record.role !== "tool_call") continue;
+    const change = recordedFileChange(record.tool_name, record.content);
+    const turn = entries.at(-1);
+    if (change && turn) {
+      entries[entries.length - 1] = {
+        ...turn,
+        taint: maxClassification(turn.taint ?? "PUBLIC", record.classification),
+        fileChanges: [...(turn.fileChanges ?? []), change],
+      };
+    }
+  }
+  return entries;
 }
 
 /** Load persisted chat history and map to wire-format entries for Tidepool clients. */

@@ -105,5 +105,5 @@
   label { display: grid; gap: .25rem; min-width: 0; }
   select { max-width: 100%; }
   li { margin-block: .3rem; overflow-wrap: anywhere; }
-  time { display: block; font-size: .8rem; }
+  time { display: block; font-size: var(--text-meta); }
 </style>

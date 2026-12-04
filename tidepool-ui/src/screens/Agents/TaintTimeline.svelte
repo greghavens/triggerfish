@@ -27,28 +27,28 @@
 
 <style>
   .taint-timeline {
-    padding: 12px 0;
+    padding: var(--space-3) 0;
   }
 
   .timeline-title {
-    font-size: 12px;
+    font-size: var(--text-meta);
     font-weight: 600;
-    color: var(--fg3);
+    color: var(--fg2);
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    margin-bottom: 8px;
+    margin-bottom: var(--space-2);
   }
 
   .taint-event {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 4px 0;
-    font-size: 12px;
+    gap: var(--space-1);
+    padding: var(--space-1) 0;
+    font-size: var(--text-meta);
   }
 
   .taint-arrow {
-    color: var(--fg3);
+    color: var(--fg2);
   }
 
   .taint-reason {
@@ -57,7 +57,7 @@
   }
 
   .taint-time {
-    color: var(--fg3);
-    font-size: 11px;
+    color: var(--fg2);
+    font-size: var(--text-meta);
   }
 </style>

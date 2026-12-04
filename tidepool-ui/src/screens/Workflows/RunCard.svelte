@@ -40,10 +40,11 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="run-card glass" oncontextmenu={handleContextMenu}>
-  <div class="run-header">
-    <StatusDot color={statusColor} breathing={run.status === "running"} />
+<div class="run-card list-row" oncontextmenu={handleContextMenu}>
+  <div class="row-heading">
     <span class="run-name">{run.workflowName}</span>
+    <StatusDot color={statusColor} />
+    <span class="row-meta">{run.status}</span>
     {#if run.taint}
       <TaintBadge level={run.taint} small />
     {/if}
@@ -56,7 +57,7 @@
         Starting…
       {/if}
     </span>
-    <span class="run-time">{formatAgo(run.startedAt)}</span>
+    <span class="row-meta">{formatAgo(run.startedAt)}</span>
   </div>
   <div class="run-actions">
     {#if run.status === "running"}
@@ -79,48 +80,31 @@
 {/if}
 
 <style>
-  .run-card {
-    padding: 12px;
-    border-radius: var(--radius);
-  }
-
-  .run-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-  }
-
   .run-name {
     font-weight: 500;
-    flex: 1;
   }
 
   .run-info {
     display: flex;
     justify-content: space-between;
-    font-size: 12px;
+    font-size: var(--text-meta);
     color: var(--fg2);
-    margin-bottom: 8px;
+    margin-bottom: var(--space-2);
   }
 
   .run-task {
     font-family: var(--font-mono);
-    font-size: 11px;
-  }
-
-  .run-time {
-    color: var(--fg3);
+    font-size: var(--text-meta);
   }
 
   .run-actions {
     display: flex;
-    gap: 6px;
+    gap: var(--space-1);
   }
 
   .live-log {
-    margin-top: 8px;
-    font-size: 12px;
+    margin-top: var(--space-2);
+    font-size: var(--text-meta);
   }
 
   .live-log summary {
@@ -128,9 +112,9 @@
   }
 
   .action-btn {
-    padding: 4px 10px;
+    padding: var(--space-1) var(--space-2);
     border-radius: var(--radius-sm);
-    font-size: 12px;
+    font-size: var(--text-control);
     font-weight: 500;
     background: var(--bg4);
     color: var(--fg2);
@@ -142,7 +126,7 @@
   }
 
   .danger:hover {
-    background: rgba(255, 107, 138, 0.15);
+    background: var(--surface-danger);
     color: var(--status-red);
   }
 </style>

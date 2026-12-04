@@ -3,7 +3,7 @@
   let { waiting = false }: { waiting?: boolean } = $props();
 </script>
 
-<div class="thinking">
+<div class="thinking" role="status">
   <HexLoader size={8} />
   <span class="thinking-text">{waiting ? "Waiting for the model…" : "Working…"}</span>
 </div>
@@ -12,13 +12,11 @@
   .thinking {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 12px 16px;
-    color: var(--fg3);
-    font-size: 13px;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    color: var(--fg2);
+    font-size: var(--text-control);
   }
 
-  .thinking-text {
-    opacity: 0.7;
-  }
+
 </style>

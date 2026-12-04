@@ -144,21 +144,9 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    padding: 8px 0;
+    padding: var(--space-2) 0;
     position: relative;
     overflow-y: auto;
-  }
-
-  .nav-item.active::before {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 0;
-    width: 3px;
-    height: 28px;
-    background: var(--accent);
-    border-radius: 0 3px 3px 0;
-    transform: translateY(-50%);
   }
 
   .nav-item {
@@ -167,24 +155,25 @@
     flex-direction: row;
     align-items: center;
     justify-content: flex-start;
-    padding-inline: 16px;
+    padding-inline: var(--space-4);
     width: 100%;
     height: 40px;
     flex-shrink: 0;
-    gap: 10px;
-    color: var(--fg3);
+    gap: var(--space-2);
+    color: var(--fg2);
     transition:
       color var(--transition-fast),
-      box-shadow var(--transition-fast);
+      background var(--transition-fast);
   }
 
   .nav-item:hover {
     color: var(--fg);
-    box-shadow: inset 0 0 12px var(--accent-dim);
+    background: var(--bg4);
   }
 
   .nav-item.active {
-    color: var(--accent);
+    background: var(--bg3);
+    color: var(--fg);
   }
 
   .nav-icon {
@@ -203,20 +192,21 @@
   .caret.expanded { transform: rotate(45deg); }
 
   .nav-children {
-    padding-inline: 22px 6px;
-    margin-bottom: 4px;
+    padding-inline: 22px var(--space-1);
+    margin-bottom: var(--space-1);
   }
 
-  .group-label { display: block; padding: 4px 10px; color: var(--fg2); font-size: 12px; }
+  .group-label { display: block; padding: var(--space-1) var(--space-2); color: var(--fg2); font-size: var(--text-meta); }
   .destination {
-    display: block; width: 100%; padding: 7px 10px; overflow: hidden;
+    display: block; width: 100%; padding: 7px var(--space-2); overflow: hidden;
     white-space: nowrap; text-overflow: ellipsis; text-align: left;
     border-radius: var(--radius-sm); color: var(--fg2);
   }
-  .destination:hover, .destination[aria-current="page"] { color: var(--fg); background: var(--bg3); }
+  .destination:hover { color: var(--fg); background: var(--bg4); }
+  .destination[aria-current="page"] { color: var(--fg); background: var(--bg3); }
 
   .nav-label {
-    font-size: 12px;
+    font-size: var(--text-control);
     font-weight: 500;
   }
 

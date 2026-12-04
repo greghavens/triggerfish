@@ -64,10 +64,10 @@
   <button type="button" onclick={()=>reply(null)}>Skip</button>
 </div>
 <style>
-  .review {max-height:60vh; overflow:auto; padding:8px}
+  .review {max-height:60vh; overflow:auto; padding:var(--space-2)}
   .image {width:fit-content; max-width:100%; position:relative; line-height:0}
   img {display:block;max-width:100%;max-height:36vh;object-fit:contain}
   canvas {position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
-  span {position:absolute;pointer-events:none;border:2px solid #e00045;color:white;background:#e0004522;line-height:1}
+  span {position:absolute;pointer-events:none;border:2px solid var(--annotation-stroke);color:white;background:var(--annotation-fill);line-height:1}
   label {display:block;margin:6px 0}
 </style>

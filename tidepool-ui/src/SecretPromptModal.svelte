@@ -29,13 +29,14 @@
     {#if getModalHint()}
       <p class="secret-hint">{getModalHint()}</p>
     {/if}
-    <input
-      type="password"
-      class="secret-input"
-      placeholder="Enter secret value..."
-      bind:value
-      onkeydown={handleKeydown}
-    />
+    <label class="labeled-field">Secret value
+      <input
+        type="password"
+        class="secret-input"
+        bind:value
+        onkeydown={handleKeydown}
+      />
+    </label>
     <div class="secret-actions">
       <button class="btn btn-ghost" onclick={handleCancel}>Cancel</button>
       <button class="btn btn-primary" onclick={handleSubmit}>Submit</button>
@@ -47,8 +48,8 @@
   .secret-form {
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 12px;
+    align-items: stretch;
+    gap: var(--space-3);
   }
 
   .secret-icon {
@@ -62,7 +63,7 @@
   }
 
   .secret-hint {
-    font-size: 13px;
+    font-size: var(--text-control);
     color: var(--fg2);
   }
 
@@ -72,34 +73,9 @@
 
   .secret-actions {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     justify-content: flex-end;
     width: 100%;
-    margin-top: 8px;
-  }
-
-  .btn {
-    padding: 8px 16px;
-    border-radius: var(--radius);
-    font-weight: 500;
-    font-size: 13px;
-  }
-
-  .btn-ghost {
-    color: var(--fg2);
-  }
-
-  .btn-ghost:hover {
-    color: var(--fg);
-    background: var(--bg3);
-  }
-
-  .btn-primary {
-    background: var(--accent);
-    color: var(--bg);
-  }
-
-  .btn-primary:hover {
-    opacity: 0.9;
+    margin-top: var(--space-2);
   }
 </style>

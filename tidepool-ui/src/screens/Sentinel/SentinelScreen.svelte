@@ -3285,45 +3285,44 @@
 
 <style>
   .sentinel-screen {
+    container-type: inline-size;
     height: 100%;
     overflow-y: auto;
   }
   .shell {
     margin: 0;
-    padding: 16px;
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: var(--space-4);
   }
   .title {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: var(--space-3);
   }
   .title h1 {
     display: flex;
     align-items: center;
     gap: 9px;
-    font-size: 25px;
-    font-weight: 690;
-    line-height: 1.15;
+
   }
   .title h1 :global(svg) {
     color: var(--accent);
   }
   .title p {
-    margin-top: 6px;
+    margin-top: var(--space-1);
     color: var(--fg2);
-    font-size: 13px;
+    font-size: var(--text-control);
   }
   .status {
     color: var(--fg2);
     white-space: nowrap;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 12px;
+    gap: var(--space-1);
+    font-size: var(--text-meta);
   }
   .status[data-status="active"] {
     color: var(--status-green);
@@ -3347,16 +3346,16 @@
     overflow: hidden;
   }
   .assessment-controls {
-    padding: 16px;
+    padding: var(--space-4);
     display: grid;
-    gap: 12px;
+    gap: var(--space-3);
   }
   .assessment-heading-row {
     display: flex;
     align-items: start;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: var(--space-2);
   }
   .case-controls,
   .case-form {
@@ -3364,54 +3363,55 @@
     align-items: end;
     flex-wrap: wrap;
     justify-content: start;
-    gap: 8px;
+    gap: var(--space-2);
   }
   .case-field {
     min-width: 0;
     color: var(--fg2);
     display: grid;
-    gap: 4px;
-    font-size: 11px;
+    gap: var(--space-1);
+    font-size: var(--text-control);
   }
   .case-field input,
   .case-field select {
     min-width: 0;
     width: 100%;
-    height: 34px;
+    height: var(--control-height);
     font: inherit;
-    padding: 0 8px;
+    font-size: var(--text-body);
+    padding: 0 var(--space-2);
     color: var(--fg);
     background-color: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
   }
   .panel h2 {
-    font-size: 15px;
-    font-weight: 650;
+    font-size: var(--text-section);
+    font-weight: 600;
   }
   .muted {
     color: var(--fg2);
-    font-size: 12px;
+    font-size: var(--text-meta);
   }
   form {
     display: flex;
     align-items: end;
     justify-content: space-between;
-    gap: 12px;
+    gap: var(--space-3);
   }
   .goal {
     display: grid;
-    gap: 4px;
+    gap: var(--space-1);
     min-width: 120px;
     width: min(100%, 650px);
     color: var(--fg2);
-    font-size: 11px;
+    font-size: var(--text-control);
   }
   .goal input {
     background: var(--bg);
-    font: inherit;
-    font-size: 12px;
-    min-height: 34px;
+    font-family: inherit;
+    font-size: var(--text-body);
+    min-height: var(--control-height);
     border: 1px solid var(--border);
     color: var(--fg);
     padding: 0 9px;
@@ -3419,28 +3419,28 @@
   }
   .goal-display p {
     overflow-wrap: anywhere;
-    font-size: 13px;
+    font-size: var(--text-control);
     color: var(--fg);
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
     margin-left: auto;
   }
   .button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    padding: 0 10px;
-    min-height: 34px;
+    gap: var(--space-1);
+    padding: 0 var(--space-2);
+    min-height: var(--control-height);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
     color: var(--fg);
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--text-control);
     background: var(--bg3);
   }
   .button:hover:not(:disabled) {
@@ -3448,7 +3448,7 @@
   }
   .button.primary {
     color: var(--bg);
-    font-weight: 650;
+    font-weight: 600;
     background: var(--accent);
     border-color: var(--accent);
   }
@@ -3461,31 +3461,31 @@
   }
   .export-menu {
     display: grid;
-    gap: 4px;
+    gap: var(--space-1);
   }
   .export-options {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: var(--space-1);
   }
   .error {
     border: 1px solid var(--status-red);
     border-radius: var(--radius-sm);
     color: var(--status-red);
     padding: 7px 9px;
-    font-size: 12px;
+    font-size: var(--text-meta);
     overflow-wrap: anywhere;
   }
   .workspace {
     display: grid;
     grid-template-columns: minmax(0, 1.9fr) minmax(255px, 1fr);
-    gap: 16px;
+    gap: var(--space-4);
     align-items: start;
   }
   .operations {
     min-width: 0;
     display: grid;
-    gap: 16px;
+    gap: var(--space-4);
   }
   .manual-assignment {
     display: flex;
@@ -3496,16 +3496,16 @@
   }
   .manual-assignment label { display: grid; gap: .25rem; }
   .panel-header {
-    padding: 16px;
+    padding: var(--space-4);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: var(--space-2);
     border-bottom: 1px solid var(--border);
   }
   .panel-header span {
     color: var(--fg2);
-    font-size: 12px;
+    font-size: var(--text-meta);
   }
   .queue ul {
     list-style: none;
@@ -3518,8 +3518,8 @@
     display: flex;
     justify-content: space-between;
     align-items: start;
-    gap: 8px;
-    padding: 12px 16px;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
   }
   .queue li + li {
     border-top: 1px solid var(--border);
@@ -3542,16 +3542,16 @@
   }
   .task-info strong,
   .activity-item strong {
-    font-size: 12px;
-    font-weight: 650;
+    font-size: var(--text-meta);
+    font-weight: 600;
   }
   .task-info span {
-    font-size: 11px;
+    font-size: var(--text-meta);
     color: var(--fg2);
   }
   .focus-link {
     color: var(--accent);
-    font-size: 11px;
+    font-size: var(--text-meta);
     text-align: left;
     width: fit-content;
   }
@@ -3560,10 +3560,10 @@
   }
   .task-status {
     color: var(--fg2);
-    padding: 2px 6px;
+    padding: 2px var(--space-1);
     border-radius: var(--radius-sm);
     background: var(--bg3);
-    font-size: 10px;
+    font-size: var(--text-meta);
   }
   .task-status[data-status="completed"] {
     color: var(--status-green);
@@ -3572,7 +3572,7 @@
     color: var(--status-yellow);
   }
   .task-status[data-status="running"] {
-    color: #9ac8f5;
+    color: var(--graph-asset);
   }
   .task-status[data-status="failed"],
   .task-status[data-status="blocked"] {
@@ -3580,8 +3580,8 @@
   }
   .empty {
     color: var(--fg2);
-    padding: 16px;
-    font-size: 12px;
+    padding: var(--space-4);
+    font-size: var(--text-meta);
   }
   .activity-items {
     max-height: 340px;
@@ -3590,15 +3590,15 @@
   .activity-filters {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px;
-    padding: 8px 16px 10px;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-4) var(--space-2);
     border-bottom: 1px solid var(--border);
   }
   .activity-filters label {
     display: grid;
     gap: 3px;
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--text-meta);
     color: var(--fg2);
   }
   .activity-filters input,
@@ -3606,7 +3606,7 @@
     width: 100%;
     min-width: 0;
     min-height: 30px;
-    padding: 0 6px;
+    padding: 0 var(--space-1);
     font: inherit;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -3615,16 +3615,16 @@
   }
   .prior {
     color: var(--status-yellow);
-    font-size: 11px;
+    font-size: var(--text-meta);
   }
   .more-activity {
-    padding: 8px 16px;
+    padding: var(--space-2) var(--space-4);
   }
   .activity-item {
     display: flex;
     align-items: start;
-    gap: 10px;
-    padding: 11px 16px;
+    gap: var(--space-2);
+    padding: 11px var(--space-4);
   }
   .activity-item + .activity-item {
     border-top: 1px solid var(--border);
@@ -3642,20 +3642,20 @@
   .activity-item time {
     margin-left: auto;
     color: var(--fg2);
-    font-size: 11px;
+    font-size: var(--text-meta);
   }
   .model-review p {
-    font-size: 12px;
-    margin-top: 4px;
+    font-size: var(--text-meta);
+    margin-top: var(--space-1);
     white-space: pre-wrap;
     color: var(--fg2);
   }
-  @media (max-width: 940px) {
+  @container (max-width: 940px) {
     .workspace {
       grid-template-columns: minmax(0, 1fr);
     }
   }
-  @media (max-width: 620px) {
+  @container (max-width: 620px) {
     form {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
@@ -3670,7 +3670,7 @@
   }
   .case-settings {
     min-width: 0;
-    padding: 0 16px 12px;
+    padding: 0 var(--space-4) var(--space-3);
   }
   .case-settings .manual-assignment, .queue .manual-assignment { justify-content: flex-start; }
   .case-settings .manual-assignment label { min-width: 0; max-width: 100%; }

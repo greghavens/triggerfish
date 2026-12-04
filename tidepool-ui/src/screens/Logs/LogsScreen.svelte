@@ -17,13 +17,14 @@
 </script>
 
 <div class="logs-screen">
+  <h1 class="screen-header">Logs</h1>
   <LogToolbar />
   <div class="logs-output" use:autoScroll>
     {#each filteredEntries as entry, i (entry.timestamp + i)}
       <LogLine {entry} />
     {/each}
     {#if filteredEntries.length === 0}
-      <div class="empty">No log entries</div>
+      <div class="empty" role="status">{getEntries().length ? "No log entries match these filters." : "No log entries"}</div>
     {/if}
   </div>
 </div>
@@ -36,6 +37,7 @@
   }
 
   .logs-output {
+    container-type: inline-size;
     flex: 1;
     overflow-y: auto;
     background: var(--bg);
@@ -44,7 +46,7 @@
   .empty {
     padding: 32px;
     text-align: center;
-    color: var(--fg3);
-    font-size: 13px;
+    color: var(--fg2);
+    font-size: var(--text-control);
   }
 </style>

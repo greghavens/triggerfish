@@ -44,11 +44,14 @@ export class ChatCanvas {
 
   restore(events: ChatEvent[]) {
     const previous = this.current;
+    const latest = this.renders.at(-1)?.id;
     const visible = this.visible;
     const width = this.widthPercent;
     this.receive({ type: "canvas_clear" });
     for (const event of events) this.receive(event);
-    if (previous && this.current?.id === previous.id && this.current?.widthPercent === previous.widthPercent) {
+    if (previous && this.renders.at(-1)?.id === latest &&
+      this.renders.some((render) => render.id === previous.id && render.payload.widthPercent === previous.widthPercent)) {
+      this.activeId = previous.id;
       this.widthPercent = width;
       this.visible = visible;
     }

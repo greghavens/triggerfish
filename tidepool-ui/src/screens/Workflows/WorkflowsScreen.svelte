@@ -54,7 +54,7 @@
         <WorkflowDetail name={selectedName} onschedule={handleSchedule} />
       {:else if getWorkflowView() === "saved"}
         <section aria-label="Saved workflows">
-          <h2>Saved workflows</h2>
+          <h1>Saved workflows</h1>
           <WorkflowList workflows={getWorkflows()} {selectedName}
             onselect={requestWorkflowDetail} onschedule={handleSchedule} />
         </section>
@@ -78,7 +78,7 @@
     display: flex;
   }
 
-  h2 { margin: 0; padding: 16px; font-size: 16px; }
+  h1 { padding: var(--screen-inset); }
   .wf-main {
     flex: 1;
     display: flex;
@@ -89,24 +89,24 @@
 
   .runs-section {
     border-bottom: 1px solid var(--border);
-    padding: 16px;
+    padding: var(--space-4);
     max-height: 250px;
     overflow-y: auto;
   }
 
   .section-title {
-    font-size: 12px;
+    font-size: var(--text-section);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--fg3);
-    margin-bottom: 8px;
+    color: var(--fg2);
+    margin-bottom: var(--space-2);
   }
 
   .runs-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .detail-section {

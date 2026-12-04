@@ -48,7 +48,7 @@
   .remaining { width: var(--count-width); max-width: 100%; flex: none; color: var(--fg2); font-variant-numeric: tabular-nums; }
   .overflow:popover-open {
     display: flex; align-items: center; flex-wrap: wrap; gap: var(--attachment-gap);
-    margin: auto; padding: 12px; max-width: min(90vw, 32rem); max-height: 70vh; overflow-y: auto;
+    margin: auto; padding: var(--space-3); max-width: min(90vw, 32rem); max-height: 70vh; overflow-y: auto;
     color: var(--fg); background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius);
   }
 </style>

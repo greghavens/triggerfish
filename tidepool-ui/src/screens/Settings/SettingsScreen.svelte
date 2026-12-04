@@ -18,12 +18,12 @@
 
   <div class="settings-main">
     <div class="settings-header">
-      <h2>{settingsLabels[getActiveSection()]}</h2>
+      <h1>{settingsLabels[getActiveSection()]}</h1>
       <span class="readonly-badge">Read Only</span>
     </div>
     <div class="settings-body">
       {#if getLoading()}
-        <div class="loading">
+        <div class="loading" role="status" aria-label="Loading settings">
           <HexLoader />
         </div>
       {:else if getSectionData()}
@@ -49,23 +49,18 @@
   .settings-header {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 16px 20px;
+    gap: var(--space-3);
+    padding: var(--screen-inset);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
 
-  .settings-header h2 {
-    font-size: 16px;
-    font-weight: 600;
-  }
-
   .readonly-badge {
-    font-size: 10px;
-    padding: 2px 6px;
-    border-radius: 8px;
+    font-size: var(--text-meta);
+    padding: 2px var(--space-1);
+    border-radius: var(--radius);
     background: var(--bg3);
-    color: var(--fg3);
+    color: var(--fg2);
     text-transform: uppercase;
     letter-spacing: 0.5px;
   }

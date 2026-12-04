@@ -236,7 +236,6 @@ Deno.test({
       );
       await assertDarkSelect(".wizard form select");
       await page.select(".wizard form select", "fixture/ready");
-      await page.click('.wizard form input[type="checkbox"]');
       await page.click('.wizard form button[type="submit"]');
       await page.waitForFunction(() =>
         document.querySelector(
@@ -344,7 +343,6 @@ Deno.test({
         '.wizard input[type="password"]',
         "fixture-triggerfish-license",
       );
-      await page.click('.wizard form input[type="checkbox"]');
       await page.click('.wizard form button[type="submit"]');
       await page.waitForFunction(() =>
         document.querySelector(".provider .provider-name")?.textContent ===

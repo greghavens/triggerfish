@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { ChatMessage } from "../../lib/types.js";
-  import { classificationColor } from "../../lib/types.js";
   import { renderMarkdown } from "../../lib/utils/markdown.js";
   import { formatTimestamp } from "../../lib/utils/formatTime.js";
   import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
@@ -19,14 +18,9 @@
     message.role === "user" || streaming ? "" : renderMarkdown(message.text),
   );
 
-  const taintStyle = $derived(
-    message.taint && message.taint !== "PUBLIC"
-      ? `border-color: ${classificationColor(message.taint)}; box-shadow: 0 0 8px ${classificationColor(message.taint)}`
-      : undefined,
-  );
 </script>
 
-<div class="message-wrap" class:user-wrap={message.role === "user"} class:with-attachments={!!message.attachments?.length}>
+<div id={"message-" + message.id} class="message-wrap" class:user-wrap={message.role === "user"} class:with-attachments={!!message.attachments?.length}>
   {#if message.toolCalls && message.toolCalls.length > 0}
     <div class="tool-section">
       {#each message.toolCalls as tool (tool.id)}
@@ -48,7 +42,6 @@
       class:assistant={message.role === "assistant"}
       class:error={message.role === "error"}
       class:streaming
-      style={taintStyle}
     >
       {#if message.role === "user" || streaming}
         {#if message.text}<div class="message-content plain-text">{message.text}</div>{/if}
@@ -68,51 +61,49 @@
   .message-wrap {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-width: 85%;
+    gap: var(--space-1);
+    max-width: 100%;
     align-self: flex-start;
   }
 
   .user-wrap {
     align-self: flex-end;
+    max-width: 85%;
   }
 
   .tool-section {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-1);
   }
 
   .message {
-    padding: 12px 16px;
+    padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-lg);
     position: relative;
   }
 
   .user {
-    background: linear-gradient(135deg, rgba(61, 255, 192, 0.15), rgba(61, 255, 192, 0.08));
-    border: 1px solid rgba(61, 255, 192, 0.2);
+    background: var(--bg3);
   }
 
   .assistant {
-    background: var(--glass-bg);
-    backdrop-filter: blur(var(--glass-blur));
-    border: 1px solid var(--border);
+    padding-inline: 0;
   }
 
   .error {
-    background: rgba(255, 107, 138, 0.1);
-    border: 1px solid rgba(255, 107, 138, 0.3);
+    background: var(--surface-danger);
+    border: 1px solid var(--status-red);
     color: var(--status-red);
   }
 
   .message-content {
-    line-height: 1.6;
-    word-break: break-word;
+    line-height: var(--leading-body);
+    overflow-wrap: anywhere;
   }
 
   .message-content :global(p) {
-    margin-bottom: 8px;
+    margin-bottom: var(--space-2);
   }
 
   .message-content :global(p:last-child) {
@@ -132,27 +123,29 @@
   .message-content :global(ul),
   .message-content :global(ol) {
     margin: 4px 0;
-    padding-left: 20px;
+    padding-left: var(--space-4);
   }
 
   .message-content :global(table) {
     border-collapse: collapse;
-    width: 100%;
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
     margin: 8px 0;
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .message-content :global(th),
   .message-content :global(td) {
     border: 1px solid var(--border);
-    padding: 6px 10px;
+    padding: var(--space-1) var(--space-2);
     text-align: left;
     white-space: normal;
-    word-break: break-word;
+    overflow-wrap: anywhere;
   }
 
   .message-content :global(th) {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bg2);
     font-weight: 600;
   }
 
@@ -171,9 +164,10 @@
 
   .message-time {
     display: block;
-    font-size: 10px;
-    color: var(--fg3);
-    margin-top: 4px;
+    font-size: var(--text-meta);
+    color: var(--fg2);
+    margin-top: var(--space-1);
     text-align: right;
+    font-variant-numeric: tabular-nums;
   }
 </style>

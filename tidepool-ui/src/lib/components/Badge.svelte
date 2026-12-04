@@ -20,10 +20,10 @@
     min-width: 18px;
     height: 18px;
     padding: 0 5px;
-    border-radius: 9px;
+    border-radius: var(--radius);
     background: var(--status-red);
     color: var(--bg);
-    font-size: 10px;
+    font-size: var(--text-meta);
     font-weight: 700;
     line-height: 1;
   }

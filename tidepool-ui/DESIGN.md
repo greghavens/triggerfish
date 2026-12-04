@@ -20,7 +20,7 @@ Crop the preview from original pixels. A panorama uses its center square. A port
 
 Fit whole items in a single row, in attachment order. Measure the available **chat column** so opening the canvas or resizing a split pane updates the count. When all items fit, use the entire width. When they overflow, reserve room for an inline `+N` showing the exact remaining count. Selecting the count exposes those attachments. Draft removal and resizing both recalculate it. For example, a 293 px draft row with five images shows two thumbnails and `+3`. At 642 px all five fit.
 
-The shared row owns placement and overflow. The tile owns the crop display, edge and remove affordance. The encoder supplies up to 244 square pixels from the original. Chat screens pass attachments and context to these components. [Row](src/lib/components/AttachmentRow.svelte) · [Tile](src/lib/components/AttachmentTile.svelte) · [Preview encoder](src/lib/chat_attachments.ts) · [Tokens](src/app.css)
+The shared row owns placement and overflow. The tile owns the crop display, edge and remove affordance. The encoder supplies up to 244 square pixels from the original. Chat screens pass attachments and context to these components. [Row](src/lib/components/AttachmentRow.svelte) · [Tile](src/lib/components/AttachmentTile.svelte) · [Preview encoder](src/lib/chat_attachments.ts) · [Tokens](src/tokens.css)
 
 ## Surfaces and color
 
@@ -55,7 +55,7 @@ Use Inter or the system sans fallback for interface text. Use the existing monos
 
 Space related marks 4 px apart, neighboring controls 8 px apart, compact groups by 12 px, and content regions by 16 or 24 px. Align headers, content and actions to the same column inset. Control density can vary by task. Keep a stable row height within one list.
 
-Give long conversations a shared reading column. Align the composer, user-message trailing edge and assistant-message leading edge to that column. A starting width for a future chat layout pass is the roughly 736 px column visible in the reference. Let tables, logs and canvas drawings use the width their content requires. Reflow controls at the width of their containing pane. Keep scrolling local to long lists, tables and code blocks.
+Give long conversations a shared reading column. Align the composer, user-message trailing edge and assistant-message leading edge to that column. Keep the original left inset, from 16 px on narrow panes to 100 px as the pane grows from 768 to 936 px. On wide panes, place the 176 px session panel in the right margin with 16 px on either side. The chat uses the width between the left inset and the panel. Show the panel for every chat, including empty sessions. List Canvas outputs and recorded file changes for the active conversation. On narrow panes show the Session results disclosure and use equal left and right chat insets. Wrap long chat text and scroll the transcript vertically. While reading earlier messages, the marks in the left gutter show which portion of the transcript is visible. Let tables, logs and canvas drawings use the width their content requires. Reflow controls at the width of their containing pane. Keep scrolling local to long lists, tables and code blocks.
 
 ## Navigation and interaction
 
@@ -64,7 +64,7 @@ Give long conversations a shared reading column. Align the composer, user-messag
 - Use the shared Icon set for the same action across screens. A typical glyph is 16–20 px inside a larger target. Give compact controls at least a 24 × 24 px target and favor 36–44 px for primary or touch controls.
 - Keep field labels visible through editing. Put validation beside the affected field. Describe the correction in the error text. Retain entered values after a recoverable failure.
 - Use the shared modal for decisions that require focus. Return focus to the invoking control after dismissal. Let Escape dismiss temporary pickers and keep native keyboard behavior for buttons and form fields.
-- Give keyboard users a visible focus ring. Respect reduced motion. State changes must remain legible with animations turned off and with color removed.
+- Give keyboard users a visible focus indicator. In the chat composer, text focus subtly brightens the single neutral outer border. The attachment and send buttons retain individual keyboard focus rings. Respect reduced motion. State changes must remain legible with animations turned off and with color removed.
 
 Use the existing building blocks for shared interactions. [Icon](src/lib/components/Icon.svelte) · [Modal](src/lib/components/Modal.svelte) · [Section heading](src/lib/components/SectionHeading.svelte) · [Classification badge](src/lib/components/TaintBadge.svelte)
 
@@ -76,21 +76,21 @@ In list and detail views, keep the identifying name first, the deciding state se
 
 A loading state should occupy the region that will receive the content. An empty search should name the condition that produced zero matches. An empty workspace should expose the existing action that starts work. A recoverable error should identify the failed action and its available recovery. Announce meaningful status transitions to assistive technology while keeping routine stream updates quiet.
 
-## Review of the current UI
+## Screen patterns
 
-These are proposed improvements for subsequent design work. The attachment row above is implemented.
-
-| Area | Current observation | Recommended change and review criterion |
-| --- | --- | --- |
-| Chat | The honeycomb canvas, tinted user bubble, glass assistant bubble and classification glow can all be visible in a single turn. | Try a flat reading surface and subtler user bubble. Keep classification in the existing status treatment. Review a long conversation containing prose, code and a warning together. |
-| Navigation and timestamps | Inactive navigation uses `--fg3` on `--bg2`, a contrast ratio of about 2.67 to 1. Message times also use `--fg3`. | Use `--fg2` for readable secondary text. It measures about 6.65 to 1 on the sidebar. Use a steady filled selection across top-level and nested rows. |
-| Settings, Management and Sentinel | Their heading sizes are 16 px, about 20 px and 25 px respectively. Header padding also varies. | Use the screen and section roles above. Switching sections should keep the first heading and content edge in a predictable position. |
-| Agents, Memory and Workflows | Session, memory and run items each define small text and their own row or card treatment. | Align name, state and metadata consistently. Use a compact row when scanning a list and a card when the user compares grouped values. |
-| Health and Logs | Health combines animated dots with colored values. Logs put level, time and source alongside dense operational text. | Reserve motion for a transition. Give a stable healthy metric a readable value and unit. Keep log severity identifiable by text and preserve column alignment when a message wraps. |
-| Dialogs and forms | Shared modal focus behavior exists. Management and chat controls also carry local padding, borders and font sizes. | Reuse the modal and define common field and button dimensions centrally during the next form revision. Check errors, long labels and keyboard focus at narrow widths. |
+| Screen | Shared treatment |
+| --- | --- |
+| Chats | Place assistant prose on the flat canvas. Give user text a quiet raised surface. Keep classification readable in the status bar and align previews and the composer to the reading column. |
+| Navigation | Use secondary text for inactive rows, a filled selection for the current destination, and a separate keyboard focus ring. |
+| Settings, Management and Sentinel | Use the 20 px screen title, 16 px section headings and shared screen inset. Reflow toolbars within their pane. |
+| Agents, Memory and Workflows | Lead the row with the session name, memory excerpt or workflow name. Follow it with state and classification. Use secondary text and tabular numbers for time. |
+| Health and Logs | Keep settled metrics still, with their displayed value, unit where applicable, and a readable status. Align log time, severity, source and message in a grid. Stack the message below its metadata on narrow panes. |
+| Dialogs and forms | Use the shared modal, persistent field labels, a 36 px standard control height and a 24 px minimum compact button target. Scope errors to the action and retain editable values for retry. |
 
 ## Reviewing a change
 
 Start with the component that already owns the behavior. Put a shared dimension or color in the token stylesheet and a repeated interaction in the shared component. Keep screen files responsible for content and placement. A change to a shared component should be visible at each of its existing call sites.
 
 For attachment changes, compare the draft and sent states side by side at normal zoom. Include wide and tall images, a mixed file selection, an image-only turn, restored history and a chat narrowed by the canvas. At the exact fit boundary, add one item and check the visible count. Widen again and check order. Use the repository’s build, install and desktop-launch sequence for product tests. [Testing instructions](../AGENTS.md)
+
+The local and CI builds run `npm run check:design` in `tidepool-ui`. It checks component CSS for literal type sizes, radii, palette colors, low-contrast text and suppressed focus rings. The browser navigation suite checks the rendered layout across pane widths. Review content, reading order, labels, error recovery, focus and reduced motion in the rendered UI whenever the relevant interaction changes.

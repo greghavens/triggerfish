@@ -12,4 +12,4 @@ When asked to test Triggerfish, carry out this sequence without asking again for
 
 # Tidepool UI
 
-Follow the [Tidepool UI design guide](tidepool-ui/DESIGN.md) for desktop and web changes. Reuse the shared component and its tokens when a screen needs an existing UI pattern.
+Follow the [Tidepool UI design guide](tidepool-ui/DESIGN.md) for desktop and web changes. Reuse the shared component and its tokens when a screen needs an existing UI pattern. Before completing a UI change, check the affected states against the guide at wide and narrow pane widths, including keyboard use. Put shared visual values in `tidepool-ui/src/tokens.css`. The UI build runs the design check.

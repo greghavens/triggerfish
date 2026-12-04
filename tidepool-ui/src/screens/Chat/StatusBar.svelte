@@ -68,6 +68,20 @@
     return () => { clearInterval(timer); offTopic("models", receive); offTopic("chat", update); };
   });
 
+  let picker = $state<HTMLDivElement>();
+  $effect(() => {
+    if (!action) return;
+    const previous = document.activeElement;
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape" && picker?.getClientRects().length && !document.querySelector('[aria-modal="true"], :popover-open')) {
+        showChatAction();
+        if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+      }
+    }
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  });
+
   function useModel(reference: string, needsSignIn?: boolean) {
     if (needsSignIn) { showChatAction(); navigateTo("tools"); return; }
     if (chatId ? thread?.running || thread?.pending : getThinking()) return;
@@ -87,7 +101,8 @@
   );
 </script>
 
-<div class="status-bar glass">
+
+<div class="status-bar">
   <div class="status-left">
     <span class="gateway-status" aria-live="polite">
       <StatusDot color={gatewayState === "connected" ? "green" : gatewayState === "connecting" ? "yellow" : "red"} size={7} />
@@ -123,11 +138,11 @@
         MCP {getMcpConnected()}/{getMcpConfigured()}
       </span>
     {/if}
-    <TaintBadge level={taint} pulse={taint !== "PUBLIC"} />
+    <TaintBadge level={taint} />
   </div>
 </div>
 {#if action}
-  <div class="model-picker glass" class:connection-picker={action.view === "connect"}>
+  <div bind:this={picker} class="model-picker surface-panel" class:connection-picker={action.view === "connect"}>
     {#if action.view === "connect"}
       {#key action.value}
         <ConnectionWizard initialProvider={action.value} close={() => showChatAction()} {useModel} />
@@ -178,13 +193,15 @@
 
 <style>
   .status-bar {
+    flex-wrap: wrap;
+    background: var(--bg2);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 8px 16px;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-4);
     border-bottom: 1px solid var(--border);
-    font-size: 12px;
+    font-size: var(--text-meta);
     border-radius: 0;
   }
 
@@ -193,7 +210,7 @@
     flex-wrap: wrap;
     align-items: center;
     min-width: 0;
-    gap: 6px 16px;
+    gap: var(--space-1) var(--space-4);
   }
 
   .gateway-status {
@@ -208,22 +225,22 @@
   .provider {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
     max-width: 100%;
     color: var(--fg);
     background: var(--bg2);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 4px 9px;
+    padding: var(--space-1) 9px;
     text-align: left;
   }
   .provider:not(:disabled):hover, .provider[aria-expanded="true"] { border-color: var(--accent); }
   .provider:disabled { cursor: default; }
-  .provider-route { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; column-gap: 6px; }
+  .provider-route { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; column-gap: var(--space-1); }
   .provider-name, .provider-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .provider-name { font-weight: 600; }
-  .provider-model { color: var(--fg2); font-family: var(--font-mono); font-size: 11px; }
-  .model-status { color: var(--fg2); border-inline-start: 1px solid var(--border); padding-inline-start: 8px; }
+  .provider-model { color: var(--fg2); font-family: var(--font-mono); font-size: var(--text-meta); }
+  .model-status { color: var(--fg2); border-inline-start: 1px solid var(--border); padding-inline-start: var(--space-2); }
   .provider-chevron {
     width: 6px;
     height: 6px;
@@ -244,22 +261,19 @@
   .connection-picker { max-width: 37rem; background: var(--bg2); }
   .model-picker :global(.management-actions) { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
   .model-picker :global(article) { border-bottom: 1px solid var(--border); padding: .4rem 0; }
-  .model-picker :global(button), .model-picker :global(input), .model-picker :global(select), .model-picker :global(textarea) {
-    color: var(--fg); background-color: var(--bg2); border: 1px solid var(--border); border-radius: .3rem; padding: .35rem .45rem;
-  }
   .model-picker :global(button:disabled) { opacity: .55; cursor: default; }
 
   .status-right {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-3);
   }
 
   .mcp-status {
     display: flex;
     align-items: center;
-    gap: 4px;
-    color: var(--fg3);
-    font-size: 11px;
+    gap: var(--space-1);
+    color: var(--fg2);
+    font-size: var(--text-meta);
   }
 </style>

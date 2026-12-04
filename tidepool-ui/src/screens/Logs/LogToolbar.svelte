@@ -16,7 +16,7 @@
   const LEVELS: LogLevel[] = ["DEBUG", "INFO", "WARN", "ERROR"];
 
   const levelColors: Record<LogLevel, string> = {
-    DEBUG: "var(--fg3)",
+    DEBUG: "var(--fg2)",
     INFO: "var(--status-green)",
     WARN: "var(--status-yellow)",
     ERROR: "var(--status-red)",
@@ -36,6 +36,7 @@
     {#each LEVELS as level}
       <button
         class="level-btn"
+        aria-pressed={getActiveLevels()[level]}
         class:active={getActiveLevels()[level]}
         style:--level-color={levelColors[level]}
         onclick={() => toggleLevel(level)}
@@ -45,20 +46,21 @@
     {/each}
   </div>
 
+  <label class="labeled-field">Source
   <select class="source-filter" onchange={(e) => setSourceFilter((e.target as HTMLSelectElement).value)}>
     <option value="">All sources</option>
     {#each getKnownSources() as source}
       <option value={source}>{source}</option>
     {/each}
-  </select>
+  </select></label>
 
+  <label class="labeled-field log-search">Search logs
   <input
     type="text"
     class="search-input"
-    placeholder="Search logs..."
     bind:value={searchInput}
     oninput={handleSearchInput}
-  />
+  /></label>
 
   <button class="toolbar-btn" onclick={togglePause} title={getPaused() ? "Resume" : "Pause"}>
     <Icon name={getPaused() ? "play" : "pause"} size={14} />
@@ -70,27 +72,29 @@
 </div>
 
 <style>
+  .log-search { flex: 1; }
   .logs-toolbar {
+    flex-wrap: wrap;
     display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
+    align-items: end;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
 
   .level-filters {
     display: flex;
-    gap: 4px;
+    gap: var(--space-1);
   }
 
   .level-btn {
-    padding: 3px 8px;
-    border-radius: 10px;
-    font-size: 11px;
+    padding: 3px var(--space-2);
+    border-radius: var(--radius);
+    font-size: var(--text-control);
     font-weight: 600;
     letter-spacing: 0.5px;
-    color: var(--fg3);
+    color: var(--fg2);
     background: var(--bg3);
     transition:
       color var(--transition-fast),
@@ -103,22 +107,20 @@
   }
 
   .source-filter {
-    padding: 4px 8px;
-    font-size: 12px;
+    font-size: var(--text-body);
     min-width: 120px;
   }
 
   .search-input {
     flex: 1;
     min-width: 100px;
-    padding: 4px 8px;
-    font-size: 12px;
+    font-size: var(--text-body);
   }
 
   .toolbar-btn {
-    padding: 6px;
+    padding: var(--space-1);
     border-radius: var(--radius-sm);
-    color: var(--fg3);
+    color: var(--fg2);
   }
 
   .toolbar-btn:hover {

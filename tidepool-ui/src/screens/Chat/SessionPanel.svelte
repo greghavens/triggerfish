@@ -1,0 +1,106 @@
+<script lang="ts">
+  import { recordedFileChange, type ChatFileChange } from "../../../../src/core/conversation/file_change.ts";
+  import { chatCanvas } from "../../lib/stores/canvas.svelte.js";
+  import { getMessages, getSentinelMode, getToolCalls } from "../../lib/stores/chat.svelte.js";
+  import { getThread, OWNER_CHAT } from "../../lib/stores/chats.svelte.js";
+  import type { ToolCall } from "../../lib/types.js";
+
+  let { chatId }: { chatId: string } = $props();
+  const owner = $derived(chatId === OWNER_CHAT);
+  const thread = $derived(owner ? undefined : getThread(chatId));
+  const sentinel = $derived(owner ? getSentinelMode() : thread?.sentinel);
+  const canvas = $derived(chatCanvas(chatId));
+  const outputs = $derived(sentinel ? [] : canvas.renders);
+  const messages = $derived(owner ? getMessages() : (sentinel ? thread?.sentinelMessages : thread?.messages) ?? []);
+  const tools = $derived(owner ? getToolCalls() : thread?.tools ?? []);
+  const files = $derived.by(() => {
+    const latest = new Map<string, ChatFileChange & { anchor: string }>();
+    function add(change: ChatFileChange, anchor: string) {
+      latest.set(change.path, { ...change, anchor });
+    }
+    function addTools(calls: readonly ToolCall[], anchor: string) {
+      for (const tool of calls) {
+        if (tool.state !== "done") continue;
+        const change = recordedFileChange(tool.name, tool.result);
+        if (change) add(change, anchor);
+      }
+    }
+    for (const message of messages) {
+      const anchor = "message-" + message.id;
+      for (const change of message.fileChanges ?? []) add(change, anchor);
+      addTools(message.toolCalls ?? [], anchor);
+    }
+    addTools(tools, "active-chat-tools");
+    return Array.from(latest.values());
+  });
+
+  function jumpToTurn(anchor: string) {
+    document.getElementById(anchor)?.scrollIntoView({ block: "center" });
+  }
+</script>
+
+{#snippet items()}
+  {#if !outputs.length && !files.length}
+    <p class="empty">No outputs or code changes yet.</p>
+  {/if}
+  {#if outputs.length}
+    <section>
+      <h2>Canvas outputs</h2>
+      {#each outputs as output (output.id)}
+        <button title={output.label} onclick={() => canvas.show(output.id)}>{output.label}</button>
+      {/each}
+    </section>
+  {/if}
+  {#if files.length}
+    <section>
+      <h2>Code changes</h2>
+      {#each files as file (file.path)}
+        <button title={file.path} onclick={() => jumpToTurn(file.anchor)}>
+          <span>{file.path}</span><small>{file.operation}</small>
+        </button>
+      {/each}
+    </section>
+  {/if}
+{/snippet}
+
+<aside class="session-panel" aria-label="Session results">
+  <div class="wide">
+    {#if !outputs.length && !files.length}<h2 class="panel-title">Session results</h2>{/if}
+    {@render items()}
+  </div>
+  <details>
+    <summary>Session results</summary>
+    {@render items()}
+  </details>
+</aside>
+
+<style>
+  .session-panel {
+    align-self: flex-start; flex: 0 0 var(--session-panel-width); min-width: 0;
+    margin: var(--screen-inset) var(--screen-inset) 0 0;
+    max-height: calc(100% - 2 * var(--screen-inset)); overflow: auto;
+    border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg2);
+  }
+  section { padding: var(--space-3); }
+  section + section { border-top: 1px solid var(--border); }
+  h2 { font-size: var(--text-control); margin: 0 0 var(--space-1); }
+  .panel-title { padding: var(--space-3) var(--space-3) 0; margin: 0; }
+  .empty { padding: var(--space-2) var(--space-3) var(--space-3); color: var(--fg2); font-size: var(--text-meta); }
+  button {
+    display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2);
+    width: 100%; min-height: var(--target-min); padding: var(--space-1) 0;
+    font-size: var(--text-control); text-align: start; overflow-wrap: anywhere;
+  }
+  button:hover { color: var(--accent); }
+  small { color: var(--fg2); font-size: var(--text-meta); }
+  details { display: none; }
+  @container chat-region (max-width: 56rem) {
+    .wide { display: none; }
+    .session-panel {
+      flex: none; align-self: stretch; margin: 0; border-width: 0 0 1px;
+      border-radius: 0; max-height: 32%;
+    }
+    details { display: block; }
+    summary { padding: var(--space-1) var(--screen-inset); font-size: var(--text-control); cursor: pointer; }
+  }
+</style>

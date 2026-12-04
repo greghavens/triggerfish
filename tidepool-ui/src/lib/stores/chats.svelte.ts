@@ -166,7 +166,7 @@ function applyEvent(chat: Thread, event: Record<string, unknown>) {
   if (event.type === "tool_result") {
     const tool = chat.tools.findLast((item) => item.name === event.name && item.state === "running");
     if (tool) {
-      tool.state = "done";
+      tool.state = event.blocked === true ? "error" : "done";
       if (typeof event.result === "string") tool.result = event.result;
     }
   }

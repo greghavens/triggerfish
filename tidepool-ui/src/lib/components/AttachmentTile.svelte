@@ -63,8 +63,8 @@
     border-radius: var(--radius);
   }
   .file-chip {
-    display: flex; align-items: center; gap: 4px; padding: 4px 8px;
-    color: var(--fg2); background: var(--bg3); border-radius: var(--radius); font-size: 12px;
+    display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2);
+    color: var(--fg2); background: var(--bg3); border-radius: var(--radius); font-size: var(--text-meta);
   }
   .file-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-chip :global(svg) { flex: none; }

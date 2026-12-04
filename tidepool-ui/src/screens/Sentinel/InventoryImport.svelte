@@ -189,28 +189,28 @@
 <style>
   .inventory {
     border-top: 1px solid var(--border);
-    padding-top: 10px;
+    padding-top: var(--space-2);
   }
   summary {
     width: fit-content;
     color: var(--accent);
     cursor: pointer;
-    font-size: 12px;
+    font-size: var(--text-meta);
     font-weight: 600;
   }
   form {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: var(--space-2);
     align-items: end;
     margin-top: 9px;
   }
   label {
     min-width: 0;
     display: grid;
-    gap: 4px;
+    gap: var(--space-1);
     color: var(--fg2);
-    font-size: 11px;
+    font-size: var(--text-meta);
   }
   .file-field {
     flex: 1 1 230px;
@@ -225,14 +225,14 @@
     background-color: var(--bg);
     color: var(--fg);
     padding: 0 7px;
-    font-size: 12px;
+    font-size: var(--text-meta);
   }
   input[type="file"] {
-    padding: 4px;
+    padding: var(--space-1);
   }
   button {
     background: var(--bg3);
-    padding: 0 12px;
+    padding: 0 var(--space-3);
   }
   button:hover:not(:disabled) {
     border-color: var(--accent-glow);
@@ -242,9 +242,9 @@
     cursor: default;
   }
   .notice {
-    margin-top: 6px;
+    margin-top: var(--space-1);
     color: var(--status-green);
-    font-size: 12px;
+    font-size: var(--text-meta);
   }
   .error {
     color: var(--status-red);

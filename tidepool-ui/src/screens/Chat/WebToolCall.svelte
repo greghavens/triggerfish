@@ -29,15 +29,15 @@
     background: var(--bg3);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 6px 10px;
-    font-size: 13px;
-    margin-bottom: 4px;
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-control);
+    margin-bottom: var(--space-1);
   }
 
   .web-tool-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1);
   }
 
   .spinner {
@@ -52,7 +52,7 @@
   }
 
   .globe {
-    font-size: 14px;
+    font-size: var(--text-body);
     flex-shrink: 0;
   }
 
@@ -64,8 +64,8 @@
   }
 
   .web-tool-meta {
-    color: var(--fg3);
-    font-size: 12px;
+    color: var(--fg2);
+    font-size: var(--text-meta);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

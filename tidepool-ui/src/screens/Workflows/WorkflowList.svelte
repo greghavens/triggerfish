@@ -52,21 +52,21 @@
   {#each workflows as wf (wf.name)}
     <button
       type="button"
-      class="wf-item"
+      class="wf-item list-row"
       title={wf.name}
       class:selected={selectedName === wf.name}
       aria-pressed={selectedName === wf.name}
       onclick={() => onselect(wf.name)}
       oncontextmenu={(e) => handleContextMenu(e, wf.name)}
     >
-      <span class="wf-top">
+      <span class="row-heading">
         <span class="wf-name">{wf.name}</span>
         <TaintBadge level={wf.classification} small />
       </span>
       {#if wf.description}
         <span class="wf-desc">{wf.description}</span>
       {/if}
-      <span class="wf-time">Saved {formatAgo(wf.savedAt)}</span>
+      <span class="row-meta">Saved {formatAgo(wf.savedAt)}</span>
     </button>
   {/each}
   {#if workflows.length === 0}
@@ -84,59 +84,24 @@
     flex: 1;
   }
 
-  .wf-item {
-    display: block;
-    width: 100%;
-    padding: 10px 12px;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    text-align: left;
-    color: inherit;
-    background: transparent;
-    cursor: pointer;
-    transition: background var(--transition-fast);
-  }
-
-  .wf-item:hover {
-    background: var(--bg3);
-  }
-
-  .selected {
-    background: var(--bg3);
-    box-shadow: inset 3px 0 0 var(--accent);
-  }
-
-  .wf-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 4px;
-  }
-
   .wf-name {
     font-weight: 500;
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .wf-desc {
     display: block;
-    font-size: 12px;
+    font-size: var(--text-meta);
     color: var(--fg2);
-    margin-bottom: 4px;
+    margin-bottom: var(--space-1);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .wf-time {
-    font-size: 10px;
-    color: var(--fg3);
-  }
-
   .empty {
-    padding: 32px 16px;
+    padding: 32px var(--space-4);
     text-align: center;
-    color: var(--fg3);
+    color: var(--fg2);
   }
 </style>

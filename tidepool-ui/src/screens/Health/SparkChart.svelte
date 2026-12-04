@@ -68,7 +68,7 @@
   });
 </script>
 
-<div class="spark-chart glass">
+<div class="spark-chart surface-panel">
   <div class="chart-header">
     <span class="chart-label">{label}</span>
     <span class="chart-value" style:color={color}>{currentValue}</span>
@@ -88,8 +88,8 @@
           x={PAD - 4}
           y={tick.y + 3}
           text-anchor="end"
-          fill="var(--fg3)"
-          font-size="9">{tick.label}</text
+          fill="var(--fg2)"
+          font-size="12">{tick.label}</text
         >
       {/each}
       <path d={areaD} fill={color} opacity="0.1" />
@@ -112,11 +112,11 @@
 
 <style>
   .spark-chart {
-    padding: 16px;
+    padding: var(--space-4);
     border-radius: var(--radius-lg);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .chart-header {
@@ -126,13 +126,14 @@
   }
 
   .chart-label {
-    font-size: 13px;
+    font-size: var(--text-control);
     font-weight: 600;
     color: var(--fg2);
   }
 
   .chart-value {
-    font-size: 22px;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--text-metric);
     font-weight: 700;
   }
 
@@ -144,8 +145,8 @@
   .chart-footer {
     display: flex;
     justify-content: space-between;
-    font-size: 10px;
-    color: var(--fg3);
+    font-size: var(--text-meta);
+    color: var(--fg2);
   }
 
   .chart-range,
@@ -155,8 +156,8 @@
 
   .chart-empty {
     text-align: center;
-    color: var(--fg3);
-    font-size: 12px;
-    padding: 24px 0;
+    color: var(--fg2);
+    font-size: var(--text-meta);
+    padding: var(--space-6) 0;
   }
 </style>

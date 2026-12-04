@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "check:design": "node scripts/check-design.mjs",
+    "prebuild": "npm run check:design",
     "build": "vite build",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "npm run check:design && svelte-check --tsconfig ./tsconfig.json",
     "test:security": "node --test tests/deepmerge_security.test.mjs"
   },
   "devDependencies": {

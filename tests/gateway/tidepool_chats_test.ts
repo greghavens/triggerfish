@@ -279,6 +279,13 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
       content: "Saved history only.",
       classification: "RESTRICTED",
     });
+    await messages.append({
+      session_id: namedConversationSessionId(legacy),
+      role: "tool_call",
+      tool_name: "edit_file",
+      content: "Edited src/saved.ts (20 bytes written)",
+      classification: "RESTRICTED",
+    });
     await storage.set("tidepool:context-floor:" + legacy, "RESTRICTED");
     const host = createA2UIHost({
       sessionKey,
@@ -388,8 +395,10 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
           text,
         );
       await waitText(content, "Main history only.");
+      assertEquals(await page.$('.session-panel button[title="src/saved.ts"]'), null);
       await page.locator(`${history} ::-p-text(Saved conversation)`).click();
       await waitText(content, "Saved history only.");
+      await page.waitForSelector('.session-panel button[title="src/saved.ts"]');
       assertEquals(
         await page.$eval(
           content,
@@ -608,6 +617,8 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
       await page.waitForSelector('.thread-panel .taint-badge[data-level="PUBLIC"]');
       await page.reload();
       await page.waitForSelector('.thread-panel .taint-badge[data-level="PUBLIC"]');
+      await page.waitForSelector(".thread-panel .session-panel", {visible: true});
+      assertEquals(await page.$('.session-panel button[title="src/saved.ts"]'), null);
       const context = await readNamedConversationContext(storage, legacy);
       assert(context.sessionId !== namedConversationSessionId(legacy));
       assertEquals(
@@ -615,8 +626,8 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
         0,
       );
       assertEquals(
-        (await messages.export(namedConversationSessionId(legacy))).length,
-        1,
+        (await messages.export(namedConversationSessionId(legacy))).map(record => record.content),
+        ["Saved history only.", "Edited src/saved.ts (20 bytes written)"],
       );
       assertEquals((await messages.loadActive(owner.id)).length, 1);
       assertEquals(providerCalls, callsBeforeClear);

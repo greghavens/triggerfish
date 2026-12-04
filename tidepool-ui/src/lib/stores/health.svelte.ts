@@ -15,6 +15,9 @@ import { setStatusDot } from "./nav.svelte.js";
 /** Overall health status. */
 let _overallStatus: HealthStatus = $state("HEALTHY");
 
+let receivedSnapshot = $state(false);
+export function hasHealthSnapshot() { return receivedSnapshot; }
+
 /** Metric cards. */
 let _cards: HealthCard[] = $state([]);
 
@@ -65,6 +68,7 @@ function statusToHealthColor(status: HealthStatus): StatusColor {
 function handleMessage(msg: Record<string, unknown>): void {
   switch (msg.type) {
     case "snapshot":
+      receivedSnapshot = true;
       _overallStatus = msg.overall as HealthStatus;
       _cards = (msg.cards as Record<string, unknown>[]).map((c) => ({
         cardId: (c.id as string) ?? (c.cardId as string),

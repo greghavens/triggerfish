@@ -2,9 +2,6 @@
   import CanvasPanel from "./Canvas/CanvasPanel.svelte";
   import { chatCanvas } from "../../lib/stores/canvas.svelte.js";
   import ChatScreen from "./ChatScreen.svelte";
-  import ChatInput from "./ChatInput.svelte";
-  import MessageList from "./MessageList.svelte";
-  import StatusBar from "./StatusBar.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import { getConnectionState } from "../../lib/stores/websocket.svelte.js";
   import {
@@ -41,6 +38,7 @@
 
 <div class="chat-workspace">
 <div class="chats-screen">
+  <h1 class="sr-only">{selected ? chatName(selected) : "Chats"}</h1>
   <div bind:this={strip} class="tabs-bar">
     <div class="tabs" role="tablist" aria-label="Open chats">
       {#each tabs as id (id)}
@@ -62,17 +60,9 @@
   {#if getChatProblem()}<p class="chat-problem" role="alert">{getChatProblem()}</p>{/if}
   {#if selected}
     <div class="chat-panel" role="tabpanel" id="active-chat-panel" aria-labelledby={`chat-tab-${selected}`}>
-      {#if selected === OWNER_CHAT}
-        <ChatScreen />
-      {:else}
-        {#key selected}
-          <div class="thread-panel">
-            <StatusBar chatId={selected} />
-            <MessageList chatId={selected} />
-            <ChatInput chatId={selected} />
-          </div>
-        {/key}
-      {/if}
+      {#key selected}
+        <ChatScreen chatId={selected === OWNER_CHAT ? undefined : selected} />
+      {/key}
       {#each tabs as tab (tab)}
         {@const canvas = chatCanvas(tab)}
         {#if canvas.current}
@@ -90,7 +80,7 @@
       {/each}
     </div>
   {:else}
-    <p class="empty">Open a chat from history or start a new chat.</p>
+    <p class="empty">Open a chat from history or <button class="empty-action" disabled={getConnectionState() !== "connected" || getCreatingChat()} onclick={createChat}>start a new chat</button>.</p>
   {/if}
 </div>
 
@@ -99,30 +89,30 @@
 <style>
   .chat-workspace { height: 100%; display: flex; }
   .chats-screen { flex: 1; }
-  .chats-screen, .thread-panel { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+  .chats-screen { display: flex; flex-direction: column; height: 100%; min-width: 0; }
   .chat-panel { display: flex; flex: 1; min-height: 0; }
-  .thread-panel { flex: 1; }
   .canvas-slot { flex: 0 0 min(var(--canvas-width), calc(100% - min(15rem, 40%))); min-width: 0; }
   .canvas-slot[hidden] { display: none; }
   .canvas-handle {
     flex: 0 0 16px; align-self: center; height: 48px; display: grid; place-items: center;
-    border: 1px solid var(--border); border-radius: 5px; background: var(--bg2); color: var(--fg2);
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg2); color: var(--fg2);
   }
   .canvas-handle:hover, .canvas-handle:focus-visible { color: var(--accent); border-color: currentColor; }
   .canvas-handle span { width: 0; height: 0; border-block: 5px solid transparent; border-left: 5px solid currentColor; }
   .canvas-handle.closed span { transform: rotate(180deg); }
-  .tabs-bar { min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--bg2); border-bottom: 1px solid var(--border); }
-  .tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; padding-block: 2px; }
+  .tabs-bar { min-height: 48px; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); background: var(--bg2); border-bottom: 1px solid var(--border); }
+  .tabs { display: flex; gap: var(--space-1); min-width: 0; overflow-x: auto; padding-block: 2px; }
   .chat-tab { display: flex; flex: none; min-width: 0; align-items: center; border: 1px solid transparent; border-radius: var(--radius-sm); }
   .chat-tab.active { border-color: var(--border); background: var(--bg3); }
-  .chat-tab [role="tab"] { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 8px; color: var(--fg2); }
+  .chat-tab [role="tab"] { display: flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 5px var(--space-2); color: var(--fg2); }
   .chat-tab.active [role="tab"] { color: var(--fg); }
   .tab-name { max-width: min(14rem, 26vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .running { width: 6px; height: 6px; flex: none; background: var(--status-yellow); border-radius: 50%; }
-  .close-tab { display: grid; place-items: center; margin-right: 4px; padding: 4px; color: var(--fg2); border-radius: var(--radius-sm); }
+  .close-tab { display: grid; place-items: center; margin-right: 4px; padding: var(--space-1); color: var(--fg2); border-radius: var(--radius-sm); }
   .close-tab:hover, .new-chat:hover { background: var(--bg3); color: var(--fg); }
-  .new-chat { flex: none; padding: 4px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--fg); font-size: 12px; }
+  .new-chat { flex: none; padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--fg); font-size: var(--text-control); }
   .new-chat:disabled { opacity: .5; cursor: default; }
-  .empty { margin: auto; padding: 16px; color: var(--fg2); }
+  .empty-action { color: var(--accent); text-decoration: underline; }
+  .empty { margin: auto; padding: var(--space-4); color: var(--fg2); }
   .chat-problem { margin: 8px 12px; color: var(--status-red); }
 </style>

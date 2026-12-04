@@ -11,7 +11,7 @@
 </script>
 
 <div
-  class="card glass"
+  class="card surface-panel"
   class:hover
   style:border-left-color={borderColor}
   style:border-left-width={borderColor ? "3px" : undefined}
@@ -21,14 +21,8 @@
 
 <style>
   .card {
-    padding: 16px;
-    transition:
-      transform var(--transition-fast),
-      box-shadow var(--transition-fast);
+    padding: var(--space-4);
   }
 
-  .hover:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-  }
+  .hover:hover { background: var(--bg3); }
 </style>

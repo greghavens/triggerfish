@@ -41,7 +41,7 @@
 <style>
   header, form { display: flex; gap: .65rem; flex-wrap: wrap; align-items: end; }
   header { justify-content: space-between; margin-bottom: .55rem; }
-  h2 { font-size: 1.12rem; margin: 0; }
+  h2 { font-size: var(--text-section); margin: 0; }
   label { display: grid; gap: .25rem; }
   .check { display: flex; align-items: center; }
 </style>

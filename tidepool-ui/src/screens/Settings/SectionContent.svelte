@@ -91,48 +91,48 @@
 
 <style>
   .section-content {
-    padding: 16px;
+    padding: var(--space-4);
     overflow-y: auto;
   }
 
   .field-group {
-    padding: 8px 0;
+    padding: var(--space-2) 0;
     border-bottom: 1px solid var(--border);
   }
 
   .field-label {
-    font-size: 11px;
+    font-size: var(--text-meta);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--fg3);
-    margin-bottom: 4px;
+    color: var(--fg2);
+    margin-bottom: var(--space-1);
   }
 
   .field-value {
-    font-size: 13px;
+    font-size: var(--text-control);
     color: var(--fg);
   }
 
   .secret-val {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    color: var(--fg3);
+    gap: var(--space-1);
+    color: var(--fg2);
     font-family: var(--font-mono);
   }
 
   .code-val {
-    font-size: 12px;
+    font-size: var(--text-meta);
     margin: 4px 0;
-    padding: 8px;
+    padding: var(--space-2);
     max-height: 200px;
     overflow: auto;
   }
 
   .bool-val {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-meta);
   }
 
   .bool-val.true {
@@ -140,7 +140,7 @@
   }
 
   .yaml-view {
-    font-size: 12px;
+    font-size: var(--text-meta);
     white-space: pre-wrap;
     word-break: break-all;
   }
@@ -148,6 +148,6 @@
   .empty {
     padding: 32px;
     text-align: center;
-    color: var(--fg3);
+    color: var(--fg2);
   }
 </style>

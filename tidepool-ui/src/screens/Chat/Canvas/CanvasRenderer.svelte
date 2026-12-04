@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ChatEvent, A2UIComponent } from "../../../lib/types.js";
   import { send } from "../../../lib/stores/websocket.svelte.js";
+  import tokens from "../../../tokens.css?raw";
   import DOMPurify from "dompurify";
 
   interface Props {
@@ -18,32 +19,30 @@
   }
 
   const CANVAS_CSS = `
-    :root {
-      --bg: #0a0e14; --bg2: #111820; --bg3: #1a2230;
-      --fg: #d0dce8; --fg2: #8ba0b8; --accent: #3dffc0; --border: #1e2d3d;
-      --font-sans: Inter, system-ui, sans-serif;
-      --font-mono: "JetBrains Mono", monospace;
-    }
+    ${tokens}
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { background: var(--bg2); color: var(--fg); font-family: var(--font-sans); padding: 16px; font-size: 14px; line-height: 1.6; }
-    .a2ui-card { background: var(--bg3); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 12px; }
-    .a2ui-card h3 { color: var(--accent); margin-bottom: 8px; font-size: 16px; }
+    body { background: var(--bg); color: var(--fg); font-family: var(--font-sans); padding: var(--space-4); font-size: var(--text-body); line-height: var(--leading-body); }
+    .a2ui-card { background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-4); margin-bottom: var(--space-3); }
+    .a2ui-card h3 { color: var(--accent); margin-bottom: var(--space-2); font-size: var(--text-section); }
+    .table-scroll { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; margin: 8px 0; }
-    th, td { border: 1px solid var(--border); padding: 8px 12px; text-align: left; }
+    th, td { border: 1px solid var(--border); padding: var(--space-2) var(--space-3); text-align: left; }
+    .numeric { text-align: end; font-variant-numeric: tabular-nums; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     th { background: var(--bg3); color: var(--accent); font-weight: 600; }
     pre, code { font-family: var(--font-mono); }
-    pre { background: var(--bg); padding: 12px; border-radius: 8px; overflow-x: auto; }
-    img { max-width: 100%; border-radius: 8px; }
+    pre { background: var(--bg); padding: var(--space-3); border-radius: var(--radius); overflow-x: auto; }
+    img { max-width: 100%; border-radius: var(--radius); }
     svg { max-width: 100%; }
-    .a2ui-form { display: flex; flex-direction: column; gap: 12px; }
-    .a2ui-form label { color: var(--fg2); font-size: 13px; }
-    .a2ui-form input, .a2ui-form select, .a2ui-form textarea { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 8px; color: var(--fg); font-family: inherit; }
-    .a2ui-layout-row { display: flex; gap: 12px; }
-    .a2ui-layout-column { display: flex; flex-direction: column; gap: 12px; }
-    h1 { font-size: 24px; margin-bottom: 12px; }
-    h2 { font-size: 20px; margin-bottom: 8px; }
-    h3 { font-size: 16px; margin-bottom: 6px; }
-    p { margin-bottom: 8px; }
+    .a2ui-form { display: flex; flex-direction: column; gap: var(--space-3); }
+    .a2ui-form label { color: var(--fg2); font-size: var(--text-control); }
+    .a2ui-form input, .a2ui-form select, .a2ui-form textarea { background: var(--bg3); border: 1px solid var(--border); border-radius: var(--radius); min-height: var(--control-height); padding: var(--space-2); color: var(--fg); font-family: inherit; }
+    .a2ui-layout-row { display: flex; gap: var(--space-3); }
+    .a2ui-layout-column { display: flex; flex-direction: column; gap: var(--space-3); }
+    h1 { font-weight: 600; font-size: var(--text-title); margin-bottom: var(--space-3); }
+    h2 { font-weight: 600; font-size: var(--text-section); margin-bottom: var(--space-2); }
+    h3 { font-size: var(--text-section); margin-bottom: var(--space-1); }
+    p { margin-bottom: var(--space-2); }
     a { color: var(--accent); }
   `;
 
@@ -57,7 +56,9 @@
       case "table": {
         const headers = (p.headers as string[]) ?? [];
         const rows = (p.rows as string[][]) ?? [];
-        return `<table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(String(c))}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+        const numeric = headers.map((_, index) => rows.length > 0 && rows.every((row) =>
+          row[index] != null && String(row[index]).trim() !== "" && Number.isFinite(Number(row[index]))));
+        return `<div class="table-scroll"><table><thead><tr>${headers.map((h, i) => `<th class="${numeric[i] ? "numeric" : ""}">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => `<td class="${numeric[i] ? "numeric" : ""}">${esc(String(c))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
       }
       case "chart":
         return p.svg ? sanitizeSvg(String(p.svg)) : renderStructuredChart(p);
@@ -90,7 +91,7 @@
         const bh = (v / max) * (h - 30);
         const x = i * (barW + 4) + 2;
         const y = h - 30 - bh;
-        return `<rect x="${x}" y="${y}" width="${barW}" height="${bh}" fill="var(--accent)" rx="2"/><text x="${x + barW / 2}" y="${h - 14}" text-anchor="middle" fill="var(--fg2)" font-size="10">${esc(labels[i])}</text>`;
+        return `<rect x="${x}" y="${y}" width="${barW}" height="${bh}" fill="var(--accent)" rx="2"/><text x="${x + barW / 2}" y="${h - 14}" text-anchor="middle" fill="var(--fg2)" font-size="12">${esc(labels[i])}</text>`;
       })
       .join("");
     return `<svg viewBox="0 0 ${w} ${h}" xmlns="http://www.w3.org/2000/svg">${bars}</svg>`;

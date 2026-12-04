@@ -14,7 +14,7 @@
 
 <div class="memory-detail">
   <div class="detail-header">
-    <button class="back-btn" onclick={deselectEntry}>
+    <button class="back-btn" aria-label="Back to memory search" onclick={deselectEntry}>
       <Icon name="back" size={16} />
       Back
     </button>
@@ -72,7 +72,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 16px;
+    padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
@@ -80,9 +80,9 @@
   .back-btn {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--space-1);
     color: var(--fg2);
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .back-btn:hover {
@@ -90,14 +90,14 @@
   }
 
   .detail-content {
-    padding: 16px;
+    padding: var(--space-4);
     flex: 1;
   }
 
   .detail-content pre {
     white-space: pre-wrap;
     word-break: break-word;
-    font-size: 13px;
+    font-size: var(--text-control);
     line-height: 1.6;
     background: none;
     border: none;
@@ -105,45 +105,45 @@
   }
 
   .detail-meta {
-    padding: 12px 16px;
+    padding: var(--space-3) var(--space-4);
     border-top: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .meta-item {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 12px;
+    gap: var(--space-2);
+    font-size: var(--text-meta);
   }
 
   .meta-label {
     font-weight: 600;
-    color: var(--fg3);
+    color: var(--fg2);
     min-width: 60px;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    font-size: 10px;
+    font-size: var(--text-meta);
   }
 
   .tags {
     display: flex;
-    gap: 4px;
+    gap: var(--space-1);
     flex-wrap: wrap;
   }
 
   .tag {
-    padding: 1px 6px;
-    border-radius: 8px;
-    font-size: 10px;
+    padding: 1px var(--space-1);
+    border-radius: var(--radius);
+    font-size: var(--text-meta);
     background: var(--bg4);
     color: var(--fg2);
   }
 
   .detail-actions {
-    padding: 12px 16px;
+    padding: var(--space-3) var(--space-4);
     border-top: 1px solid var(--border);
     flex-shrink: 0;
   }
@@ -151,15 +151,15 @@
   .delete-btn {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 6px 12px;
+    gap: var(--space-1);
+    padding: var(--space-1) var(--space-3);
     border-radius: var(--radius);
     color: var(--status-red);
-    background: rgba(255, 107, 138, 0.1);
-    font-size: 13px;
+    background: var(--surface-danger);
+    font-size: var(--text-control);
   }
 
   .delete-btn:hover {
-    background: rgba(255, 107, 138, 0.2);
+    background: var(--surface-danger);
   }
 </style>

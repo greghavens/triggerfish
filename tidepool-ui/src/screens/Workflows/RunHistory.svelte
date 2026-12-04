@@ -7,6 +7,7 @@
     requestRunLog,
   } from "../../lib/stores/workflows.svelte.js";
 
+  let { embedded = false }: { embedded?: boolean } = $props();
   const history = $derived(getRunHistory());
   const opened = new SvelteSet<string>();
 
@@ -19,7 +20,7 @@
 </script>
 
 <section aria-label="Run history" class="history">
-  <h4>Run history</h4>
+  <svelte:element this={embedded ? "h2" : "h1"}>Run history</svelte:element>
   {#if history === null}
     <p>Loading run history…</p>
   {:else if history.length === 0}
@@ -52,29 +53,23 @@
 
 <style>
   .history {
-    padding: 16px;
+    padding: var(--space-4);
   }
 
-  .history h4 {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--fg2);
-    margin-bottom: 8px;
-  }
 
   .history p {
-    font-size: 13px;
+    font-size: var(--text-control);
     color: var(--fg2);
   }
 
   .run-history-item {
     border-bottom: 1px solid var(--border);
-    padding: 8px 0;
+    padding: var(--space-2) 0;
   }
 
   summary {
     cursor: pointer;
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .run-label {
@@ -99,6 +94,6 @@
 
   .error,
   .log-state {
-    padding: 8px 0 0 16px;
+    padding: var(--space-2) 0 0 var(--space-4);
   }
 </style>

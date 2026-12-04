@@ -38,7 +38,7 @@
 <div class="modal-overlay" onclick={onclose}>
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="modal-content glass" role="dialog" aria-modal="true" aria-label={title} tabindex="-1"
+  <div class="modal-content surface-panel" role="dialog" aria-modal="true" aria-label={title} tabindex="-1"
     bind:this={dialog} onclick={(e) => e.stopPropagation()}>
     <div class="modal-header">
       <h3>{title}</h3>
@@ -54,7 +54,7 @@
   .modal-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.6);
+    background: var(--scrim);
     backdrop-filter: blur(4px);
     display: flex;
     align-items: center;
@@ -74,20 +74,20 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 16px 20px;
+    padding: var(--space-4) var(--space-4);
     border-bottom: 1px solid var(--border);
   }
 
   .modal-header h3 {
-    font-size: 16px;
+    font-size: var(--text-section);
     font-weight: 600;
     color: var(--fg);
   }
 
   .modal-close {
-    font-size: 24px;
-    color: var(--fg3);
-    padding: 0 4px;
+    font-size: var(--text-metric);
+    color: var(--fg2);
+    padding: 0 var(--space-1);
     line-height: 1;
   }
 
@@ -96,6 +96,6 @@
   }
 
   .modal-body {
-    padding: 20px;
+    padding: var(--space-4);
   }
 </style>

@@ -11,7 +11,7 @@
 
 <div class="agents-screen">
   <section class="session-index" aria-label="Agent sessions">
-    <h2>Agent sessions</h2>
+    <h1>Agent sessions</h1>
     <SessionList />
   </section>
   <div class="agents-detail">
@@ -32,7 +32,7 @@
   }
 
   .session-index { width: min(40%, 300px); display: flex; flex-direction: column; border-right: 1px solid var(--border); }
-  .session-index h2 { margin: 0; padding: 12px 16px; font-size: 16px; }
+  .session-index h1 { padding: var(--screen-inset); }
   .agents-detail {
     flex: 1;
     min-width: 0;
@@ -43,7 +43,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--fg3);
-    font-size: 14px;
+    color: var(--fg2);
+    font-size: var(--text-body);
   }
 </style>

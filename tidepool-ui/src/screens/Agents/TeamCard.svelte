@@ -15,7 +15,7 @@
 </script>
 
 <div class="team-card">
-  <button class="team-header" onclick={() => (expanded = !expanded)}>
+  <button class="team-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
     <span class="team-toggle">{expanded ? "▼" : "▶"}</span>
     <StatusDot color={team.status} size={8} />
     <span class="team-name">{team.name}</span>
@@ -42,12 +42,12 @@
   .team-header {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1);
     width: 100%;
-    padding: 8px 12px;
+    padding: var(--space-2) var(--space-3);
     text-align: left;
     color: var(--fg2);
-    font-size: 12px;
+    font-size: var(--text-meta);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -58,7 +58,7 @@
   }
 
   .team-toggle {
-    font-size: 10px;
+    font-size: var(--text-meta);
     width: 12px;
   }
 

@@ -7,6 +7,7 @@
  * @module
  */
 
+import type { ChatFileChange } from "../conversation/file_change.ts";
 import type { ClassificationLevel } from "./classification.ts";
 import type { ChatAttachmentPreview, MessageContent } from "../image/content.ts";
 
@@ -207,6 +208,7 @@ export type ChatEvent =
 
 /** Single entry in the chat_history wire event. */
 export interface ChatHistoryWireEntry {
+  readonly fileChanges?: readonly ChatFileChange[];
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly attachments?: readonly ChatAttachmentPreview[];

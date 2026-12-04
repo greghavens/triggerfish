@@ -48,12 +48,12 @@
   .execution-tree {
     display: flex;
     flex-direction: column;
-    padding: 12px 0;
+    padding: var(--space-3) 0;
   }
 
   .tree-node {
     display: flex;
-    gap: 12px;
+    gap: var(--space-3);
     min-height: 40px;
   }
 
@@ -83,24 +83,23 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 12px;
+    font-size: var(--text-meta);
     border-radius: 50%;
     background: var(--bg3);
     border: 2px solid var(--border);
     flex-shrink: 0;
-    color: var(--fg3);
+    color: var(--fg2);
   }
 
   .completed .tree-dot {
     border-color: var(--status-green);
     color: var(--status-green);
-    background: rgba(61, 255, 192, 0.1);
+    background: var(--accent-dim);
   }
 
   .running .tree-dot {
     border-color: var(--accent);
     color: var(--accent);
-    animation: pulse-glow 2s ease-in-out infinite;
   }
 
   .failed .tree-dot {
@@ -113,23 +112,18 @@
     flex-direction: column;
     justify-content: center;
     gap: 2px;
-    padding: 4px 0;
+    padding: var(--space-1) 0;
   }
 
   .tree-index {
-    font-size: 10px;
-    color: var(--fg3);
+    font-size: var(--text-meta);
+    color: var(--fg2);
     text-transform: uppercase;
     letter-spacing: 0.5px;
   }
 
   .tree-name {
-    font-size: 13px;
+    font-size: var(--text-control);
     color: var(--fg);
-  }
-
-  @keyframes pulse-glow {
-    0%, 100% { box-shadow: 0 0 4px var(--accent); }
-    50% { box-shadow: 0 0 12px var(--accent); }
   }
 </style>

@@ -639,7 +639,7 @@
     grid-template-columns: auto minmax(0, 1fr);
     gap: .25rem .5rem;
     margin: .5rem 0 0;
-    font-size: .8rem;
+    font-size: var(--text-meta);
     overflow-wrap: anywhere;
   }
   .alert-metadata dd, .alert-metadata ul {
@@ -659,48 +659,48 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 16px;
+    gap: var(--space-3);
+    padding: var(--space-4);
     border-bottom: 1px solid var(--border);
   }
   .panel-header h2 {
-    font-size: 15px;
-    font-weight: 650;
+    font-size: var(--text-section);
+    font-weight: 600;
   }
   .panel-header span,
   .muted {
     color: var(--fg2);
-    font-size: 12px;
+    font-size: var(--text-meta);
   }
   .empty {
     min-height: 240px;
     display: grid;
     place-content: center;
     justify-items: center;
-    gap: 12px;
-    padding: 24px;
+    gap: var(--space-3);
+    padding: var(--space-6);
     text-align: center;
     color: var(--fg2);
   }
   .graph-controls {
-    padding: 12px 16px;
+    padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--border);
     display: grid;
     grid-template-columns: minmax(100px, 1fr) minmax(95px, auto);
-    gap: 12px;
+    gap: var(--space-3);
   }
   .graph-controls label {
     display: grid;
-    gap: 4px;
+    gap: var(--space-1);
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--text-meta);
     color: var(--fg2);
   }
   .search-field {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 8px;
+    gap: var(--space-2);
+    padding: 0 var(--space-2);
   }
   .search-field,
   select {
@@ -721,7 +721,7 @@
   }
   select {
     max-width: 100%;
-    padding: 0 6px;
+    padding: 0 var(--space-1);
     font: inherit;
   }
   .graph-body {
@@ -730,7 +730,7 @@
     min-height: 320px;
   }
   .node-list {
-    padding: 8px;
+    padding: var(--space-2);
     max-height: 470px;
     overflow: auto;
     border-right: 1px solid var(--border);
@@ -738,7 +738,7 @@
   .node-list button {
     width: 100%;
     text-align: left;
-    padding: 8px;
+    padding: var(--space-2);
     display: grid;
     gap: 2px;
     color: var(--fg);
@@ -757,52 +757,52 @@
     overflow-wrap: anywhere;
   }
   .node-list strong {
-    font-size: 12px;
+    font-size: var(--text-meta);
     font-weight: 600;
   }
   .node-list .more {
     color: var(--accent);
   }
   .list-empty {
-    padding: 8px;
+    padding: var(--space-2);
   }
   .node-id {
     color: var(--fg2);
-    font: 10px var(--font-mono);
+    font: var(--text-meta) var(--font-mono);
   }
   .node-kind {
     width: fit-content;
-    border-radius: 4px;
-    font-size: 10px;
+    border-radius: var(--radius-sm);
+    font-size: var(--text-meta);
     line-height: 1.5;
-    font-weight: 650;
+    font-weight: 600;
     color: var(--fg2);
   }
   .node-kind[data-kind="asset"] {
-    color: #9ac8f5;
+    color: var(--graph-asset);
   }
   .node-kind[data-kind="finding"] {
     color: var(--status-yellow);
   }
   .node-kind[data-kind="evidence"] {
-    color: #c9b6fc;
+    color: var(--graph-evidence);
   }
   .node-kind[data-kind="control"] {
     color: var(--status-green);
   }
   .node-kind[data-kind="goal"],
   .node-kind[data-kind="task"] {
-    color: #9ac8f5;
+    color: var(--graph-asset);
   }
   .node-kind[data-kind="observation"] {
-    color: #c9b6fc;
+    color: var(--graph-evidence);
   }
   .neighborhood {
-    padding: 14px;
+    padding: var(--space-4);
     display: flex;
     align-items: stretch;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--space-3);
     max-height: 470px;
     overflow: auto;
     background: radial-gradient(circle, var(--border) 1px, transparent 1px)
@@ -811,7 +811,7 @@
   .neighborhood > .muted {
     align-self: flex-start;
     background: var(--bg);
-    padding: 4px 6px;
+    padding: var(--space-1) var(--space-1);
     border-radius: var(--radius-sm);
   }
   .selected-node {
@@ -821,18 +821,18 @@
     border: 1px solid var(--accent-glow);
     background: var(--bg2);
     border-radius: var(--radius);
-    padding: 12px;
+    padding: var(--space-3);
     overflow-wrap: anywhere;
   }
   .selected-meta {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 6px;
+    gap: var(--space-1);
   }
   .severity {
     color: var(--fg2);
-    font-size: 10px;
+    font-size: var(--text-meta);
   }
   .severity[data-severity="critical"],
   .severity[data-severity="high"] {
@@ -840,15 +840,15 @@
   }
   .relation-section {
     display: grid;
-    gap: 4px;
+    gap: var(--space-1);
     border-left: 1px solid var(--fg3);
     margin-left: 6px;
-    padding-left: 10px;
+    padding-left: var(--space-2);
   }
   .relation-section h3 {
     width: fit-content;
     color: var(--fg2);
-    font-size: 11px;
+    font-size: var(--text-section);
     font-weight: 600;
     background: var(--bg);
   }
@@ -859,33 +859,33 @@
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    gap: 4px;
+    gap: var(--space-1);
     align-items: baseline;
     color: var(--fg);
     text-align: left;
     background: var(--bg2);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    padding: 6px 8px;
+    padding: var(--space-1) var(--space-2);
   }
   .relation:hover {
     border-color: var(--accent-glow);
   }
   .relation strong {
-    font-size: 11px;
+    font-size: var(--text-meta);
     font-weight: 550;
     overflow-wrap: anywhere;
   }
   .relation span {
     color: var(--fg2);
-    font-size: 10px;
+    font-size: var(--text-meta);
   }
-  @media (max-width: 550px) {
+  @container (max-width: 550px) {
     .graph-body {
       grid-template-columns: minmax(80px, 0.7fr) minmax(135px, 1fr);
     }
     .neighborhood {
-      padding: 8px;
+      padding: var(--space-2);
     }
   }
   .review-summary, .review-steps {

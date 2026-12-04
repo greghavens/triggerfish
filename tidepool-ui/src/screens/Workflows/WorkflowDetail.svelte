@@ -36,7 +36,7 @@
 
 <div class="workflow-detail">
   <div class="detail-header">
-    <h3>{name}</h3>
+    <h1>{name}</h1>
     {#if isLoaded}
       <TaintBadge level={classification as ClassificationLevel} />
     {/if}
@@ -44,7 +44,7 @@
 
   {#if notFound}
     <div class="not-found">Workflow not found</div>
-    <RunHistory />
+    <RunHistory embedded />
   {:else if isLoaded}
     {#if description}
       <p class="detail-desc">{description}</p>
@@ -71,7 +71,7 @@
     {#if start?.error}
       <p class="run-error" role="alert">{start.error}</p>
     {/if}
-    <RunHistory />
+    <RunHistory embedded />
     {#if tasks.length > 0}
       <div class="tasks-section">
         <h4>Tasks ({tasks.length})</h4>
@@ -101,13 +101,13 @@
 
 <style>
   .workflow-detail {
-    padding: 16px;
+    padding: var(--space-4);
   }
 
   .not-found {
     padding: 32px;
     text-align: center;
-    color: var(--fg3);
+    color: var(--fg2);
   }
 
   .loading {
@@ -120,48 +120,44 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 12px;
+    margin-bottom: var(--space-3);
   }
 
-  .detail-header h3 {
-    font-size: 18px;
-    font-weight: 600;
-  }
 
   .detail-desc {
     color: var(--fg2);
-    margin-bottom: 16px;
+    margin-bottom: var(--space-4);
     line-height: 1.6;
   }
 
   .tasks-section {
-    margin-bottom: 16px;
+    margin-bottom: var(--space-4);
   }
 
   .tasks-section h4,
   .yaml-section h4 {
-    font-size: 13px;
+    font-size: var(--text-section);
     font-weight: 600;
-    color: var(--fg3);
+    color: var(--fg2);
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    margin-bottom: 8px;
+    margin-bottom: var(--space-2);
   }
 
   .task-item {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 0;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
     border-bottom: 1px solid var(--border);
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .task-num {
     width: 20px;
     text-align: center;
-    color: var(--fg3);
-    font-size: 11px;
+    color: var(--fg2);
+    font-size: var(--text-meta);
   }
 
   .task-name {
@@ -169,34 +165,34 @@
   }
 
   .task-tool {
-    font-size: 11px;
+    font-size: var(--text-meta);
     color: var(--accent);
     background: var(--accent-dim);
-    padding: 1px 6px;
-    border-radius: 3px;
+    padding: 1px var(--space-1);
+    border-radius: var(--radius-sm);
   }
 
   .yaml-section {
-    margin-bottom: 16px;
+    margin-bottom: var(--space-4);
   }
 
   .yaml-block {
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 12px;
+    padding: var(--space-3);
     overflow-x: auto;
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-meta);
     line-height: 1.5;
     color: var(--fg);
     white-space: pre;
   }
 
   .detail-actions {
-    margin-bottom: 16px;
+    margin-bottom: var(--space-4);
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     flex-wrap: wrap;
   }
 
@@ -205,11 +201,11 @@
   .delete-btn {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 8px 16px;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-4);
     border-radius: var(--radius);
     font-weight: 600;
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .run-btn {
@@ -227,7 +223,7 @@
 
   .run-error {
     color: var(--status-red);
-    margin-bottom: 16px;
+    margin-bottom: var(--space-4);
   }
 
   .schedule-btn {
@@ -246,7 +242,7 @@
   }
 
   .delete-btn:hover {
-    background: rgba(255, 107, 138, 0.15);
+    background: var(--surface-danger);
     color: var(--status-red);
   }
 </style>

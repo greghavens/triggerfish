@@ -23,8 +23,44 @@ Deno.test({
     });
     try {
       const page = await browser.newPage();
+      await page.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
       await page.goto(`http://127.0.0.1:${host.port}/?key=${sessionKey}`);
       await page.waitForSelector(".chat-history");
+      async function checkChatGeometry(width: number) {
+        await page.setViewport({ width, height: 900 });
+        const bounds = await page.evaluate(() => {
+          const list = document.querySelector(".message-list")!.getBoundingClientRect();
+          const column = document.querySelector(".message-column")!.getBoundingClientRect();
+          const composer = document.querySelector(".input-bar")!.getBoundingClientRect();
+          const viewport = document.querySelector(".message-list")!;
+          if (viewport.scrollWidth > viewport.clientWidth) throw Error("Horizontal transcript overflow");
+          const region = document.querySelector(".chat-screen")!.getBoundingClientRect();
+          const panel = document.querySelector(".session-panel")!.getBoundingClientRect();
+          return { pane: region.width, sideBySide: panel.left >= list.right, panelWidth: panel.width,
+            outerRight: region.right - panel.right, left: column.left - list.left, right: list.right - column.right,
+            composerLeft: composer.left - list.left, composerRight: list.right - composer.right };
+        });
+        const inset = Math.max(16, Math.min(100, (bounds.pane - 736) / 2));
+        if (bounds.sideBySide) {
+          assertEquals(bounds.panelWidth, 176);
+          assertEquals(bounds.outerRight, 16);
+        }
+        const right = bounds.sideBySide ? 16 : inset;
+        assert(Math.abs(bounds.right - right) < 1 && Math.abs(bounds.composerRight - right) < 1, JSON.stringify(bounds));
+        for (const edge of [bounds.left, bounds.composerLeft]) {
+          assert(Math.abs(edge - inset) < 1, JSON.stringify({ width, ...bounds }));
+        }
+      }
+      for (const width of [600, 1440, 5120]) await checkChatGeometry(width);
+      await page.waitForSelector(".session-panel .wide .empty", {visible: true});
+      const composerBorder = () => page.$eval(".input-bar", node => getComputedStyle(node).borderColor);
+      const resting = await composerBorder();
+      await page.click(".input-bar textarea");
+      assertEquals(await page.$eval(".input-bar textarea", node => getComputedStyle(node).outlineStyle), "none");
+      const focused = await composerBorder();
+      assert(focused !== resting && focused !== "rgb(61, 255, 192)", focused);
+      await page.keyboard.press("Tab");
+      assertEquals(await page.$eval(".send-btn", node => getComputedStyle(node).outlineStyle), "solid");
       const result = await tools("tidepool_render_html", {
         html: '<button onclick="this.textContent=1">0</button>',
         label: "Counter",
@@ -61,6 +97,22 @@ Deno.test({
           const row = `.nav-item[title="${name}"]`;
           await page.click(row);
           assertEquals(await geometry(), expected);
+          if (name !== "Chats") {
+            // Each active view identifies itself with the same title geometry.
+            const titles = await page.$$eval("main h1", (headings) => headings
+              .filter((heading) => heading.getClientRects().length)
+              .map((heading) => [getComputedStyle(heading).fontSize, getComputedStyle(heading).fontWeight]));
+            assertEquals(titles, [["20px", "600"]], name);
+          }
+          const navStyle = await page.$eval(row, (button) => {
+            const style = getComputedStyle(button);
+            return [style.backgroundColor, style.color, button.getAttribute("aria-current")];
+          });
+          assertEquals(navStyle, ["rgb(26, 34, 48)", "rgb(208, 220, 232)", "page"]);
+          if (name === "Health") {
+            assertEquals(await page.$eval(".overall-label", (node) =>
+              getComputedStyle(node.previousElementSibling!).animationName), "none");
+          }
           const submenu = await page.$eval(row, (node) => node.getAttribute("aria-controls"));
           const expanded = await page.$$(".nav-children:not([hidden])");
           assertEquals(expanded.length, submenu ? 1 : 0);
@@ -106,7 +158,37 @@ Deno.test({
       assertEquals(await frame.$eval("button", (b) => b.textContent), "1");
       await page.click('button[aria-label="Collapse Canvas"]');
       await page.waitForSelector(iframe, { hidden: true });
-      await page.click('button[aria-label="Expand Canvas"]');
+      for (const width of [600, 1440, 5120]) await checkChatGeometry(width);
+      host.broadcastChatEvent({
+        type: "chat_history",
+        messages: Array.from({length: 60}, (_, index) => ({
+          role: index % 2 ? "assistant" : "user", text: index === 1 ? "y".repeat(8000) : `Turn ${index}`, timestamp: Date.now(),
+        })),
+      });
+      await page.waitForFunction(() => document.querySelectorAll(".message-time").length === 60);
+      await page.$eval(".message-list", (node) => { node.scrollTop = node.scrollHeight / 2; });
+      await page.waitForFunction(() => {
+        const meter = document.querySelector('.scroll-position[role="meter"]');
+        return meter && Number(meter.getAttribute("aria-valuenow")) > 0 && meter.querySelector(".in-view");
+      });
+      await page.$eval(".message-list", (node) => { node.scrollTop = node.scrollHeight; });
+      await page.waitForSelector(".scroll-position", {hidden: true});
+      for (const [name, result] of [
+        ["write_file", "Wrote 35 bytes to src/widgets.ts"], ["edit_file", "Error: file missing"],
+        ["read_file", "Wrote 35 bytes to misleading.ts"],
+      ]) {
+        host.broadcastChatEvent({ type: "tool_call", name, args: {} });
+        host.broadcastChatEvent({ type: "tool_result", name, result, blocked: false });
+      }
+      await page.waitForSelector('.session-panel .wide button[title="src/widgets.ts"]');
+      assertEquals(await page.$('.session-panel button[title="misleading.ts"]'), null);
+      await checkChatGeometry(600);
+      await page.click(".session-panel summary");
+      await page.waitForSelector('.session-panel details button[title="src/widgets.ts"]', {visible: true});
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.click('.session-panel .wide button[title="Counter"]');
+      await page.waitForSelector(iframe, { visible: true });
+      await checkChatGeometry(1440);
       assertEquals(await frame.$eval("button", (b) => b.textContent), "1");
       await tools("tidepool_resize", { width_percent: 0 });
       await page.waitForSelector(iframe, { hidden: true });

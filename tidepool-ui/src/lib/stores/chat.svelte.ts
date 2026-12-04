@@ -2,6 +2,7 @@
  * Chat store — messages, tool calls, thinking state, images.
  */
 
+import type { ChatHistoryWireEntry } from "../../../../src/core/types/chat_event.ts";
 import type {
   ChatMessage,
   ClassificationLevel,
@@ -11,7 +12,7 @@ import type {
 import { onTopic, send } from "./websocket.svelte.js";
 import { chatAction, chatDestination, type ChatAction } from "../chat_actions.js";
 import { navigateTo } from "./nav.svelte.js";
-import { chatAttachments, extractText, type ChatAttachment, type ChatAttachmentPreview, type MessageContent } from "../../../../src/core/image/content.ts";
+import { chatAttachments, extractText, type ChatAttachment, type MessageContent } from "../../../../src/core/image/content.ts";
 import { buildChatContent } from "../chat_content.js";
 
 const startupConnection = /^#connect(?:\/([a-z0-9][a-z0-9_.-]{0,63}))?$/.exec(location.hash);
@@ -265,13 +266,7 @@ function extractTodos(
 
 /** Hydrate messages from server-sent chat history on reconnect. */
 function hydrateChatHistory(
-  messages: Array<{
-    role: string;
-    text: string;
-    attachments?: readonly ChatAttachmentPreview[];
-    taint?: string;
-    timestamp: number;
-  }>,
+  messages: readonly ChatHistoryWireEntry[],
 ): void {
   // Only hydrate if the client has no messages (fresh page load)
   if (_messages.length > 0) return;
@@ -283,6 +278,7 @@ function hydrateChatHistory(
       role,
       text: entry.text,
       attachments: entry.attachments,
+      fileChanges: entry.fileChanges,
       taint: entry.taint as ClassificationLevel | undefined,
       timestamp: entry.timestamp,
     });
@@ -345,12 +341,7 @@ function handleMessage(msg: Record<string, unknown>): void {
       break;
 
     case "chat_history": {
-      const messages = msg.messages as Array<{
-        role: string;
-        text: string;
-        taint?: string;
-        timestamp: number;
-      }>;
+      const messages = msg.messages as ChatHistoryWireEntry[];
       if (Array.isArray(messages)) {
         hydrateChatHistory(messages);
       }
@@ -400,7 +391,7 @@ function handleMessage(msg: Record<string, unknown>): void {
         (t) => t.name === name && t.state === "running",
       );
       if (idx >= 0) {
-        _toolCalls[idx].state = "done";
+        _toolCalls[idx].state = msg.blocked === true ? "error" : "done";
         _toolCalls[idx].result = result;
       }
 

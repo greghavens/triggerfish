@@ -70,6 +70,7 @@ function dispatchMemorySearch(
         type: "search_results",
         entries: [],
         total: 0,
+        error: true,
       });
     });
 }

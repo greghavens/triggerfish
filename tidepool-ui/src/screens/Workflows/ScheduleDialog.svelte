@@ -64,7 +64,7 @@
       <div class="field">
         <label class="field-label" for="cron-expr">Cron Expression</label>
         <input
-          id="cron-expr"
+          id="cron-expr" aria-describedby={error ? "schedule-error" : undefined}
           type="text"
           class="text-input"
           placeholder="0 9 * * *"
@@ -75,7 +75,7 @@
       <div class="field">
         <label class="field-label" for="run-at">Run At</label>
         <input
-          id="run-at"
+          id="run-at" aria-describedby={error ? "schedule-error" : undefined}
           type="datetime-local"
           class="text-input"
           bind:value={onceDateTime}
@@ -83,15 +83,15 @@
       </div>
     {/if}
     {#if error}
-      <div class="error" role="alert">{error}</div>
+      <div class="error" role="alert" id="schedule-error">{error}</div>
     {/if}
     {#if scheduled}
       <p role="status">Workflow scheduled.</p>
-      <div class="actions"><button class="confirm-btn" onclick={onclose}>Done</button></div>
+      <div class="actions"><button class="confirm-btn btn btn-primary" onclick={onclose}>Done</button></div>
     {:else}
       <div class="actions">
-        <button class="cancel-btn" onclick={onclose}>Cancel</button>
-        <button class="confirm-btn" onclick={handleSubmit} disabled={pending}>
+        <button class="cancel-btn btn btn-ghost" onclick={onclose}>Cancel</button>
+        <button class="confirm-btn btn btn-primary" onclick={handleSubmit} disabled={pending}>
           {pending ? "Scheduling…" : "Schedule"}
         </button>
       </div>
@@ -101,22 +101,22 @@
 
 <style>
   .schedule-dialog {
-    width: 380px;
+    width: min(100%, 380px);
   }
 
 
   .field {
-    margin-bottom: 12px;
+    margin-bottom: var(--space-3);
   }
 
   .field-label {
     display: block;
-    font-size: 11px;
+    font-size: var(--text-meta);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--fg3);
-    margin-bottom: 4px;
+    color: var(--fg2);
+    margin-bottom: var(--space-1);
   }
 
   .field-value {
@@ -126,70 +126,38 @@
 
   .radio-group {
     display: flex;
-    gap: 16px;
+    gap: var(--space-4);
   }
 
   .radio-label {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 13px;
+    gap: var(--space-1);
+    font-size: var(--text-control);
     color: var(--fg);
     cursor: pointer;
   }
 
   .text-input {
     width: 100%;
-    padding: 8px 10px;
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    border: 1px solid var(--border);
-    color: var(--fg);
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .text-input:focus {
     border-color: var(--accent);
-    outline: none;
   }
 
   .error {
     color: var(--status-red);
-    font-size: 12px;
-    margin-bottom: 8px;
+    font-size: var(--text-meta);
+    margin-bottom: var(--space-2);
   }
 
   .actions {
     display: flex;
     justify-content: flex-end;
-    gap: 8px;
-    margin-top: 16px;
-  }
-
-  .cancel-btn,
-  .confirm-btn {
-    padding: 8px 16px;
-    border-radius: var(--radius);
-    font-weight: 600;
-    font-size: 13px;
-  }
-
-  .cancel-btn {
-    background: var(--bg4);
-    color: var(--fg2);
-  }
-
-  .cancel-btn:hover {
-    color: var(--fg);
-  }
-
-  .confirm-btn {
-    background: var(--accent);
-    color: var(--bg);
-  }
-
-  .confirm-btn:hover {
-    opacity: 0.9;
+    gap: var(--space-2);
+    margin-top: var(--space-4);
   }
 </style>

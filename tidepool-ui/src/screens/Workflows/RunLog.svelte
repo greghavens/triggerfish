@@ -22,16 +22,16 @@
   .run-log {
     list-style: none;
     margin: 8px 0 0;
-    padding: 0 0 0 16px;
+    padding: 0 0 0 var(--space-4);
   }
 
   li {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 8px;
-    padding: 4px 0;
-    font-size: 12px;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    font-size: var(--text-meta);
   }
 
   time,

@@ -6,17 +6,20 @@
     card: HealthCard;
   }
 
+  const statusLabels = { green: "Healthy", yellow: "Warning", red: "Critical", gray: "Unknown" };
   let { card }: Props = $props();
 
-  const isHealthy = $derived(card.status === "green");
 </script>
 
-<div class="metric-card glass" class:healthy={isHealthy}>
+<div class="metric-card surface-panel">
   <div class="card-header">
-    <StatusDot color={card.status} breathing={card.status !== "gray"} size={10} />
+    <StatusDot color={card.status} size={10} />
     <span class="card-label">{card.label}</span>
+    {#if String(card.value).toLowerCase() !== statusLabels[card.status].toLowerCase()}
+      <span class="row-meta">{statusLabels[card.status]}</span>
+    {/if}
   </div>
-  <div class="card-value" style:color="var(--status-{card.status})">
+  <div class="card-value">
     {card.value}
   </div>
   {#if card.detail}
@@ -26,42 +29,33 @@
 
 <style>
   .metric-card {
-    padding: 20px;
+    padding: var(--space-4);
     border-radius: var(--radius-lg);
-    transition: transform var(--transition-normal);
-  }
-
-  .healthy {
-    animation: float 6s ease-in-out infinite;
-  }
-
-  @keyframes float {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-3px); }
+    font-variant-numeric: tabular-nums;
   }
 
   .card-header {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-bottom: 12px;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
   }
 
   .card-label {
-    font-size: 13px;
+    font-size: var(--text-control);
     font-weight: 600;
     color: var(--fg2);
     text-transform: capitalize;
   }
 
   .card-value {
-    font-size: 28px;
+    font-size: var(--text-metric);
     font-weight: 700;
-    margin-bottom: 4px;
+    margin-bottom: var(--space-1);
   }
 
   .card-detail {
-    font-size: 12px;
-    color: var(--fg3);
+    font-size: var(--text-meta);
+    color: var(--fg2);
   }
 </style>

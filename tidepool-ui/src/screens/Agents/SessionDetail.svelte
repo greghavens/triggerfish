@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { AgentSession } from "../../lib/types.js";
-  import { classificationColor } from "../../lib/types.js";
   import TaintBadge from "../../lib/components/TaintBadge.svelte";
   import StatusDot from "../../lib/components/StatusDot.svelte";
   import TaintTimeline from "./TaintTimeline.svelte";
@@ -14,16 +13,15 @@
 
   let { session }: Props = $props();
 
-  const taintColor = $derived(classificationColor(session.taint));
 </script>
 
 <div class="session-detail">
-  <div class="detail-header" style:background="linear-gradient(135deg, {taintColor}15, transparent)">
-    <button class="back-btn" onclick={deselectSession}>
+  <div class="detail-header">
+    <button class="back-btn" aria-label="Back to agent sessions" onclick={deselectSession}>
       <Icon name="back" size={16} />
     </button>
     <div class="detail-title">
-      <StatusDot color={session.status} size={10} breathing />
+      <StatusDot color={session.status} size={10} />
       <h3>{session.label}</h3>
     </div>
     <TaintBadge level={session.taint} />
@@ -78,14 +76,14 @@
   .detail-header {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 16px;
+    gap: var(--space-3);
+    padding: var(--space-4);
     border-bottom: 1px solid var(--border);
   }
 
   .back-btn {
-    color: var(--fg3);
-    padding: 4px;
+    color: var(--fg2);
+    padding: var(--space-1);
   }
 
   .back-btn:hover {
@@ -95,20 +93,20 @@
   .detail-title {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
     flex: 1;
   }
 
   .detail-title h3 {
-    font-size: 16px;
+    font-size: var(--text-section);
     font-weight: 600;
   }
 
   .detail-meta {
-    padding: 12px 16px;
+    padding: var(--space-3) var(--space-4);
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: var(--space-2);
     border-bottom: 1px solid var(--border);
   }
 
@@ -119,32 +117,32 @@
   }
 
   .meta-label {
-    font-size: 11px;
-    color: var(--fg3);
+    font-size: var(--text-meta);
+    color: var(--fg2);
     text-transform: uppercase;
     letter-spacing: 0.5px;
   }
 
   .meta-value {
-    font-size: 13px;
+    font-size: var(--text-control);
     color: var(--fg);
   }
 
   .detail-actions {
-    padding: 12px 16px;
+    padding: var(--space-3) var(--space-4);
     border-bottom: 1px solid var(--border);
   }
 
   .terminate-btn {
-    padding: 6px 12px;
+    padding: var(--space-1) var(--space-3);
     border-radius: var(--radius);
-    background: rgba(255, 107, 138, 0.15);
+    background: var(--surface-danger);
     color: var(--status-red);
-    font-size: 13px;
+    font-size: var(--text-control);
     font-weight: 500;
   }
 
   .terminate-btn:hover {
-    background: rgba(255, 107, 138, 0.25);
+    background: var(--surface-danger);
   }
 </style>

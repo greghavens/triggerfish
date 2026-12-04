@@ -1,0 +1,83 @@
+:root {
+  color-scheme: dark;
+
+  /* Backgrounds — deep ocean */
+  --bg: #0a0e14;
+  --bg2: #111820;
+  --bg3: #1a2230;
+  --bg4: #243040;
+
+  /* Accent — mint green (from logo) */
+  --accent: #3dffc0;
+  --accent-dim: rgba(61, 255, 192, 0.15);
+  --accent-glow: rgba(61, 255, 192, 0.3);
+
+  /* Text */
+  --fg: #d0dce8;
+  --fg2: #8ba0b8;
+  --fg3: #4a5e72;
+
+  --surface-danger: color-mix(in srgb, var(--status-red) 15%, transparent);
+  --surface-warning: color-mix(in srgb, var(--status-yellow) 15%, transparent);
+  --surface-confidential: color-mix(in srgb, var(--taint-confidential) 15%, transparent);
+  --scrim: rgba(0, 0, 0, 0.6);
+  --graph-asset: #9ac8f5;
+  --graph-evidence: #c9b6fc;
+  --annotation-stroke: #e00045;
+  --annotation-fill: #e0004522;
+
+  /* Borders */
+  --border: #1e2d3d;
+  --composer-focus-border: color-mix(in srgb, var(--border), var(--fg2) 48%);
+
+  /* Classification — bioluminescent marine */
+  --taint-public: #3dffc0;
+  --taint-internal: #ffd93d;
+  --taint-confidential: #ff9e64;
+  --taint-restricted: #ff6b8a;
+
+  /* Status */
+  --status-green: #3dffc0;
+  --status-yellow: #ffd93d;
+  --status-red: #ff6b8a;
+  --status-gray: #4a5e72;
+
+  /* Typography */
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
+
+  --text-body: 14px;
+  --text-control: 13px;
+  --text-meta: 12px;
+  --text-section: 16px;
+  --text-title: 20px;
+  --text-metric: 24px;
+  --leading-body: 1.5;
+  --chat-gutter-max: 100px;
+  --session-panel-width: 176px;
+  --target-min: 24px;
+  --control-height: 36px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --screen-inset: var(--space-4);
+  --nav-width: 218px;
+  --radius: 8px;
+  --radius-sm: 4px;
+  --radius-lg: 12px;
+
+  /* Chat attachment geometry, including the hairline */
+  --attachment-draft-size: 122px;
+  --attachment-sent-size: 80px;
+  --attachment-gap: var(--space-2);
+  --attachment-border: rgba(255, 255, 255, 0.16);
+
+  /* Transitions */
+  --transition-fast: 150ms ease;
+  --transition-normal: 250ms ease;
+  --transition-slow: 400ms ease;
+}

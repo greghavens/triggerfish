@@ -26,44 +26,19 @@
   .confirm-form {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: var(--space-4);
   }
 
   .confirm-text {
     color: var(--fg2);
-    font-size: 14px;
+    font-size: var(--text-body);
     line-height: 1.5;
   }
 
   .confirm-actions {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     justify-content: flex-end;
-    margin-top: 4px;
-  }
-
-  .btn {
-    padding: 8px 16px;
-    border-radius: var(--radius);
-    font-weight: 500;
-    font-size: 13px;
-  }
-
-  .btn-ghost {
-    color: var(--fg2);
-  }
-
-  .btn-ghost:hover {
-    color: var(--fg);
-    background: var(--bg3);
-  }
-
-  .btn-primary {
-    background: var(--accent);
-    color: var(--bg);
-  }
-
-  .btn-primary:hover {
-    opacity: 0.9;
+    margin-top: var(--space-1);
   }
 </style>

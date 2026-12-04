@@ -7,6 +7,7 @@
   import {
     getOverallStatus,
     getCards,
+    hasHealthSnapshot,
     getTimeSeries,
     requestSnapshot,
     subscribeLive,
@@ -48,7 +49,7 @@
   const CHART_COLORS: Record<string, string> = {
     agents: "var(--accent)",
     cron_jobs: "var(--taint-internal)",
-    heap_mb: "#FF9E64",
+    heap_mb: "var(--taint-confidential)",
   };
 
   function handleRefresh(): void {
@@ -70,9 +71,10 @@
 </script>
 
 <div class="health-screen">
-  <div class="health-status-bar glass">
+  <div class="health-status-bar">
     <div class="status-left">
-      <StatusDot color={overallColor} breathing size={12} />
+      <h1>Health</h1>
+      <StatusDot color={overallColor} size={12} />
       <span class="overall-label">{overallStatus}</span>
     </div>
     <button
@@ -91,7 +93,7 @@
         <MetricCard {card} />
       {/each}
       {#if cards.length === 0}
-        <div class="empty">Loading health data...</div>
+        <div class="empty" role="status">{hasHealthSnapshot() ? "No health metrics available." : "Loading health data..."}</div>
       {/if}
     </div>
 
@@ -120,10 +122,11 @@
   }
 
   .health-status-bar {
+    background: var(--bg2);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 20px;
+    padding: var(--screen-inset);
     border-bottom: 1px solid var(--border);
     border-radius: 0;
     flex-shrink: 0;
@@ -132,17 +135,17 @@
   .status-left {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: var(--space-2);
   }
 
   .overall-label {
     font-weight: 600;
-    font-size: 15px;
+    font-size: var(--text-section);
   }
 
   .refresh-btn {
-    color: var(--fg3);
-    padding: 6px;
+    color: var(--fg2);
+    padding: var(--space-1);
     border-radius: var(--radius);
     transition: transform 0.6s ease;
   }
@@ -159,41 +162,41 @@
   .health-body {
     flex: 1;
     overflow-y: auto;
-    padding: 20px;
+    padding: var(--screen-inset);
     display: flex;
     flex-direction: column;
-    gap: 28px;
+    gap: var(--space-6);
   }
 
   .health-cards {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: var(--space-4);
     align-content: start;
   }
 
   .section-title {
-    font-size: 13px;
+    font-size: var(--text-section);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.8px;
-    color: var(--fg3);
-    margin-bottom: 12px;
-    padding-bottom: 8px;
+    color: var(--fg2);
+    margin-bottom: var(--space-3);
+    padding-bottom: var(--space-2);
     border-bottom: 1px solid var(--border);
   }
 
   .charts-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
     max-width: calc(320px * 3 + 16px * 2 + 40px);
-    gap: 16px;
+    gap: var(--space-4);
   }
 
   .empty {
     grid-column: 1 / -1;
     text-align: center;
-    color: var(--fg3);
+    color: var(--fg2);
     padding: 32px;
   }
 </style>

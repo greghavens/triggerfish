@@ -16,8 +16,8 @@
 </script>
 
 <div class="tool-call" class:done={tool.state === "done"} class:error={tool.state === "error"}>
-  <div class="tool-header" role="button" tabindex="0" onclick={() => (expanded = !expanded)} onkeydown={(e) => e.key === "Enter" && (expanded = !expanded)}>
-    <div class="tool-left">
+  <button type="button" class="tool-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+    <span class="tool-left">
       {#if tool.state === "running"}
         <span class="spinner"></span>
       {:else if tool.state === "done"}
@@ -27,9 +27,9 @@
       {/if}
       <span class="tool-name">{tool.name}</span>
       <span class="tool-args">{shortArgs}</span>
-    </div>
+    </span>
     <Icon name={expanded ? "collapse" : "expand"} size={14} />
-  </div>
+  </button>
 
   {#if expanded && tool.result}
     <div class="tool-result">
@@ -44,17 +44,19 @@
     border: 1px solid var(--border);
     border-radius: var(--radius);
     overflow: hidden;
-    font-size: 13px;
-    margin-bottom: 4px;
+    font-size: var(--text-control);
+    margin-bottom: var(--space-1);
   }
 
   .tool-header {
+    width: 100%;
+    text-align: start;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 10px;
+    padding: var(--space-1) var(--space-2);
     cursor: pointer;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .tool-header:hover {
@@ -64,7 +66,7 @@
   .tool-left {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--space-1);
     min-width: 0;
     overflow: hidden;
   }
@@ -100,9 +102,9 @@
   }
 
   .tool-args {
-    color: var(--fg3);
+    color: var(--fg2);
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-meta);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -110,7 +112,7 @@
 
   .tool-result {
     border-top: 1px solid var(--border);
-    padding: 8px 10px;
+    padding: var(--space-2) var(--space-2);
     max-height: 200px;
     overflow-y: auto;
   }
@@ -120,7 +122,7 @@
     padding: 0;
     border: none;
     background: none;
-    font-size: 12px;
+    font-size: var(--text-meta);
     white-space: pre-wrap;
     word-break: break-all;
     color: var(--fg2);

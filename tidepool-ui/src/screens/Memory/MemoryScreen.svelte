@@ -2,9 +2,9 @@
   import { onMount } from "svelte";
   import MemoryCard from "./MemoryCard.svelte";
   import MemoryDetail from "./MemoryDetail.svelte";
-  import Icon from "../../lib/components/Icon.svelte";
   import {
     getResults,
+    getMemorySearchState,
     getAvailableTags,
     getHasRestricted,
     getSelectedEntry,
@@ -41,35 +41,29 @@
 </script>
 
 <div class="memory-screen">
+  <h1 class="screen-header">Memory</h1>
   {#if getSelectedEntry()}
     <MemoryDetail entry={getSelectedEntry()!} />
   {:else}
     <div class="memory-toolbar">
-      <div class="search-bar">
-        <Icon name="search" size={16} />
-        <input
-          type="text"
-          placeholder="Search memories..."
-          bind:value={localQuery}
-          onkeydown={handleKeydown}
-        />
-      </div>
-
-      <select bind:value={localClassFilter}>
-        <option value="">All classifications</option>
-        <option value="PUBLIC">PUBLIC</option>
-        <option value="INTERNAL">INTERNAL</option>
-        <option value="CONFIDENTIAL">CONFIDENTIAL</option>
-        <option value="RESTRICTED">RESTRICTED</option>
-      </select>
-
-      <select bind:value={localTagFilter}>
-        <option value="">All tags</option>
-        {#each getAvailableTags() as tag}
-          <option value={tag}>{tag}</option>
-        {/each}
-      </select>
-
+      <label class="labeled-field memory-search">Search memories
+        <input type="search" bind:value={localQuery} onkeydown={handleKeydown} />
+      </label>
+      <label class="labeled-field">Classification
+        <select bind:value={localClassFilter}>
+          <option value="">All classifications</option>
+          <option value="PUBLIC">PUBLIC</option>
+          <option value="INTERNAL">INTERNAL</option>
+          <option value="CONFIDENTIAL">CONFIDENTIAL</option>
+          <option value="RESTRICTED">RESTRICTED</option>
+        </select>
+      </label>
+      <label class="labeled-field">Tag
+        <select bind:value={localTagFilter}>
+          <option value="">All tags</option>
+          {#each getAvailableTags() as tag}<option value={tag}>{tag}</option>{/each}
+        </select>
+      </label>
       <button class="search-btn" onclick={handleSearch}>Search</button>
     </div>
 
@@ -83,8 +77,10 @@
       {#each getResults() as entry (entry.id)}
         <MemoryCard {entry} onclick={() => selectEntry(entry)} />
       {/each}
-      {#if getResults().length === 0}
-        <div class="empty">Search for memories above</div>
+      {#if getMemorySearchState() === "error"}
+        <p class="empty" role="alert">Memory search failed. Check the gateway connection and search again.</p>
+      {:else if getResults().length === 0}
+        <div class="empty" role="status">{getMemorySearchState() === "loading" ? "Searching memories…" : getMemorySearchState() === "ready" ? "No memories match this search." : "Search for memories above"}</div>
       {/if}
     </div>
   {/if}
@@ -99,46 +95,28 @@
 
   .memory-toolbar {
     display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 16px;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: var(--space-4);
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
 
-  .search-bar {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    background: var(--bg3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    color: var(--fg3);
-  }
-
-  .search-bar input {
-    flex: 1;
-    border: none;
-    background: none;
-    outline: none;
-    padding: 0;
-    font-size: 14px;
-  }
+  .memory-search { flex: 1 1 12rem; }
 
   select {
     min-width: 140px;
-    font-size: 12px;
+    font-size: var(--text-meta);
   }
 
   .search-btn {
-    padding: 8px 16px;
+    padding: var(--space-2) var(--space-4);
     border-radius: var(--radius);
     background: var(--accent);
     color: var(--bg);
     font-weight: 500;
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .search-btn:hover {
@@ -146,26 +124,26 @@
   }
 
   .visibility-note {
-    padding: 8px 16px;
-    background: rgba(255, 217, 61, 0.1);
+    padding: var(--space-2) var(--space-4);
+    background: var(--surface-warning);
     color: var(--taint-internal);
-    font-size: 12px;
+    font-size: var(--text-meta);
     border-bottom: 1px solid var(--border);
   }
 
   .memory-results {
     flex: 1;
     overflow-y: auto;
-    padding: 16px;
+    padding: var(--space-4);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .empty {
     padding: 32px;
     text-align: center;
-    color: var(--fg3);
-    font-size: 13px;
+    color: var(--fg2);
+    font-size: var(--text-control);
   }
 </style>

@@ -3,7 +3,10 @@
  */
 
 import type { ClassificationLevel, MemoryEntry } from "../types.js";
-import { onTopic, send } from "./websocket.svelte.js";
+import { isConnected, onTopic, send } from "./websocket.svelte.js";
+
+let searchState = $state<"idle" | "loading" | "ready" | "error">("idle");
+export function getMemorySearchState() { return searchState; }
 
 /** Search results. */
 let _results: MemoryEntry[] = $state([]);
@@ -78,6 +81,8 @@ export function setTagFilter(t: string): void {
 
 /** Search memories. */
 export function searchMemories(): void {
+  if (!isConnected()) { searchState = "error"; return; }
+  searchState = "loading";
   const payload: Record<string, unknown> = {};
   if (_searchQuery) payload.query = _searchQuery;
   if (_classificationFilter) payload.classification = _classificationFilter;
@@ -108,6 +113,7 @@ export function deleteEntry(id: string): void {
 function handleMessage(msg: Record<string, unknown>): void {
   switch (msg.type) {
     case "search_results":
+      searchState = msg.error ? "error" : "ready";
       _results = msg.entries as MemoryEntry[];
       _hasRestricted = (msg.hasRestricted as boolean) ?? false;
       break;
@@ -125,4 +131,7 @@ function handleMessage(msg: Record<string, unknown>): void {
   }
 }
 
+onTopic("shell", (msg) => {
+  if (msg.type === "ws_disconnected" && searchState === "loading") searchState = "error";
+});
 onTopic("memory", handleMessage);

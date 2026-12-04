@@ -63,64 +63,64 @@
   .trigger-form {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--space-3);
   }
 
   .trigger-text {
     color: var(--fg2);
-    font-size: 14px;
+    font-size: var(--text-body);
     line-height: 1.5;
   }
 
   .trigger-meta {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .meta-row {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .meta-label {
-    font-size: 11px;
+    font-size: var(--text-meta);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--fg3);
+    color: var(--fg2);
     min-width: 80px;
   }
 
   .trigger-source {
-    padding: 2px 8px;
+    padding: 2px var(--space-2);
     background: var(--bg);
     border-radius: var(--radius-sm);
     color: var(--accent);
-    font-size: 13px;
+    font-size: var(--text-control);
   }
 
   .trigger-preview {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-1);
   }
 
   .preview-label {
-    font-size: 11px;
+    font-size: var(--text-meta);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--fg3);
+    color: var(--fg2);
   }
 
   .preview-text {
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 8px 10px;
-    font-size: 12px;
+    padding: var(--space-2) var(--space-2);
+    font-size: var(--text-meta);
     color: var(--fg2);
     max-height: 120px;
     overflow-y: auto;
@@ -129,44 +129,19 @@
   }
 
   .trigger-warning {
-    padding: 8px 12px;
-    background: rgba(255, 217, 61, 0.1);
-    border: 1px solid rgba(255, 217, 61, 0.3);
+    padding: var(--space-2) var(--space-3);
+    background: var(--surface-warning);
+    border: 1px solid var(--surface-warning);
     border-radius: var(--radius);
     color: var(--taint-internal);
-    font-size: 13px;
+    font-size: var(--text-control);
     font-weight: 500;
   }
 
   .trigger-actions {
     display: flex;
-    gap: 8px;
+    gap: var(--space-2);
     justify-content: flex-end;
-    margin-top: 8px;
-  }
-
-  .btn {
-    padding: 8px 16px;
-    border-radius: var(--radius);
-    font-weight: 500;
-    font-size: 13px;
-  }
-
-  .btn-ghost {
-    color: var(--fg2);
-  }
-
-  .btn-ghost:hover {
-    color: var(--fg);
-    background: var(--bg3);
-  }
-
-  .btn-primary {
-    background: var(--accent);
-    color: var(--bg);
-  }
-
-  .btn-primary:hover {
-    opacity: 0.9;
+    margin-top: var(--space-2);
   }
 </style>

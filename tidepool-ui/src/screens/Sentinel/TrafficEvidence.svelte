@@ -203,7 +203,7 @@
 <style>
   .traffic {
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: var(--radius-lg);
     padding: 1rem;
     min-width: 0;
   }
@@ -213,11 +213,11 @@
     gap: .5rem 1rem;
   }
   header { align-items: baseline; justify-content: space-between; }
-  h2 { font-size: 1rem; margin: 0; }
+  h2 { font-size: var(--text-section); margin: 0; }
   label { display: grid; gap: .25rem; }
   .filters { margin: .75rem 0; }
   ul { padding: 0; list-style: none; margin: .5rem 0; }
   li { border-top: 1px solid var(--border); padding: .5rem 0; overflow-wrap: anywhere; }
   button { cursor: pointer; text-align: left; white-space: normal; }
-  .assets { margin-top: .25rem; font-size: .85rem; }
+  .assets { margin-top: .25rem; font-size: var(--text-meta); }
 </style>

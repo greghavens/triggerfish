@@ -205,8 +205,8 @@
 <style>
   .wizard { display: grid; gap: 1rem; }
   header { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding-bottom: .75rem; border-bottom: 1px solid var(--border); }
-  h2 { font-size: 1.12rem; margin: 0; }
-  h3 { font-size: 1rem; }
+  h2 { font-size: var(--text-section); margin: 0; }
+  h3 { font-size: var(--text-section); }
   form { display: grid; gap: .85rem; }
   label { display: grid; min-width: 0; gap: .35rem; }
   select, input { width: 100%; min-width: 0; }
