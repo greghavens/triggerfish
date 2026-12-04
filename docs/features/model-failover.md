@@ -7,12 +7,17 @@ model selection, and session-level model switching. No single-provider lock-in.
 
 | Provider   | Auth    | Models                     | Notes                               |
 | ---------- | ------- | -------------------------- | ----------------------------------- |
+| Triggerfish Gateway | License key | Gateway-managed selection | Includes its own provider routing |
 | Anthropic  | API key | Claude Opus, Sonnet, Haiku | Standard Anthropic API              |
 | OpenAI     | API key | GPT-4o, o1, o3             | Standard OpenAI API                 |
 | Google     | API key | Gemini Pro, Flash          | Google AI Studio API                |
 | Local      | None    | Llama, Mistral, etc.       | Ollama-compatible, OpenAI format    |
 | OpenRouter | API key | Any model on OpenRouter    | Unified access to many providers    |
 | Z.AI       | API key | GLM-4.7, GLM-4.5, GLM-5    | Z.AI Coding Plan, OpenAI-compatible |
+
+Dive also lists common gateways and models from the public model catalog. For
+custom endpoints and choosing a model from chat, see
+[model connections](../guide/configuration.md#model-connections).
 
 ## LlmProvider Interface
 

@@ -1,3 +1,5 @@
+import { droppedChatReferences, resolveCliChatContent } from "./chat_files.ts";
+import type { MessageContent } from "../../core/image/content.ts";
 /**
  * Keypress routing and interrupt handling for the CLI chat REPL.
  *
@@ -25,7 +27,7 @@ import {
 /** Loop-level context for the keypress router. */
 export interface KeypressLoopOpts {
   readonly config: TriggerFishConfig;
-  readonly messageQueue: string[];
+  readonly messageQueue: MessageContent[];
   readonly historyFilePath: string;
   readonly suggestionEngine: ReturnType<typeof createSuggestionEngine>;
   readonly cleanup: () => void;
@@ -140,12 +142,27 @@ export async function routeInputKeypress(
   switch (key) {
     case "paste_start":
       rs.isPasting = true;
+      rs.pasteStart = rs.editor.cursor;
       break;
 
-    case "paste_end":
+    case "paste_end": {
+      const start = rs.pasteStart;
+      rs.pasteStart = undefined;
       rs.isPasting = false;
+      if (start !== undefined && start < rs.editor.cursor) {
+        const { text, cursor } = rs.editor;
+        const references = await droppedChatReferences(text.slice(start, cursor));
+        if (references) {
+          const before = text.slice(0, start);
+          const after = text.slice(cursor);
+          const prefix = before && !/\s$/.test(before) ? " " : "";
+          rs.editor = rs.editor.setText(before + prefix + references + " " + after);
+          for (let i = 0; i < after.length; i++) rs.editor = rs.editor.moveCursor("left");
+        }
+      }
       deps.screen.redrawInput(rs.editor);
       break;
+    }
 
     case "shift+enter":
       handleShiftEnter(rs, deps.screen);
@@ -156,11 +173,19 @@ export async function routeInputKeypress(
         handleShiftEnter(rs, deps.screen);
         break;
       }
+      let content: MessageContent;
+      try {
+        content = await resolveCliChatContent(rs.editor.text.trim(), rs.pendingImages);
+      } catch (error) {
+        deps.screen.writeOutput(error instanceof Error ? error.message : "Could not attach the file.");
+        deps.screen.redrawInput(rs.editor);
+        break;
+      }
       const result = respondToEnterKeypress(rs, deps, {
         config: loopOpts.config,
         messageQueue: loopOpts.messageQueue,
         historyFilePath: loopOpts.historyFilePath,
-      });
+      }, content);
       if (result.shouldExit) {
         loopOpts.cleanup();
         return "exit";

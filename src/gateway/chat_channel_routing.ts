@@ -1,3 +1,4 @@
+import { isChatModelCommand } from "./chat_models.ts";
 /**
  * Channel message routing and registration for chat sessions.
  *
@@ -21,6 +22,7 @@ import { createUserRateLimiter } from "../channels/rate_limiter.ts";
 import type { UserRateLimiter } from "../channels/rate_limiter.ts";
 import type {
   ChannelRegistrationConfig,
+  ChatEventSender,
   ChatSessionConfig,
 } from "./chat_types.ts";
 import { buildSendEvent } from "./chat_event_sender.ts";
@@ -89,6 +91,11 @@ export async function routeChannelMessage(
   channelType: string,
   signal?: AbortSignal,
   isOwnerTurnRef?: { value: boolean },
+  modelCommand?: (
+    content: string,
+    send: ChatEventSender,
+    signal?: AbortSignal,
+  ) => Promise<void>,
 ): Promise<void> {
   const channelState = channelStates.get(channelType);
   if (!channelState) {
@@ -96,6 +103,31 @@ export async function routeChannelMessage(
       operation: "routeChannelMessage",
       channelType,
     });
+    return;
+  }
+
+  if (
+    typeof msg.content === "string" &&
+    /^\/connect(?:\s|$)/.test(msg.content.trim())
+  ) {
+    if (msg.isOwner === true) {
+      buildSendEvent(channelState.adapter, channelState.channelName, msg)({
+        type: "error",
+        message:
+          "Use Tidepool owner chat or triggerfish dive to configure model providers.",
+      });
+    }
+    return;
+  }
+
+  if (typeof msg.content === "string" && isChatModelCommand(msg.content)) {
+    if (msg.isOwner === true && modelCommand) {
+      await modelCommand(
+        msg.content,
+        buildSendEvent(channelState.adapter, channelState.channelName, msg),
+        signal,
+      );
+    }
     return;
   }
 

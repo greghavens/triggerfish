@@ -21,11 +21,16 @@ import type {
   ProcessMessageResult,
 } from "../orchestrator/orchestrator_types.ts";
 import { MAX_TOOL_ITERATIONS } from "../orchestrator/orchestrator_types.ts";
-import type { OrchestratorState } from "../orchestrator/orchestrator.ts";
+import {
+  addModelUsage,
+  type OrchestratorState,
+} from "../orchestrator/orchestrator.ts";
 import {
   deliverFinalResponse,
   evaluatePreOutputHook,
 } from "../dispatch/response_handling.ts";
+import { requestedChatTools } from "../dispatch/tool_search.ts";
+import { extractText } from "../../core/image/content.ts";
 import type { AgentLoopContext } from "./loop_types.ts";
 import { buildLlmMessages, resolveActiveToolList } from "./loop_types.ts";
 import {
@@ -64,9 +69,11 @@ export interface AgentLoopOptions {
   readonly session: SessionState;
   readonly systemPrompt: string;
   readonly history: HistoryEntry[];
+  readonly activeUser?: HistoryEntry;
   readonly sessionKey: string;
   readonly targetClassification: ClassificationLevel;
   readonly signal: AbortSignal | undefined;
+  readonly onReplyChunk?: ProcessMessageOptions["onReplyChunk"];
   readonly resume?: AgentTurnCheckpoint;
   readonly resumedPendingToolCall?:
     ProcessMessageOptions["resumedPendingToolCall"];
@@ -102,6 +109,13 @@ function buildAgentLoopContext(opts: AgentLoopOptions): AgentLoopContext {
       eosRetries: resume?.eosRetries ?? 0,
     },
     toolCallHistory: { calls: new Map(resume?.toolCallCounts) },
+    discovery: {
+      selected: requestedChatTools(
+        extractText(
+          opts.history.findLast((m) => m.role === "user")?.content ?? "",
+        ),
+      ),
+    },
   };
 }
 
@@ -234,7 +248,7 @@ async function forceTextOnlyResponse(
       ctx.state.sourceBoundTurn?.active &&
       !await ctx.state.sourceBoundTurn.authorize()
     ) throw new Error("The current tool source is unavailable.");
-    const messages = buildLlmMessages(ctx.systemPrompt, ctx.history);
+    const messages = buildLlmMessages(ctx.systemPrompt, ctx.history, provider, ctx.activeUser);
     return await provider.complete(messages, [], {
       sessionId: ctx.sessionKey,
       signal,
@@ -258,16 +272,14 @@ async function forceTextOnlyResponse(
         ctx.workerBoundary &&
         await checkWorkerBoundary(ctx, "before_model") === "stopped"
       ) return stoppedWorker;
-      ctx.tokens.inputTokens += completion.usage.inputTokens;
-      ctx.tokens.outputTokens += completion.usage.outputTokens;
+      addModelUsage(ctx.tokens, completion.usage);
       completion = await complete();
     }
     if (ctx.workerBoundary) {
       const decision = await checkWorkerBoundary(ctx, "before_action");
       if (decision === "stopped") return stoppedWorker;
       if (decision === "steered") {
-        ctx.tokens.inputTokens += completion.usage.inputTokens;
-        ctx.tokens.outputTokens += completion.usage.outputTokens;
+        addModelUsage(ctx.tokens, completion.usage);
         completion = await complete();
         const next = await checkWorkerBoundary(ctx, "before_action");
         if (next === "stopped") return stoppedWorker;
@@ -299,10 +311,8 @@ async function forceTextOnlyResponse(
     responseLength: response.length,
   });
   if (response.length > 0) {
-    const tokenUsage = {
-      inputTokens: ctx.tokens.inputTokens + completion.usage.inputTokens,
-      outputTokens: ctx.tokens.outputTokens + completion.usage.outputTokens,
-    };
+    const tokenUsage = { ...ctx.tokens };
+    addModelUsage(tokenUsage, completion.usage);
     if (
       ctx.toolPersistence || ctx.workerBoundary ||
       ctx.state.sourceBoundTurn?.active

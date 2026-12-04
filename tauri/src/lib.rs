@@ -1,4 +1,7 @@
+mod file_drop;
 mod health;
+#[cfg(target_os = "linux")]
+mod image_paste;
 mod notifications;
 mod session_key;
 mod tray;
@@ -32,7 +35,10 @@ const CONNECTING_HTML: &str = r#"<!DOCTYPE html>
 
 /// Build and run the Tauri application.
 pub fn run() {
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.on_webview_event(file_drop::handle);
+    let builder = builder
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_window_state::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -41,6 +47,12 @@ pub fn run() {
         .setup(|app| {
             let window = app.get_webview_window("main")
                 .expect("main window not found");
+
+            #[cfg(target_os = "linux")]
+            {
+                image_paste::connect(&window)?;
+                file_drop::connect(&window)?;
+            }
 
             // Try to load the gateway URL with the session key.
             // If the key is unavailable, show the connecting page.

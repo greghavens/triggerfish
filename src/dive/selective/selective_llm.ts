@@ -1,3 +1,8 @@
+import {
+  promptGatewayConnection,
+  storeGatewayConnection,
+} from "../gateway_connection.ts";
+import type { ProviderConnections } from "../../core/model_connection_config.ts";
 /**
  * LLM provider reconfiguration for the selective wizard.
  *
@@ -46,6 +51,18 @@ export async function reconfigureLlmProvider(
 
   const provider = await promptLlmProviderChoice(currentProvider);
 
+  if (provider === "gateway") {
+    const providers = readNestedConfigValue(
+      existingConfig,
+      "models.providers",
+    ) as ProviderConnections | undefined;
+    const answer = await promptGatewayConnection(providers);
+    return {
+      primary: { provider: answer.provider, model: answer.model },
+      providers: { [answer.provider]: await storeGatewayConnection(answer) },
+    };
+  }
+
   // Triggerfish Gateway has its own setup flow
   if (provider === "triggerfish") {
     const existingKey = (readNestedConfigValue(
@@ -64,7 +81,8 @@ export async function reconfigureLlmProvider(
 
   const providerModel = await Input.prompt({
     message: "Model name",
-    default: currentModel || DEFAULT_MODELS[provider],
+    default: (currentProvider === provider ? currentModel : "") ||
+      DEFAULT_MODELS[provider],
   });
 
   const currentEndpoint = (readNestedConfigValue(

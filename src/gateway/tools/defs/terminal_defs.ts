@@ -20,21 +20,29 @@ const sessionId = {
 };
 const quiet = optional(
   "integer",
-  "Quiet interval in milliseconds used to detect completion.",
+  "Silence in milliseconds before returning available output. The process may still be running.",
 );
-const prompt = optional("string", "Prompt pattern used to detect completion.");
+const prompt = optional(
+  "string",
+  "Regular expression for a prompt to wait for.",
+);
 const definitions: Record<TerminalName, Omit<ToolDefinition, "name">> = {
   shell_open: {
     description:
-      "Start an interactive process in an isolated terminal. Set network to share the host network namespace with the supplied policy proxy. Use its session ID for subsequent terminal operations.",
+      "Run an explicit command in an isolated terminal. Use dispatch for long jobs and read output with shell_read using the returned session_id. Set network to share the host network namespace with the supplied policy proxy.",
     parameters: {
       command: {
         type: "string",
-        description: "Command to start.",
+        description:
+          "Nonempty command to execute, up to 8192 UTF-8 bytes. Include the program and its arguments. To start a shell for interactive input, explicitly pass /bin/sh.",
         required: true,
+        minLength: 1,
       },
       mode: {
-        ...optional("string", "How the terminal waits for or reports output."),
+        ...optional(
+          "string",
+          "hands-free returns the session ID immediately for polling. interactive waits for a prompt, silence, exit, or timeout. dispatch returns immediately and sends status notices to this chat. monitor reports matches to the required watch patterns.",
+        ),
         enum: ["hands-free", "interactive", "dispatch", "monitor"],
         default: "hands-free",
       },
@@ -74,7 +82,7 @@ const definitions: Record<TerminalName, Omit<ToolDefinition, "name">> = {
   },
   shell_read: {
     description:
-      "Read bounded output or the visible screen of an existing terminal session.",
+      "Read available output or the visible screen of an existing terminal session. Use the same session_id after shell_open. Check running and exit_code to verify completion. A ready notice or an empty read can occur while the process is running.",
     parameters: {
       session_id: sessionId,
       view: {
@@ -84,7 +92,7 @@ const definitions: Record<TerminalName, Omit<ToolDefinition, "name">> = {
       },
       since_cursor: optional(
         "integer",
-        "Output cursor from a previous stream read.",
+        "Output cursor from a previous stream read. Omit to continue from the last delivered position.",
       ),
       max_lines: optional("integer", "Maximum lines in this stream page."),
       max_bytes: optional("integer", "Maximum bytes in this stream page."),

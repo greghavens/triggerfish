@@ -109,7 +109,12 @@ export async function dispatchStartRun(
   });
   try {
     signal?.throwIfAborted();
-    const result = await workflowExecutor("workflow_run", { name }, signal);
+    const result = await workflowExecutor(
+      "workflow_run",
+      { name },
+      signal,
+      wf.classification,
+    );
     if (
       result === null || result.startsWith("Error:") ||
       JSON.parse(result).status !== "completed"
@@ -154,11 +159,10 @@ export function dispatchScheduleRun(
       error: "Cron manager not available",
     };
   }
-  const task =
-    `Run the saved workflow named "${name}" using the workflow_run tool.`;
   const result = cronManager.create({
     expression,
-    task,
+    task: `Run saved workflow ${JSON.stringify(name)}.`,
+    workflowName: name,
     classificationCeiling: classification,
   });
   if (!result.ok) {
@@ -197,10 +201,11 @@ export function broadcastRegistryEvent(
   subscribers: Set<WebSocket>,
   event: RegistryEventShape,
 ): void {
+  const { error: _error, ...metadata } = event;
   const payload = JSON.stringify({
     topic: "workflows",
     type: "run_event",
-    event,
+    event: metadata,
   });
 
   for (const socket of subscribers) {
@@ -216,6 +221,9 @@ function sanitizeRichEvent(
   delete base["input"];
   delete base["output"];
   delete base["taskDef"];
+  delete base["error"];
+  delete base["reason"];
+  delete base["condition"];
   return base;
 }
 

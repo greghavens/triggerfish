@@ -144,6 +144,7 @@ async function executeAndFormatToolCall(
   trace?: (entry: ToolDispatchOutcome) => void,
   offeredTools?: readonly ToolDefinition[],
   workerBoundary?: WorkerBoundary,
+  deferredDiscovery?: boolean,
 ): Promise<FormattedToolCallResult> {
   call = prepareConfiguredToolCall(orchestratorState.config, call);
   const configured = call.configurationIsCurrent;
@@ -255,6 +256,7 @@ async function executeAndFormatToolCall(
     signal,
     workerBoundary,
     offeredTools,
+    deferredDiscovery,
     projectedAuditArgs: persistence ? safeArgs ?? {} : undefined,
     beforeAuthorizedDispatch: persistence?.beforeAuthorizedDispatch &&
       ((ruleId) => persistence.beforeAuthorizedDispatch!(offered, ruleId)),
@@ -399,6 +401,7 @@ export async function orchestrateToolCallBatch(
   workerBoundary?: WorkerBoundary,
   trace?: (entry: ToolDispatchOutcome) => void,
   offeredTools?: readonly ToolDefinition[],
+  modelOffer?: ReadonlySet<string>,
 ): Promise<Result<ToolCallBatchResult, string>> {
   const results: ToolCallResult[] = [];
   let bumpersBlocked = false;
@@ -424,8 +427,11 @@ export async function orchestrateToolCallBatch(
       persistence,
       signal,
       trace,
-      offeredTools,
+      // Nested workflow steps, pagination, and discovery use the full role-filtered
+      // snapshot. A direct model invocation must also appear in its native offer.
+      modelOffer && !modelOffer.has(call.name) ? [] : offeredTools,
       workerBoundary,
+      modelOffer !== undefined,
     );
     results.push({
       toolName: formatted.toolName,

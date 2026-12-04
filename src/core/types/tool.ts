@@ -35,6 +35,7 @@ export interface ToolDefinition {
       readonly default?: string | number | boolean;
       readonly items?: Readonly<Record<string, unknown>>;
       readonly enum?: readonly string[];
+      readonly minLength?: number;
     }>
   >;
 }

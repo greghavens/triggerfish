@@ -1,3 +1,4 @@
+import type { MessageContent } from "../../core/image/content.ts";
 /**
  * Interactive chat REPL for the CLI channel.
  *
@@ -86,7 +87,7 @@ export async function startChatSession(): Promise<void> {
     providerName: "unknown",
     workspacePath: "",
   };
-  const messageQueue: string[] = [];
+  const messageQueue: MessageContent[] = [];
 
   const rs: ChatReplState = {
     editor: createLineEditor(),
@@ -144,7 +145,7 @@ export async function startChatSession(): Promise<void> {
 /** Options for the TTY keypress loop. */
 interface TtyLoopOpts {
   readonly config: TriggerFishConfig;
-  readonly messageQueue: string[];
+  readonly messageQueue: MessageContent[];
   readonly dataDir: string;
 }
 

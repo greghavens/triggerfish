@@ -11,6 +11,7 @@
  */
 
 import type { ToolExecutor } from "../core/types/tool.ts";
+import { openExecutionTraces } from "../core/execution_traces.ts";
 import { createHash } from "node:crypto";
 import type {
   SchedulerExecutionIdentity,
@@ -25,6 +26,7 @@ import {
   canRecoverScheduledSource,
   createScheduledSession,
   schedulerExecutionIdentity,
+  scheduledExecutionDispatchError,
 } from "./service_execution.ts";
 import type {
   SchedulerTriggerAdmission,
@@ -152,6 +154,7 @@ async function executeTriggerSessionWithOrchestrator(
   if (finish && !finish(result.ok ? "completed" : "execution_unavailable")) {
     return;
   }
+  if (!result.ok && "alreadySettled" in result) return;
   if (execution && canRecoverScheduledSource(config, execution) && !result.ok) {
     return;
   }
@@ -409,7 +412,17 @@ export function invokeTriggerCallback(
 ): Promise<void> {
   return queueTrigger(
     config,
-    () => executeTriggerOccurrence(config, execution, occurrence),
+    async () => {
+      if (execution && config.executionTracePath && !canRecoverScheduledSource(config, execution)) {
+        const journal = openExecutionTraces(config.executionTracePath);
+        try {
+          if (scheduledExecutionDispatchError(journal, execution.id)) return;
+        } finally {
+          journal.close();
+        }
+      }
+      await executeTriggerOccurrence(config, execution, occurrence);
+    },
   );
 }
 

@@ -1,17 +1,80 @@
 <script lang="ts">
   import StatusDot from "../../lib/components/StatusDot.svelte";
   import TaintBadge from "../../lib/components/TaintBadge.svelte";
-  import { getConnectionState } from "../../lib/stores/websocket.svelte.js";
+  import { onMount } from "svelte";
+  import { getConnectionState, onTopic, offTopic, send } from "../../lib/stores/websocket.svelte.js";
   import { getTaint, getProvider, getModel, getMcpConnected, getMcpConfigured } from "../../lib/stores/session.svelte.js";
   import type { StatusColor } from "../../lib/types.js";
+  import { getChatAction, getThinking, sendMessage, showChatAction } from "../../lib/stores/chat.svelte.js";
+  import { navigateTo } from "../../lib/stores/nav.svelte.js";
+  import ModelAdmin from "../Management/ModelAdmin.svelte";
+  import ConnectionWizard from "./ConnectionWizard.svelte";
+  import ChatCommandForm from "./ChatCommandForm.svelte";
+  import { openChat, OWNER_CHAT, getThread, selectThreadModel } from "../../lib/stores/chats.svelte.js";
+  import { submitChatInput } from "../../lib/chat_submit.js";
+  let { chatId }: { chatId?: string } = $props();
+  const thread = $derived(chatId ? getThread(chatId) : undefined);
+  const action = $derived(getChatAction());
+  const gatewayState = $derived(getConnectionState());
+  const provider = $derived(chatId ? thread?.provider ?? "" : getProvider());
+  const model = $derived(chatId ? thread?.model ?? "" : getModel());
+  const taint = $derived(chatId ? thread?.taint ?? "PUBLIC" : getTaint());
+  const providerNames: Record<string, string> = {
+    triggerfish: "Triggerfish",
+    openrouter: "OpenRouter",
+    lmstudio: "LM Studio",
+  };
+  const providerName = $derived(Object.hasOwn(providerNames, provider) ? providerNames[provider] : provider);
+  const modelStatuses: Record<string, { label: string; color: StatusColor }> = {
+    checking: { label: "Checking connection…", color: "gray" },
+    authenticated: { label: "Connected", color: "green" },
+    ready: { label: "Model ready", color: "green" },
+    reachable: { label: "Model listed by endpoint", color: "green" },
+    unauthorized: { label: "Authorization failed", color: "red" },
+    offline: { label: "Model endpoint offline", color: "red" },
+    missing: { label: "Model missing from endpoint", color: "red" },
+    failed: { label: "Model request failed", color: "red" },
+    unknown: { label: "Model availability unverified", color: "gray" },
+    unavailable: { label: "Status unavailable", color: "gray" },
+  };
+  let availability = $state("checking");
+  const modelStatus = $derived(modelStatuses[gatewayState === "connected" ? availability : "unavailable"]);
 
-  const dotColor: StatusColor = $derived(
-    getConnectionState() === "connected"
-      ? "green"
-      : getConnectionState() === "connecting"
-        ? "yellow"
-        : "red",
-  );
+  let checkId = "";
+  function check() {
+    if (gatewayState !== "connected" || !provider) return;
+    checkId = crypto.randomUUID();
+    send({ topic: "models", action: "availability", requestId: checkId, provider, model: model.split("#")[0] });
+  }
+  $effect(() => {
+    availability = "checking";
+    check();
+  });
+  onMount(() => {
+    const receive = (event: Record<string, unknown>) => {
+      if (event.type === "availability" && event.requestId === checkId && typeof event.availability === "string") {
+        availability = Object.hasOwn(modelStatuses, event.availability) ? event.availability : "unknown";
+      }
+      if (event.type === "error" && event.requestId === checkId) {
+        availability = "unknown";
+      }
+    };
+    const update = (event: Record<string, unknown>) => {
+      if (["response", "error", "llm_complete"].includes(String(event.type))) check();
+    };
+    onTopic("models", receive);
+    onTopic("chat", update);
+    const timer = setInterval(() => check(), 25_000);
+    return () => { clearInterval(timer); offTopic("models", receive); offTopic("chat", update); };
+  });
+
+  function useModel(reference: string, needsSignIn?: boolean) {
+    if (needsSignIn) { showChatAction(); navigateTo("tools"); return; }
+    if (chatId ? thread?.running || thread?.pending : getThinking()) return;
+    showChatAction();
+    if (chatId) selectThreadModel(chatId, reference);
+    else sendMessage("/model " + reference);
+  }
 
   const mcpColor: StatusColor = $derived(
     getMcpConfigured() === 0
@@ -26,16 +89,31 @@
 
 <div class="status-bar glass">
   <div class="status-left">
-    <StatusDot color={dotColor} breathing={getConnectionState() === "connected"} />
-    <span class="status-text">
-      {getConnectionState() === "connected"
-        ? "Connected"
-        : getConnectionState() === "connecting"
-          ? "Connecting..."
-          : "Disconnected"}
+    <span class="gateway-status" aria-live="polite">
+      <StatusDot color={gatewayState === "connected" ? "green" : gatewayState === "connecting" ? "yellow" : "red"} size={7} />
+      {gatewayState === "connected"
+        ? "Gateway connected"
+        : gatewayState === "connecting"
+          ? "Gateway connecting…"
+          : "Gateway disconnected"}
     </span>
-    {#if getProvider()}
-      <span class="provider">{getProvider()}/{getModel()}</span>
+    {#if provider}
+      <div class="provider-control" aria-live="polite" aria-atomic="true">
+        <button type="button" class="provider" aria-expanded={action?.view === "models"}
+          title={`Choose a model (${provider}${model ? "/" + model : ""})`}
+          onclick={() => showChatAction(action?.view === "models" ? undefined : { view: "models" })}
+          disabled={gatewayState !== "connected"}>
+          <StatusDot color={modelStatus.color} size={7} />
+          <span class="provider-route">
+            <span class="provider-name">{providerName}</span>
+            {#if model}<span class="provider-model">{model}</span>{/if}
+          </span>
+          <span class="model-status">{modelStatus.label}</span>
+          <span class="provider-chevron" aria-hidden="true"></span>
+        </button>
+      </div>
+    {:else if gatewayState === "connected"}
+      <button type="button" class="provider" onclick={() => showChatAction({ view: "connect" })}>Connect a provider</button>
     {/if}
   </div>
   <div class="status-right">
@@ -45,15 +123,65 @@
         MCP {getMcpConnected()}/{getMcpConfigured()}
       </span>
     {/if}
-    <TaintBadge level={getTaint()} pulse={getTaint() !== "PUBLIC"} />
+    <TaintBadge level={taint} pulse={taint !== "PUBLIC"} />
   </div>
 </div>
+{#if action}
+  <div class="model-picker glass" class:connection-picker={action.view === "connect"}>
+    {#if action.view === "connect"}
+      {#key action.value}
+        <ConnectionWizard initialProvider={action.value} close={() => showChatAction()} {useModel} />
+      {/key}
+    {:else if action.view === "models" || action.view === "agents"}
+      <div class="management-actions">
+        <button type="button" onclick={() => showChatAction({ view: "connect" })}>Connect a provider</button>
+        <button type="button" onclick={() => showChatAction()}>Close</button>
+      </div>
+      <ModelAdmin agentsOnly={action.view === "agents"} chooseAgent={chatId ? undefined : (profile) => {
+        if (getThinking()) return;
+        showChatAction();
+        sendMessage("/agent-profile " + profile);
+      }} choose={useModel} />
+    {:else if action.view === "owner"}
+      <p><code>{action.value?.split(" ")[0]}</code> uses the owner chat.</p>
+      <div class="management-actions">
+        <button type="button" onclick={() => {
+          const command = action?.value;
+          if (!command) return;
+          openChat(OWNER_CHAT);
+          submitChatInput(command);
+        }}>Continue in Owner chat</button>
+        <button type="button" onclick={() => showChatAction()}>Close</button>
+      </div>
+    {:else if action.view === "help"}
+      {#if action.unknown}<p role="status">Unknown command <code>{action.unknown}</code>. Choose a command below.</p>{/if}
+      <div class="management-actions" aria-label="Chat commands">
+        {#each [
+          ["/connect", "Connect a provider"], ["/model", "Choose a model"], ["/agent-profile", "Choose an agent"],
+          ["/sentinel", "Toggle Sentinel chat"], ["/status", "View status"],
+          ["/btw", "Side question"], ["/goal", "Goal status"], ["/cron", "Schedule a workflow"],
+          ["/approvals", "Approval inbox"], ["/skill", "Skill tools"], ["/conversation", "Open a conversation"],
+          ["/recover", "Recover an execution"], ["/recover-team", "Recover a team"], ["/recover-subagent", "Recover a subagent"],
+          ["/compact", "Compact context"], ["/bumpers", "Toggle bumpers"], ["/clear", "Clear context"],
+        ] as [command, label]}
+          <button type="button" onclick={() => { showChatAction(); submitChatInput(command, chatId); }}>
+            <code>{command}</code> {label}
+          </button>
+        {/each}
+        <button type="button" onclick={() => showChatAction()}>Close</button>
+      </div>
+    {:else}
+      {#key action.value ?? action.view}<ChatCommandForm {action} />{/key}
+    {/if}
+  </div>
+{/if}
 
 <style>
   .status-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 12px;
     padding: 8px 16px;
     border-bottom: 1px solid var(--border);
     font-size: 12px;
@@ -62,19 +190,64 @@
 
   .status-left {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    gap: 6px 16px;
+  }
+
+  .gateway-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--fg2);
+    white-space: nowrap;
+  }
+
+  .provider-control { min-width: 0; max-width: 100%; }
+  .provider {
+    display: flex;
     align-items: center;
     gap: 8px;
+    max-width: 100%;
+    color: var(--fg);
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 4px 9px;
+    text-align: left;
+  }
+  .provider:not(:disabled):hover, .provider[aria-expanded="true"] { border-color: var(--accent); }
+  .provider:disabled { cursor: default; }
+  .provider-route { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; column-gap: 6px; }
+  .provider-name, .provider-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .provider-name { font-weight: 600; }
+  .provider-model { color: var(--fg2); font-family: var(--font-mono); font-size: 11px; }
+  .model-status { color: var(--fg2); border-inline-start: 1px solid var(--border); padding-inline-start: 8px; }
+  .provider-chevron {
+    width: 6px;
+    height: 6px;
+    flex: none;
+    border: solid var(--fg2);
+    border-width: 0 1px 1px 0;
+    transform: translateY(-2px) rotate(45deg);
   }
 
-  .status-text {
-    color: var(--fg2);
+  .model-picker {
+    align-self: flex-start;
+    width: min(50rem, calc(100% - 2rem));
+    margin: .75rem 1rem 0;
+    padding: 1rem;
+    max-height: 60vh;
+    overflow: auto;
   }
-
-  .provider {
-    color: var(--fg3);
-    font-family: var(--font-mono);
-    font-size: 11px;
+  .connection-picker { max-width: 37rem; background: var(--bg2); }
+  .model-picker :global(.management-actions) { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
+  .model-picker :global(article) { border-bottom: 1px solid var(--border); padding: .4rem 0; }
+  .model-picker :global(button), .model-picker :global(input), .model-picker :global(select), .model-picker :global(textarea) {
+    color: var(--fg); background-color: var(--bg2); border: 1px solid var(--border); border-radius: .3rem; padding: .35rem .45rem;
   }
+  .model-picker :global(button:disabled) { opacity: .55; cursor: default; }
 
   .status-right {
     display: flex;

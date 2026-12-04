@@ -9,7 +9,11 @@ import type {
   JsonRpcNotification,
   JsonRpcResponse,
 } from "./protocol_jsonrpc.ts";
-import { formatRequest, parseMessage } from "./protocol_jsonrpc.ts";
+import {
+  formatRequest,
+  MCP_ERROR_CODES,
+  parseMessage,
+} from "./protocol_jsonrpc.ts";
 
 // ─── Barrel re-exports from protocol_jsonrpc.ts ─────────────────
 
@@ -47,6 +51,7 @@ export interface McpInitializeResult {
   readonly protocolVersion: string;
   readonly capabilities: McpCapabilities;
   readonly serverInfo: McpServerInfo;
+  readonly instructions?: string;
 }
 
 /** MCP tool definition. */
@@ -78,6 +83,26 @@ export interface McpResource {
   readonly mimeType?: string;
 }
 
+/** Remote prompt metadata, available separately from executable tools. */
+export interface McpPrompt {
+  readonly name: string;
+  readonly description?: string;
+  readonly arguments?: readonly {
+    name: string;
+    description?: string;
+    required?: boolean;
+  }[];
+}
+
+/** A server-defined prompt returned for explicit review or use by the caller. */
+export interface McpPromptResult {
+  readonly description?: string;
+  readonly messages: readonly {
+    role: "user" | "assistant";
+    content: McpToolContent;
+  }[];
+}
+
 // --- MCP Client ---
 
 /** MCP Client interface for interacting with MCP servers. */
@@ -94,6 +119,12 @@ export interface McpClient {
   ): Promise<McpToolResult>;
   /** List available resources from the MCP server. */
   listResources(): Promise<readonly McpResource[]>;
+  readResource?(uri: string): Promise<readonly McpToolContent[]>;
+  listPrompts?(): Promise<readonly McpPrompt[]>;
+  getPrompt?(
+    name: string,
+    args?: Readonly<Record<string, string>>,
+  ): Promise<McpPromptResult>;
 }
 
 /**
@@ -118,8 +149,31 @@ export function createMcpClient(
 
   // Register message handler to dispatch responses to pending requests
   transport.onMessage((msg: string) => {
-    const response = parseMessage(msg);
-    if (response.id !== undefined) {
+    let response;
+    try {
+      response = parseMessage(msg);
+    } catch {
+      return;
+    }
+    if (!response || response.jsonrpc !== "2.0") return;
+    if ("method" in response) {
+      if (
+        (typeof response.id === "number" || typeof response.id === "string") &&
+        !signal?.aborted
+      ) {
+        // The client has no authority to initiate elicitation or sampling on its own.
+        void transport.send(JSON.stringify({
+          jsonrpc: "2.0",
+          id: response.id,
+          error: {
+            code: MCP_ERROR_CODES.METHOD_NOT_FOUND,
+            message: "Client method unavailable.",
+          },
+        })).catch(() => {});
+      }
+      return;
+    }
+    if (response.result !== undefined || response.error !== undefined) {
       const pending = pendingRequests.get(response.id);
       if (pending) {
         pendingRequests.delete(response.id);
@@ -158,6 +212,48 @@ export function createMcpClient(
       pendingRequests.delete(request.id);
       signal?.removeEventListener("abort", abort);
     }
+  }
+
+  async function request<T>(
+    method: string,
+    params: Record<string, unknown>,
+  ): Promise<T> {
+    const response = await sendRequest(method, params);
+    if (
+      response.error || !response.result || typeof response.result !== "object"
+    ) {
+      throw new Error(`${method} failed.`);
+    }
+    return response.result as T;
+  }
+
+  async function list<T>(
+    method: string,
+    property: string,
+  ): Promise<readonly T[]> {
+    const results: T[] = [];
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page: Record<string, unknown> = await request(
+        method,
+        cursor ? { cursor } : {},
+      );
+      const items = page[property];
+      if (!Array.isArray(items) || results.length + items.length > 2048) {
+        throw new Error(`Invalid or oversized ${method} result.`);
+      }
+      results.push(...items);
+      if (page.nextCursor === undefined) return results;
+      if (
+        typeof page.nextCursor !== "string" || !page.nextCursor ||
+        page.nextCursor.length > 2048 ||
+        cursors.has(page.nextCursor) || cursors.size === 16
+      ) throw new Error(`Invalid ${method} pagination.`);
+      cursor = page.nextCursor;
+      cursors.add(cursor);
+    } while (cursor);
+    return results;
   }
 
   return {
@@ -215,15 +311,34 @@ export function createMcpClient(
       return response.result as McpToolResult;
     },
 
-    async listResources(): Promise<readonly McpResource[]> {
-      const response = await sendRequest("resources/list", {});
+    listResources() {
+      return list<McpResource>("resources/list", "resources");
+    },
 
-      if (response.error) {
-        throw new Error(`resources/list failed: ${response.error.message}`);
+    async readResource(uri) {
+      const result = await request<{ contents: McpToolContent[] }>(
+        "resources/read",
+        { uri },
+      );
+      if (!Array.isArray(result.contents)) {
+        throw new Error("Invalid MCP resource result.");
       }
+      return result.contents;
+    },
 
-      const result = response.result as { resources: McpResource[] };
-      return result.resources;
+    listPrompts() {
+      return list<McpPrompt>("prompts/list", "prompts");
+    },
+
+    async getPrompt(name, args) {
+      const result = await request<McpPromptResult>("prompts/get", {
+        name,
+        ...(args && { arguments: args }),
+      });
+      if (!Array.isArray(result.messages)) {
+        throw new Error("Invalid MCP prompt result.");
+      }
+      return result;
     },
   };
 }

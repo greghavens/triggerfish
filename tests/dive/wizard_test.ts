@@ -563,3 +563,41 @@ Deno.test("Wizard: storeWizardSecrets returns empty array when no secrets provid
   const stored = await storeWizardSecrets(answers, store);
   assertEquals(stored, []);
 });
+
+Deno.test("Wizard keeps Triggerfish Gateway primary when adding a gateway and writes only secret references", async () => {
+  const answers = makeAnswers({
+    provider: "triggerfish",
+    providerModel: "auto",
+    licenseKey: "fixture-license",
+    gatewayUrl: "",
+    additionalProviders: {
+      company: {
+        model: "coder",
+        package: "openai-compatible",
+        settings: { baseURL: "https://gateway.example.test/v1" },
+        apiKey: "fixture-gateway-key",
+        models: { coder: { modelID: "upstream/coder-v2" } },
+      },
+    },
+  });
+  const store = createMemorySecretStore();
+  assertEquals(await storeWizardSecrets(answers, store), [
+    "cloud:licenseKey",
+    "provider:company:apiKey",
+  ]);
+  const yaml = generateConfig(answers);
+  const { models } = parseYaml(yaml) as { models: Record<string, unknown> };
+  assertEquals(models.primary, { provider: "triggerfish", model: "auto" });
+  assertEquals(models.providers, {
+    triggerfish: { licenseKey: "secret:cloud:licenseKey" },
+    company: {
+      model: "coder",
+      package: "openai-compatible",
+      settings: { baseURL: "https://gateway.example.test/v1" },
+      apiKey: "secret:provider:company:apiKey",
+      models: { coder: { modelID: "upstream/coder-v2" } },
+    },
+  });
+  assert(!yaml.includes("fixture-gateway-key"));
+  assert(!yaml.includes("fixture-license"));
+});

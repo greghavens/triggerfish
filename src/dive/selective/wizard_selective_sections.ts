@@ -1,3 +1,8 @@
+import type { ProviderConnections } from "../../core/model_connection_config.ts";
+import {
+  promptGatewayConnection,
+  storeGatewayConnection,
+} from "../gateway_connection.ts";
 /**
  * Individual section dispatchers for the selective reconfiguration wizard.
  *
@@ -36,7 +41,35 @@ export interface SelectiveWizardState {
 /** Apply the LLM provider reconfiguration if selected. */
 async function applyLlmSection(state: SelectiveWizardState): Promise<void> {
   if (!state.sections.includes("llm")) return;
-  state.config["models"] = await reconfigureLlmProvider(state.existingConfig);
+  const models = state.config.models as Record<string, unknown> | undefined;
+  const selected = await reconfigureLlmProvider(state.existingConfig);
+  const providers = { ...models?.providers as ProviderConnections | undefined };
+  for (
+    const [name, connection] of Object.entries(
+      selected.providers as ProviderConnections,
+    )
+  ) {
+    providers[name] = { ...providers[name], ...connection };
+  }
+  state.config.models = { ...models, ...selected, providers };
+}
+
+/** Add or update a connection independently of the configured primary. */
+async function applyConnectionsSection(
+  state: SelectiveWizardState,
+): Promise<void> {
+  if (!state.sections.includes("llm_connections")) return;
+  const models = state.config.models as Record<string, unknown> | undefined;
+  if (!models) return;
+  const providers = models.providers as ProviderConnections | undefined;
+  const answer = await promptGatewayConnection(providers);
+  state.config.models = {
+    ...models,
+    providers: {
+      ...providers,
+      [answer.provider]: await storeGatewayConnection(answer),
+    },
+  };
 }
 
 /** Apply the classification models reconfiguration if selected. */
@@ -46,7 +79,7 @@ async function applyClassificationModelsSection(
   if (!state.sections.includes("classification_models")) return;
   const models = state.config["models"] as Record<string, unknown> | undefined;
   if (!models) return;
-  const result = await reconfigureClassificationModels(state.existingConfig);
+  const result = await reconfigureClassificationModels(state.config);
   if (result) {
     models["classification_models"] = result;
   } else {
@@ -142,6 +175,7 @@ export async function applyAllSections(
   state: SelectiveWizardState,
 ): Promise<void> {
   await applyLlmSection(state);
+  await applyConnectionsSection(state);
   await applyClassificationModelsSection(state);
   await applyAgentSection(state);
   await applyChannelsSection(state);

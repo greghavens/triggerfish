@@ -8,7 +8,7 @@
  */
 
 import type { ClassificationLevel } from "../core/types/classification.ts";
-import type { MessageContent } from "../core/image/content.ts";
+import type { ImageContentBlock, MessageContent } from "../core/image/content.ts";
 import type { ChannelMessage } from "../channels/types.ts";
 import type { ChatEventSender } from "../core/types/chat_event.ts";
 import type { ChatHistoryWireEntry } from "../core/types/chat_event.ts";
@@ -49,6 +49,12 @@ export interface SentinelTrafficDownloadPageRequest {
 
 /** Shared chat session that serializes access to the orchestrator. */
 export interface ChatSession {
+  readonly executeCodingAction?: (
+    input: unknown,
+    send: ChatEventSender,
+    signal?: AbortSignal,
+  ) => Promise<void>;
+
   readonly readTidepoolToolCatalog?: () =>
     | readonly { name: string; description: string }[]
     | undefined;
@@ -103,6 +109,7 @@ export interface ChatSession {
     content: MessageContent,
     sendEvent: ChatEventSender,
     signal?: AbortSignal,
+    onReplyChunk?: (text: string) => void,
   ): Promise<void>;
   /**
    * Register a channel for routing through handleChannelMessage.
@@ -256,4 +263,5 @@ export interface ChatSession {
    * to the wire format consumed by Tidepool clients.
    */
   loadChatHistory(): Promise<readonly ChatHistoryEntry[]>;
+  loadChatImage?(messageId: string, index: number): Promise<ImageContentBlock["source"] | undefined>;
 }

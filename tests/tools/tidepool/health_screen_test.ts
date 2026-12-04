@@ -10,6 +10,26 @@ import {
   resolveHealthStatusLevel,
 } from "../../../src/tools/tidepool/screens/health.ts";
 import { createTidepoolHealthHandler } from "../../../src/tools/tidepool/host/host_health.ts";
+import { createA2UIHost } from "../../../src/tools/tidepool/host/host.ts";
+
+Deno.test("native Tidepool can check authenticated health without downloading the UI", async () => {
+  const sessionKey = crypto.randomUUID();
+  const host = createA2UIHost({ sessionKey });
+  await host.start(0);
+  try {
+    const url = `http://127.0.0.1:${host.port}/health`;
+    const unauthorized = await fetch(url);
+    assertEquals(unauthorized.status, 401);
+    await unauthorized.text();
+    const authorized = await fetch(url, {
+      headers: { authorization: `Bearer ${sessionKey}` },
+    });
+    assertEquals(authorized.status, 204);
+    assertEquals(await authorized.text(), "");
+  } finally {
+    await host.stop();
+  }
+});
 
 Deno.test("HEALTH_CARD_IDS contains 13 cards", () => {
   assertEquals(HEALTH_CARD_IDS.length, 13);

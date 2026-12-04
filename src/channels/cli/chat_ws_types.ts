@@ -1,3 +1,5 @@
+import { chatMessageText } from "../../core/image/content.ts";
+import type { MessageContent } from "../../core/image/content.ts";
 /**
  * Shared types and queue logic for the CLI WebSocket message router.
  *
@@ -98,7 +100,7 @@ export interface WsRouterDeps {
   readonly getEditor: () => LineEditor;
   readonly eventHandler: (evt: OrchestratorEvent) => void;
   readonly state: WsRouterState;
-  readonly messageQueue: string[];
+  readonly messageQueue: MessageContent[];
   readonly ws: WebSocket;
   readonly resolveConnected: () => void;
 }
@@ -115,7 +117,7 @@ export function sendNextQueuedMessage(deps: WsRouterDeps): void {
   const next = messageQueue.shift()!;
   const editor = deps.getEditor();
   screen.writeOutput(
-    `  ${taintColor(screen.getTaint())}\x1b[1m❯\x1b[0m ${next}`,
+    `  ${taintColor(screen.getTaint())}\x1b[1m❯\x1b[0m ${chatMessageText(next)}`,
   );
   screen.writeOutput(`  \x1b[2m(queued)\x1b[0m`);
   screen.writeOutput("");

@@ -3,8 +3,9 @@
   import StatusDot from "../../lib/components/StatusDot.svelte";
   import TaintBadge from "../../lib/components/TaintBadge.svelte";
   import ContextMenu from "../../lib/components/ContextMenu.svelte";
-  import { controlRun } from "../../lib/stores/workflows.svelte.js";
+  import { controlRun, getRunLog } from "../../lib/stores/workflows.svelte.js";
   import { formatAgo } from "../../lib/utils/formatTime.js";
+  import RunLog from "./RunLog.svelte";
 
   interface Props {
     run: WorkflowActiveRun;
@@ -13,6 +14,7 @@
   let { run }: Props = $props();
 
   let ctxMenu: { x: number; y: number } | null = $state(null);
+  const log = $derived(getRunLog(run.runId, true));
 
   const statusColor = $derived(
     run.status === "running" ? "green" as const
@@ -47,7 +49,13 @@
     {/if}
   </div>
   <div class="run-info">
-    <span class="run-task">Task {run.currentTaskIndex + 1}: {run.currentTaskName}</span>
+    <span class="run-task">
+      {#if run.currentTaskName}
+        Task {run.currentTaskIndex + 1}: {run.currentTaskName}
+      {:else}
+        Starting…
+      {/if}
+    </span>
     <span class="run-time">{formatAgo(run.startedAt)}</span>
   </div>
   <div class="run-actions">
@@ -58,6 +66,12 @@
     {/if}
     <button class="action-btn danger" onclick={() => controlRun(run.runId, "stop")}>Stop</button>
   </div>
+  {#if log?.length}
+    <details class="live-log">
+      <summary>Run log</summary>
+      <RunLog entries={log} />
+    </details>
+  {/if}
 </div>
 
 {#if ctxMenu}
@@ -102,6 +116,15 @@
   .run-actions {
     display: flex;
     gap: 6px;
+  }
+
+  .live-log {
+    margin-top: 8px;
+    font-size: 12px;
+  }
+
+  .live-log summary {
+    cursor: pointer;
   }
 
   .action-btn {

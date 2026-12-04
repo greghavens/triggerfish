@@ -114,11 +114,22 @@ Deno.test("egress proxy: HTTPS preserves hostname verification through the check
       { client },
     );
     assertEquals(await response.text(), "verified TLS");
-    await assertRejects(
+    const failure = await assertRejects(
       () =>
         fetch(`https://wrong.example.test:${server.addr.port}/`, { client }),
       TypeError,
-      "certificate",
+    );
+    const causes: string[] = [];
+    for (
+      let cause: unknown = failure;
+      cause instanceof Error;
+      cause = cause.cause
+    ) {
+      causes.push(cause.message);
+    }
+    assert(
+      /certificate|NotValidForName|ALTNAME/i.test(causes.join(" ")),
+      causes.join(" "),
     );
     assertEquals(requests, 1);
   } finally {

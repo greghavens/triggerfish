@@ -54,6 +54,23 @@ models:
     #   model: accounts/fireworks/models/llama-v3p1-70b-instruct
     #   apiKey: "secret:provider:fireworks:apiKey"
 
+    # triggerfish:
+    #   licenseKey: "secret:cloud:licenseKey"
+    # vercel:
+    #   model: anthropic/claude-sonnet-4-5
+    #   apiKey: "secret:provider:vercel:apiKey"
+    # company:
+    #   package: openai-compatible
+    #   model: coder
+    #   env: [COMPANY_GATEWAY_API_KEY]
+    #   settings:
+    #     baseURL: https://gateway.example.com/v1
+    #   models:
+    #     coder:
+    #       modelID: upstream/coder-v2
+    #       contextWindow: 131072
+    #     smaller-model: {}
+
 channels:
   cli:
     enabled: true

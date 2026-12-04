@@ -55,9 +55,13 @@ export function getBumpersEnabled(): boolean {
 function handleMessage(msg: Record<string, unknown>): void {
   switch (msg.type) {
     case "connected":
-      if (msg.provider) _provider = msg.provider as string;
-      if (msg.model) _model = msg.model as string;
+      _provider = typeof msg.provider === "string" ? msg.provider : "";
+      _model = typeof msg.model === "string" ? msg.model : "";
       if (msg.taint) _taint = msg.taint as ClassificationLevel;
+      break;
+    case "model_status":
+      _provider = typeof msg.provider === "string" ? msg.provider : "";
+      _model = typeof msg.model === "string" ? msg.model : "";
       break;
     case "taint_changed":
       _taint = msg.level as ClassificationLevel;

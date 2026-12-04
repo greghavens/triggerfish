@@ -18,6 +18,7 @@ import {
   createSchedulerService,
   type OrchestratorFactory,
 } from "../../src/scheduler/mod.ts";
+import { invokeTriggerCallback } from "../../src/scheduler/service_trigger.ts";
 import { tickCronJobs } from "../../src/scheduler/service_cron.ts";
 import { schedulerExecutionIdentity } from "../../src/scheduler/service_execution.ts";
 
@@ -330,6 +331,31 @@ Deno.test("authenticated webhook traces record only accepted exact scheduler dis
   } finally {
     journal.close();
     scheduler.stop();
+    await Deno.remove(directory, { recursive: true });
+  }
+});
+
+Deno.test("restarting within a finished trigger interval does not send another chat prompt", async () => {
+  const directory = await Deno.makeTempDir();
+  try {
+    const fixture = traceFixture("argument", "output");
+    const prompts: string[] = [];
+    const config = {
+      orchestratorFactory: fixture.factory,
+      executionTracePath: join(directory, "traces.db"),
+      triggerMdPath: join(directory, "TRIGGER.md"),
+      trigger: { enabled: true, intervalMinutes: 30, classificationCeiling: "INTERNAL" as const },
+      webhooks: { enabled: false, sources: {} },
+      onTriggerOutput: (_source: string, _classification: string, preview: string) => prompts.push(preview),
+    };
+    await Deno.writeTextFile(config.triggerMdPath, "Check fixture.");
+    for (const occurrence of ["periodic:1800000:1", "periodic:1800000:1", "periodic:1800000:2"]) {
+      const id = schedulerExecutionIdentity("trigger", "trigger", occurrence);
+      await invokeTriggerCallback({ ...config }, id, occurrence);
+    }
+    assertEquals(prompts, ["The scheduled fixture completed.", "The scheduled fixture completed."]);
+    assertEquals(fixture.actualDispatches, ["fixture_read", "fixture_read"]);
+  } finally {
     await Deno.remove(directory, { recursive: true });
   }
 });

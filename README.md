@@ -169,25 +169,31 @@ classification:
   mode: personal
 ```
 
-> 9 providers are supported out of the box — see the table below.
+Run `triggerfish dive` to set a default model and add model connections. In
+owner chat, use `/models` to list the available models or
+`/model <provider/model>` to select one for the current session.
 
 ---
 
 ## 🧠 LLM Providers
 
-Switch between providers or configure failover chains.
+The dedicated Triggerfish Gateway, direct providers, and compatible gateways can
+share one configuration. Dive can browse the public model catalog or take a
+custom endpoint. See
+[model connections](docs/guide/configuration.md#model-connections).
 
-| Provider          | Auth         | Models                          |
-| ----------------- | ------------ | ------------------------------- |
-| 🟠 **Anthropic**  | API key      | Claude Opus, Sonnet, Haiku      |
-| 🟢 **OpenAI**     | API key      | GPT-4o, o1, o3                  |
-| 🔵 **Google**     | API key      | Gemini Pro, Flash               |
-| 🏠 **Ollama**     | None (local) | Llama, Mistral, CodeLlama, etc. |
-| 🖥️ **LM Studio**  | None (local) | Any GGUF model                  |
-| 🌐 **OpenRouter** | API key      | Any model on OpenRouter         |
-| ⚡ **ZenMux**     | API key      | Multi-provider routing          |
-| 🤖 **Z.AI**       | API key      | GLM-4.7, GLM-4.5, GLM-5         |
-| 🔥 **Fireworks**  | API key      | Llama, Mixtral, and more        |
+| Provider                | Auth         | Models                          |
+| ----------------------- | ------------ | ------------------------------- |
+| **Triggerfish Gateway** | License key  | Gateway-managed selection       |
+| 🟠 **Anthropic**        | API key      | Claude Opus, Sonnet, Haiku      |
+| 🟢 **OpenAI**           | API key      | GPT-4o, o1, o3                  |
+| 🔵 **Google**           | API key      | Gemini Pro, Flash               |
+| 🏠 **Ollama**           | None (local) | Llama, Mistral, CodeLlama, etc. |
+| 🖥️ **LM Studio**        | None (local) | Any GGUF model                  |
+| 🌐 **OpenRouter**       | API key      | Any model on OpenRouter         |
+| ⚡ **ZenMux**           | API key      | Multi-provider routing          |
+| 🤖 **Z.AI**             | API key      | GLM-4.7, GLM-4.5, GLM-5         |
+| 🔥 **Fireworks**        | API key      | Llama, Mixtral, and more        |
 
 ---
 

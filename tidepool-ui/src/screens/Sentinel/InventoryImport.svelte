@@ -222,7 +222,7 @@
     min-height: 34px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    background: var(--bg);
+    background-color: var(--bg);
     color: var(--fg);
     padding: 0 7px;
     font-size: 12px;

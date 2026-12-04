@@ -14,10 +14,20 @@ import type { ComponentTree } from "../components.ts";
 // Individual tool executors
 // ---------------------------------------------------------------------------
 
+async function renderStatus(
+  tools: TidePoolTools,
+  id: string,
+  description: string,
+) {
+  return await tools.confirmDisplay?.(id)
+    ? `The Tidepool window loaded ${description} in the chat Canvas.`
+    : `Submitted ${description} to Canvas. Display is unconfirmed. Tell the user the window has not confirmed loading it.`;
+}
+
 function executeTidepoolRenderComponent(
   tools: TidePoolTools,
   input: Record<string, unknown>,
-): string {
+): string | Promise<string> {
   const label = input.label;
   const tree = input.tree;
   if (typeof label !== "string" || label.length === 0) {
@@ -29,13 +39,17 @@ function executeTidepoolRenderComponent(
   const result = tools.renderComponent(label, tree as ComponentTree);
   if (!result.ok) return `Render error: ${result.error}`;
   const treeJson = JSON.stringify(tree);
-  return `Rendered component tree "${label}" (${treeJson.length} chars) in canvas. The user can see it now.`;
+  return renderStatus(
+    tools,
+    result.value,
+    `component tree "${label}" (${treeJson.length} chars)`,
+  );
 }
 
 function executeTidepoolRenderHtml(
   tools: TidePoolTools,
   input: Record<string, unknown>,
-): string {
+): string | Promise<string> {
   const label = input.label;
   const html = input.html;
   if (typeof label !== "string" || label.length === 0) {
@@ -46,13 +60,17 @@ function executeTidepoolRenderHtml(
   }
   const result = tools.renderHtml(label, html);
   if (!result.ok) return `Render error: ${result.error}`;
-  return `Rendered HTML "${label}" (${html.length} chars) in canvas. The user can see it now.`;
+  return renderStatus(
+    tools,
+    result.value,
+    `HTML "${label}" (${html.length} chars)`,
+  );
 }
 
 function executeTidepoolRenderFile(
   tools: TidePoolTools,
   input: Record<string, unknown>,
-): string {
+): string | Promise<string> {
   const label = input.label;
   const filename = input.filename;
   const mime = input.mime;
@@ -71,7 +89,11 @@ function executeTidepoolRenderFile(
   }
   const result = tools.renderFile(label, { filename, mime, data });
   if (!result.ok) return `Render error: ${result.error}`;
-  return `Rendered file "${filename}" (${mime}, ${data.length} bytes) in canvas as "${label}". The user can see it now.`;
+  return renderStatus(
+    tools,
+    result.value,
+    `file "${filename}" (${mime}) as "${label}"`,
+  );
 }
 
 function executeTidepoolUpdate(
@@ -126,6 +148,19 @@ export function createTidepoolToolExecutor(
         return executeTidepoolRenderHtml(tools, input);
       case "tidepool_render_file":
         return executeTidepoolRenderFile(tools, input);
+      case "tidepool_resize": {
+        const width = input.width_percent;
+        if (
+          typeof width !== "number" || !Number.isInteger(width) || width < 0 ||
+          width > 100
+        ) {
+          return "Error: width_percent must be a whole percentage from 0 to 100.";
+        }
+        tools.resize(width);
+        return width
+          ? `Requested a Canvas width of ${width}%.`
+          : "Requested Canvas collapse.";
+      }
       case "tidepool_update":
         return executeTidepoolUpdate(tools, input);
       case "tidepool_clear": {

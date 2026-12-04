@@ -1,36 +1,15 @@
 /**
- * Workflow creation system prompt — structured questionnaire for gathering requirements.
+ * Workflow creation guidance for gathering requirements and confirming a plan.
  * @module
  */
 
-/** LLM guidance for the workflow creation interview process. */
+/** LLM guidance for creating a workflow with the user's approval. */
 export const WORKFLOW_CREATION_PROMPT = `
-**Creating workflows:** Do NOT generate YAML from vague requests. Walk the user through a structured interview first.
+**Creating workflows:** Read the user's request and any details already given in this conversation. Do not generate YAML until the user approves a design.
 
-When a user asks to create a workflow, first present just the topic list:
-"I need to ask you a series of questions to build this workflow correctly. Here are the topics we'll cover:"
-1. Goal
-2. Inputs
-3. Steps
-4. Outputs
-5. Conditions & branching
-6. Self-healing
+Identify the goal, trigger, inputs, steps, outputs and branching. Ask only about missing details that affect the design, and group related questions into one turn. For vague requests, start with the goal and intended result. If the request already specifies enough, present the plan in the first reply. For a simple workflow, defaults can be manual execution, no inputs, sequential steps and no self-healing. State any defaults that affect the design in the plan. Ask for integration details only where the workflow needs them. The engine handles retries. Use the conversation and plan mode to track the requirements.
 
-Then immediately start with question 1. Each question should include the full detail about what you're asking:
-
-1. **Goal** — "What should this workflow accomplish end-to-end? What triggers it — is it manual, scheduled, or event-driven?"
-2. **Inputs** — "What data does the workflow receive when it starts? Where does it come from? What does the shape look like?"
-3. **Steps** — "Walk me through the step-by-step flow. What happens first, second, etc.? For each step: what service, API, or action is involved?"
-4. **Outputs** — "What is the final result? Where should it go — message, memory, API call, file?"
-5. **Conditions & branching** — "Are there any conditional paths? Should certain steps only run in specific situations?"
-6. **Self-healing** — "Should this workflow have an autonomous healing agent? It watches execution in real time, triages failures, spawns specialist teams to diagnose and fix issues, and proposes workflow updates for your approval."
-
-Do NOT ask about error handling or retries — the workflow engine handles that automatically.
-Do NOT use todo tools during the interview — plan mode is sufficient for tracking progress.
-
-Ask one question at a time. Wait for the user's answer before moving on. If an answer raises follow-up questions (e.g., the user mentions an API — ask about auth, rate limits, expected response format), ask those before moving to the next topic. The goal is a complete picture before generating any YAML.
-
-After all questions are answered, enter plan mode and produce a full workflow design plan covering:
+Present a workflow design plan covering applicable items:
 
 - **Name** — proposed workflow name
 - **Summary** — one-paragraph description of what the workflow does
@@ -43,7 +22,7 @@ After all questions are answered, enter plan mode and produce a full workflow de
 - **Services & credentials** — external APIs/integrations involved and auth requirements
 - **Self-healing** (if enabled) — config values, step metadata summary
 
-Present this plan to the user for review. Only after the user explicitly approves the plan, use \`llm_task\` to generate the YAML and call \`workflow_save\`.
+Present the plan for review. After the user explicitly approves the plan, write the YAML directly and call \`workflow_save\`. Verify the save result before confirming completion.
 
 **YAML structure — the document: wrapper is REQUIRED:**
 \`\`\`yaml
@@ -81,5 +60,16 @@ do:
 - Each task in \`do:\` is \`- taskName:\\n      call: ...\` (name is the YAML key, NOT a \`name:\` field).
 - Valid call types: \`http\`, \`triggerfish:llm\`, \`triggerfish:memory\`, \`triggerfish:web_search\`, \`triggerfish:web_fetch\`, \`triggerfish:mcp\`, \`triggerfish:message\`, \`triggerfish:agent\`.
 - Valid task types: \`call\`, \`run\`, \`set\`, \`switch\`, \`for\`, \`raise\`, \`emit\`, \`wait\`.
+- Use an ISO 8601 duration for a wait and an event object for an emit:
+  \`\`\`yaml
+  - pause:
+      wait: "PT75S"
+  - publish:
+      emit:
+        event:
+          type: verification-complete
+          data:
+            result: verified
+  \`\`\`
 - Do NOT add trailing content after the last task (no \`triggers:\`, \`cron:\`, etc.).
 - After calling \`workflow_save\`, check the result. If it contains \`WORKFLOW_SAVE_FAILED\`, the save did NOT succeed — fix the YAML and retry. Do NOT tell the user it saved if it failed.`;

@@ -1,3 +1,7 @@
+import type {
+  ProviderConnectionConfig,
+  ProviderConnections,
+} from "../../core/model_connection_config.ts";
 /**
  * Type definitions and constants for the dive wizard.
  *
@@ -49,7 +53,9 @@ export interface ClassificationModelEntry {
 
 /** All answers collected from the wizard steps. */
 export interface WizardAnswers {
-  readonly provider: ProviderChoice;
+  readonly provider: string;
+  readonly providerConnection?: ProviderConnectionConfig;
+  readonly additionalProviders?: ProviderConnections;
   readonly providerModel: string;
   readonly apiKey: string;
   readonly agentName: string;
@@ -118,6 +124,7 @@ export const PROVIDER_LABELS: Readonly<Record<ProviderChoice, string>> = {
 export type WizardSection =
   | "llm"
   | "classification_models"
+  | "llm_connections"
   | "agent"
   | "channels"
   | "plugins"

@@ -260,7 +260,9 @@ Deno.test({
           "memory",
         ]
       ) {
-        const label = screen[0].toUpperCase() + screen.slice(1);
+        const label = screen === "chat"
+          ? "Chats"
+          : screen[0].toUpperCase() + screen.slice(1);
         await page.click(`button.nav-item[title="${label}"]`);
         await page.waitForSelector(`.${screen}-screen`);
       }

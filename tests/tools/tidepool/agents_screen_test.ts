@@ -61,7 +61,7 @@ Deno.test("buildTidepoolHtml includes agents screen", async () => {
   );
   const html = buildTidepoolHtml();
   assertEquals(html.includes("agents-screen"), true);
-  assertEquals(html.includes("agents-sidebar"), true);
+  assertEquals(html.includes("session-index"), true);
   assertEquals(html.includes("agents-detail"), true);
   assertEquals(html.includes("detail-placeholder"), true);
 });

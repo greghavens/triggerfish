@@ -43,10 +43,14 @@ export interface A2UIHostOptions {
 export interface A2UIHost {
   /** Start the WebSocket server on the given port. */
   start(port: number): Promise<void>;
+  /** The bound port after startup. */
+  readonly port: number;
   /** Stop the WebSocket server gracefully. */
   stop(): Promise<void>;
   /** Send a typed canvas message to all connected clients. */
   sendCanvas(message: CanvasMessage): void;
+  /** Wait briefly for the initiating chat window to load this render. */
+  waitForCanvasDisplay?(id: string, chatId: string): Promise<boolean>;
   /** Broadcast an updated component tree to all connected clients (wraps in canvas message). */
   broadcast(tree: ComponentTree): void;
   /**
@@ -88,6 +92,8 @@ export interface A2UIHostState {
   currentTree: ComponentTree | null;
   resolvedPort: number;
   cachedHtml: string | null;
+  uiRevision?: string;
+  acknowledgeCanvas?: (socket: WebSocket, id: string, chatId: string) => void;
   /** Session key required on all requests (null = no auth). */
   sessionKey: string | null;
   readonly onAuthenticatedConnect?: () => Promise<void>;

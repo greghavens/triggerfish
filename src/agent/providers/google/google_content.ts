@@ -8,7 +8,7 @@
  */
 
 import type { LlmMessage } from "../../llm.ts";
-import type { ContentBlock } from "../../../core/image/content.ts";
+import type { ModelContentBlock } from "../../../core/image/content.ts";
 
 /** Gemini parts union type. */
 export type GeminiPart = { text: string } | {
@@ -16,12 +16,12 @@ export type GeminiPart = { text: string } | {
 };
 
 /** Convert a text content block to a Gemini text part. */
-function convertTextBlock(block: ContentBlock): GeminiPart {
+function convertTextBlock(block: ModelContentBlock): GeminiPart {
   return { text: (block as { type: "text"; text: string }).text };
 }
 
 /** Convert an image content block to a Gemini inline data part. */
-function convertImageBlock(block: ContentBlock): GeminiPart {
+function convertImageBlock(block: ModelContentBlock): GeminiPart {
   const img = block as {
     type: "image";
     source: { media_type: string; data: string };
@@ -35,7 +35,7 @@ function convertImageBlock(block: ContentBlock): GeminiPart {
 }
 
 /** Convert an array of content blocks to Gemini parts. */
-function convertContentBlocks(blocks: ContentBlock[]): GeminiPart[] {
+function convertContentBlocks(blocks: ModelContentBlock[]): GeminiPart[] {
   const parts: GeminiPart[] = [];
   for (const block of blocks) {
     if (block.type === "text") {
@@ -53,7 +53,7 @@ export function convertContentToGeminiParts(
 ): GeminiPart[] {
   if (typeof content === "string") return [{ text: content }];
   if (!Array.isArray(content)) return [{ text: JSON.stringify(content) }];
-  return convertContentBlocks(content as ContentBlock[]);
+  return convertContentBlocks(content as ModelContentBlock[]);
 }
 
 /** Extract system instruction string from messages. */

@@ -13,7 +13,7 @@ import { DEFAULT_MODELS, PROVIDER_LABELS } from "./wizard_types.ts";
 
 /** Prompt the user to choose an LLM provider and model name. */
 export async function selectLlmProvider(): Promise<{
-  provider: ProviderChoice;
+  provider: ProviderChoice | "gateway";
   providerModel: string;
 }> {
   const provider = (await Select.prompt({
@@ -29,13 +29,16 @@ export async function selectLlmProvider(): Promise<{
       { name: PROVIDER_LABELS.openrouter, value: "openrouter" },
       { name: PROVIDER_LABELS.zai, value: "zai" },
       { name: PROVIDER_LABELS.zenmux, value: "zenmux" },
+      { name: "More model gateways and custom endpoints", value: "gateway" },
     ],
-  })) as ProviderChoice;
+  })) as ProviderChoice | "gateway";
 
   // Triggerfish Gateway manages models — no model prompt needed
   if (provider === "triggerfish") {
     return { provider, providerModel: "auto" };
   }
+
+  if (provider === "gateway") return { provider, providerModel: "" };
 
   const providerModel = await Input.prompt({
     message: "Model name",

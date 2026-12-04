@@ -13,9 +13,8 @@ import type { ToolDisplayMode } from "../../cli/chat/chat_ui.ts";
 import { formatError } from "../../cli/chat/chat_ui.ts";
 import type { ScreenManager } from "../../cli/terminal/screen.ts";
 import { taintColor } from "../../cli/terminal/screen.ts";
-import { imageBlock, MAX_IMAGE_BYTES } from "../../core/image/content.ts";
+import { attachmentBytes, buildChatContent, chatMessageText, imageBlock, MAX_CHAT_ATTACHMENTS, MAX_IMAGE_BYTES } from "../../core/image/content.ts";
 import type {
-  ContentBlock,
   ImageContentBlock,
   MessageContent,
 } from "../../core/image/content.ts";
@@ -36,66 +35,36 @@ export interface ChatReplState {
   pendingImages: ImageContentBlock[];
   lastCtrlCTime: number;
   isPasting: boolean;
+  pasteStart?: number;
   inputHistory: import("../../cli/chat/history.ts").InputHistory;
 }
 
 /** Options for handling the enter keypress. */
 export interface EnterKeypressOpts {
   readonly config: TriggerFishConfig;
-  readonly messageQueue: string[];
+  readonly messageQueue: MessageContent[];
   readonly historyFilePath: string;
 }
 
-/**
- * Build multimodal message content and send it to the daemon.
- *
- * If `pendingImages` is non-empty, wraps both images and text into a
- * ContentBlock array. Sets `state.isProcessing` and handles send failures.
- * Returns the new (emptied) pending images array.
- */
+/** Send the prepared message to the daemon. */
 export function submitChatMessage(
-  text: string,
-  pendingImages: ImageContentBlock[],
+  content: MessageContent,
   deps: ChatReplDeps,
-): ImageContentBlock[] {
+): boolean {
   const { ws, screen, state, log } = deps;
-  const messageContent = buildMessageContent(text, pendingImages);
-  state.isProcessing = true;
   try {
-    ws.send(
-      JSON.stringify({
-        type: "message",
-        content: messageContent,
-        supportsOwnerQuestions: true,
-      }),
-    );
-    log.debug("Chat message sent to daemon", {
-      operation: "submitChatMessage",
-      hasImages: pendingImages.length > 0,
-    });
+    if (ws.readyState !== WebSocket.OPEN) throw new Error("Socket closed");
+    ws.send(JSON.stringify({ type: "message", content, supportsOwnerQuestions: true }));
+    state.isProcessing = true;
+    return true;
   } catch (err: unknown) {
     log.debug("WebSocket send failed: connection closed", { error: err });
     screen.writeOutput(formatError("Lost connection to daemon"));
     state.isProcessing = false;
     screen.writeOutput("");
     screen.redrawInput(deps.getEditor());
+    return false;
   }
-  return [];
-}
-
-/** Build message content from text and optional pending images. */
-function buildMessageContent(
-  text: string,
-  pendingImages: ImageContentBlock[],
-): MessageContent {
-  if (pendingImages.length > 0) {
-    const blocks: ContentBlock[] = [
-      ...pendingImages,
-      { type: "text" as const, text },
-    ];
-    return blocks;
-  }
-  return text;
 }
 
 /**
@@ -111,6 +80,12 @@ export async function applyClipboardPaste(
 ): Promise<ImageContentBlock[]> {
   const clipResult = await readClipboardImage();
   if (clipResult.ok) {
+    if (pendingImages.length >= MAX_CHAT_ATTACHMENTS ||
+      pendingImages.reduce((total, image) => total + attachmentBytes(image), clipResult.value.data.length) > MAX_IMAGE_BYTES) {
+      screen.setStatus("Attach up to 16 files totaling 10 MB per message.");
+      setTimeout(() => screen.clearStatus(), 3000);
+      return pendingImages;
+    }
     const imgResult = imageBlock(
       clipResult.value.data,
       clipResult.value.mimeType,
@@ -183,9 +158,10 @@ export function respondToEnterKeypress(
   rs: ChatReplState,
   deps: ChatReplDeps,
   opts: EnterKeypressOpts,
+  content?: MessageContent,
 ): EnterKeypressResult {
   const text = rs.editor.text.trim();
-  if (text.length === 0) return { shouldExit: false };
+  if (!text && !rs.pendingImages.length) return { shouldExit: false };
   if (/^\/answer(?:\s|$)/.test(text)) {
     const answer = text.slice(7).trim();
     const nonce = deps.state.ownerQuestionNonce;
@@ -201,8 +177,9 @@ export function respondToEnterKeypress(
     return { shouldExit: false };
   }
 
-  echoSubmittedText(text, deps.screen);
-  recordInputHistory(rs, text, opts.historyFilePath, deps.log);
+  const message = content ?? buildChatContent(text, rs.pendingImages);
+  echoSubmittedText(chatMessageText(message), deps.screen);
+  if (text) recordInputHistory(rs, text, opts.historyFilePath, deps.log);
 
   rs.editor = rs.editor.clear();
   deps.screen.redrawInput(rs.editor);
@@ -212,9 +189,10 @@ export function respondToEnterKeypress(
     !deps.state.isProcessing || /^\/btw(?:\s|$)/.test(text) ||
     isApprovalInboxCommand(text)
   ) {
-    return dispatchEnterIdleMode(rs, text, deps, opts.config);
+    return dispatchEnterIdleMode(rs, text, deps, opts.config, message);
   }
-  opts.messageQueue.push(text);
+  opts.messageQueue.push(message);
+  rs.pendingImages = [];
   deps.screen.writeOutput(
     "  \x1b[2m(queued \u2014 will send after current response)\x1b[0m",
   );
@@ -227,6 +205,7 @@ export function dispatchEnterIdleMode(
   text: string,
   deps: ChatReplDeps,
   config: TriggerFishConfig,
+  content: MessageContent,
 ): EnterKeypressResult {
   const cmd = dispatchSlashCommand(text, deps, {
     config,
@@ -239,8 +218,8 @@ export function dispatchEnterIdleMode(
   if (cmd.newDisplayMode !== undefined) {
     rs.displayMode = cmd.newDisplayMode;
   }
-  if (!cmd.handled) {
-    rs.pendingImages = submitChatMessage(text, rs.pendingImages, deps);
+  if (!cmd.handled && submitChatMessage(content, deps)) {
+    if (typeof content !== "string") rs.pendingImages = [];
   }
   return { shouldExit: false };
 }

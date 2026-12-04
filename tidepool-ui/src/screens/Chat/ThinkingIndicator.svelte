@@ -1,10 +1,11 @@
 <script lang="ts">
   import HexLoader from "../../lib/components/HexLoader.svelte";
+  let { waiting = false }: { waiting?: boolean } = $props();
 </script>
 
 <div class="thinking">
   <HexLoader size={8} />
-  <span class="thinking-text">Thinking...</span>
+  <span class="thinking-text">{waiting ? "Waiting for the model…" : "Working…"}</span>
 </div>
 
 <style>

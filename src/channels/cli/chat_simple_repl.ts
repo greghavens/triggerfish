@@ -1,3 +1,5 @@
+import { resolveCliChatContent } from "./chat_files.ts";
+import { chatMessageText, type MessageContent } from "../../core/image/content.ts";
 /**
  * Simple line-buffered REPL for non-TTY environments (piped input).
  *
@@ -14,6 +16,7 @@ import {
   renderPrompt,
 } from "../../cli/chat/chat_ui.ts";
 import type { ChatEvent } from "../../core/types/chat_event.ts";
+import { openTidepoolConnectionSetup } from "../../cli/commands/tidepool.ts";
 
 /** Bundled context for the non-TTY simple REPL. */
 interface SimpleReplContext {
@@ -163,6 +166,14 @@ function createResponseHandler(
         ? event.data
         : new TextDecoder().decode(event.data as ArrayBuffer);
       const evt = JSON.parse(data) as ChatEvent;
+      if (evt.type === "connection_setup") {
+        ctx.ws.removeEventListener("message", handler);
+        if (await openTidepoolConnectionSetup(evt.provider)) {
+          console.log("Connection setup opened in Tidepool.");
+        } else renderError("Tidepool connection setup could not be opened.");
+        resolve();
+        return;
+      }
       if (evt.type === "secret_prompt") {
         await handleSecretPromptEvent(evt, ctx);
         return;
@@ -188,14 +199,14 @@ function createResponseHandler(
 
 /** Send a user line to the daemon and wait for the response/error event. */
 async function sendLineAndAwaitResponse(
-  line: string,
+  content: MessageContent,
   ctx: SimpleReplContext,
 ): Promise<void> {
-  console.log();
+  console.log(typeof content === "string" ? "" : chatMessageText(content));
   const responsePromise = Promise.withResolvers<void>();
   const handler = createResponseHandler(ctx, responsePromise.resolve);
   ctx.ws.addEventListener("message", handler);
-  ctx.ws.send(JSON.stringify({ type: "message", content: line }));
+  ctx.ws.send(JSON.stringify({ type: "message", content }));
   await responsePromise.promise;
 }
 
@@ -213,7 +224,11 @@ async function processReplLine(
     renderPrompt();
     return false;
   }
-  await sendLineAndAwaitResponse(line, ctx);
+  try {
+    await sendLineAndAwaitResponse(await resolveCliChatContent(line), ctx);
+  } catch (error) {
+    renderError(error instanceof Error ? error.message : "Could not attach the file.");
+  }
   renderPrompt();
   return false;
 }

@@ -17,6 +17,7 @@ export interface CanvasRenderComponentMessage {
   readonly id: string;
   /** Label shown in the chat timeline. */
   readonly label: string;
+  readonly widthPercent?: number;
   /** The component tree to render. */
   readonly tree: ComponentTree;
   /** Target screen for this push. Defaults to "chat" canvas. */
@@ -30,6 +31,7 @@ export interface CanvasRenderHtmlMessage {
   readonly id: string;
   /** Label shown in the chat timeline. */
   readonly label: string;
+  readonly widthPercent?: number;
   /** Raw HTML string to render in the iframe. */
   readonly html: string;
   /** Target screen for this push. Defaults to "chat" canvas. */
@@ -43,6 +45,7 @@ export interface CanvasRenderFileMessage {
   readonly id: string;
   /** Label shown in the chat timeline. */
   readonly label: string;
+  readonly widthPercent?: number;
   /** Original filename. */
   readonly filename: string;
   /** MIME type of the file. */
@@ -67,6 +70,7 @@ export interface CanvasClearMessage {
 
 /** Union of all canvas message types. */
 export type CanvasMessage =
+  | { readonly type: "canvas_resize"; readonly widthPercent: number }
   | CanvasRenderComponentMessage
   | CanvasRenderHtmlMessage
   | CanvasRenderFileMessage

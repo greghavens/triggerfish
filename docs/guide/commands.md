@@ -492,9 +492,17 @@ These commands are available during an interactive chat session (via
 | `/status`               | Display session status: model, token count, cost, taint level |
 | `/reset`                | Reset session taint and conversation history                  |
 | `/compact`              | Compress conversation history using LLM summarization         |
-| `/model <name>`         | Switch the LLM model for the current session                  |
+| `/model` or `/models`   | Open the model picker in Tidepool                            |
+| `/model <provider/model>` | Save and activate the selected model                  |
+| `/connect`              | Open guided provider setup                                   |
 | `/skill install <name>` | Install a skill from The Reef                                 |
 | `/cron list`            | List scheduled cron jobs                                      |
+
+Tidepool shows the gateway connection and selected model availability
+separately. The availability indicator reports an offline local model
+endpoint without sending an inference request.
+See [model connections](configuration.md#model-connections) for provider
+setup, credential entry, and classification routing.
 
 Set `owner_context_compaction: true` in the gateway configuration to let the
 owner chat agent request compaction during a turn. The checkpoint summarizes
@@ -640,3 +648,47 @@ triggerfish plugin list       # List installed
 triggerfish session list      # List sessions
 triggerfish session history   # View transcript
 ```
+
+## Coding projects
+
+Configure a project under `coding_projects` in `triggerfish.yaml`. Use
+**Management → Projects** in Tidepool, or the CLI against an authenticated
+running gateway. Preparation creates a managed checkout of the configured
+repository. Secondary worktrees branch from the managed checkout’s current
+commit.
+
+```sh
+triggerfish project list
+triggerfish project prepare example
+triggerfish project prepare example review
+triggerfish prompt --project=example --worktree=review --json -- "Summarize the tests"
+triggerfish prompt --project=example --worktree=review --session=<id> --plan -- "Plan the fix"
+triggerfish project diff example review
+triggerfish project undo example review --snapshot=<id>
+triggerfish project undo example review --snapshot=<id> --apply
+triggerfish project check example review --check=lint
+triggerfish config reload-models
+```
+
+Use `--model=provider/model#variant` to select an allowed model or variant.
+Set `--timeout=<seconds>` to cap the request. The CLI returns 0 for success,
+1 for a failed request or check, 2 for invalid local arguments, and 124 when the
+request times out. `--json` emits one event per line.
+
+`project patch` takes `--file=<json>` containing an array of file edits. Each
+edit identifies a project-relative `path` and supplies either `old_text` and
+`new_text` or an `edits` array of those pairs. Preview is the default.
+`--apply` writes the patch and returns a snapshot ID. Each old text snippet
+must occur exactly once in its file. Undo and redo detect working-tree
+changes since the snapshot.
+
+`project export` defaults to a sanitized conversation transcript. Use
+`--full` for a full owner export and `project import --file=<json>` for
+a sanitized transcript with a compatible classification.
+
+Run a configured command in the background with
+`triggerfish project command example review --command=review --background`.
+Use `triggerfish project jobs example review` to see results and
+`triggerfish project cancel_job example review --job=<id>` to cancel a job.
+Job state lives in the running gateway. Successful turns and snapshots
+remain available in the project.

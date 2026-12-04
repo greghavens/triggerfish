@@ -8,7 +8,7 @@
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
 
-import { formatGatewayError } from "./triggerfish_request.ts";
+import { buildChatRequestBody, formatGatewayError } from "./triggerfish_request.ts";
 
 Deno.test("formatGatewayError - daily_budget_exhausted includes friendly text, reset, and upgrade link", () => {
   const body = JSON.stringify({
@@ -93,4 +93,24 @@ Deno.test("formatGatewayError - handles invalid resets_at gracefully", () => {
 
   assertStringIncludes(out, "Daily usage limit reached");
   assertStringIncludes(out, "not-a-date");
+});
+
+Deno.test("new cloud turns skip forced reasoning and preserve thinking on tool continuations", () => {
+  const options = { maxTokens: 512, tools: [], streaming: true };
+  const fresh = buildChatRequestBody({ ...options, messages: [{ role: "user", content: "Hello" }] });
+  assertEquals(fresh.thinking, { type: "disabled" });
+  assertEquals(fresh.reasoning_history, undefined);
+  const messages = [
+    { role: "assistant", content: " ", reasoning: "Check the requested value." },
+    { role: "tool", content: "17" },
+  ];
+  const toolResponse = buildChatRequestBody({ ...options, messages });
+  assertEquals(toolResponse.reasoning_history, "interleaved");
+  assertEquals((toolResponse.messages as Record<string, unknown>[])[0].reasoning_content, "Check the requested value.");
+});
+
+Deno.test("proxy timeouts have a readable message even when an intermediary returns HTML", () => {
+  const html = "<!DOCTYPE html><html><head><title>504 Gateway Time-out</title></head></html>";
+  assertEquals(formatGatewayError(504, html),
+    "Triggerfish Gateway error (504): The model provider timed out before it could answer.");
 });

@@ -155,6 +155,23 @@ export const TOOL_PROFILES: Readonly<Record<string, ToolProfile>> = {
     "simulate",
     "workflow",
   ],
+  /** Independent Tidepool owner chat with session-scoped tools and workspace. */
+  ownerChat: [
+    "toolDiscovery",
+    "exec_file",
+    "exec_command",
+    "todo",
+    "memory",
+    "web",
+    "plan",
+    "google",
+    "github",
+    "llmTask",
+    "summarize",
+    "skills",
+    "triggerManage",
+    "workflow",
+  ],
   /** Cron jobs — sandboxed file tools only, no run_command. */
   cronJob: [
     "exec_file",
@@ -269,4 +286,16 @@ export function resolvePromptsForProfile(
   return groups
     .map((g) => TOOL_GROUP_PROMPTS[g])
     .filter((p): p is string => p !== undefined && p.length > 0);
+}
+
+/** Include a tool group's operating instructions when its functions are offered. */
+export function createChatToolPrompt(profile: ToolProfile) {
+  const groups = profile.flatMap((group) => {
+    const prompt = TOOL_GROUP_PROMPTS[group];
+    if (!prompt) return [];
+    return [{ prompt, always: group === "secrets", names: TOOL_GROUPS[group]().map((tool) => tool.name) }];
+  });
+  return (offered: ReadonlySet<string>) =>
+    groups.filter(({ always, names }) => always || names.some((name) => offered.has(name)))
+      .map(({ prompt }) => prompt).join("\n\n");
 }

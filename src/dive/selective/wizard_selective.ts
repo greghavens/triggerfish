@@ -76,7 +76,8 @@ async function promptSectionSelection(): Promise<WizardSection[]> {
   return (await Checkbox.prompt({
     message: "Which sections do you want to update?",
     options: [
-      { name: "LLM Provider (model, API key)", value: "llm" },
+      { name: "Default LLM provider (model, API key)", value: "llm" },
+      { name: "Add or update a model connection", value: "llm_connections" },
       { name: "Per-Classification Models", value: "classification_models" },
       { name: "Agent Name & Personality (SPINE.md)", value: "agent" },
       {

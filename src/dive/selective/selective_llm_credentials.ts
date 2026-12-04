@@ -14,10 +14,12 @@ import { PROVIDER_LABELS } from "../wizard/wizard_types.ts";
 /** Prompt the user to select an LLM provider from available options. */
 export async function promptLlmProviderChoice(
   currentProvider: string,
-): Promise<ProviderChoice> {
+): Promise<ProviderChoice | "gateway"> {
   return (await Select.prompt({
     message: "LLM provider",
-    default: currentProvider || undefined,
+    default: Object.hasOwn(PROVIDER_LABELS, currentProvider)
+      ? currentProvider
+      : undefined,
     options: [
       { name: PROVIDER_LABELS.triggerfish, value: "triggerfish" },
       { name: PROVIDER_LABELS.anthropic, value: "anthropic" },
@@ -29,8 +31,9 @@ export async function promptLlmProviderChoice(
       { name: PROVIDER_LABELS.openrouter, value: "openrouter" },
       { name: PROVIDER_LABELS.zai, value: "zai" },
       { name: PROVIDER_LABELS.zenmux, value: "zenmux" },
+      { name: "More model gateways and custom endpoints", value: "gateway" },
     ],
-  })) as ProviderChoice;
+  })) as ProviderChoice | "gateway";
 }
 
 // ── API key collection ────────────────────────────────────────────────────────

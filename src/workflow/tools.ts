@@ -56,6 +56,8 @@ export interface WorkflowToolContext {
   readonly allowShellExecution?: boolean;
   /** Registry for tracking and controlling active workflow runs. */
   readonly registry?: WorkflowRunRegistry;
+  /** Allow the session to control runs on its registry (default: true). */
+  readonly allowRunControl?: boolean;
 }
 
 /** Return all workflow tool definitions. */

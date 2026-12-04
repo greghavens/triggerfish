@@ -42,10 +42,33 @@ export function isRetryableError(err: unknown): boolean {
   return false;
 }
 
+/** A gateway HTTP error with a display message independent of upstream response text. */
+export class ProviderHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly displayMessage: string,
+    readonly retryAfterSeconds?: number,
+  ) {
+    super(message + (retryAfterSeconds ? " Retry after " + retryAfterSeconds + " seconds." : ""));
+  }
+
+  allowsRetryAfter(delayMs: number): boolean {
+    return (this.retryAfterSeconds ?? 0) * 1000 <= delayMs;
+  }
+}
+
 /** A route already attempted failover for this call. */
 export class ModelFailoverExhausted extends Error {
   constructor() {
     super("The approved model route could not complete the request.");
+  }
+}
+
+/** A streaming response body broke before the provider finished sending it. */
+export class ProviderStreamInterrupted extends Error {
+  constructor(cause: unknown) {
+    super("The model connection dropped before the reply finished.", { cause });
   }
 }
 
@@ -107,6 +130,7 @@ export async function invokeWithRetry<T>(
         throw err;
       }
       const delayMs = opts.baseDelayMs * Math.pow(2, i);
+      if (err instanceof ProviderHttpError && !err.allowsRetryAfter(delayMs)) throw err;
       log.warn("Provider request failed with retryable error, retrying", {
         operation: opts.operation,
         provider: opts.providerName,
@@ -123,9 +147,7 @@ export async function invokeWithRetry<T>(
 /**
  * Wrap an LlmProvider with retry logic for transient failures.
  *
- * Both `complete()` and `stream()` are wrapped. For streaming, only the
- * initial connection attempt is retried — once chunks start flowing,
- * mid-stream failures are not retried.
+ * Streaming retries stop once a chunk has been committed to the caller.
  *
  * @param provider - The provider to wrap
  * @param options - Retry configuration
@@ -172,27 +194,26 @@ export function withRetry(
           ...policy(),
           providerName: provider.name,
           signal: opts.signal as AbortSignal | undefined,
+          retryResponseBody: provider.name === "triggerfish",
         },
       );
     }
     : undefined;
 
   return {
-    name: provider.name,
-    supportsStreaming: provider.supportsStreaming,
-    model: provider.model,
-    contextWindow: provider.contextWindow,
+    ...provider,
+    forVariant: provider.forVariant && ((id) => {
+      const selected = provider.forVariant?.(id);
+      return selected && withRetry(selected, options);
+    }),
     complete: retryComplete,
     ...(retryStream ? { stream: retryStream } : {}),
   };
 }
 
 /**
- * Retry the initial stream connection with backoff.
- *
- * The stream factory is called, and we attempt to read the first chunk.
- * If the factory throws a retryable error before yielding, we retry.
- * Once the first chunk arrives, we yield it and pass through the rest.
+ * Retry stream setup and, for the native gateway, failures during private
+ * reasoning before the first answer or complete tool request.
  */
 async function* retryStreamConnection(
   factory: () => AsyncIterable<LlmStreamChunk>,
@@ -201,28 +222,39 @@ async function* retryStreamConnection(
     readonly baseDelayMs: number;
     readonly providerName: string;
     readonly signal?: AbortSignal;
+    readonly retryResponseBody: boolean;
   },
 ): AsyncIterable<LlmStreamChunk> {
-  let stream: AsyncIterable<LlmStreamChunk> | undefined;
-  let iterator: AsyncIterator<LlmStreamChunk> | undefined;
-  let firstChunk: LlmStreamChunk | undefined;
-
-  // Retry loop for the initial connection (getting the first chunk)
-  let lastError: unknown;
   for (let i = 0; i <= opts.maxRetries; i++) {
+    const reasoning: LlmStreamChunk[] = [];
+    let committed = false;
     try {
-      stream = factory();
-      iterator = stream[Symbol.asyncIterator]();
-      const result = await iterator.next();
-      if (result.done) return;
-      firstChunk = result.value;
-      break;
+      for await (const chunk of factory()) {
+        if (
+          !committed && opts.retryResponseBody && chunk.reasoning &&
+          !chunk.text && !chunk.done && !chunk.toolCalls?.length
+        ) {
+          reasoning.push(chunk);
+          continue;
+        }
+        if (!committed) {
+          committed = true;
+          yield* reasoning;
+        }
+        yield chunk;
+      }
+      if (!committed) yield* reasoning;
+      return;
     } catch (err) {
-      lastError = err;
-      if (!isRetryableError(err) || i === opts.maxRetries) {
+      const retryable = isRetryableError(err) ||
+        (opts.retryResponseBody && err instanceof ProviderStreamInterrupted);
+      if (
+        committed || opts.signal?.aborted || !retryable || i === opts.maxRetries
+      ) {
         throw err;
       }
       const delayMs = opts.baseDelayMs * Math.pow(2, i);
+      if (err instanceof ProviderHttpError && !err.allowsRetryAfter(delayMs)) throw err;
       log.warn("Provider stream connection failed, retrying", {
         operation: "stream",
         provider: opts.providerName,
@@ -232,16 +264,6 @@ async function* retryStreamConnection(
       });
       await retrySleep(delayMs, opts.signal);
     }
-  }
-
-  if (!firstChunk || !iterator) throw lastError;
-
-  // Yield the first chunk and pass through the rest
-  yield firstChunk;
-  while (true) {
-    const result = await iterator.next();
-    if (result.done) return;
-    yield result.value;
   }
 }
 

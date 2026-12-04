@@ -9,6 +9,15 @@ import type {
   ToolCall,
 } from "../types.js";
 import { onTopic, send } from "./websocket.svelte.js";
+import { chatAction, chatDestination, type ChatAction } from "../chat_actions.js";
+import { navigateTo } from "./nav.svelte.js";
+import { chatAttachments, extractText, type ChatAttachment, type ChatAttachmentPreview, type MessageContent } from "../../../../src/core/image/content.ts";
+import { buildChatContent } from "../chat_content.js";
+
+const startupConnection = /^#connect(?:\/([a-z0-9][a-z0-9_.-]{0,63}))?$/.exec(location.hash);
+let _chatAction = $state<ChatAction | undefined>(startupConnection ? { view: "connect", value: startupConnection[1] } : undefined);
+export function getChatAction() { return _chatAction; }
+export function showChatAction(action?: ChatAction) { _chatAction = action; }
 
 let nextId = 0;
 function genId(): string {
@@ -60,8 +69,8 @@ let _thinking: boolean = $state(false);
 /** Current partial assistant text being streamed. */
 let _partialText: string = $state("");
 
-/** Pending pasted images (base64). */
-let _pendingImages: string[] = $state([]);
+/** Pending file and image attachments. */
+let _pendingAttachments: ChatAttachment[] = $state([]);
 
 /** Current todo list items. */
 let _todoItems: TodoItem[] = $state([]);
@@ -104,9 +113,9 @@ export function getPartialText(): string {
   return _partialText;
 }
 
-/** Get pending pasted images. */
-export function getPendingImages(): string[] {
-  return _pendingImages;
+/** Get pending attachments. */
+export function getPendingAttachments(): ChatAttachment[] {
+  return _pendingAttachments;
 }
 
 /** Get current todo list items. */
@@ -119,11 +128,36 @@ export function getVisionActive(): boolean {
   return _visionActive;
 }
 
+interface OwnerTurn {
+  content: MessageContent;
+  text: string;
+}
+
+let turnInFlight = false;
+let waitingForModel = $state(false);
+const queue: OwnerTurn[] = $state([]);
+export function getOwnerQueueLength() { return queue.length; }
+export function getWaitingForModel() { return waitingForModel; }
+
+function dispatchNextTurn(): void {
+  if (turnInFlight) return;
+  const turn = queue.shift();
+  if (!turn) return;
+  turnInFlight = true;
+  _thinking = true;
+  _messages.push({ id: genId(), role: "user", text: turn.text, attachments: chatAttachments(turn.content), timestamp: Date.now() });
+  send({ type: "message", content: turn.content, supportsOwnerQuestions: true, streamReplies: true });
+}
+
 /** Send a user message. */
 export function sendMessage(text: string): void {
-  if (!text.trim() && _pendingImages.length === 0) return;
+  if (!text.trim() && _pendingAttachments.length === 0) return;
 
   const trimmed = text.trim();
+  const action = chatAction(trimmed);
+  if (action) { showChatAction(action); return; }
+  const destination = chatDestination(trimmed);
+  if (destination) { navigateTo(destination); return; }
   if (/^\/btw(?:\s|$)/.test(trimmed)) {
     if (!_sideRunning && /^\/btw\s+--(?:worker|session)(?:\s|$)/.test(trimmed)) _sideEntries = [];
     _sideVisible = true;
@@ -138,7 +172,7 @@ export function sendMessage(text: string): void {
     _sideRunning = false;
   }
 
-  if (trimmed === "/clear") {
+  if (trimmed === "/clear" || trimmed === "/reset") {
     clearChat();
     send({ type: "clear" });
     return;
@@ -161,48 +195,14 @@ export function sendMessage(text: string): void {
   }
 
   if (trimmed === "/compact") {
-    _messages.push({
-      id: genId(),
-      role: "assistant",
-      text: "Compacting conversation history…",
-      timestamp: Date.now(),
-    });
     send({ type: "compact" });
     return;
   }
 
-  // Build content
-  let content: unknown;
-  if (_pendingImages.length > 0) {
-    const parts: unknown[] = [];
-    for (const img of _pendingImages) {
-      parts.push({
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: "image/png",
-          data: img,
-        },
-      });
-    }
-    if (text.trim()) {
-      parts.push({ type: "text", text: text.trim() });
-    }
-    content = parts;
-    _pendingImages = [];
-  } else {
-    content = text.trim();
-  }
-
-  _messages.push({
-    id: genId(),
-    role: "user",
-    text: typeof content === "string" ? content : text.trim(),
-    timestamp: Date.now(),
-  });
-
-  _thinking = true;
-  send({ type: "message", content, supportsOwnerQuestions: true });
+  const content = buildChatContent(text, /^\/sentinel(?:\s|$)/.test(trimmed) ? [] : _pendingAttachments);
+  if (typeof content !== "string") _pendingAttachments = [];
+  queue.push({ content, text: extractText(content) });
+  dispatchNextTurn();
 }
 
 /** Cancel the current generation. */
@@ -211,14 +211,16 @@ export function cancelGeneration(): void {
 }
 
 /** Clear all chat state. */
-export function clearChat(): void {
+export function clearChat(keepQueuedMessages = false): void {
+  if (!keepQueuedMessages) queue.length = 0;
+  waitingForModel = false;
   _ownerQuestion = null;
   _sideEntries = [];
   _sideStatus = "";
   _sideVisible = false;
   _sideRunning = false;
   _sentinelMode = false;
-  _pendingImages = [];
+  _pendingAttachments = [];
   _messages = [];
   _toolCalls = [];
   _thinking = false;
@@ -228,14 +230,9 @@ export function clearChat(): void {
   _bumpersTogglePending = false;
 }
 
-/** Add a pasted image. */
-export function addPendingImage(base64: string): void {
-  _pendingImages = [..._pendingImages, base64];
-}
-
-/** Remove a pending image. */
-export function removePendingImage(index: number): void {
-  _pendingImages = _pendingImages.filter((_, i) => i !== index);
+/** Replace the draft attachments. */
+export function setPendingAttachments(attachments: readonly ChatAttachment[]): void {
+  _pendingAttachments = [...attachments];
 }
 
 /** Extract todo items from tool args/result. */
@@ -271,6 +268,7 @@ function hydrateChatHistory(
   messages: Array<{
     role: string;
     text: string;
+    attachments?: readonly ChatAttachmentPreview[];
     taint?: string;
     timestamp: number;
   }>,
@@ -284,6 +282,7 @@ function hydrateChatHistory(
       id: genId(),
       role,
       text: entry.text,
+      attachments: entry.attachments,
       taint: entry.taint as ClassificationLevel | undefined,
       timestamp: entry.timestamp,
     });
@@ -295,6 +294,19 @@ function handleMessage(msg: Record<string, unknown>): void {
   const type = msg.type as string;
 
   switch (type) {
+    case "compact_complete": {
+      const before = Number(msg.messagesBefore);
+      const after = Number(msg.messagesAfter);
+      _messages.push({
+        id: genId(), role: "assistant", timestamp: Date.now(),
+        text: before > after ? `Compacted ${before} messages into ${after}.` : "The conversation is already compact.",
+      });
+      break;
+    }
+    case "connection_setup":
+      _thinking = false;
+      showChatAction({ view: "connect", value: typeof msg.provider === "string" ? msg.provider : undefined });
+      break;
     case "owner_question":
       _ownerQuestion = {nonce: String(msg.nonce), message: String(msg.message),
         annotation: msg.annotation as {png:string; width:number; height:number} | undefined};
@@ -328,7 +340,7 @@ function handleMessage(msg: Record<string, unknown>): void {
       _sideStatus = type === "side_cancelled" ? "Side question cancelled." : String(msg.message);
       break;
     case "sentinel_mode":
-      clearChat();
+      clearChat(true);
       _sentinelMode = msg.active === true;
       break;
 
@@ -346,8 +358,23 @@ function handleMessage(msg: Record<string, unknown>): void {
     }
 
     case "llm_start":
+      waitingForModel = true;
       _thinking = true;
       _partialText = "";
+      break;
+    case "response_chunk":
+      if (_thinking && typeof msg.text === "string") _partialText += msg.text;
+      break;
+    case "llm_complete":
+      waitingForModel = false;
+      if (msg.hasToolCalls === true) _partialText = "";
+      break;
+    case "turn_end":
+      turnInFlight = false;
+      waitingForModel = false;
+      _thinking = false;
+      _partialText = "";
+      dispatchNextTurn();
       break;
 
     case "tool_call": {
@@ -468,9 +495,17 @@ onTopic("chat", handleMessage);
 /** Reset thinking and pending flags when the WebSocket disconnects. */
 function handleShellMessage(msg: Record<string, unknown>): void {
   if (msg.type === "ws_disconnected") {
+    turnInFlight = false;
+    waitingForModel = false;
+    const unsent = queue.splice(0);
+    if (unsent.length && !_sentinelMode) {
+      _messages.push({ id: genId(), role: "error", text: "Connection lost. Queued messages were not sent.", timestamp: Date.now() });
+      for (const turn of unsent) _messages.push({ id: genId(), role: "user", text: turn.text, attachments: chatAttachments(turn.content), timestamp: Date.now() });
+    }
     _ownerQuestion = null;
     if (_sentinelMode) clearChat();
     _thinking = false;
+    _partialText = "";
     _bumpersTogglePending = false;
   }
 }

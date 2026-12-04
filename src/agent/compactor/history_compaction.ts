@@ -94,7 +94,14 @@ export async function compactSessionHistory(
 
   const messagesBefore = history.length;
   const tokensBefore = estimateHistoryTokens(history);
-  const provider = providerRegistry.getForClassification(taint);
+  providerRegistry = providerRegistry.snapshotForTurn?.() ?? providerRegistry;
+  const ordinary = providerRegistry.getForClassification(taint);
+  const utility =
+    taint === "PUBLIC" && !providerRegistry.requireExactClassification &&
+      !providerRegistry.getClassificationOverride?.(taint)
+      ? providerRegistry.getPublicCompactionModel?.()
+      : undefined;
+  const provider = utility ?? ordinary;
 
   if (!provider) {
     log.debug(
@@ -120,7 +127,11 @@ export async function compactSessionHistory(
     provider: provider.name,
     usedClassificationOverride: true,
   });
-  alignCompactorBudgetToProvider(compactor, provider, 100_000);
+  alignCompactorBudgetToProvider(
+    compactor,
+    utility && ordinary ? ordinary : provider,
+    100_000,
+  );
   return await compactHistoryWithSummarization(
     history,
     compactor,

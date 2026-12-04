@@ -19,7 +19,11 @@ import type { LineageStore } from "../../../core/session/lineage_types.ts";
 import type { ChatSession } from "../../chat.ts";
 import type { GatewayServer } from "../../server/server.ts";
 import type { A2UIHost } from "../../../tools/tidepool/host/mod.ts";
-import { parseClassification } from "../../../core/types/classification.ts";
+import {
+  canFlowTo,
+  parseClassification,
+} from "../../../core/types/classification.ts";
+import { redactCredentialText } from "../../../core/logger/redactor.ts";
 import {
   buildMcpSystemPrompt,
   buildMcpToolClassifications,
@@ -58,6 +62,11 @@ export interface McpWiringResult {
     readonly classification?: ClassificationLevel;
     readonly tools: readonly string[];
   } | undefined;
+  readonly readConnectorCatalog: (
+    id: string,
+    current: () => boolean,
+  ) => Promise<string>;
+  readonly reconnectHttpConnector: (id: string) => boolean;
   readonly prepareToolRefresh: (
     id: string,
     saved: Record<string, unknown>,
@@ -121,6 +130,9 @@ export function wireMcpServers(
       args: serverCfg.args,
       env: serverCfg.env,
       url: serverCfg.url,
+      transport: serverCfg.transport,
+      oauth: serverCfg.oauth,
+      bearerTokenRef: serverCfg.bearer_token_ref,
       apiKeyRef: serverCfg.api_key_ref,
       additionalInventoryReads: serverCfg.additional_inventory_reads,
       inventoryWriteRequests: serverCfg.inventory_write_requests,
@@ -234,6 +246,53 @@ export function wireMcpServers(
           { name },
         ) => name),
       };
+    },
+    async readConnectorCatalog(id, current) {
+      const connector = visibleServers().find((server) => server.id === id);
+      const classification = connector?.classification ?? "INTERNAL";
+      if (
+        !current() || !connector || connector.inventorySourceDigest ||
+        !connector.initialization || withdrawn.has(id) ||
+        !canFlowTo(classification, "INTERNAL")
+      ) {
+        return "Error: The connector catalog is unavailable in this session.";
+      }
+      const { instructions, capabilities } = connector.initialization;
+      const [resources, prompts] = await Promise.all([
+        capabilities.resources ? connector.client.listResources() : [],
+        capabilities.prompts ? connector.client.listPrompts?.() : [],
+      ]);
+      if (
+        !current() || withdrawn.has(id) || !visibleServers().includes(connector)
+      ) {
+        return "Error: Connector authority expired.";
+      }
+      const text = (value: unknown) =>
+        typeof value === "string"
+          ? redactCredentialText(value.slice(0, 1000))
+          : undefined;
+      return JSON.stringify({
+        _classification: "INTERNAL",
+        instructions: text(instructions),
+        resources: resources.slice(0, 80).map((entry) => ({
+          name: text(entry?.name),
+          uri: text(entry?.uri),
+          description: text(entry?.description),
+        })),
+        prompts: prompts?.slice(0, 80).map((entry) => ({
+          name: text(entry?.name),
+          description: text(entry?.description),
+        })),
+      });
+    },
+    reconnectHttpConnector(id) {
+      const config = mcpConfigs.find((entry) => entry.id === id);
+      if (
+        !config || config.enabled === false ||
+        config.transport !== "streamable_http" || withdrawn.has(id)
+      ) return false;
+      mcpManager.reconnectServer(id, keychain);
+      return true;
     },
     async prepareToolRefresh(id, saved) {
       if (!Object.hasOwn(mcpServersConfig, id)) return;

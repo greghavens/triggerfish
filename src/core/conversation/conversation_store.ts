@@ -57,6 +57,11 @@ function buildRecord(
     session_id: input.session_id,
     role: input.role,
     content: input.content,
+    ...(input.role === "user" && input.multimodal_content && {
+      multimodal_content: input.multimodal_content,
+      image_model_route: input.image_model_route,
+      vision_text: input.vision_text,
+    }),
     classification: input.classification,
     timestamp: new Date().toISOString(),
     sequence,
@@ -151,6 +156,27 @@ export function createMessageStore(storage: StorageProvider): MessageStore {
         serialiseConvRecord(record),
       );
       return record;
+    },
+
+    async setVisionText(sessionId, sequence, text): Promise<void> {
+      const key = convRecordKey(sessionId, sequence);
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const raw = await storage.get(key);
+        if (raw === null) return;
+        const record = deserialiseConvRecord(raw);
+        if (record.role !== "user" || record.session_id !== sessionId || !record.multimodal_content) return;
+        const updated = serialiseConvRecord({ ...record, vision_text: text });
+        if (!storage.compareAndSet) {
+          await storage.set(key, updated);
+          return;
+        }
+        if (await storage.compareAndSet(key, raw, updated)) return;
+      }
+      log.warn("Image description could not be saved after concurrent updates", {
+        operation: "setVisionText",
+        sessionId,
+        sequence,
+      });
     },
 
     loadSession(sessionId: string): Promise<ConversationRecord[]> {

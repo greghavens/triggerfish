@@ -4,7 +4,10 @@
  */
 
 import { createLogger } from "../../../core/logger/logger.ts";
-import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import {
+  canFlowTo,
+  type ClassificationLevel,
+} from "../../../core/types/classification.ts";
 import {
   approveWorkflowVersion,
   broadcastRegistryEvent,
@@ -48,6 +51,22 @@ export function createTidepoolWorkflowsHandler(
   const parseWorkflow = options?.parseWorkflow;
   const subscribers = new Set<WebSocket>();
 
+  store.subscribe((change) => {
+    const payload = JSON.stringify({
+      topic: "workflows",
+      type: change === "definitions"
+        ? "workflow_list_changed"
+        : "run_history_changed",
+    });
+    for (const socket of subscribers) {
+      try {
+        socket.send(payload);
+      } catch {
+        subscribers.delete(socket);
+      }
+    }
+  });
+
   const unsubscribeRegistry = registry.subscribe((event) => {
     broadcastRegistryEvent(subscribers, event);
   });
@@ -77,13 +96,30 @@ export function createTidepoolWorkflowsHandler(
     }),
     fetchRunHistory: (taint, name, limit) =>
       fetchRunHistory(store, taint, name, limit),
+    fetchRunLog: (runId, taint) => fetchRunLog(store, runId, taint),
     controlRun: (runId, action) =>
       dispatchControlAction(registry, runId, action),
     deleteWorkflow: (name) => deleteWorkflow(store, name),
     startRun: (name, taint, signal) =>
       dispatchStartRun(store, workflowExecutor, name, taint, signal),
-    scheduleRun: (name, expr, cls) =>
-      dispatchScheduleRun(cronManager, name, expr, cls),
+    async scheduleRun(name, expression, ceiling) {
+      const workflow = await store.loadWorkflowDefinition(name, ceiling);
+      if (!workflow) {
+        return {
+          topic: "workflows",
+          type: "schedule_result",
+          name,
+          ok: false,
+          error: `Workflow not found or classification too high: ${name}`,
+        };
+      }
+      return dispatchScheduleRun(
+        cronManager,
+        name,
+        expression,
+        workflow.classification,
+      );
+    },
     fetchRunDetail: (runId, taint, wfName) =>
       fetchRunDetail(store, registry, parseWorkflow, runId, taint, wfName),
     fetchHealingStatus: (name, taint) =>
@@ -164,10 +200,12 @@ async function fetchRunHistory(
   const runs = await store.listWorkflowRuns(sessionTaint, {
     workflowName,
     limit: limit ?? 20,
+    useSavedNames: true,
   });
   return {
     topic: "workflows",
     type: "run_history",
+    workflowName,
     runs: runs.map((r) => ({
       runId: r.runId,
       workflowName: r.workflowName,
@@ -178,6 +216,29 @@ async function fetchRunHistory(
       error: r.error,
     })),
   };
+}
+
+/** Project only execution metadata for the authenticated owner. */
+async function fetchRunLog(
+  store: MinimalWorkflowStore,
+  runId: string,
+  taint: ClassificationLevel,
+): Promise<Record<string, unknown>> {
+  const run = await store.loadWorkflowRunLog(runId, taint);
+  const log = [
+    ...(run?.steps ?? []).map(({ taskName, status, timestamp, duration }) => ({
+      label: taskName,
+      status,
+      timestamp,
+      duration,
+    })),
+    ...(run?.events ?? []).map(({ type, timestamp }) => ({
+      label: type,
+      status: "emitted",
+      timestamp,
+    })),
+  ].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  return { topic: "workflows", type: "run_log", runId, found: !!run, log };
 }
 
 /** Delete a workflow definition and return the result payload. */
@@ -202,9 +263,17 @@ async function fetchRunDetail(
   sessionTaint: ClassificationLevel,
   explicitWorkflowName?: string,
 ): Promise<Record<string, unknown>> {
-  const steps = registry.getRunStepHistory(runId);
   const activeRun = registry.listActiveRuns().find((r) => r.runId === runId);
-  const workflowName = explicitWorkflowName ?? activeRun?.workflowName ?? "";
+  const allowedRun =
+    activeRun && canFlowTo(activeRun.taint ?? "RESTRICTED", sessionTaint)
+      ? activeRun
+      : undefined;
+  const steps = allowedRun
+    ? registry.getRunStepHistory(runId).map(({ error: _error, ...step }) =>
+      step
+    )
+    : [];
+  const workflowName = explicitWorkflowName ?? allowedRun?.workflowName ?? "";
 
   let tasks: SimplifiedTask[] = [];
   if (workflowName && parseWorkflow) {

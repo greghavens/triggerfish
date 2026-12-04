@@ -40,12 +40,14 @@ export interface RenderFileOptions {
 
 /** A2UI tools interface for agent interaction with the Tide Pool canvas. */
 export interface TidePoolTools {
+  resize(widthPercent: number): void;
+  confirmDisplay?(id: string): Promise<boolean>;
   /** Render a component tree in the canvas, broadcasting to all clients. */
-  renderComponent(label: string, tree: ComponentTree): Result<void, string>;
+  renderComponent(label: string, tree: ComponentTree): Result<string, string>;
   /** Render raw HTML/SVG in the canvas. */
-  renderHtml(label: string, html: string): Result<void, string>;
+  renderHtml(label: string, html: string): Result<string, string>;
   /** Render a file with preview and download in the canvas. */
-  renderFile(label: string, options: RenderFileOptions): Result<void, string>;
+  renderFile(label: string, options: RenderFileOptions): Result<string, string>;
   /** Update a single component's props by ID, broadcasting the patched tree. */
   update(
     componentId: string,
@@ -98,10 +100,10 @@ function patchComponent(
 // ─── Canvas Send Helpers ────────────────────────────────────────────────────
 
 function sendRenderComponent(
-  host: A2UIHost,
+  host: Pick<A2UIHost, "sendCanvas">,
   label: string,
   tree: ComponentTree,
-): Result<void, string> {
+): Result<string, string> {
   const msg: CanvasRenderComponentMessage = {
     type: "canvas_render_component",
     id: generateRenderId(),
@@ -109,14 +111,14 @@ function sendRenderComponent(
     tree,
   };
   host.sendCanvas(msg);
-  return { ok: true, value: undefined };
+  return { ok: true, value: msg.id };
 }
 
 function sendRenderHtml(
-  host: A2UIHost,
+  host: Pick<A2UIHost, "sendCanvas">,
   label: string,
   html: string,
-): Result<void, string> {
+): Result<string, string> {
   const msg: CanvasRenderHtmlMessage = {
     type: "canvas_render_html",
     id: generateRenderId(),
@@ -124,14 +126,14 @@ function sendRenderHtml(
     html,
   };
   host.sendCanvas(msg);
-  return { ok: true, value: undefined };
+  return { ok: true, value: msg.id };
 }
 
 function sendRenderFile(
-  host: A2UIHost,
+  host: Pick<A2UIHost, "sendCanvas">,
   label: string,
   options: RenderFileOptions,
-): Result<void, string> {
+): Result<string, string> {
   const msg: CanvasRenderFileMessage = {
     type: "canvas_render_file",
     id: generateRenderId(),
@@ -141,10 +143,12 @@ function sendRenderFile(
     data: options.data,
   };
   host.sendCanvas(msg);
-  return { ok: true, value: undefined };
+  return { ok: true, value: msg.id };
 }
 
-function sendCanvasClear(host: A2UIHost): Result<void, string> {
+function sendCanvasClear(
+  host: Pick<A2UIHost, "sendCanvas">,
+): Result<void, string> {
   const msg: CanvasClearMessage = { type: "canvas_clear" };
   host.sendCanvas(msg);
   return { ok: true, value: undefined };
@@ -152,7 +156,7 @@ function sendCanvasClear(host: A2UIHost): Result<void, string> {
 
 /** Apply a component update to the current tree and broadcast the result. */
 export function applyComponentUpdate(
-  host: A2UIHost,
+  host: Pick<A2UIHost, "sendCanvas">,
   currentTree: ComponentTree,
   componentId: string,
   props: Record<string, unknown>,
@@ -184,10 +188,18 @@ export function applyComponentUpdate(
  *
  * @param host The A2UI WebSocket host to send canvas messages through
  */
-export function createTidePoolTools(host: A2UIHost): TidePoolTools {
-  let currentTree: ComponentTree | null = null;
+export function createTidePoolTools(
+  host: Pick<A2UIHost, "sendCanvas" | "waitForCanvasDisplay">,
+  initialTree: ComponentTree | null = null,
+): TidePoolTools {
+  let currentTree = initialTree;
 
   return {
+    resize(widthPercent) {
+      host.sendCanvas({ type: "canvas_resize", widthPercent });
+    },
+    confirmDisplay: (id) =>
+      host.waitForCanvasDisplay?.(id, "owner") ?? Promise.resolve(false),
     renderComponent(label, tree) {
       currentTree = tree;
       return sendRenderComponent(host, label, tree);

@@ -150,17 +150,22 @@ function filterStreamChunk(
 // ─── Factory ─────────────────────────────────────────────────────
 
 /** Reset filter state to initial buffering mode. */
-function resetFilterState(fs: FilterState): void {
-  fs.state = "buffering";
+function resetFilterState(
+  fs: FilterState,
+  bufferUntaggedThinking: boolean,
+): void {
+  fs.state = bufferUntaggedThinking ? "buffering" : "normal";
   fs.pendingBuffer = "";
   fs.tagBuffer = "";
   fs.closeBuffer = "";
 }
 
 /** Create a stream filter for thinking tags. */
-export function createThinkingFilter(): ThinkingFilter {
+export function createThinkingFilter(
+  bufferUntaggedThinking = true,
+): ThinkingFilter {
   const fs: FilterState = {
-    state: "buffering",
+    state: bufferUntaggedThinking ? "buffering" : "normal",
     pendingBuffer: "",
     tagBuffer: "",
     closeBuffer: "",
@@ -177,7 +182,7 @@ export function createThinkingFilter(): ThinkingFilter {
       return filterStreamChunk(fs, text);
     },
     reset(): void {
-      resetFilterState(fs);
+      resetFilterState(fs, bufferUntaggedThinking);
     },
   };
 }

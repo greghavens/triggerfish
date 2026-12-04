@@ -1,120 +1,297 @@
 <script lang="ts">
+  import {
+    attachmentBytes,
+    chatAttachments,
+    MAX_CHAT_ATTACHMENTS,
+    type ChatAttachment,
+    validAttachmentName,
+    MAX_IMAGE_BYTES,
+    type ImageContentBlock,
+  } from "../../../../src/core/image/content.ts";
+  import { droppedNativeFile, readChatFile, withThumbnail } from "../../lib/chat_attachments.js";
+  import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
   import Icon from "../../lib/components/Icon.svelte";
-  import { sendMessage, cancelGeneration, getThinking, getSentinelMode, getPendingImages, removePendingImage, addPendingImage } from "../../lib/stores/chat.svelte.js";
+  import { cancelGeneration, getThinking, getSentinelMode, getPendingAttachments, setPendingAttachments } from "../../lib/stores/chat.svelte.js";
   import { getTaint } from "../../lib/stores/session.svelte.js";
   import BrowserAnnotation from "./BrowserAnnotation.svelte";
   import { getOwnerQuestion, replyToOwnerQuestion } from "../../lib/stores/chat.svelte.js";
   import { classificationColor } from "../../lib/types.js";
+  import { chatCommandName, submitChatInput } from "../../lib/chat_submit.js";
+  import { getDraft, getDraftAttachments, setDraft, setDraftAttachments, getThread, OWNER_CHAT, stopThread } from "../../lib/stores/chats.svelte.js";
+  import { isConnected } from "../../lib/stores/websocket.svelte.js";
+  import { isNativeApp } from "../../lib/tauri.js";
 
+  let { chatId }: { chatId?: string } = $props();
   let inputText = $state("");
   let textareaEl: HTMLTextAreaElement;
+  let filePicker: HTMLInputElement;
+  let dropping = $state(false);
+  const nativeDrops = new Set<number>();
+  let attachmentError = $state("");
+  let readingFiles = $state(0);
+  let awaitingNativePaste: { chatId?: string; expires: number } | undefined;
 
-  const taintColor = $derived(classificationColor(getTaint()));
-  const sideCommand = $derived(/^\/btw(?:\s|$)/.test(inputText.trim()));
+  const draftId = $derived(chatId ?? OWNER_CHAT);
+  $effect(() => { inputText = getDraft(draftId); });
+  $effect(() => {
+    if (!isNativeApp()) return;
+    window.addEventListener("tidepool-native-image-paste", nativeImagePasted);
+    window.addEventListener("tidepool-native-file-drop", nativeFileDropped);
+    return () => {
+      window.removeEventListener("tidepool-native-image-paste", nativeImagePasted);
+      window.removeEventListener("tidepool-native-file-drop", nativeFileDropped);
+    };
+  });
+
+  const thread = $derived(chatId ? getThread(chatId) : undefined);
+  const thinking = $derived(chatId ? !!(thread?.running || thread?.pending) : getThinking());
+  const taintColor = $derived(classificationColor(chatId ? thread?.taint ?? "PUBLIC" : getTaint()));
+  const sentinel = $derived(chatId ? thread?.sentinel : getSentinelMode());
+  const attachments = $derived(chatId ? getDraftAttachments(chatId) : getPendingAttachments());
+  const ownerQuestion = $derived(chatId ? null : getOwnerQuestion());
+  const sideCommand = $derived(!!chatCommandName(inputText));
+
+  const showStop = $derived(thinking && !inputText.trim() && !attachments.length);
+
+  function clickComposerButton(): void {
+    if (!showStop) return handleSend();
+    if (chatId) stopThread(chatId);
+    else cancelGeneration();
+  }
 
   function handleSend(): void {
-    if (getThinking() && !sideCommand) {
-      cancelGeneration();
-      return;
-    }
-    if (!inputText.trim() && getPendingImages().length === 0) return;
-    sendMessage(inputText);
+    if (!isConnected() || readingFiles) return;
+    if (!inputText.trim() && attachments.length === 0) return;
+    const id = draftId;
+    if (!submitChatInput(inputText, chatId)) return;
     inputText = "";
+    setDraft(id, "");
     if (textareaEl) textareaEl.style.height = "auto";
   }
 
   function handleKeydown(e: KeyboardEvent): void {
-    if (e.key === "Enter" && !e.shiftKey) {
+    const pasteShortcut =
+      (e.ctrlKey && !e.shiftKey && (e.code === "KeyV" || e.key.toLowerCase() === "v")) ||
+      (e.shiftKey && !e.ctrlKey && e.key === "Insert");
+    if (e.isTrusted && isNativeApp() && !e.altKey && !e.metaKey && pasteShortcut) {
+      awaitingNativePaste = { chatId, expires: Date.now() + 1500 };
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       handleSend();
     }
   }
 
   function handleInput(): void {
+    if (textareaEl) setDraft(draftId, textareaEl.value);
     if (textareaEl) {
       textareaEl.style.height = "auto";
       textareaEl.style.height = Math.min(textareaEl.scrollHeight, 120) + "px";
     }
   }
 
-  function handlePaste(e: ClipboardEvent): void {
-    if (getSentinelMode()) return;
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (const item of items) {
-      if (item.type.startsWith("image/")) {
-        e.preventDefault();
-        const file = item.getAsFile();
-        if (!file) continue;
-        const reader = new FileReader();
-        reader.onload = () => {
-          const result = reader.result as string;
-          const base64 = result.split(",")[1];
-          addPendingImage(base64);
-        };
-        reader.readAsDataURL(file);
-      }
+  function pending(id?: string): readonly ChatAttachment[] {
+    return id ? getDraftAttachments(id) : getPendingAttachments();
+  }
+
+  function setPending(id: string | undefined, files: readonly ChatAttachment[]): void {
+    if (id) setDraftAttachments(id, files);
+    else setPendingAttachments(files);
+  }
+
+  function discardAttachment(index: number): void {
+    setPending(chatId, attachments.filter((_, i) => i !== index));
+    attachmentError = "";
+  }
+
+  function fits(id: string | undefined, count: number, bytes: number): boolean {
+    const existing = pending(id);
+    if (existing.length + count <= MAX_CHAT_ATTACHMENTS &&
+      existing.reduce((total, file) => total + attachmentBytes(file), bytes) <= MAX_IMAGE_BYTES) return true;
+    if (id === chatId) attachmentError = "Attach up to 16 files totaling 10 MB per message.";
+    return false;
+  }
+
+  async function attachFiles(files: readonly File[], pasted = false): Promise<void> {
+    if (!files.length) return;
+    const id = chatId;
+    if (files.some((file) => !validAttachmentName(file.name))) {
+      attachmentError = "Choose files with valid names.";
+      return;
+    }
+    const bytes = files.reduce((total, file) => total + file.size, 0);
+    if (!fits(id, files.length, bytes)) return;
+    attachmentError = "";
+    readingFiles++;
+    try {
+      const added = await Promise.all(files.map((file) => readChatFile(file, pasted)));
+      if (fits(id, added.length, bytes)) setPending(id, [...pending(id), ...added]);
+    } catch {
+      if (id === chatId) attachmentError = "Could not read the selected files.";
+    } finally {
+      readingFiles--;
     }
   }
+
+  function handleFileSelection(event: Event): void {
+    const input = event.currentTarget as HTMLInputElement;
+    void attachFiles(Array.from(input.files ?? []));
+    input.value = "";
+  }
+
+  function hasDropFiles(event: DragEvent): boolean {
+    return event.dataTransfer?.types.includes("Files") ?? false;
+  }
+
+  function allowFileDrop(event: DragEvent): void {
+    if (!hasDropFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+    dropping = true;
+  }
+
+  function handleFileDrop(event: DragEvent): void {
+    dropping = false;
+    if (!hasDropFiles(event) && !event.dataTransfer?.files.length) return;
+    event.preventDefault();
+    void attachFiles(Array.from(event.dataTransfer?.files ?? []));
+  }
+
+  function handlePaste(event: ClipboardEvent): void {
+    awaitingNativePaste = undefined;
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files = Array.from(clipboard.files ?? []);
+    if (!files.length) {
+      for (const item of Array.from(clipboard.items ?? [])) {
+        const file = item.kind === "file" ? item.getAsFile() : null;
+        if (file) files.push(file);
+      }
+    }
+    if (files.length) {
+      event.preventDefault();
+      void attachFiles(files, true);
+    } else if (event.isTrusted && isNativeApp() && !clipboard.getData("text/plain")) {
+      awaitingNativePaste = { chatId, expires: Date.now() + 1500 };
+    }
+  }
+
+  function nativeFileDropped(event: Event): void {
+    const drop = (event as CustomEvent<{
+      phase: "enter" | "leave" | "start" | "finish";
+      id?: number;
+      files?: { name: string; data: string }[];
+      error?: string;
+    }>).detail;
+    dropping = drop.phase === "enter";
+    if (drop.phase === "start" && drop.id !== undefined) {
+      nativeDrops.add(drop.id);
+      readingFiles++;
+      return;
+    }
+    if (drop.phase !== "finish" || drop.id === undefined || !nativeDrops.delete(drop.id)) return;
+    readingFiles--;
+    if (drop.error) {
+      attachmentError = drop.error;
+      return;
+    }
+    try {
+      if (drop.files) void attachFiles(drop.files.map(droppedNativeFile));
+    } catch {
+      attachmentError = "Could not read the dropped files.";
+    }
+  }
+
+  async function nativeImagePasted(event: Event): Promise<void> {
+    const target = awaitingNativePaste;
+    if (!target || target.chatId !== chatId || target.expires < Date.now() ||
+      document.activeElement !== textareaEl) return;
+    awaitingNativePaste = undefined;
+    const data = (event as CustomEvent<unknown>).detail;
+    if (typeof data !== "string" || !data) return;
+    const image: ImageContentBlock = {
+      type: "image",
+      source: { type: "base64", media_type: "image/png", data },
+    };
+    const bytes = attachmentBytes(image);
+    if (!fits(target.chatId, 1, bytes)) return;
+    attachmentError = "";
+    readingFiles++;
+    try {
+      const preview = await withThumbnail(image);
+      if (fits(target.chatId, 1, bytes)) setPending(target.chatId, [...pending(target.chatId), preview]);
+    } finally {
+      readingFiles--;
+    }
+  }
+
 </script>
 
-<div class="input-area">
-  {#if getOwnerQuestion()}
-    {#key getOwnerQuestion()?.nonce}
-      {@const annotation = getOwnerQuestion()?.annotation}
+<svelte:window
+  ondragover={allowFileDrop}
+  ondragleave={(event) => { if (!event.relatedTarget) dropping = false; }}
+  ondragend={() => { dropping = false; }}
+  ondrop={handleFileDrop}
+/>
+
+<div class="input-area" class:dropping>
+  {#if ownerQuestion}
+    {#key ownerQuestion.nonce}
+      {@const annotation = ownerQuestion.annotation}
       {#if annotation}
         <BrowserAnnotation image={annotation} reply={replyToOwnerQuestion} />
-        {#if getOwnerQuestion()?.error}<p role="alert">{getOwnerQuestion()?.error}</p>{/if}
+        {#if ownerQuestion.error}<p role="alert">{ownerQuestion.error}</p>{/if}
       {:else}
       <form onsubmit={(event) => {
         event.preventDefault();
         const answer = new FormData(event.currentTarget).get("answer");
         if (typeof answer === "string" && answer.trim()) replyToOwnerQuestion(answer.trim());
       }}>
-        <label style="white-space: pre-wrap">Agent question{"\n"}{getOwnerQuestion()?.message}
+        <label style="white-space: pre-wrap">Agent question{"\n"}{ownerQuestion.message}
           <input name="answer" aria-label="Answer to the agent" maxlength="1000" required />
         </label>
-        {#if getOwnerQuestion()?.error}<p role="alert">{getOwnerQuestion()?.error}</p>{/if}
+        {#if ownerQuestion.error}<p role="alert">{ownerQuestion.error}</p>{/if}
         <button type="submit">Send answer</button>
         <button type="button" onclick={() => replyToOwnerQuestion(null)}>Skip</button>
       </form>
       {/if}
     {/key}
   {/if}
-  {#if getPendingImages().length > 0}
-    <div class="paste-indicator">
-      {#each getPendingImages() as _, i}
-        <span class="paste-chip">
-          <Icon name="image" size={12} />
-          Image {i + 1}
-          <button class="paste-remove" onclick={() => removePendingImage(i)}>&times;</button>
-        </span>
-      {/each}
+  {#if attachments.length > 0}
+    <div class="draft-previews">
+      <AttachmentRow attachments={chatAttachments(attachments)} chatId={draftId} onremove={discardAttachment} />
     </div>
   {/if}
 
-  {#if getSentinelMode()}
+  {#if attachmentError}<p class="mode-status" role="alert">{attachmentError}</p>{/if}
+  {#if sentinel}
     <div class="mode-status" role="status">Sentinel mode · /sentinel to exit</div>
   {/if}
 
   <div class="input-bar" style:box-shadow="0 -2px 0 0 {taintColor} inset">
+    <input type="file" multiple hidden bind:this={filePicker} onchange={handleFileSelection} />
+    <button type="button" class="attach-btn" title="Attach files" aria-label="Attach files" onclick={() => filePicker.click()}>
+      <Icon name="plus" size={20} />
+    </button>
     <textarea
       bind:this={textareaEl}
       bind:value={inputText}
       onkeydown={handleKeydown}
       oninput={handleInput}
       onpaste={handlePaste}
-      placeholder={getSentinelMode() ? "Ask Sentinel…" : "Send a message..."}
+      placeholder={sentinel ? "Ask Sentinel…" : "Send a message..."}
       rows="1"
       disabled={false}
     ></textarea>
     <button
       class="send-btn"
-      class:stop={getThinking() && !sideCommand}
-      onclick={handleSend}
-      title={getThinking() && !sideCommand ? "Stop" : "Send"}
+      class:stop={showStop}
+      onclick={clickComposerButton}
+      disabled={readingFiles > 0}
+      aria-label={showStop ? "Stop" : thinking && !sideCommand ? "Queue message" : "Send"}
+      title={showStop ? "Stop" : thinking && !sideCommand ? "Queue message" : "Send"}
     >
-      <Icon name={getThinking() && !sideCommand ? "stop" : "send"} size={18} />
+      <Icon name={showStop ? "stop" : "send"} size={18} />
     </button>
   </div>
 </div>
@@ -130,33 +307,26 @@
     color: var(--fg2);
   }
 
-  .paste-indicator {
-    display: flex;
-    gap: 6px;
-    margin-bottom: 8px;
-    flex-wrap: wrap;
-  }
+  .draft-previews { margin-bottom: var(--attachment-gap); }
 
-  .paste-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px;
-    background: var(--bg3);
-    border-radius: 12px;
-    font-size: 11px;
+  .attach-btn {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    border-radius: 50%;
     color: var(--fg2);
   }
 
-  .paste-remove {
-    font-size: 14px;
-    color: var(--fg3);
-    padding: 0 2px;
-    line-height: 1;
+  .attach-btn:hover {
+    background: var(--border);
+    color: var(--fg);
   }
 
-  .paste-remove:hover {
-    color: var(--status-red);
+  .dropping .input-bar {
+    outline: 2px dashed var(--accent);
+    outline-offset: 3px;
   }
 
   .input-bar {
@@ -166,7 +336,7 @@
     background: var(--bg3);
     border: 1px solid var(--border);
     border-radius: 24px;
-    padding: 8px 8px 8px 16px;
+    padding: 8px;
     transition: box-shadow var(--transition-normal);
   }
 
@@ -176,6 +346,7 @@
 
   textarea {
     flex: 1;
+    min-width: 0;
     border: none;
     background: none;
     resize: none;

@@ -29,6 +29,74 @@ triggerfish config validate
 
 The `models` section configures your LLM providers and failover behavior.
 
+### Model connections
+
+On a new installation, Dive offers the Triggerfish Gateway, direct providers,
+and **More model gateways and custom endpoints** when choosing the default.
+You can add other connections during the same setup. On an existing
+installation, use **Add or update a model connection** to add one alongside
+your configured default. Dive can test a connection with a small model request.
+The catalog option reads provider and model metadata from the public Models.dev
+catalog and saves the selected route in your YAML.
+
+```yaml
+models:
+  primary:
+    provider: triggerfish
+  providers:
+    triggerfish:
+      licenseKey: "secret:cloud:licenseKey"
+    vercel:
+      model: anthropic/claude-sonnet-4-5
+      apiKey: "secret:provider:vercel:apiKey"
+    company:
+      package: openai-compatible
+      model: coder
+      env: [COMPANY_GATEWAY_API_KEY]
+      settings:
+        baseURL: https://gateway.example.com/v1
+      models:
+        coder:
+          modelID: upstream/coder-v2
+          contextWindow: 131072
+          maxTokens: 8192
+        smaller-model: {}
+```
+
+`models.primary` stores the active gateway connection. Each provider can have its own
+`model` and a `models` map of additional IDs. In that map, `modelID` maps a
+local name to the API's model ID. Model entries can override `package` and
+`settings` and set token limits. The package can be a transport shorthand
+such as `openai-compatible/responses` or a supported SDK package ID such
+as `@ai-sdk/anthropic`. Set `settings.baseURL` to
+the API base URL, including any version prefix, and use `settings.headers`
+and `settings.body` for provider-specific HTTP options. Nested strings
+support `secret:` references. The `env` list identifies API-key environment
+variables visible to the gateway process.
+
+Gateway presets include Vercel AI Gateway, Cloudflare AI Gateway, OpenRouter, LLM Gateway, Merge Gateway,
+Helicone, Eden AI, Kilo, Poe, AIHubMix, and SaladCloud. QVAC can be
+configured against an existing OpenAI-compatible QVAC server. Azure, Bedrock, and Vertex also
+have native transports. They accept deployment, region, project, and
+credential settings as required by their APIs. Custom gateways can use
+OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages where the
+gateway exposes the corresponding API. Use the catalog or configure the
+package per model for gateways with multiple protocols.
+
+Use `/models` to list connections and `/model company/coder` to select one.
+The gateway saves the active connection in `models.primary` and uses it for
+subsequent turns, including after clearing chat or restarting. Explicit
+classification routes and reviewed agent profiles continue to apply.
+
+Type `/connect` in Tidepool to open the provider picker. Select a provider,
+enter or authorize its credentials, and choose a model. OpenRouter supports
+browser sign-in and a masked API key, followed by the account's model list.
+Triggerfish Gateway accepts an existing keychain license. The wizard verifies
+the connection and activates it for the gateway.
+Use Dive for cloud deployments with provider-specific settings.
+
+### Approved classification routes
+
 To reload approved chat providers between turns, set
 `models.live_route_allowlists` to a mapping such as
 `{ INTERNAL: [anthropic, openai] }`. The allowlist takes effect at startup.
@@ -311,16 +379,20 @@ with an isolated filesystem and no network access.
 
 | Tool | Operation |
 | --- | --- |
-| `shell_open` | Start a process and receive its session ID. Choose `hands-free` for polling, `interactive` to wait for a prompt, `dispatch` for a completion notice, or `monitor` to watch output patterns. |
+| `shell_open` | Start a process with an explicit command and receive its session ID. Choose `hands-free` for polling, `interactive` to wait for a prompt, `dispatch` for long jobs with status notices, or `monitor` to watch output patterns. |
 | `shell_send` | Send text, a return key, named keys, hexadecimal bytes, or a bracketed paste. Optionally wait for output. |
 | `shell_read` | Read a bounded stream page, resume at a byte cursor, or inspect the visible terminal screen. |
 | `shell_close` | Stop the process and release the terminal. |
 | `shell_list` | List the terminals belonging to the current owner chat. |
 
-The model can carry the session ID across turns in the same owner chat. Read
-responses indicate when output has left the retained buffer. Dispatch and
-monitor notifications report status. Use `shell_read` to retrieve output under
-the current session policy. `shell_open` accepts up to 8 KiB of command text.
+The model can carry the session ID across turns in the same owner chat. Pass an
+explicit command such as `/bin/sh` to open a shell for interactive input.
+Interactive calls may return at a prompt, after a quiet interval, or at a timeout
+while the process is still running. For long jobs, dispatch the command and call
+`shell_read` with its session ID to retrieve output and check `running` and
+`exit_code`. A `ready` notice can arrive while the job is running. Read responses
+indicate when output has left the retained buffer. `shell_open` accepts up to
+8 KiB of command text.
 Each send accepts up to 16 KiB. Each terminal retains up to 256 KiB of stream
 output. An idle process expires after 30 minutes. A process can run for up to
 two hours, and its retained output stays readable for five minutes after exit.
@@ -595,3 +667,67 @@ trigger:
 - Define your agent's identity in [SPINE.md](./spine-and-triggers)
 - Set up proactive monitoring with [TRIGGER.md](./spine-and-triggers)
 - Learn all CLI commands in the [Commands reference](./commands)
+
+## Account connections and model variants
+
+Use Dive or Tidepool **Management → Models** for managed accounts. For a
+ChatGPT plan, configure `account: chatgpt`, choose a model, and complete
+sign-in using a browser on the gateway machine. Account discovery shows
+models available to the signed-in plan. Manage app access and billing in
+[ChatGPT usage settings](https://chatgpt.com/settings/usage).
+
+Set `account: copilot` for GitHub Copilot. Use a registered GitHub device
+application or a Copilot token, and have a current Copilot CLI executable
+available on the gateway host. Set `settings.cliPath` to its absolute path
+when it is outside `PATH`. This connection supports text completions.
+
+Compatible providers can use an operator-registered device application with
+`oauth.deviceUrl`, `oauth.tokenUrl`, `oauth.clientId`, and `oauth.audience`.
+Set the audience to the HTTPS API origin. Use `modelsURL` for an explicit
+account inventory URL on that origin. Configured loopback LM Studio, Ollama,
+llama.cpp, and vLLM routes can use their standard model list endpoints.
+
+Set per-model `variants` with `contextWindow`, `maxTokens`, `temperature`,
+or transport-specific `providerOptions`. For example, a `deep` variant on
+`company/coder` is selectable as `company/coder#deep`. An optional
+`models.public_compaction_model` references a configured provider and model
+for unconstrained PUBLIC history summarization.
+
+## Project configuration
+
+```yaml
+coding_projects:
+  example:
+    repository: /absolute/path/to/repository
+    classification: INTERNAL
+    mode: build
+    format_on_edit: true
+    instructions: [docs/agent-guidance.md]
+    commands:
+      review: prompts/review.json
+    checks:
+      lint: [src/main.ts]
+      types: [src/main.ts]
+```
+
+Projects can use PUBLIC or INTERNAL classification. The optional `mode` and
+`model` set defaults for that project. Build turns expose scoped filesystem
+tools. Plan turns allow reading and searching. Configure `format`, `lint`,
+and `types` checks with exact relative files for the corresponding Deno
+checks. Checks report diagnostics and exit status. Set `format_on_edit` to
+format supported text files before the sandbox saves build edits.
+
+Project commands can be Markdown prompts or JSON objects. A JSON command
+contains a `prompt` and an `arguments` object mapping names to `string`,
+`number`, or `boolean`. Reference a validated argument in the prompt as
+`${argument}`.
+
+## Streamable HTTP MCP connectors
+
+Set a remote connector’s `transport` to `streamable_http` and its `url` to
+the configured HTTPS MCP endpoint. To authorize a registered OAuth device
+application, set `oauth` as above with the connector origin and run
+`triggerfish config authorize-connector <id>`. For an independently issued
+bearer token, set `bearer_token_ref: keychain:<name>`. The connection sends
+credentials only to its configured endpoint. Tidepool connector management
+can list resources and prompt names for admitted connectors.

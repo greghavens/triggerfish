@@ -70,8 +70,10 @@ export function connect(): void {
     document.querySelector<HTMLMetaElement>('meta[name="tidepool-key"]')
       ?.content ??
     new URLSearchParams(location.search).get("key");
-  const qs = key ? `?key=${key}` : "";
-  const url = `${protocol}//${location.host}/${qs}`;
+  const url = new URL(`${protocol}//${location.host}/`);
+  if (key) url.searchParams.set("key", key);
+  const revision = document.querySelector<HTMLMetaElement>('meta[name="tidepool-ui"]')?.content;
+  if (revision) url.searchParams.set("ui", revision);
 
   _connectionState = "connecting";
   ws = new WebSocket(url);
@@ -86,6 +88,10 @@ export function connect(): void {
     _connectionState = "disconnected";
     ws = null;
     dispatch({ topic: "shell", type: "ws_disconnected" });
+    if (event.code === 4410) {
+      location.reload();
+      return;
+    }
     // 4401 = auth rejected — do not retry with a stale key.
     if (event.code !== 4401) {
       scheduleReconnect();

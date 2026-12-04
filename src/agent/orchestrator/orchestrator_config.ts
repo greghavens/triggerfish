@@ -84,6 +84,7 @@ export interface OrchestratorConfig {
    * the foundation — these sections layer platform behaviour on top.
    */
   readonly systemPromptSections?: readonly string[];
+  readonly getOfferedToolPrompt?: (offered: ReadonlySet<string>) => string;
   /**
    * Maximum character budget for tool responses.
    * Overrides the global default (12,000) for tools without per-tool overrides.

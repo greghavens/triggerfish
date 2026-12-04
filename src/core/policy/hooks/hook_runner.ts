@@ -110,7 +110,13 @@ export function createHookRunner(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const hookLogger = options?.logger;
 
-  return {
+  const runner: HookRunner = {
+    canStreamOutput() {
+      return this.evaluateHook === evaluateHook && timeoutMs > 0 &&
+        engine.getRules("PRE_OUTPUT").every(
+          (rule) => rule.conditions.every(({ field }) => field !== "content"),
+        );
+    },
     async evaluateHook(hook, context) {
       const start = performance.now();
 
@@ -141,6 +147,27 @@ export function createHookRunner(
         hookLogger?.log(buildHookLogEntry(engine, hook, context, blockResult));
         return blockResult;
       }
+    },
+  };
+  const evaluateHook = runner.evaluateHook;
+  return runner;
+}
+
+/** Customize other hook evaluations while retaining the base output policy. */
+export function withNonOutputHooks(
+  base: HookRunner,
+  overrides: Pick<HookRunner, "evaluateHook">,
+): HookRunner {
+  const evaluateHook: HookRunner["evaluateHook"] = (hook, context) =>
+    hook === "PRE_OUTPUT"
+      ? base.evaluateHook(hook, context)
+      : overrides.evaluateHook(hook, context);
+  return {
+    ...base,
+    evaluateHook,
+    canStreamOutput() {
+      return this.evaluateHook === evaluateHook &&
+        base.canStreamOutput?.() === true;
     },
   };
 }

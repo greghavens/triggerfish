@@ -64,8 +64,14 @@ Deno.test("Only dynamic owner chat definitions expose the five terminal schemas"
       "cols",
       "quiet_ms",
       "startup_grace_ms",
+      "network",
+      "proxy",
     ].sort(),
   );
+  const openProperties = schemas[0].parameters.properties;
+  assertEquals(openProperties.command.minLength, 1);
+  assertEquals(openProperties.network.type, "boolean");
+  assertEquals(openProperties.proxy.type, "string");
   assertEquals(
     Object.keys(schemas[1].parameters.properties).sort(),
     [

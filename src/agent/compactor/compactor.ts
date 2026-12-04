@@ -24,6 +24,7 @@
 import type { HistoryEntry } from "../orchestrator/orchestrator_types.ts";
 import type { LlmMessage, LlmProvider } from "../llm.ts";
 import { extractText } from "../../core/image/content.ts";
+import { modelChatContent } from "../../core/image/chat_file_text.ts";
 import { countTokens, estimateHistoryTokens } from "./compactor_tokens.ts";
 import { extractKeywords } from "./compactor_keywords.ts";
 
@@ -83,7 +84,7 @@ function extractToolCallNames(toolCalls: readonly unknown[]): string[] {
 
 /** Render a history entry as a digest line, including any tool call metadata. */
 function formatEntryForDigest(entry: HistoryEntry): string {
-  const text = extractText(entry.content);
+  const text = extractText(modelChatContent(entry.content));
   const truncated = text.length > 2000
     ? text.slice(0, 2000) + "… [truncated]"
     : text;

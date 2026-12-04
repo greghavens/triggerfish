@@ -102,6 +102,8 @@ export interface ProcessMessageOptions {
   readonly targetClassification: ClassificationLevel;
   /** Optional signal to abort the operation. */
   readonly signal?: AbortSignal;
+  /** A trusted destination for policy-authorized, incremental reply text. */
+  readonly onReplyChunk?: (text: string) => void;
   /** Validated internal checkpoint for resuming an interrupted turn. */
   readonly resume?: AgentTurnCheckpoint;
   /** Position of the exact initiating user message in trusted resumed history. */
@@ -162,16 +164,15 @@ export interface ProcessMessageOptions {
 export interface ProcessMessageResult {
   readonly response: string;
   /** Cumulative token usage across all LLM calls made during this message turn. */
-  readonly tokenUsage: {
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-  };
+  readonly tokenUsage: import("./llm.ts").LlmUsage;
 }
 
 /** A conversation history entry. */
 export interface HistoryEntry {
   readonly role: string;
   readonly content: MessageContent;
+  /** Model binding under which this user image was attached. */
+  readonly imageModelRoute?: string;
   /**
    * Native tool calls emitted by the assistant on this turn.
    *

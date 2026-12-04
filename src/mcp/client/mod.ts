@@ -23,6 +23,8 @@ export type {
   McpCapabilities,
   McpClient,
   McpInitializeResult,
+  McpPrompt,
+  McpPromptResult,
   McpResource,
   McpServerInfo,
   McpToolContent,

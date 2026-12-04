@@ -1,3 +1,4 @@
+import type { CodingProjectConfig } from "./coding_config.ts";
 /**
  * Triggerfish YAML configuration type definitions.
  *
@@ -8,6 +9,7 @@
  */
 
 import type { ModelProfileAllowlists } from "./model_profile_selection.ts";
+import type { ProviderConnections } from "./model_connection_config.ts";
 import type { DelegatedGoalConfig } from "./delegated_goal_config.ts";
 
 export const sentinelOutputLanguages = ["en", "es", "ko", "zh", "ja"] as const;
@@ -218,6 +220,9 @@ export interface ConfiguredMcpServer {
   readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly url?: string;
+  readonly transport?: "streamable_http";
+  readonly oauth?: import("./model_connection_config.ts").ProviderOAuthConfig;
+  readonly bearer_token_ref?: string;
   /** A keychain: reference used only by the reviewed ScopeSentry HTTPS endpoint. */
   readonly api_key_ref?: string;
   /** Optional exact read operations on the authenticated retained-inventory connector. */
@@ -266,19 +271,25 @@ export interface TriggerFishConfig {
     readonly scheduler?: boolean;
     readonly team?: boolean;
   };
+  readonly coding_projects?: Readonly<Record<string, CodingProjectConfig>>;
   readonly models: {
     readonly primary: {
+      readonly variant?: string;
       readonly provider: string;
       /** Optional when provider is "triggerfish" — the Gateway selects models internally. */
       readonly model?: string;
     };
     readonly vision?: string;
+    /** Optional summarizer for PUBLIC history when routing is otherwise unconstrained. */
+    readonly public_compaction_model?: {
+      readonly provider: string;
+      readonly model: string;
+    };
     readonly live_route_allowlists?: ModelProfileAllowlists;
     /** External model providers an owner may select for each subagent classification. */
     readonly subagent_allowlists?: ModelProfileAllowlists;
-    readonly providers: Readonly<
-      Record<string, { readonly model: string; readonly apiKey?: string }>
-    >;
+    readonly providers: ProviderConnections;
+    readonly streaming?: boolean;
     /**
      * Optional per-classification-level model overrides.
      * When present, LLM calls at the specified taint level use the

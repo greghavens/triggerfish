@@ -35,7 +35,22 @@
     "re2js": "npm:re2js@2.10.0",
     "@xterm/headless": "npm:@xterm/headless@5.5.0",
     "yauzl": "npm:yauzl@3.4.0",
-    "pyodide": "https://cdn.jsdelivr.net/pyodide/v0.27.0/full/pyodide.mjs"
+    "pyodide": "https://cdn.jsdelivr.net/pyodide/v0.27.0/full/pyodide.mjs",
+    "@ai-sdk/provider": "npm:@ai-sdk/provider@3.0.19",
+    "@ai-sdk/openai": "npm:@ai-sdk/openai@3.0.147",
+    "@ai-sdk/openai-compatible": "npm:@ai-sdk/openai-compatible@2.0.96",
+    "@ai-sdk/anthropic": "npm:@ai-sdk/anthropic@3.0.146",
+    "@ai-sdk/google": "npm:@ai-sdk/google@3.0.152",
+    "@ai-sdk/google-vertex": "npm:@ai-sdk/google-vertex@4.0.240",
+    "@ai-sdk/amazon-bedrock": "npm:@ai-sdk/amazon-bedrock@4.0.221",
+    "@ai-sdk/azure": "npm:@ai-sdk/azure@3.0.158",
+    "@ai-sdk/gateway": "npm:@ai-sdk/gateway@3.0.246",
+    "@openrouter/ai-sdk-provider": "npm:@openrouter/ai-sdk-provider@2.10.0",
+    "gitlab-ai-provider": "npm:gitlab-ai-provider@6.25.1",
+    "watsonx-ai-provider": "npm:watsonx-ai-provider@2.1.0",
+    "@jerome-benoit/sap-ai-provider": "npm:@jerome-benoit/sap-ai-provider@5.1.2",
+    "ai": "npm:ai@6.0.341",
+    "@github/copilot-sdk": "npm:@github/copilot-sdk@1.0.34"
   },
   "exclude": [
     "test-seeds/",

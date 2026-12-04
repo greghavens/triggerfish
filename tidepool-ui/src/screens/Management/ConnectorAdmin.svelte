@@ -7,9 +7,11 @@
   type Review = { server_id: string; lifecycle_revision: string; draft_digest?: string; enabled: boolean; proposal_action?: "replace"; transport?: string; classification?: string };
   type Tool = string | { name: string; description?: string };
   type ConnectorTools = { connected: boolean; tools: Tool[] };
+  type ConnectorCatalog = { instructions?: string; resources?: { name?: string; uri?: string; description?: string }[]; prompts?: { name?: string; description?: string }[] };
   let servers = $state<Server[]>([]);
   let selected = $state<Server>();
   let tools = $state<ConnectorTools>();
+  let catalog = $state<ConnectorCatalog>();
   let serverId = $state("");
   let source = $state("");
   let proposal = $state<Review>();
@@ -43,6 +45,7 @@
 
   function open(server: Server) {
     tools = undefined;
+    catalog = undefined;
     lifecycle = undefined;
     void act(() => readSelected(server.id));
   }
@@ -152,6 +155,17 @@
           tools = await managementCall("connectors", "tools", { server_id: id });
           notice = "Tool availability refreshed.";
         })}>Review tool refresh</button>
+        <button type="button" disabled={busy || !tools.connected} onclick={() => act(async () => {
+          catalog = await managementCall("connectors", "catalog", { server_id: id });
+        })}>Discover resources and prompts</button>
+        {#if catalog}
+          {#if catalog.instructions}<p>{catalog.instructions}</p>{/if}
+          <ul>
+            {#each catalog.resources ?? [] as resource}<li>{resource.name ?? resource.uri}{resource.description ? " · " + resource.description : ""}</li>{/each}
+            {#each catalog.prompts ?? [] as prompt}<li>{prompt.name}{prompt.description ? " · " + prompt.description : ""}</li>{/each}
+          </ul>
+          {#if !catalog.resources?.length && !catalog.prompts?.length}<p>No resources or prompts advertised.</p>{/if}
+        {/if}
       {/if}
     </section>
   {/if}

@@ -94,9 +94,16 @@ export function openParameters(args: Args) {
     "network",
     "proxy",
   ]);
-  const command = string(args.command, "command", 8192);
-  if (!command.trim() || command.includes("\0")) {
-    throw new TerminalRequestError("A terminal command is required.");
+  const command = string(args.command ?? "", "command", 8192);
+  if (!command.trim()) {
+    throw new TerminalRequestError(
+      "Pass a nonempty command that starts the program you intend to run. Use /bin/sh to open a shell for interactive input.",
+    );
+  }
+  if (command.includes("\0")) {
+    throw new TerminalRequestError(
+      "A terminal command cannot contain NUL bytes.",
+    );
   }
   const mode = choice(
     args.mode,

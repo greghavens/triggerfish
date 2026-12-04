@@ -1,6 +1,9 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
-import type { ChatEventSender } from "../../src/core/types/chat_event.ts";
+import type {
+  ChatEvent,
+  ChatEventSender,
+} from "../../src/core/types/chat_event.ts";
 import {
   type ChannelId,
   createSession,
@@ -14,12 +17,18 @@ import {
   createHookRunner,
 } from "../../src/core/policy/hooks/hooks.ts";
 import { createPolicyEngine } from "../../src/core/policy/engine.ts";
+import { withChatSocket } from "../../src/core/owner_socket.ts";
+import {
+  wrapChatSessionForGateway,
+  wrapChatSessionForTidepool,
+} from "../../src/gateway/startup/services/chat_session_network.ts";
+import { createA2UIHost } from "../../src/tools/tidepool/host/host.ts";
 
 Deno.test({
   name:
     "Owner chat uses a persistent PTY across model turns, with PRE and POST vetoes",
   ignore: Deno.build.os !== "linux",
-  async fn() {
+  async fn(t) {
     const registry = createProviderRegistry();
     const engine = createPolicyEngine();
     for (const rule of createDefaultRules()) engine.addRule(rule);
@@ -86,11 +95,12 @@ Deno.test({
       },
     });
     registry.setDefault("terminal-fixture");
+    const session = createSession({
+      userId: "owner" as UserId,
+      channelId: "owner" as ChannelId,
+    });
     const chat = createChatSession({
-      session: createSession({
-        userId: "owner" as UserId,
-        channelId: "owner" as ChannelId,
-      }),
+      session,
       providerRegistry: registry,
       tools: buildExecCommandDefinitions(),
       getSessionTaint: () => label,
@@ -134,16 +144,52 @@ Deno.test({
         },
       },
     });
+    const noSecret = () => Promise.resolve(null);
+    const noConfirmation = () => Promise.resolve(false);
+    const promptState = {
+      session,
+      activeSecretPrompt: noSecret,
+      activeCredentialPrompt: noSecret,
+      activeConfirmPrompt: noConfirmation,
+    };
+    const tidepool = wrapChatSessionForTidepool(
+      chat,
+      { value: false },
+      promptState,
+      noSecret,
+      noSecret,
+      noConfirmation,
+    );
+    const gateway = wrapChatSessionForGateway(
+      chat,
+      promptState,
+      noSecret,
+      noSecret,
+      noConfirmation,
+    );
     async function run(
       name: string,
       input: Record<string, unknown>,
       send: ChatEventSender = () => {},
+      adapter?: typeof tidepool | typeof gateway,
     ) {
       tool = name;
       args = input;
       result = "";
       hooks.length = 0;
-      await chat.executeAgentTurn("use terminal fixture", send);
+      if (adapter) {
+        await withChatSocket(
+          adapter,
+          true,
+          () => true,
+          () =>
+            adapter.executeAgentTurn(
+              "use terminal fixture",
+              send,
+              new AbortController().signal,
+            ),
+        );
+      } else await chat.executeAgentTurn("use terminal fixture", send);
       assert(hooks.includes("PRE_TOOL_CALL " + name));
       if (denied !== "PRE_TOOL_CALL") {
         assert(hooks.includes("POST_TOOL_RESPONSE " + name));
@@ -151,6 +197,83 @@ Deno.test({
       return result;
     }
     try {
+      await t.step("Tidepool dispatch and reads across turns", async () => {
+        const sessionKey = crypto.randomUUID();
+        const host = createA2UIHost({ sessionKey, chatSession: tidepool });
+        await host.start(0);
+        const browser = new WebSocket(
+          `ws://127.0.0.1:${host.port}/?key=${sessionKey}`,
+        );
+        try {
+          await new Promise<void>((resolve, reject) => {
+            browser.addEventListener("open", () => resolve(), { once: true });
+            browser.addEventListener("error", reject, { once: true });
+          });
+          const browserTurn = async (
+            name: string,
+            input: Record<string, unknown>,
+          ) => {
+            tool = name;
+            args = input;
+            const events: ChatEvent[] = [];
+            const finished = Promise.withResolvers<void>();
+            const listener = (message: MessageEvent) => {
+              const event: ChatEvent | { type: "turn_end" } = JSON.parse(
+                message.data,
+              );
+              if (event.type === "turn_end") finished.resolve();
+              else events.push(event);
+            };
+            browser.addEventListener("message", listener);
+            const timeout = setTimeout(
+              () => finished.reject(new Error("Tidepool turn did not end")),
+              5000,
+            );
+            try {
+              browser.send(JSON.stringify({
+                type: "message",
+                content: `Run ${name}`,
+              }));
+              await finished.promise;
+              const output = events.find((event) =>
+                event.type === "tool_result" && event.name === name
+              );
+              assert(output?.type === "tool_result", JSON.stringify(events));
+              assert(!output.blocked, output.result);
+              assertEquals(output.result, result);
+              return JSON.parse(output.result);
+            } finally {
+              clearTimeout(timeout);
+              browser.removeEventListener("message", listener);
+            }
+          };
+          const opened = await browserTurn("shell_open", {
+            command:
+              "printf 'dispatch-start\\n'; sleep 0.3; printf 'dispatch-end\\n'",
+            mode: "dispatch",
+          });
+          assertEquals(opened.dispatched, true);
+          assert(typeof opened.session_id === "string");
+          const input = { session_id: opened.session_id, since_cursor: 0 };
+          const deadline = performance.now() + 5000;
+          let read = await browserTurn("shell_read", input);
+          while (read.running) {
+            assert(performance.now() < deadline, "Terminal did not exit");
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            read = await browserTurn("shell_read", input);
+          }
+          assertEquals(read.running, false);
+          assertEquals(read.exit_code, 0);
+          assertStringIncludes(
+            read.output,
+            "dispatch-start\r\ndispatch-end\r\n",
+          );
+          await browserTurn("shell_close", { session_id: opened.session_id });
+        } finally {
+          browser.close();
+          await host.stop();
+        }
+      });
       denied = "PRE_TOOL_CALL";
       await run("shell_open", { command: "/bin/sh", mode: "hands-free" });
       denied = "";
@@ -160,10 +283,19 @@ Deno.test({
       denied = "";
       assertEquals(await run("shell_list", {}), empty);
       const opened = JSON.parse(
-        await run("shell_open", { command: "/bin/sh", mode: "hands-free" }),
+        await run(
+          "shell_open",
+          { command: "/bin/sh", mode: "hands-free" },
+          undefined,
+          tidepool,
+        ),
       );
       const session_id = opened.session_id;
       assert(typeof session_id === "string");
+      assertStringIncludes(
+        await run("shell_list", {}, undefined, gateway),
+        session_id,
+      );
       conflictingName = "shell_send";
       assertStringIncludes(
         await run("shell_send", {

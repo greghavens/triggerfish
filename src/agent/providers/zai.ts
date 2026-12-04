@@ -19,7 +19,7 @@ import type {
 } from "../llm.ts";
 import { modelSupportsThinking, resolveModelInfo } from "../models.ts";
 import { parseSseStream } from "./sse.ts";
-import type { ContentBlock } from "../../core/image/content.ts";
+import type { ModelContentBlock } from "../../core/image/content.ts";
 import { hasImages } from "../../core/image/content.ts";
 import { withReasoningContent } from "./reasoning_history.ts";
 
@@ -27,7 +27,7 @@ import { withReasoningContent } from "./reasoning_history.ts";
 function toOpenAiContent(content: string | unknown): string | unknown[] {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ContentBlock[]).map((block) => {
+  return (content as ModelContentBlock[]).map((block) => {
     if (block.type === "text") return { type: "text", text: block.text };
     if (block.type === "image") {
       return {
@@ -82,7 +82,7 @@ function validateZaiVisionCapability(
   model: string,
 ): void {
   const hasImageContent = messages.some((m) =>
-    typeof m.content !== "string" && hasImages(m.content as ContentBlock[])
+    typeof m.content !== "string" && hasImages(m.content as ModelContentBlock[])
   );
   if (hasImageContent && !isVisionModel(model)) {
     throw new Error(

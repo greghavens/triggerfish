@@ -296,7 +296,7 @@
   h2 { margin: 0 0 0.75rem; font-size: 1rem; }
   .filters, .pagination { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
   label { display: grid; gap: 0.25rem; min-width: 0; }
-  select { max-width: min(22rem, 100%); background: var(--bg-secondary, #202631); color: var(--text-primary, #fff); }
+  select { max-width: min(22rem, 100%); background-color: var(--bg-secondary, #202631); color: var(--text-primary, #fff); }
   .review { margin-top: 1rem; overflow-wrap: anywhere; }
   form { display: grid; gap: 0.5rem; justify-items: start; }
   .table { overflow: auto; margin: 0.75rem 0; }

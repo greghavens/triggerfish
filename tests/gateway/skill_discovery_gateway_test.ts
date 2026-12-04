@@ -267,7 +267,7 @@ Deno.test("Owner gateway discovers live skill grants and blocks pending draft ac
         socket.send(
           JSON.stringify({
             type: "message",
-            content: "Inspect the skill registry.",
+            content: `Use ${tool} to inspect the skill registry.`,
           }),
         );
         await end.promise;

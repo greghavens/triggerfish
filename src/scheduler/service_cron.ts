@@ -52,6 +52,32 @@ interface CronJobContext {
   readonly closeAdmission?: (succeeded: boolean) => boolean;
 }
 
+async function executeSavedWorkflow(
+  run: ((name: string) => Promise<string>) | undefined,
+  name: string,
+): Promise<
+  Result<
+    { readonly response: string; readonly tokenUsage: TokenUsageResult },
+    string
+  >
+> {
+  const failed = {
+    ok: false,
+    error: "Scheduled workflow did not complete.",
+  } as const;
+  if (!run) return failed;
+  const receipt = await run(name);
+  if (!receipt.startsWith("{")) return failed;
+  if (JSON.parse(receipt).status !== "completed") return failed;
+  return {
+    ok: true,
+    value: {
+      response: "Scheduled workflow completed.",
+      tokenUsage: { inputTokens: 0, outputTokens: 0 },
+    },
+  };
+}
+
 /** Log token usage from an orchestrator result. */
 export function logSchedulerTokenUsage(
   source: string,
@@ -110,22 +136,31 @@ async function executeCronJob(ctx: CronJobContext): Promise<boolean> {
   try {
     // The job's classification ceiling is an enforced read ceiling for the
     // session, not just an output gate (SCHEDULER-1).
-    const { orchestrator, session, getSessionTaint } =
-      await createScheduledAgent(
+    const workflow = job.workflowName;
+    const runtime = workflow
+      ? await config.orchestratorFactory.create(`cron-workflow:${job.id}`, {
+        savedWorkflowClassification: job.classificationCeiling,
+        cronJobId: job.id,
+      })
+      : await createScheduledAgent(
         config,
         "cron",
         { ceiling: job.classificationCeiling, cronJobId: job.id },
         ctx.execution,
         { kind: "cron", sourceId: job.id },
       );
-    const result = await orchestrator.executeAgentTurn({
-      session,
-      message: job.task,
-      targetClassification: job.classificationCeiling,
-    });
+    const { orchestrator, session, getSessionTaint } = runtime;
+    const result = workflow
+      ? await executeSavedWorkflow(runtime.runSavedWorkflow, workflow)
+      : await orchestrator.executeAgentTurn({
+        session,
+        message: job.task,
+        targetClassification: job.classificationCeiling,
+      });
     if (ctx.closeAdmission && !ctx.closeAdmission(result.ok)) return false;
     if (
-      ctx.execution && canRecoverScheduledSource(config, ctx.execution) &&
+      !workflow && ctx.execution &&
+      canRecoverScheduledSource(config, ctx.execution) &&
       !result.ok
     ) return false;
     if (config.goalCompletion) {
@@ -154,7 +189,14 @@ async function executeCronJob(ctx: CronJobContext): Promise<boolean> {
 }
 
 function promptDigest(job: CronJob): string {
-  return createHash("sha256").update(job.task).digest("hex");
+  const source = job.workflowName
+    ? JSON.stringify(
+      job.runAt === undefined
+        ? [job.task, job.workflowName]
+        : [job.task, job.workflowName, job.runAt],
+    )
+    : job.task;
+  return createHash("sha256").update(source).digest("hex");
 }
 
 function matchesAdmission(
@@ -166,6 +208,9 @@ function matchesAdmission(
     admission.classificationCeiling !== job.classificationCeiling ||
     admission.promptSha256 !== promptDigest(job)
   ) return false;
+  if (job.runAt !== undefined) {
+    return admission.occurrence === Math.floor(job.runAt / 60_000);
+  }
   const schedule = parseCronExpression(job.expression);
   return schedule.ok &&
     matchesNow(schedule.value, new Date(admission.occurrence * 60_000));
@@ -195,7 +240,9 @@ async function executeCronAdmission(
   const currentJob = () =>
     cronManager.list().find(({ id }) => id === admission.jobId);
   const job = currentJob();
-  if (!canRecoverScheduledSource(config, execution)) {
+  if (
+    job && !job.workflowName && !canRecoverScheduledSource(config, execution)
+  ) {
     admissions.release(claim);
     return false;
   }
@@ -203,6 +250,27 @@ async function executeCronAdmission(
     if (resumePaused) admissions.release(claim);
     else admissions.finish(claim);
     return false;
+  }
+  if (job.workflowName) {
+    // A workflow may have already performed side effects when interrupted.
+    // Claim its occurrence once and leave deliberate retries to the operator.
+    if (resumePaused) {
+      admissions.release(claim);
+      return false;
+    }
+    if (job.runAt !== undefined) {
+      try {
+        if (!await cronManager.claimOnce?.(job)) {
+          admissions.finish(claim);
+          return false;
+        }
+      } catch (error) {
+        admissions.release(claim);
+        throw error;
+      }
+    }
+    if (!admissions.finish(claim)) return false;
+    return await executeCronJob({ config, cronManager, job, execution });
   }
   return await executeCronJob({
     config,
@@ -225,6 +293,18 @@ async function executeCronAdmission(
   });
 }
 
+function dueCronOccurrence(job: CronJob, now: Date): number | undefined {
+  if (job.runAt !== undefined) {
+    return job.runAt <= now.getTime()
+      ? Math.floor(job.runAt / 60_000)
+      : undefined;
+  }
+  const schedule = parseCronExpression(job.expression);
+  return schedule.ok && matchesNow(schedule.value, now)
+    ? Math.floor(now.getTime() / 60_000)
+    : undefined;
+}
+
 export async function resumeCronAdmission(
   config: SchedulerServiceConfig,
   cronManager: CronManager,
@@ -241,22 +321,22 @@ export function tickCronJobs(
   cronManager: CronManager,
   now = new Date(),
 ): void {
-  const admissions = config.recoverTurn ? config.cronAdmissions : undefined;
+  const admissions = config.cronAdmissions;
   const due = new Map<string, SchedulerCronAdmission>();
   for (const job of cronManager.list()) {
     if (!job.enabled) continue;
-    const parseResult = parseCronExpression(job.expression);
-    if (!parseResult.ok) continue;
-    if (matchesNow(parseResult.value, now)) {
-      const occurrence = Math.floor(now.getTime() / 60_000);
-      const recover = canRecoverScheduledSource(config, {
-        kind: "cron",
-        sourceId: job.id,
-      });
-      const execution = recover || config.executionTracePath || admissions
+    const occurrence = dueCronOccurrence(job, now);
+    if (occurrence !== undefined) {
+      const requiresAdmission = !!job.workflowName ||
+        canRecoverScheduledSource(config, {
+          kind: "cron",
+          sourceId: job.id,
+        });
+      const execution = requiresAdmission || config.executionTracePath ||
+          (config.recoverTurn && admissions)
         ? schedulerExecutionIdentity("cron", job.id, occurrence)
         : undefined;
-      if (recover && admissions && execution) {
+      if (requiresAdmission && admissions && execution) {
         const admission = {
           id: execution.id,
           jobId: job.id,
@@ -273,7 +353,9 @@ export function tickCronJobs(
         continue;
       }
       try {
-        if (execution && admissions?.has(execution.id)) continue;
+        if (execution && config.recoverTurn && admissions?.has(execution.id)) {
+          continue;
+        }
       } catch {
         log.warn("Prior cron admission could not be verified");
         continue;
@@ -282,6 +364,9 @@ export function tickCronJobs(
         config,
         execution,
         async () => {
+          if (job.runAt !== undefined && !await cronManager.claimOnce?.(job)) {
+            return;
+          }
           await executeCronJob({ config, cronManager, job, execution });
         },
       );
@@ -291,6 +376,9 @@ export function tickCronJobs(
   try {
     for (
       const pending of admissions.available((id, { jobId }) => {
+        const job = cronManager.list().find(({ id }) => id === jobId);
+        if (job?.runAt !== undefined && job.runAt > now.getTime()) return false;
+        if (!job || job.workflowName) return true;
         if (
           !canRecoverScheduledSource(config, { kind: "cron", sourceId: jobId })
         ) return false;

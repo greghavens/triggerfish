@@ -11,6 +11,7 @@ import type { ChatEvent } from "../../core/types/chat_event.ts";
 import type { ApprovalInboxSocketReply } from "../../gateway/approval_inbox_socket.ts";
 
 import type { WsRouterDeps } from "./chat_ws_types.ts";
+import { openTidepoolConnectionSetup } from "../../cli/commands/tidepool.ts";
 import type { RouterContext } from "./ws_route_status.ts";
 import {
   routeBumpersStatusEvent,
@@ -141,7 +142,8 @@ function dispatchChatEvent(
       ctx.state.ownerQuestionNonce = evt.nonce;
       return renderSideOutput(
         ctx,
-        "Agent question\n" + (evt.annotation ? evt.annotation.preview + "\n" : "") + evt.message +
+        "Agent question\n" +
+          (evt.annotation ? evt.annotation.preview + "\n" : "") + evt.message +
           "\nUse /answer REPLY to respond or Esc to cancel the turn.",
       );
     case "owner_question_invalid":
@@ -176,6 +178,20 @@ function dispatchChatEvent(
       );
     case "connected":
       return routeConnectedEvent(evt, ctx, resolveConnected);
+    case "connection_setup":
+      void openTidepoolConnectionSetup(evt.provider).then((opened) => {
+        if (opened) {
+          routeResponseCompleteEvent({
+            type: "response",
+            text: "Connection setup opened in Tidepool.",
+            taint: "PUBLIC",
+          }, ctx);
+        } else {routeErrorEvent({
+            type: "error",
+            message: "Tidepool connection setup could not be opened.",
+          }, ctx);}
+      });
+      return;
     case "taint_changed":
       return routeTaintChangedEvent(evt, ctx);
     case "mcp_status":

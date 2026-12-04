@@ -26,6 +26,16 @@ import {
 } from "./retained_inventory.ts";
 import { fingerprintToolJson } from "../core/mcp_tool_binding.ts";
 import { createMcpClient } from "./client/protocol.ts";
+import {
+  StreamableHttpTransport,
+  streamableProtocol,
+} from "./client/streamable_http.ts";
+import { providerOAuthAccess } from "../agent/providers/gateway_oauth.ts";
+import {
+  hasOAuthAudience,
+  isProviderOAuthConfig,
+  modelInventoryURL,
+} from "../core/model_connection_config.ts";
 import type { McpClient } from "./client/protocol.ts";
 import { createMcpServerAdapter, resolveEnvVars } from "./manager_env.ts";
 import type {
@@ -183,6 +193,21 @@ export async function connectOneMcpServer(
   ) {
     throw new Error("Invalid retained inventory permissions.");
   }
+  const streamable = cfg.transport === "streamable_http";
+  const endpoint = streamable ? modelInventoryURL(cfg.url) : undefined;
+  if (
+    (cfg.oauth || cfg.bearerTokenRef || cfg.transport) && (!streamable ||
+      !endpoint || endpoint.protocol !== "https:" || cfg.command ||
+      cfg.apiKeyRef ||
+      (cfg.oauth !== undefined &&
+        (!isProviderOAuthConfig(cfg.oauth) || cfg.bearerTokenRef ||
+          !hasOAuthAudience(endpoint.href, cfg.oauth.audience))) ||
+      (cfg.bearerTokenRef !== undefined &&
+        !/^keychain:[a-zA-Z0-9_.:-]{1,160}$/.test(cfg.bearerTokenRef)) ||
+      ((cfg.oauth || cfg.bearerTokenRef) && !ctx.secretStore))
+  ) {
+    throw new Error("Invalid Streamable HTTP connector settings.");
+  }
   if (
     cfg.apiKeyRef !== undefined &&
     (!retained || cfg.command || cfg.env || cfg.args || !ctx.secretStore)
@@ -234,17 +259,50 @@ export async function connectOneMcpServer(
       reads,
       writes,
     )
+    : streamable && endpoint
+    ? new StreamableHttpTransport(
+      endpoint,
+      validateMcpServerUrl,
+      cfg.toolCallTimeoutMs ?? 60_000,
+      (cfg.oauth || cfg.bearerTokenRef)
+        ? async () => {
+          if (cfg.oauth) {
+            return await providerOAuthAccess(
+              "mcp:" + cfg.id,
+              cfg.oauth,
+              ctx.secretStore,
+            );
+          }
+          const secret = await ctx.secretStore?.getSecret(
+            cfg.bearerTokenRef!.slice(9),
+          );
+          if (
+            !secret?.ok || !secret.value || /[\p{Cc}\p{Cf}]/u.test(secret.value)
+          ) {
+            throw new Error("Connector credential unavailable.");
+          }
+          return secret.value;
+        }
+        : undefined,
+    )
     : createTransportForConfig(cfg, resolvedEnv);
   const client = createMcpClient(
     transport,
     cfg.toolCallTimeoutMs ?? 60_000,
     signal,
-    retained ? retainedInventoryProtocolVersion : undefined,
+    retained
+      ? retainedInventoryProtocolVersion
+      : streamable
+      ? streamableProtocol
+      : undefined,
   );
   let tools;
+  let initialization;
   try {
-    await client.initialize();
-    const available = await client.listTools();
+    initialization = await client.initialize();
+    const available = streamable && !initialization.capabilities.tools
+      ? []
+      : await client.listTools();
     tools = retained
       ? available.filter((tool) =>
         isRetainedInventoryOperation(tool?.name, reads) ||
@@ -264,6 +322,7 @@ export async function connectOneMcpServer(
   return {
     ...entry,
     tools,
+    initialization,
     ...(retained && {
       inventoryWriteRequests: writes,
       inventorySourceDigest: fingerprintToolJson({

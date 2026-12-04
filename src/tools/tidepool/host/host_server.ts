@@ -8,6 +8,7 @@
  * @module
  */
 
+import { MAX_CHAT_FRAME_BYTES } from "../../../core/image/content.ts";
 import { withChatSocket } from "../../../core/owner_socket.ts";
 import type { ChatSession } from "../../../gateway/chat.ts";
 import { createSentinelSocketMode } from "../../../gateway/sentinel_socket_mode.ts";
@@ -105,9 +106,20 @@ function wireMessageListener(
       const text = typeof event.data === "string"
         ? event.data
         : new TextDecoder().decode(event.data as ArrayBuffer);
+      if (text.length > MAX_CHAT_FRAME_BYTES) return;
       const parsed = JSON.parse(text) as Record<string, unknown>;
       const topic = parsed.topic ?? "chat";
       if (typeof topic !== "string") return;
+
+      if (topic === "canvas" && parsed.action === "loaded") {
+        if (
+          upgradeKey && socketCurrent() && typeof parsed.id === "string" &&
+          typeof parsed.chatId === "string"
+        ) {
+          state.acknowledgeCanvas?.(socket, parsed.id, parsed.chatId);
+        }
+        return;
+      }
 
       if (topic === "chat" || !parsed.topic) {
         // Legacy chat protocol — dispatch directly
@@ -118,6 +130,7 @@ function wireMessageListener(
             socketCurrent,
             () => dispatchClientChatMessage(event.data, chatContext),
             socket,
+            true,
           );
         }
         return;
@@ -125,7 +138,7 @@ function wireMessageListener(
 
       if (
         (topic === "sentinel" || topic === "workflows" ||
-          topic === "management") &&
+          topic === "management" || topic === "models" || topic === "chats") &&
         (!upgradeKey || !socketCurrent())
       ) {
         socket.send(JSON.stringify({
@@ -138,6 +151,8 @@ function wireMessageListener(
             ? "Sentinel requires authenticated operator access."
             : topic === "workflows"
             ? "Workflows require authenticated operator access."
+            : topic === "chats"
+            ? "Chats require authenticated owner access."
             : "Management requires authenticated operator access.",
         }));
         return;
@@ -240,15 +255,33 @@ export function routeHostRequest(
       });
       return response;
     }
+    const revision = new URL(request.url).searchParams.get("ui");
+    if (revision && state.uiRevision && revision !== state.uiRevision) {
+      const { socket, response } = Deno.upgradeWebSocket(request);
+      socket.addEventListener(
+        "open",
+        () => socket.close(4410, "Tidepool UI updated"),
+      );
+      return response;
+    }
     return upgradeWebSocketClient(request, state, chatSession);
   }
 
   const rejection = rejectUnauthorized(request, state);
   if (rejection) return rejection;
+  if (request.method === "GET" && new URL(request.url).pathname === "/health") {
+    return new Response(null, { status: 204 });
+  }
   if (state.cachedHtml) {
     // Inject the session key so the Svelte app can forward it on the
     // WebSocket connection without relying on location.search.
     let html = state.cachedHtml;
+    if (state.uiRevision) {
+      html = html.replace(
+        /<head>/i,
+        `<head><meta name="tidepool-ui" content="${state.uiRevision}">`,
+      );
+    }
     if (state.sessionKey) {
       const keyMeta = `<meta name="tidepool-key" content=${
         JSON.stringify(state.sessionKey)
@@ -257,7 +290,10 @@ export function routeHostRequest(
     }
     return new Response(html, {
       status: 200,
-      headers: { "content-type": "text/html; charset=utf-8" },
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      },
     });
   }
   return new Response("Tide Pool A2UI Host", { status: 200 });

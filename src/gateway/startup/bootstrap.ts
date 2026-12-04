@@ -7,6 +7,10 @@
  * @module
  */
 
+import { namedConversations } from "../../core/named_records.ts";
+import { createProviderRegistry } from "../../agent/llm.ts";
+import { loadProvidersFromConfig } from "../../agent/providers/config.ts";
+import { findChatModel, saveActiveChatModel } from "../chat_models.ts";
 import { join } from "@std/path";
 import { isDockerEnvironment } from "../../core/env.ts";
 import { parseClassification } from "../../core/types/classification.ts";
@@ -289,7 +293,29 @@ export async function bootstrapConfigAndLogging(): Promise<BootstrapResult> {
   const fileWriter = await initializeStartupLogger();
   bootstrapLog.info("Gateway starting", { operation: "bootstrap" });
   const log = createLogger("main");
-  const config = await loadAndValidateConfig(configPath, log);
+  let config = await loadAndValidateConfig(configPath, log);
+  // Earlier versions saved the owner's active connection only in chat history metadata.
+  const preferences = namedConversations(baseDir);
+  const previous = preferences.readModel("owner");
+  if (previous && previous !== "default") {
+    const registry = createProviderRegistry();
+    loadProvidersFromConfig(config.models, registry);
+    const selected = findChatModel(registry.listModels?.() ?? [], previous);
+    if (selected) {
+      const primary = await saveActiveChatModel(
+        configPath,
+        registry,
+        selected,
+        () => true,
+      );
+      config = { ...config, models: { ...config.models, primary } };
+      preferences.saveModel("owner", "default");
+    } else {
+      log.warn(
+        "The previous chat model is unavailable. Choose a configured connection with /model.",
+      );
+    }
+  }
   const finalLog = reinitializeLoggerFromConfig(config, fileWriter);
   return { baseDir, config, log: finalLog };
 }

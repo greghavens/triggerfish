@@ -49,6 +49,6 @@ Deno.test("buildTidepoolHtml includes settings screen", async () => {
   );
   const html = buildTidepoolHtml();
   assertEquals(html.includes("settings-screen"), true);
-  assertEquals(html.includes("settings-sidebar"), true);
+  assertEquals(html.includes("settings-header"), true);
   assertEquals(html.includes("readonly-badge"), true);
 });

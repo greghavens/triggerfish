@@ -1,14 +1,21 @@
 <script lang="ts">
   import type { ChatEvent, A2UIComponent } from "../../../lib/types.js";
+  import { send } from "../../../lib/stores/websocket.svelte.js";
   import DOMPurify from "dompurify";
 
   interface Props {
+    chatId: string;
     payload: ChatEvent | null;
   }
 
-  let { payload }: Props = $props();
+  let { payload, chatId }: Props = $props();
 
-  let iframeEl: HTMLIFrameElement;
+  function loaded(event: Event, id: string) {
+    const frame = event.currentTarget as HTMLIFrameElement;
+    if (frame.isConnected && frame.getBoundingClientRect().width > 0) {
+      send({ topic: "canvas", action: "loaded", chatId, id });
+    }
+  }
 
   const CANVAS_CSS = `
     :root {
@@ -152,13 +159,18 @@
   const srcdoc = $derived(buildDoc());
 </script>
 
+{#if payload && "id" in payload}
+{#key payload.id}
+{@const id = payload.id}
 <iframe
-  bind:this={iframeEl}
+  onload={(event) => loaded(event, id)}
   {srcdoc}
   title="Canvas"
   sandbox="allow-scripts"
   class="canvas-frame"
 ></iframe>
+{/key}
+{/if}
 
 <style>
   .canvas-frame {

@@ -104,6 +104,7 @@ export const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "tidepool_render_file",
   "tidepool_update",
   "tidepool_clear",
+  "tidepool_resize",
   // Obsidian vault mutations
   "obsidian_write",
   "obsidian_daily",

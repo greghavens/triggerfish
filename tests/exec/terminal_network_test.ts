@@ -1,8 +1,8 @@
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { startTerminal } from "../../src/exec/terminal_transport.ts";
 import { openParameters } from "../../src/exec/terminal_parameters.ts";
 
-Deno.test("shell_open accepts a network mode with an HTTP proxy", () => {
+Deno.test("shell_open accepts an HTTP proxy only in network mode", () => {
   const options = openParameters({
     command: "sh",
     network: true,
@@ -11,6 +11,19 @@ Deno.test("shell_open accepts a network mode with an HTTP proxy", () => {
   assertEquals(options.network, true);
   assertEquals(options.proxy, "http://127.0.0.1:8788");
   assertEquals(openParameters({ command: "sh" }).network, false);
+  for (
+    const options of [
+      { proxy: "http://127.0.0.1:8788" },
+      { network: false, proxy: "http://127.0.0.1:8788" },
+      { network: true, proxy: "file:///tmp/proxy" },
+    ]
+  ) {
+    assertThrows(
+      () => openParameters({ command: "sh", ...options }),
+      Error,
+      "A terminal proxy requires network mode and one HTTP(S) URL.",
+    );
+  }
 });
 
 Deno.test({

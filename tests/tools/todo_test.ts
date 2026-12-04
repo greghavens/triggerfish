@@ -118,6 +118,60 @@ Deno.test("TodoManager: write empty list clears the list", async () => {
   await storage.close();
 });
 
+Deno.test("interactive todo reads and writes surface only unfinished work", async () => {
+  const storage = createMemoryStorage();
+  try {
+    const key = "todos:main-session";
+    const old = makeTodo({
+      id: "old-closed",
+      content: "Completed work from an earlier task",
+      status: "completed",
+    });
+    const active = makeTodo({ id: "current", status: "in_progress" });
+    const pending = makeTodo({ id: "next" });
+    const raw = JSON.stringify({ todos: [old, active, pending] });
+    await storage.set(key, raw);
+    const manager = createTodoManager({
+      storage,
+      agentId: "main-session",
+      activeOnly: true,
+    });
+    const executor = createTodoToolExecutor(manager);
+
+    assertEquals(JSON.parse((await executor("todo_read", {}))!), {
+      todos: [active, pending],
+      revision: "legacy",
+    });
+    assertEquals(await storage.get(key), raw);
+
+    const saved = JSON.parse(
+      (await executor("todo_write", {
+        expected_revision: "legacy",
+        todos: [{ ...active, status: "completed" }, pending],
+      }))!,
+    );
+    assertEquals(saved.todos, [pending]);
+    assertEquals(await manager.writeIfCurrent([], "legacy"), null);
+    const persisted = JSON.parse((await storage.get(key))!);
+    assertEquals(
+      persisted.todos.find((todo: TodoItem) => todo.id === old.id),
+      old,
+    );
+
+    const next = makeTodo({
+      id: "other-task",
+      content: "A new unrelated task",
+    });
+    assertEquals(
+      JSON.parse((await executor("todo_write", { todos: [next] }))!).todos,
+      [next],
+    );
+    assertEquals((await manager.read()).todos, [next]);
+  } finally {
+    await storage.close();
+  }
+});
+
 // ─── Persistence across sessions ───────────────────────────────
 
 Deno.test("TodoManager: persists across manager instances (same storage)", async () => {

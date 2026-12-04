@@ -59,6 +59,8 @@ export interface HookRunnerOptions {
 
 /** Runner that evaluates hooks against the policy engine. */
 export interface HookRunner {
+  /** Whether PRE_OUTPUT can be evaluated without knowing the complete text. */
+  canStreamOutput?(): boolean;
   readonly toolApprovalInbox?: ToolApprovalService;
   readonly reviewApprovalAdvice?: (
     input: PendingApprovalAdvice,

@@ -7,6 +7,7 @@
  */
 
 import type { LlmStreamChunk } from "../llm.ts";
+import { ProviderStreamInterrupted } from "./retry.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 
 const log = createLogger("llm");
@@ -19,6 +20,7 @@ const log = createLogger("llm");
  */
 export async function* parseSseStream(
   body: ReadableStream<Uint8Array>,
+  options: { readonly requireCompletion?: boolean } = {},
 ): AsyncIterable<LlmStreamChunk> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -26,6 +28,7 @@ export async function* parseSseStream(
   let inputTokens = 0;
   let outputTokens = 0;
   let finishReason: string | undefined;
+  let completed = false;
 
   // Accumulate streaming tool call deltas keyed by index
   const toolCallAccum = new Map<
@@ -35,24 +38,58 @@ export async function* parseSseStream(
 
   try {
     while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
+      let read: ReadableStreamReadResult<Uint8Array>;
+      try {
+        read = await reader.read();
+      } catch (error) {
+        if (completed) break;
+        if (
+          error instanceof DOMException &&
+          (error.name === "AbortError" || error.name === "TimeoutError")
+        ) throw error;
+        throw new ProviderStreamInterrupted(error);
+      }
+      const { done, value } = read;
+      if (done && !buffer) break;
+      buffer += done
+        ? decoder.decode() + "\n"
+        : decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       // Keep the last potentially incomplete line in the buffer
       buffer = lines.pop() ?? "";
 
       for (const line of lines) {
         const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith("data: ")) continue;
+        if (!trimmed.startsWith("data:")) continue;
 
-        const data = trimmed.slice(6);
-        if (data === "[DONE]") continue;
+        const data = trimmed.slice(5).trimStart();
+        if (data === "[DONE]") {
+          completed = true;
+          continue;
+        }
 
+        let parsed;
         try {
-          const parsed = JSON.parse(data);
-          const delta = parsed.choices?.[0]?.delta;
+          parsed = JSON.parse(data);
+        } catch (error) {
+          log.debug("SSE line parse failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          continue;
+        }
+        if (options.requireCompletion && parsed?.error) {
+          if (parsed.error === "budget_limit_reached") {
+            throw new Error(
+              "The Triggerfish Gateway budget ran out during this reply.",
+            );
+          }
+          throw new ProviderStreamInterrupted(
+            new Error("The gateway sent a stream error."),
+          );
+        }
+        if (parsed) {
+          const delta = parsed.choices?.[0]?.delta ??
+            parsed.choices?.[0]?.message;
           // Reasoning rides a separate field so downstream code can route it
           // to a thinking UI surface without polluting the visible response
           // stream. Two spellings are in the wild for the same thing:
@@ -73,6 +110,8 @@ export async function* parseSseStream(
               const idx = tc.index ?? 0;
               const existing = toolCallAccum.get(idx);
               if (existing) {
+                existing.id ??= tc.id;
+                if (tc.function?.name) existing.name += tc.function.name;
                 if (tc.function?.arguments) {
                   existing.arguments += tc.function.arguments;
                 }
@@ -92,17 +131,16 @@ export async function* parseSseStream(
             inputTokens = parsed.usage.prompt_tokens ?? 0;
             outputTokens = parsed.usage.completion_tokens ?? 0;
           }
-        } catch (parseErr: unknown) {
-          log.debug("SSE line parse failed", {
-            error: parseErr instanceof Error
-              ? parseErr.message
-              : String(parseErr),
-          });
         }
       }
     }
   } finally {
     reader.releaseLock();
+  }
+  if (options.requireCompletion && !completed) {
+    throw new ProviderStreamInterrupted(
+      new Error("The gateway stream ended early."),
+    );
   }
 
   // Assemble accumulated tool calls into OpenAI format.

@@ -204,6 +204,15 @@ export interface WorkflowEvent {
   readonly timestamp: string;
 }
 
+/** Structural execution log entry persisted with an approved run receipt. */
+export interface WorkflowRunStep {
+  readonly taskIndex: number;
+  readonly taskName: string;
+  readonly status: "running" | "completed" | "failed" | "skipped";
+  readonly timestamp: string;
+  readonly duration?: number;
+}
+
 /** State of a single workflow execution. */
 export interface WorkflowRunState {
   readonly id: string;

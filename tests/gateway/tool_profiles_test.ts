@@ -218,10 +218,11 @@ Deno.test("exec_file does not include run_command", () => {
   );
 });
 
-Deno.test("exec_command only includes run_command", () => {
-  const tools = TOOL_GROUPS.exec_command();
-  assertEquals(tools.length, 1, "exec_command should have exactly 1 tool");
-  assertEquals(tools[0].name, "run_command");
+Deno.test("exec_command includes the registered command tools", () => {
+  assertEquals(TOOL_GROUPS.exec_command().map((tool) => tool.name).sort(), [
+    "nmap_scan",
+    "run_command",
+  ]);
 });
 
 // ─── run_command exclusion from restricted profiles ─────────────────────────

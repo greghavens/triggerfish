@@ -5,9 +5,20 @@ const route = new AsyncLocalStorage<{
   session: object;
   endpoint: object;
   current: () => boolean;
+  supportsInteractiveCredentials: boolean;
 }>();
 const inProcess = () => true;
 const otherSession = () => false;
+const sessionBindings = new WeakMap<object, object>();
+
+/** Network adapters keep the owner binding of the session they wrap. */
+export function preserveChatSocketBinding<T extends object>(
+  session: object,
+  adapter: T,
+): T {
+  sessionBindings.set(adapter, sessionBindings.get(session) ?? session);
+  return adapter;
+}
 
 export function withChatSocket<T>(
   session: object,
@@ -15,9 +26,15 @@ export function withChatSocket<T>(
   connected: () => boolean,
   handle: () => T,
   endpoint: object = connected,
+  supportsInteractiveCredentials = false,
 ): T {
   return route.run(
-    { session, endpoint, current: () => authenticated && connected() },
+    {
+      session: sessionBindings.get(session) ?? session,
+      endpoint,
+      current: () => authenticated && connected(),
+      supportsInteractiveCredentials,
+    },
     handle,
   );
 }
@@ -31,7 +48,9 @@ export function socketPermitsOwnerTools(session?: object): boolean {
 export function captureOwnerSocket(session?: object): () => boolean {
   const bound = route.getStore();
   if (!bound) return inProcess;
-  if (session && session !== bound.session) return otherSession;
+  if (session && (sessionBindings.get(session) ?? session) !== bound.session) {
+    return otherSession;
+  }
   return bound.current;
 }
 
@@ -42,8 +61,9 @@ export function ownerEndpointIdentity(
   lifetime: object,
 ): object | undefined {
   const bound = route.getStore();
-  if (bound && (session !== bound.session || !bound.current())) return;
-  const endpoint = bound?.endpoint ?? session;
+  const identity = sessionBindings.get(session) ?? session;
+  if (bound && (identity !== bound.session || !bound.current())) return;
+  const endpoint = bound?.endpoint ?? identity;
   let endpoints = scopedEndpoints.get(lifetime);
   if (!endpoints) {
     endpoints = new WeakMap();
@@ -55,4 +75,14 @@ export function ownerEndpointIdentity(
     endpoints.set(endpoint, token);
   }
   return token;
+}
+
+/** Compare endpoints across authenticated messages without exposing the socket. */
+export function authenticatedChatEndpoint(): object | undefined {
+  const bound = route.getStore();
+  return bound?.current() ? bound.endpoint : undefined;
+}
+
+export function chatSupportsInteractiveCredentials(): boolean {
+  return route.getStore()?.supportsInteractiveCredentials === true;
 }

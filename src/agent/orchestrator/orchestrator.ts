@@ -31,7 +31,7 @@ import type {
 import { canFlowTo } from "../../core/types/classification.ts";
 import type { SessionId } from "../../core/types/session.ts";
 import { createLogger } from "../../core/logger/mod.ts";
-import type { LlmProvider } from "../llm.ts";
+import type { LlmProvider, LlmUsage } from "../llm.ts";
 import { createCompactor } from "../compactor/compactor.ts";
 import type { Compactor } from "../compactor/compactor.ts";
 import type { PlanManager } from "../plan/plan.ts";
@@ -82,6 +82,26 @@ export {
 export interface TokenAccumulator {
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens?: number;
+  reasoningTokens?: number;
+  reportedCostUsd?: number;
+}
+
+/** Add the usage reported by one model call to a turn. */
+export function addModelUsage(total: TokenAccumulator, usage: LlmUsage): void {
+  total.inputTokens += usage.inputTokens;
+  total.outputTokens += usage.outputTokens;
+  for (
+    const field of [
+      "cachedInputTokens",
+      "reasoningTokens",
+      "reportedCostUsd",
+    ] as const
+  ) {
+    if (usage[field] !== undefined) {
+      total[field] = (total[field] ?? 0) + usage[field];
+    }
+  }
 }
 
 /** Shared orchestrator state passed to extracted helpers. */

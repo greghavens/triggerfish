@@ -93,6 +93,31 @@ export function namedConversations(baseDir: string) {
   }
 
   return {
+    readModel(sessionKey: string): string | undefined {
+      return use((db) => {
+        const row = db.prepare(
+          "SELECT data FROM named_records WHERE collection='chat_model' AND id=?",
+        ).get(sessionKey);
+        return row && JSON.parse(String(row.data)) as string;
+      }, undefined);
+    },
+    saveModel(sessionKey: string, reference: string | undefined) {
+      use(
+        (db) => {
+          if (reference === undefined) {
+            db.prepare(
+              "DELETE FROM named_records WHERE collection='chat_model' AND id=?",
+            ).run(sessionKey);
+          } else {
+            db.prepare(
+              "INSERT INTO named_records (collection,id,data) VALUES ('chat_model',?,?) ON CONFLICT(collection,id) DO UPDATE SET data=excluded.data",
+            ).run(sessionKey, JSON.stringify(reference));
+          }
+        },
+        undefined,
+        true,
+      );
+    },
     read(id: string) {
       return use((db) => load(db, id), undefined);
     },

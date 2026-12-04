@@ -32,6 +32,8 @@ const KNOWN_COMMANDS = new Set([
   "config",
   "dive",
   "patrol",
+  "project",
+  "prompt",
   "tidepool",
   "uninstall",
   "update",
@@ -67,6 +69,31 @@ export function parseCommand(
   // Handle special flags first
   if (args.includes("--version")) {
     return { command: "version", flags };
+  }
+
+  if (args[0] === "prompt" || args[0] === "project") {
+    const command = args[0];
+    const positional: string[] = [];
+    let literal = false;
+    for (const arg of args.slice(1)) {
+      if (!literal && arg === "--") {
+        literal = true;
+      } else if (!literal && arg.startsWith("--")) {
+        const split = arg.indexOf("=");
+        if (split < 0) flags[arg.slice(2)] = true;
+        else flags[arg.slice(2, split)] = arg.slice(split + 1);
+      } else {
+        positional.push(arg);
+      }
+    }
+    if (command === "prompt") {
+      if (positional.length) flags.text = positional.join(" ");
+      return { command, flags };
+    }
+    const [subcommand, project, worktree] = positional;
+    if (project) flags.project = project;
+    if (worktree) flags.worktree = worktree;
+    return { command, subcommand, flags };
   }
 
   // Extract flags from args (supports --key and --key=value)
@@ -118,6 +145,8 @@ export function parseCommand(
       flags["secret_value"] = positional.slice(3).join(" ");
     } else if (sub === "get-secret" && positional.length >= 3) {
       flags["secret_key"] = positional[2];
+    } else if (sub === "authorize-connector" && positional.length === 3) {
+      flags.connector_id = positional[2];
     }
     return { command, subcommand: sub, flags };
   }
@@ -211,6 +240,8 @@ CONFIG SUBCOMMANDS:
   config set <key> <value>                 Set a config value (dotted YAML path)
   config get <key>                         Get a config value
   config validate                          Validate configuration
+  config reload-models                     Validate and reload gateway model routing
+  config authorize-connector <id>           Authorize a configured MCP device application
   config add-channel [type]                Add a channel (telegram, slack, discord, etc.)
   config add-plugin [name]                 Add a plugin (obsidian)
   config set-secret <key> <value>          Store a secret in OS keychain
@@ -262,6 +293,8 @@ EXAMPLES:
 
 const HELP_EXAMPLES_OPS =
   `  triggerfish dive                                  # Interactive setup
+  triggerfish prompt --project=<id> -- <text>       # Run one coding turn
+  triggerfish project <action> [project] [worktree]  # Manage configured projects
   triggerfish run                                   # Run gateway in foreground
   triggerfish start                                 # Install and start daemon
   triggerfish stop                                  # Stop the daemon

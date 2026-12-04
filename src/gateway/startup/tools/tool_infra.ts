@@ -11,7 +11,6 @@
 import type { BootstrapResult } from "../bootstrap.ts";
 import type { CoreInfraResult } from "../infra/core_infra.ts";
 import { buildIntegrationExecutors } from "../services/integration_init.ts";
-import { createWorkflowRunRegistry } from "../../../workflow/mod.ts";
 
 // Re-export types and functions from sub-modules
 export type { TidepoolToolsRef, ToolInfraResult } from "./tool_infra_types.ts";
@@ -62,7 +61,7 @@ export async function initializeToolInfrastructure(
     baseDeps,
     () => integrations.skillContextTracker.getActive()?.networkDomains ?? null,
   );
-  const workflowRunRegistry = createWorkflowRunRegistry();
+  const { workflowRunRegistry } = coreInfra;
   const pluginRegistry = await initializePlugins(
     bootstrap.config,
     () => baseDeps.state.session.taint,

@@ -3,6 +3,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "@std/path";
 import type { HookRunner } from "./hooks/hook_types.ts";
+import { withNonOutputHooks } from "./hooks/hook_runner.ts";
 
 export interface ReviewedToolRule {
   readonly effect: "ask" | "block";
@@ -227,8 +228,7 @@ function applyReviewedRules(
     readonly rule: ReviewedToolRule | null;
   }[],
 ): HookRunner {
-  return {
-    ...hooks,
+  return withNonOutputHooks(hooks, {
     async evaluateHook(hook, context) {
       const base = await hooks.evaluateHook(hook, context);
       if (
@@ -274,5 +274,5 @@ function applyReviewedRules(
         return { ...base, allowed: false, action: "BLOCK", ruleId: null };
       }
     },
-  };
+  });
 }

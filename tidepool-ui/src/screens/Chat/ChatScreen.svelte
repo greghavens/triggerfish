@@ -2,10 +2,9 @@
   import StatusBar from "./StatusBar.svelte";
   import MessageList from "./MessageList.svelte";
   import ChatInput from "./ChatInput.svelte";
-  import CanvasPanel from "./Canvas/CanvasPanel.svelte";
-  import { getCanvasVisible } from "../../lib/stores/canvas.svelte.js";
   import { closeSideQuestions, getSideQuestions, sendMessage } from "../../lib/stores/chat.svelte.js";
 
+  let question = $state("");
   const side = $derived(getSideQuestions());
 </script>
 
@@ -13,11 +12,6 @@
   <div class="chat-main">
     <StatusBar />
     <MessageList />
-    {#if !side.visible}
-      <button class="open-side-questions" onclick={() => sendMessage("/btw")}>
-        Side questions
-      </button>
-    {/if}
     {#if side.visible}
       <section class="side-questions" aria-label="Side question history">
         <header>
@@ -27,6 +21,15 @@
           {/if}
           <button onclick={closeSideQuestions}>Close history</button>
         </header>
+        <form onsubmit={(event) => {
+          event.preventDefault();
+          if (!question.trim() || side.running) return;
+          sendMessage("/btw " + question.trim());
+          question = "";
+        }}>
+          <label>Side question <input bind:value={question} required /></label>
+          <button type="submit" disabled={side.running || !question.trim()}>Ask</button>
+        </form>
         {#if side.status}<p role="status">{side.status}</p>{/if}
         {#each side.entries as entry}
           <p><strong>{entry.question}</strong></p>
@@ -36,14 +39,13 @@
     {/if}
     <ChatInput />
   </div>
-  {#if getCanvasVisible()}
-    <CanvasPanel />
-  {/if}
 </div>
 
 <style>
   .chat-screen {
     height: 100%;
+    flex: 1;
+    min-width: 0;
     display: flex;
   }
 
@@ -52,11 +54,6 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
-  }
-
-  .open-side-questions {
-    align-self: flex-start;
-    margin: 0 16px;
   }
 
   .side-questions {

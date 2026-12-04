@@ -1,6 +1,6 @@
 <script lang="ts">
   import Nav from "./Nav.svelte";
-  import ChatScreen from "./screens/Chat/ChatScreen.svelte";
+  import ChatsScreen from "./screens/Chat/ChatsScreen.svelte";
   import AgentsScreen from "./screens/Agents/AgentsScreen.svelte";
   import SentinelScreen from "./screens/Sentinel/SentinelScreen.svelte";
   import WorkflowsScreen from "./screens/Workflows/WorkflowsScreen.svelte";
@@ -20,12 +20,13 @@
   const modal = $derived(getModalKind());
 </script>
 
-<Nav />
+<div class="app-sidebar">
+  <Nav />
+</div>
 
 <main class="screens">
-  {#if screen === "chat"}
-    <ChatScreen />
-  {:else if screen === "agents"}
+  <div class="chat-view" hidden={screen !== "chat"}><ChatsScreen /></div>
+  {#if screen === "agents"}
     <AgentsScreen />
   {:else if screen === "sentinel"}
     <SentinelScreen />
@@ -55,7 +56,10 @@
 {/if}
 
 <style>
+  .app-sidebar { flex: 0 0 var(--nav-width); min-width: 0; height: 100%; display: flex; flex-direction: column; background: var(--bg2); border-right: 1px solid var(--border); }
+  .chat-view { height: 100%; }
   .screens {
+    min-width: 0;
     flex: 1;
     position: relative;
     overflow: hidden;

@@ -10,7 +10,11 @@
 
 import type { ClassificationLevel } from "../core/types/classification.ts";
 import type { SecretStore } from "../core/secrets/keychain/keychain.ts";
-import type { McpClient, McpToolDefinition } from "./client/protocol.ts";
+import type {
+  McpClient,
+  McpInitializeResult,
+  McpToolDefinition,
+} from "./client/protocol.ts";
 import type { McpServer } from "./gateway/gateway.ts";
 import type { Transport } from "./client/transport.ts";
 
@@ -21,6 +25,10 @@ export interface McpServerConfig {
   readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   readonly url?: string;
+  readonly transport?: "streamable_http";
+  readonly oauth?:
+    import("../core/model_connection_config.ts").ProviderOAuthConfig;
+  readonly bearerTokenRef?: string;
   readonly apiKeyRef?: string;
   readonly additionalInventoryReads?: readonly string[];
   readonly inventoryWriteRequests?: Readonly<Record<string, string>>;
@@ -58,6 +66,7 @@ export interface ConnectedMcpServer {
   readonly id: string;
   readonly classification: ClassificationLevel | undefined;
   readonly tools: readonly McpToolDefinition[];
+  readonly initialization?: McpInitializeResult;
   readonly server: McpServer;
   readonly client: McpClient;
   readonly transport: Transport;

@@ -9,7 +9,7 @@
 import type { ScreenManager } from "../../terminal/screen.ts";
 import { BOLD, GREEN, RESET } from "../render/ansi.ts";
 import type { Spinner } from "../render/spinner.ts";
-import { createThinkingFilter } from "../thinking/think_filter.ts";
+import { createThinkingFilter } from "../../../core/streaming/think_filter.ts";
 
 // ─── State ───────────────────────────────────────────────────────────────────
 

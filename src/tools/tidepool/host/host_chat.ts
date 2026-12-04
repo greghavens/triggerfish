@@ -13,8 +13,13 @@ import type { createSentinelSocketMode } from "../../../gateway/sentinel_socket_
 import { createSideQuestionSocket } from "../../../gateway/side_question.ts";
 import type { createOwnerQuestionSocket } from "../../../gateway/owner_question.ts";
 import type { MessageContent } from "../../../core/image/content.ts";
+import { parseChatContent } from "../../../core/image/content.ts";
 import { trySendSocketPayload } from "./host_broadcast.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
+import {
+  authenticatedChatEndpoint,
+  captureOwnerSocket,
+} from "../../../core/owner_socket.ts";
 
 const log = createLogger("tidepool-chat");
 
@@ -46,6 +51,50 @@ export function dispatchClientChatMessage(
     ? rawData
     : new TextDecoder().decode(rawData as ArrayBuffer);
   const msg = JSON.parse(text) as ChatClientMessage;
+  if (msg.type === "coding") {
+    const send = (
+      event: import("../../../core/types/chat_event.ts").ChatEvent | {
+        type: "turn_end";
+      },
+    ) =>
+      trySendSocketPayload(
+        ctx.socket,
+        JSON.stringify({ ...event, topic: "coding" }),
+      );
+    if (
+      msg.request && typeof msg.request === "object" &&
+      "action" in msg.request &&
+      msg.request.action === "steer" && authenticatedChatEndpoint() &&
+      ctx.ref.current
+    ) {
+      void ctx.chatSession.executeCodingAction?.(
+        msg.request,
+        send,
+        ctx.ref.current.signal,
+      );
+      return;
+    }
+    if (
+      !authenticatedChatEndpoint() || ctx.ref.current ||
+      ctx.sentinelMode?.active || !ctx.chatSession.executeCodingAction
+    ) {
+      send({ type: "error", message: "Project action unavailable." });
+      send({ type: "turn_end" });
+      return;
+    }
+    const controller = new AbortController();
+    ctx.ref.current = controller;
+    ctx.chatSession.executeCodingAction(msg.request, send, controller.signal)
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          send({ type: "error", message: "Project action failed." });
+        }
+      }).finally(() => {
+        if (ctx.ref.current === controller) ctx.ref.current = null;
+        send({ type: "turn_end" });
+      });
+    return;
+  }
   const side = ctx.ref.side ??= createSideQuestionSocket(
     undefined,
     () => undefined,
@@ -146,21 +195,23 @@ export function dispatchClientChatMessage(
     });
     return;
   }
-  if (msg.type === "message" && isNonEmptyContent(msg.content)) {
+  if (msg.type === "message") {
+    const content = parseChatContent(msg.content);
+    if (!content) {
+      trySendSocketPayload(ctx.socket, JSON.stringify({
+        type: "error",
+        message: "Enter a message or attach up to 16 files totaling 10 MB.",
+      }));
+      trySendSocketPayload(ctx.socket, JSON.stringify({ type: "turn_end" }));
+      return;
+    }
     void executeAgentTurnFromSocket(
-      msg.content,
+      content,
       ctx,
       msg.supportsOwnerQuestions === true,
+      msg.streamReplies === true,
     );
   }
-}
-
-/** Check whether message content is non-empty (string or non-empty array). */
-function isNonEmptyContent(content: MessageContent): boolean {
-  return (
-    typeof content === "string" ||
-    (Array.isArray(content) && content.length > 0)
-  );
 }
 
 /** Handle a cancel message by aborting the current agent turn. */
@@ -179,6 +230,7 @@ async function executeAgentTurnFromSocket(
   content: MessageContent,
   ctx: ChatDispatchContext,
   supportsOwnerQuestions: boolean,
+  streamReplies: boolean,
 ): Promise<void> {
   if (ctx.ref.current) return;
   const controller = new AbortController();
@@ -192,8 +244,24 @@ async function executeAgentTurnFromSocket(
   try {
     const handled = await ctx.sentinelMode?.handle(content, send, signal);
     if (!handled && !signal.aborted) {
+      const current = captureOwnerSocket(ctx.chatSession);
+      const onReplyChunk = streamReplies && authenticatedChatEndpoint()
+        ? (text: string) => {
+          if (current() && !signal.aborted) {
+            send({ type: "response_chunk", text, done: false });
+          }
+        }
+        : undefined;
       const turn = () =>
-        ctx.chatSession.executeAgentTurn(content, send, signal);
+        ctx.chatSession.executeAgentTurn(
+          content,
+          (event) => {
+            // The final response replaces the live preview in these clients.
+            if (!onReplyChunk || event.type !== "response_chunk") send(event);
+          },
+          signal,
+          onReplyChunk,
+        );
       if (ctx.questions && supportsOwnerQuestions) {
         await ctx.questions.run(send, signal, turn);
       } else await turn();

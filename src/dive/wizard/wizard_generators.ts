@@ -1,3 +1,4 @@
+import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
 /**
  * Pure functions for generating config files from wizard answers.
  *
@@ -20,9 +21,27 @@ import type {
 /** Build the providers section of the config from wizard answers. */
 function buildProviderConfigSection(
   answers: WizardAnswers,
-): Record<string, Record<string, string>> {
-  const providers: Record<string, Record<string, string>> = {};
-  if (answers.provider === "triggerfish") {
+): Record<string, ProviderConnectionConfig> {
+  const providers: Record<string, ProviderConnectionConfig> = {};
+  for (
+    const [name, connection] of Object.entries(
+      answers.additionalProviders ?? {},
+    )
+  ) {
+    providers[name] = {
+      ...connection,
+      ...(connection.apiKey && !connection.apiKey.startsWith("secret:") &&
+        { apiKey: `secret:provider:${name}:apiKey` }),
+    };
+  }
+  if (answers.providerConnection) {
+    const connection = answers.providerConnection;
+    providers[answers.provider] = {
+      ...connection,
+      ...(connection.apiKey && !connection.apiKey.startsWith("secret:") &&
+        { apiKey: `secret:provider:${answers.provider}:apiKey` }),
+    };
+  } else if (answers.provider === "triggerfish") {
     const cfg: Record<string, string> = {};
     if (answers.gatewayUrl.length > 0) {
       cfg["gatewayUrl"] = answers.gatewayUrl;

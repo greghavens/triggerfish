@@ -6,6 +6,7 @@
 
 import { createKeychain } from "../../core/secrets/keychain/keychain.ts";
 import type { SecretStore } from "../../core/secrets/keychain/keychain.ts";
+import { storeGatewayConnection } from "../gateway_connection.ts";
 import type { WizardAnswers } from "./wizard_types.ts";
 
 /**
@@ -32,8 +33,25 @@ export async function storeWizardSecrets(
     stored.push(key);
   }
 
+  const connections = {
+    ...answers.additionalProviders,
+    ...(answers.providerConnection &&
+      { [answers.provider]: answers.providerConnection }),
+  };
+  for (const [provider, connection] of Object.entries(connections)) {
+    const saved = await storeGatewayConnection({
+      provider,
+      model: connection.model ?? "",
+      connection,
+    }, s);
+    if (saved.apiKey !== connection.apiKey) {
+      stored.push(`provider:${provider}:apiKey`);
+    }
+  }
+
   // Provider API key
   if (
+    !answers.providerConnection &&
     answers.apiKey.length > 0 &&
     answers.provider !== "ollama" &&
     answers.provider !== "lmstudio" &&

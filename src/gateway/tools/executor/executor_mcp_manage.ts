@@ -51,6 +51,10 @@ export interface McpManageContext {
     readonly classification?: ClassificationLevel;
     readonly tools: readonly string[];
   } | undefined;
+  readonly readConnectorCatalog?: (
+    id: string,
+    current: () => boolean,
+  ) => Promise<string>;
 }
 
 function configServers(
@@ -697,6 +701,20 @@ export function createMcpManageExecutor(
           input,
           context?.isCurrentInteractiveOwner,
         );
+      case "catalog": {
+        const owner = context?.isCurrentInteractiveOwner;
+        if (
+          !owner?.() || typeof serverId !== "string" ||
+          !serverIdPattern.test(serverId) || !ctx.readConnectorCatalog
+        ) {
+          return "Error: Select a connected server from the owner session.";
+        }
+        try {
+          return await ctx.readConnectorCatalog(serverId, owner);
+        } catch {
+          return "Error: MCP catalog discovery failed.";
+        }
+      }
       default:
         return `Error: Unknown action "${action}". Valid actions: list, create, add, replace, update, remove, enable, disable, status, creation_status, lifecycle_status, tools, refresh_tools.`;
     }

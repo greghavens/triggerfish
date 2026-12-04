@@ -81,6 +81,18 @@ function buildCommandDispatchMap(
       await runChat();
     },
     config: async () => {
+      if (ctx.subcommand === "reload-models") {
+        const { runCodingCommand } = await import("./commands/coding.ts");
+        await runCodingCommand("reload_models", ctx.flags);
+        return;
+      }
+      if (ctx.subcommand === "authorize-connector") {
+        const { authorizeConnector } = await import(
+          "./commands/authorize_connector.ts"
+        );
+        await authorizeConnector(ctx.flags);
+        return;
+      }
       const { dispatchConfigCommand } = await import("./config/config.ts");
       await dispatchConfigCommand(ctx.subcommand, ctx.flags);
     },
@@ -102,6 +114,14 @@ function buildCommandDispatchMap(
     },
     dive: () => launchDiveWizard(ctx.flags),
     patrol: () => launchPatrolDiagnostics(),
+    project: async () => {
+      const { runCodingCommand } = await import("./commands/coding.ts");
+      await runCodingCommand(ctx.subcommand ?? "list", ctx.flags);
+    },
+    prompt: async () => {
+      const { runCodingCommand } = await import("./commands/coding.ts");
+      await runCodingCommand("run", ctx.flags);
+    },
     run: async () => {
       const { runStart } = await import("../gateway/startup/startup.ts");
       await runStart();
@@ -191,9 +211,9 @@ async function main(): Promise<void> {
 if (import.meta.main) {
   // Force-exit after completion to prevent Deno from hanging on Windows due to
   // stdin raw-mode handles left open by interactive prompts (Cliffy). Without
-  // Deno.exit(0), the process lingers for minutes after "Daemon restarted" is
+  // an explicit Deno.exit, the process can linger after "Daemon restarted" is
   // printed on Windows because the TTY handle is never fully released.
-  main().then(() => Deno.exit(0)).catch((err) => {
+  main().then(() => Deno.exit(Deno.exitCode)).catch((err) => {
     log.error("Fatal startup error", { operation: "main", err });
     console.error("Fatal error:", err);
     Deno.exit(1);

@@ -1,7 +1,6 @@
-import { monitorProviderRegistry } from "../../../agent/providers/monitoring.ts";
+import type { LlmProviderRegistry } from "../../../core/types/llm.ts";
 import { createApprovalAdvisor } from "../../../core/policy/approval_advice.ts";
 import { withReviewedToolRules } from "../../../core/policy/reviewed_tool_rules.ts";
-import { enableLiveProviderRoutes } from "../../../agent/providers/live_routes.ts";
 /**
  * Persistent storage, session infrastructure, and LLM provider initialization.
  *
@@ -22,9 +21,6 @@ import { createNotificationService } from "../../notifications/notifications.ts"
 import { createTriggerStore } from "../../../scheduler/triggers/store.ts";
 import { createMessageStore } from "../../../core/conversation/mod.ts";
 import { createLineageStore } from "../../../core/session/lineage.ts";
-import { createProviderRegistry } from "../../../agent/llm.ts";
-import { loadProvidersFromConfig } from "../../../agent/providers/config.ts";
-import type { ModelsConfig } from "../../../agent/providers/config.ts";
 import { createPolicyEngine } from "../../../core/policy/engine.ts";
 import {
   createDefaultRules,
@@ -80,18 +76,8 @@ export function initializeLlmProviders(
   config: TriggerFishConfig,
   log: ReturnType<typeof createLogger>,
   baseDir: string,
+  registry: LlmProviderRegistry,
 ) {
-  const { registry: providers, retryPolicy } = monitorProviderRegistry(
-    createProviderRegistry(),
-    baseDir,
-  );
-  const models = config.models as ModelsConfig;
-  loadProvidersFromConfig(models, providers, retryPolicy);
-  const registry = enableLiveProviderRoutes(
-    providers,
-    baseDir,
-    models.live_route_allowlists,
-  );
   if (!registry.getDefault()) {
     log.error("No LLM provider configured. Check triggerfish.yaml.");
     Deno.exit(1);
@@ -110,7 +96,7 @@ export function initializeLlmProviders(
     reviewApprovalAdvice: createApprovalAdvisor(
       baseDir,
       registry,
-      models.live_route_allowlists,
+      config.models.live_route_allowlists,
     ),
     toolApprovalInbox: createToolApprovalService(
       join(baseDir, "tool-approvals.db"),

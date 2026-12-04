@@ -3,35 +3,33 @@
   import WorkflowList from "./WorkflowList.svelte";
   import WorkflowDetail from "./WorkflowDetail.svelte";
   import RunCard from "./RunCard.svelte";
+  import RunHistory from "./RunHistory.svelte";
   import ScheduleDialog from "./ScheduleDialog.svelte";
   import {
     getWorkflows,
     getActiveRuns,
-    requestWorkflowList,
-    requestActiveRuns,
+    getSelectedWorkflow,
     requestWorkflowDetail,
+    getWorkflowView,
     subscribeLive,
     unsubscribeLive,
   } from "../../lib/stores/workflows.svelte.js";
-  import { onDestroy } from "svelte";
+  import { isConnected, offTopic, onTopic } from "../../lib/stores/websocket.svelte.js";
 
-  let selectedName: string | null = $state(null);
+  const selectedName = $derived(getSelectedWorkflow());
   let schedulingName: string | null = $state(null);
 
   onMount(() => {
-    requestWorkflowList();
-    requestActiveRuns();
-    subscribeLive();
+    const reconnect = (message: Record<string, unknown>) => {
+      if (message.type === "ws_connected") subscribeLive();
+    };
+    onTopic("shell", reconnect);
+    if (isConnected()) subscribeLive();
+    return () => {
+      offTopic("shell", reconnect);
+      unsubscribeLive();
+    };
   });
-
-  onDestroy(() => {
-    unsubscribeLive();
-  });
-
-  function handleSelect(name: string): void {
-    selectedName = name;
-    requestWorkflowDetail(name);
-  }
 
   function handleSchedule(name: string): void {
     schedulingName = name;
@@ -39,18 +37,6 @@
 </script>
 
 <div class="workflows-screen">
-  <div class="wf-sidebar">
-    <div class="sidebar-header">
-      <h2>Workflows</h2>
-    </div>
-    <WorkflowList
-      workflows={getWorkflows()}
-      {selectedName}
-      onselect={handleSelect}
-      onschedule={handleSchedule}
-    />
-  </div>
-
   <div class="wf-main">
     {#if getActiveRuns().length > 0}
       <div class="runs-section">
@@ -66,10 +52,14 @@
     <div class="detail-section">
       {#if selectedName}
         <WorkflowDetail name={selectedName} onschedule={handleSchedule} />
+      {:else if getWorkflowView() === "saved"}
+        <section aria-label="Saved workflows">
+          <h2>Saved workflows</h2>
+          <WorkflowList workflows={getWorkflows()} {selectedName}
+            onselect={requestWorkflowDetail} onschedule={handleSchedule} />
+        </section>
       {:else}
-        <div class="detail-placeholder">
-          <p>Select a workflow to view details</p>
-        </div>
+        <RunHistory />
       {/if}
     </div>
   </div>
@@ -88,25 +78,7 @@
     display: flex;
   }
 
-  .wf-sidebar {
-    width: 300px;
-    min-width: 240px;
-    border-right: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    background: var(--bg2);
-  }
-
-  .sidebar-header {
-    padding: 16px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .sidebar-header h2 {
-    font-size: 16px;
-    font-weight: 600;
-  }
-
+  h2 { margin: 0; padding: 16px; font-size: 16px; }
   .wf-main {
     flex: 1;
     display: flex;
@@ -139,14 +111,7 @@
 
   .detail-section {
     flex: 1;
-    overflow: hidden;
+    overflow: auto;
   }
 
-  .detail-placeholder {
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--fg3);
-  }
 </style>

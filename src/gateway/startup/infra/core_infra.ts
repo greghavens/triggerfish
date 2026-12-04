@@ -29,7 +29,10 @@ import type { createLogger } from "../../../core/logger/mod.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import type { createPairingService } from "../../../channels/pairing.ts";
 import type { createPersistentCronManager } from "../../../scheduler/cron/cron.ts";
+import { openSchedulerCronAdmissions } from "../../../scheduler/cron/admissions.ts";
+import { join } from "@std/path";
 import { createSchedulerService } from "../../../scheduler/service.ts";
+import { createWorkflowRunRegistry } from "../../../workflow/registry.ts";
 import type { createEnhancedSessionManager } from "../../sessions.ts";
 import type { createNotificationService } from "../../notifications/notifications.ts";
 import type { createTriggerStore } from "../../../scheduler/triggers/store.ts";
@@ -79,6 +82,7 @@ export interface CoreInfraResult {
   readonly toolFloorRegistry: ReturnType<typeof createToolFloorRegistry>;
   readonly schedulerConfig: ReturnType<typeof buildSchedulerConfig>;
   readonly schedulerService: ReturnType<typeof createSchedulerService>;
+  readonly workflowRunRegistry: ReturnType<typeof createWorkflowRunRegistry>;
   readonly schedulerGoalCommand?: (
     command: string,
     ceiling: ClassificationLevel,
@@ -149,6 +153,7 @@ export function buildSchedulerInfrastructure(
       )
       : undefined,
   );
+  const workflowRunRegistry = createWorkflowRunRegistry();
   const factory = createOrchestratorFactory(
     config,
     baseDir,
@@ -160,8 +165,14 @@ export function buildSchedulerInfrastructure(
     coreInfra.toolFloorRegistry,
     undefined,
     schedulerGoals,
+    workflowRunRegistry,
   );
-  const schedulerConfig = buildSchedulerConfig(config, baseDir, factory);
+  const schedulerConfig = {
+    ...buildSchedulerConfig(config, baseDir, factory),
+    cronAdmissions: openSchedulerCronAdmissions(
+      join(baseDir, "scheduler-cron-admissions.db"),
+    ),
+  };
   const gatewayServerRef: GatewayServerRef = { value: null };
   const tidepoolHostRef: TidepoolHostRef = { value: null };
   const deferredMemoryCheck = createDeferredMemoryCheck();
@@ -198,6 +209,7 @@ export function buildSchedulerInfrastructure(
     factory,
     schedulerConfig,
     schedulerService,
+    workflowRunRegistry,
     schedulerGoalCommand: schedulerGoals?.runCommand,
     gatewayServerRef,
     tidepoolHostRef,

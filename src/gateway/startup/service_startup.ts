@@ -1,3 +1,6 @@
+import { createCodingProjects } from "../coding_projects.ts";
+import { createModelManagement } from "./services/model_management.ts";
+import { captureOwnerSocket } from "../../core/owner_socket.ts";
 import { bindModelCallScope } from "../../agent/providers/monitoring.ts";
 import {
   createSentinelFindingDelivery,
@@ -99,6 +102,8 @@ import {
   wrapChatSessionForTidepool,
 } from "./services/chat_session.ts";
 import { registerTidepoolTopicHandlers } from "./services/tidepool_topics.ts";
+import { resolveConfigPath } from "../../cli/config/paths.ts";
+import { registerTidepoolChats } from "./services/tidepool_chats.ts";
 import {
   createTidepoolManagementHandler,
   currentManagementConfirmation,
@@ -173,7 +178,70 @@ export function buildMainChatSession(
   if (goalWorkflowMonitor) {
     goalWorkflowMonitor.stop = workflows.startGoalEnrollmentMonitor().stop;
   }
+  const executeProject = createCodingProjects(
+    bootstrap.baseDir,
+    bootstrap.config.coding_projects ?? {},
+    coreInfra.factory,
+    toolInfra.registry,
+    coreInfra.storage,
+    bootstrap.config.models.live_route_allowlists,
+  );
+  const models = createModelManagement(
+    bootstrap.baseDir,
+    bootstrap.config,
+    toolInfra.registry,
+    toolInfra.mainKeychain,
+  );
   return assembleChatSession({
+    executeCodingAction: async (input, send, signal) => {
+      if (
+        input && typeof input === "object" && "action" in input &&
+        input.action === "reconnect_connector"
+      ) {
+        const current = captureOwnerSocket();
+        if (!current() || signal?.aborted) return;
+        if (
+          "id" in input && typeof input.id === "string" &&
+          toolInfra.mcpWiring?.reconnectHttpConnector(input.id)
+        ) {
+          send({
+            type: "coding_result",
+            project: "",
+            text: "Connector reconnect initiated.",
+          });
+        } else {send({
+            type: "error",
+            message: "The configured HTTP connector is unavailable.",
+          });}
+        return;
+      }
+      if (
+        !input || typeof input !== "object" || !("action" in input) ||
+        input.action !== "reload_models"
+      ) {
+        await executeProject(input, send, signal);
+        return;
+      }
+      const current = captureOwnerSocket();
+      if (!current()) return;
+      try {
+        await models.reload(() => current() && !signal?.aborted);
+        if (current()) {
+          send({
+            type: "coding_result",
+            project: "",
+            text: "Model configuration reloaded.",
+          });
+        }
+      } catch {
+        if (current()) {
+          send({
+            type: "error",
+            message: "The model configuration could not be reloaded.",
+          });
+        }
+      }
+    },
     customToolsBaseDir: bootstrap.baseDir,
     enableOwnerContextCompaction:
       bootstrap.config.owner_context_compaction === true,
@@ -385,6 +453,7 @@ export async function launchTidepoolService(
   bootstrap: BootstrapResult,
   coreInfra: CoreInfraResult,
   coordinatorState?: SentinelCoordinatorLookup,
+  port?: number,
 ) {
   const tidepoolChatSession = wrapChatSessionForTidepool(
     chatSession,
@@ -398,9 +467,35 @@ export async function launchTidepoolService(
     tidepoolChatSession,
     notificationService,
     bootstrap.log,
+    port,
   );
   toolInfra.tidepoolToolsRef.value = createTidePoolTools(tidepoolHost);
   toolInfra.mcpBroadcastRefs.tidepoolHost = tidepoolHost;
+
+  registerTidepoolChats({
+    configPath: resolveConfigPath(bootstrap.baseDir),
+    onModelChanged: () => {
+      const event = { type: "model_status", provider: chatSession.providerName, model: chatSession.modelName } as const;
+      coreInfra.gatewayServerRef.value?.broadcastChatEvent(event);
+      tidepoolHost.broadcastChatEvent(event);
+    },
+    sentinelChat: tidepoolChatSession,
+    ownerChat: tidepoolChatSession,
+    storage: coreInfra.storage,
+    host: tidepoolHost,
+    baseDir: bootstrap.baseDir,
+    factory: coreInfra.factory,
+    messages: coreInfra.messageStore,
+    registry: toolInfra.registry,
+    allowlists: bootstrap.config.models.live_route_allowlists,
+    hookRunner: toolInfra.hookRunner,
+    mainModel: () => {
+      const { providerName, modelName } = chatSession;
+      return providerName === "triggerfish" && modelName === "auto"
+        ? providerName
+        : `${providerName}/${modelName}`;
+    },
+  });
 
   registerTidepoolTopicHandlers(
     tidepoolHost,

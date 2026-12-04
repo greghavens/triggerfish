@@ -8,52 +8,63 @@
  */
 
 import { createLogger } from "../../core/logger/mod.ts";
+import type {
+  LlmCompletionResult,
+  ProviderConnectionHealth,
+} from "../../core/types/llm.ts";
 import type { LlmMessage, LlmProvider, LlmStreamChunk } from "../llm.ts";
+import { ProviderHttpError } from "./retry.ts";
 import { parseSseStream } from "./sse.ts";
 import {
   buildChatRequestBody,
   buildHeaders,
   formatGatewayError,
-  isRetriableStatus,
   logBudgetHeaders,
-  MAX_RETRIES,
   parseCompletionResponse,
 } from "./triggerfish_request.ts";
 
 const log = createLogger("triggerfish-cloud");
+const defaultGatewayUrl = "https://api.trigger.fish";
 
-/**
- * Parse a response body that may be JSON or SSE-formatted.
- *
- * The Triggerfish Gateway occasionally returns SSE `data:` lines even
- * when `stream:false` was requested. When the body isn't valid JSON,
- * extract the last non-[DONE] SSE data line and parse that instead.
- */
-// deno-lint-ignore no-explicit-any
-function parsePossibleSseResponse(rawText: string): any {
-  const trimmed = rawText.trimStart();
-  if (!trimmed.startsWith("data:")) {
-    return JSON.parse(rawText);
-  }
-  log.warn(
-    "Gateway returned SSE for non-streaming request — extracting last event",
-    {
-      operation: "parsePossibleSseResponse",
-      rawLen: rawText.length,
-    },
-  );
-  const lines = rawText.split("\n");
-  let lastData: string | null = null;
-  for (const line of lines) {
-    const t = line.trim();
-    if (t.startsWith("data: ") && t !== "data: [DONE]") {
-      lastData = t.slice(6);
+async function gatewayResponseError(response: Response): Promise<Error> {
+  const body = await response.text();
+  const message = formatGatewayError(response.status, body);
+  const seconds = response.headers.get("Retry-After");
+  const retryAfter = seconds && /^\d{1,9}$/.test(seconds) ? Number(seconds) : undefined;
+  let code: unknown;
+  try { code = JSON.parse(body)?.error; } catch { /* Gateway errors can be plain text. */ }
+  const reason = code === "arc_rate_limited" ? "ARC reached its routing rate limit."
+    : code === "daily_budget_exhausted" ? "The daily usage limit was reached."
+    : code === "weekly_budget_exhausted" ? "The weekly usage limit was reached."
+    : code === "session_budget_exhausted" ? "This session reached its usage limit."
+    : response.status === 429 ? "The gateway reached a request limit."
+    : response.status === 504 ? "The selected model timed out before sending an answer."
+    : code === "arc_route_unavailable" ? "ARC could not select a model for this request."
+    : `The gateway returned HTTP ${response.status}.`;
+  const display = reason + (retryAfter ? ` Try again in ${retryAfter} seconds.` : "");
+  return new ProviderHttpError(message, response.status, display, retryAfter);
+}
+
+/** Some gateway routes return a stream for a completion request. */
+async function collectGatewayCompletion(
+  body: ReadableStream<Uint8Array>,
+): Promise<LlmCompletionResult> {
+  let content = "";
+  let reasoning = "";
+  for await (const chunk of parseSseStream(body, { requireCompletion: true })) {
+    content += chunk.text;
+    reasoning += chunk.reasoning ?? "";
+    if (chunk.done) {
+      return {
+        content,
+        toolCalls: chunk.toolCalls ?? [],
+        usage: chunk.usage ?? { inputTokens: 0, outputTokens: 0 },
+        ...(chunk.finishReason && { finishReason: chunk.finishReason }),
+        ...(reasoning && { reasoning }),
+      };
     }
   }
-  if (!lastData) {
-    throw new Error("Gateway returned SSE with no parseable data events");
-  }
-  return JSON.parse(lastData);
+  throw new Error("The gateway returned an incomplete reply.");
 }
 
 /** Configuration for the Triggerfish Gateway provider. */
@@ -64,6 +75,33 @@ export interface TriggerfishConfig {
   readonly licenseKey?: string;
   /** Maximum tokens for completion. Default: 16384 */
   readonly maxTokens?: number;
+}
+
+/** Validate the license against the same gateway that serves inference. */
+export async function checkTriggerfishGatewayLicense(
+  config: TriggerfishConfig,
+  signal = AbortSignal.timeout(3500),
+): Promise<ProviderConnectionHealth> {
+  if (!config.licenseKey) return "unauthorized";
+  const base = (config.gatewayUrl ?? defaultGatewayUrl).replace(/\/$/, "");
+  try {
+    const response = await fetch(`${base}/v1/license/validate`, {
+      headers: { authorization: `Bearer ${config.licenseKey}` },
+      redirect: "error",
+      signal,
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return [401, 402, 403].includes(response.status)
+        ? "unauthorized"
+        : "offline";
+    }
+    const payload = await response.json();
+    if (payload?.valid === true) return "authenticated";
+    return payload?.valid === false ? "unauthorized" : "offline";
+  } catch {
+    return "offline";
+  }
 }
 
 /**
@@ -80,10 +118,14 @@ export interface TriggerfishConfig {
 export function createTriggerfishProvider(
   config: TriggerfishConfig,
 ): LlmProvider {
-  const gatewayUrl = config.gatewayUrl ?? "https://api.trigger.fish";
+  const gatewayUrl = config.gatewayUrl ?? defaultGatewayUrl;
   const licenseKey = config.licenseKey ?? "";
   const maxTokens = config.maxTokens ?? 16384;
   const chatUrl = `${gatewayUrl}/v1/llm/chat`;
+  let licenseCheck: {
+    expires: number;
+    result: Promise<ProviderConnectionHealth>;
+  } | undefined;
 
   if (!licenseKey) {
     log.warn(
@@ -97,6 +139,16 @@ export function createTriggerfishProvider(
     name: "triggerfish",
     supportsStreaming: true,
     contextWindow: 200_000,
+    checkConnection() {
+      const now = Date.now();
+      if (!licenseCheck || licenseCheck.expires <= now) {
+        licenseCheck = {
+          expires: now + 60_000,
+          result: checkTriggerfishGatewayLicense({ gatewayUrl, licenseKey }),
+        };
+      }
+      return licenseCheck.result;
+    },
 
     async complete(
       messages: readonly LlmMessage[],
@@ -105,73 +157,44 @@ export function createTriggerfishProvider(
     ) {
       const signal = options.signal as AbortSignal | undefined;
       const sessionId = options.sessionId as string | undefined;
+      const namingChat = options.requestPurpose === "chat-title";
       const body = buildChatRequestBody({
-        maxTokens,
+        maxTokens: namingChat ? Math.min(maxTokens, 128) : maxTokens,
         messages,
         tools,
         streaming: false,
       });
       const requestBody = JSON.stringify(body);
       const headers = buildHeaders(licenseKey, sessionId);
-
-      let lastError: string | undefined;
-
-      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-        if (attempt > 0) {
-          const delayMs = 1000 * Math.pow(2, attempt - 1);
-          log.debug(`retry ${attempt}/${MAX_RETRIES} after ${delayMs}ms`);
-          await new Promise((r) => setTimeout(r, delayMs));
-        }
-
-        const response = await fetch(chatUrl, {
-          method: "POST",
-          headers,
-          body: requestBody,
-          ...(signal ? { signal } : {}),
-        });
-
-        logBudgetHeaders(response.headers);
-
-        if (!response.ok) {
-          const text = await response.text();
-          const friendly = formatGatewayError(response.status, text);
-          if (isRetriableStatus(response.status) && attempt < MAX_RETRIES) {
-            log.debug(`HTTP ${response.status}: ${text.slice(0, 200)}`);
-            lastError = friendly;
-            continue;
-          }
-          throw new Error(friendly);
-        }
-
-        const rawText = await response.text();
-        log.trace(`status=${response.status} rawLen=${rawText.length}`);
-
-        const data = parsePossibleSseResponse(rawText);
-
-        if (data.error) {
-          const code = data.error.code;
-          const friendly = formatGatewayError(
-            typeof code === "number" ? code : 0,
-            JSON.stringify(data.error),
-          );
-          if (isRetriableStatus(code) && attempt < MAX_RETRIES) {
-            log.debug(
-              `API error ${code}: ${JSON.stringify(data.error).slice(0, 200)}`,
-            );
-            lastError = friendly;
-            continue;
-          }
-          throw new Error(friendly);
-        }
-
-        return parseCompletionResponse(data);
+      if (namingChat) {
+        headers["X-Triggerfish-Request-Purpose"] = "chat-title";
       }
 
-      throw new Error(
-        `Triggerfish Gateway request failed after ${MAX_RETRIES} retries: ${
-          lastError ?? "unknown"
-        }`,
-      );
+      const response = await fetch(chatUrl, {
+        method: "POST",
+        headers,
+        body: requestBody,
+        signal,
+      });
+
+      logBudgetHeaders(response.headers);
+      if (!response.ok) throw await gatewayResponseError(response);
+
+      if (response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+        return await collectGatewayCompletion(response.body);
+      }
+      const rawText = await response.text();
+      if (/^\s*(?:data:|:)/.test(rawText)) {
+        return await collectGatewayCompletion(new Response(rawText + "\n").body!);
+      }
+      const data = JSON.parse(rawText);
+      if (data.error) {
+        throw new Error(formatGatewayError(
+          typeof data.error.code === "number" ? data.error.code : 0,
+          JSON.stringify(data.error),
+        ));
+      }
+      return parseCompletionResponse(data);
     },
 
     async *stream(
@@ -198,16 +221,13 @@ export function createTriggerfishProvider(
 
       logBudgetHeaders(response.headers);
 
-      if (!response.ok) {
-        const text = await response.text();
-        throw new Error(formatGatewayError(response.status, text));
-      }
+      if (!response.ok) throw await gatewayResponseError(response);
 
       if (!response.body) {
         throw new Error("No response body for streaming");
       }
 
-      yield* parseSseStream(response.body);
+      yield* parseSseStream(response.body, { requireCompletion: true });
     },
   };
 }

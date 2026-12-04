@@ -2,11 +2,8 @@
 name: triggerfish
 version: 1.0.0
 description: >
-  How to operate and configure Triggerfish itself. Covers all CLI commands and
-  flags, triggerfish.yaml parameters, secrets management, daemon management,
-  log analysis, health diagnostics, filesystem layout, and core architecture
-  concepts. Use when the user asks about Triggerfish commands, configuration,
-  channels, logs, diagnostics, or how the platform works.
+  Administrative reference for CLI flags, daemon diagnostics, configuration
+  parameters, secrets storage, and filesystem layout.
 classification_ceiling: INTERNAL
 ---
 

@@ -15,7 +15,7 @@ import type {
   LlmStreamChunk,
 } from "../llm.ts";
 import { resolveModelInfo } from "../models.ts";
-import type { ContentBlock } from "../../core/image/content.ts";
+import type { ModelContentBlock } from "../../core/image/content.ts";
 
 /** Configuration for the OpenAI provider. */
 export interface OpenAiConfig {
@@ -34,7 +34,7 @@ const FREQUENCY_PENALTY = 0.3;
 function convertOpenAiContent(content: string | unknown): string | unknown[] {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ContentBlock[]).map((block) => {
+  return (content as ModelContentBlock[]).map((block) => {
     if (block.type === "text") return { type: "text", text: block.text };
     if (block.type === "image") {
       return {

@@ -1,4 +1,9 @@
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { createOrchestrator } from "../../src/agent/orchestrator/orchestrator.ts";
 import type { OrchestratorEvent } from "../../src/agent/orchestrator/orchestrator_types.ts";
@@ -19,6 +24,11 @@ import {
 } from "../../src/core/types/session.ts";
 import { createChatSession } from "../../src/gateway/chat.ts";
 import { createGatewayServer } from "../../src/gateway/server/server.ts";
+import { parseSseStream } from "../../src/agent/providers/sse.ts";
+import {
+  ProviderStreamInterrupted,
+  withRetry,
+} from "../../src/agent/providers/retry.ts";
 
 const answer = "The requested control is active.";
 const allowedReasoning = "Reasoning fixture ended. ";
@@ -28,6 +38,96 @@ const fixtureTool = {
   description: "Read a fixture control.",
   parameters: {},
 };
+
+for (const afterAnswer of [false, true]) {
+  Deno.test(`Interrupted gateway stream retries only before an answer starts (${afterAnswer})`, async () => {
+    const registry = createProviderRegistry();
+    const previews: string[] = [];
+    let calls = 0;
+    let tools = 0;
+    registry.register(withRetry({
+      name: "triggerfish",
+      supportsStreaming: true,
+      complete() {
+        throw new Error("Fixture requires streaming");
+      },
+      async *stream(_messages, _tools): AsyncIterable<LlmStreamChunk> {
+        calls++;
+        if (calls === 1) {
+          yield {
+            done: true,
+            text: "",
+            toolCalls: [{
+              id: "fixture-tool-call",
+              type: "function",
+              function: { name: fixtureTool.name, arguments: "{}" },
+            }],
+          };
+          return;
+        }
+        if (calls === 2) {
+          let sent = false;
+          const body = new ReadableStream<Uint8Array>({
+            pull(controller) {
+              if (sent) {
+                controller.error(
+                  new TypeError("error reading a body from connection"),
+                );
+                return;
+              }
+              sent = true;
+              const delta = afterAnswer
+                ? { content: "Partial answer" }
+                : { reasoning_content: "Discarded draft" };
+              controller.enqueue(
+                new TextEncoder().encode(
+                  `data: ${JSON.stringify({ choices: [{ delta }] })}\n\n`,
+                ),
+              );
+            },
+          });
+          yield* parseSseStream(body);
+          return;
+        }
+        assertEquals(tools, 1);
+        yield { done: false, text: answer };
+        yield { done: true, text: "" };
+      },
+    }, { maxRetries: 1, baseDelayMs: 0 }));
+    registry.setDefault("triggerfish");
+    const runner = createOrchestrator({
+      providerRegistry: registry,
+      hookRunner: createHookRunner(createPolicyEngine()),
+      tools: [fixtureTool],
+      toolExecutor() {
+        tools++;
+        return Promise.resolve("Tool completed.");
+      },
+    });
+    const execute = () =>
+      runner.executeAgentTurn({
+        session: createSession({
+          userId: "owner" as UserId,
+          channelId: "retry-fixture" as ChannelId,
+        }),
+        message: "Read the fixture control.",
+        targetClassification: "PUBLIC",
+        onReplyChunk: (text) => previews.push(text),
+      });
+    if (afterAnswer) {
+      await assertRejects(execute, ProviderStreamInterrupted);
+      assertEquals(previews, ["Partial answer"]);
+      assertEquals(calls, 2);
+    } else {
+      const result = await execute();
+      assert(result.ok);
+      assertEquals(result.value.response, answer);
+      assertEquals(previews, [answer]);
+      assertEquals(calls, 3);
+    }
+    assertEquals(tools, 1);
+  });
+}
 
 for (
   const mode of [

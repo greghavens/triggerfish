@@ -152,7 +152,7 @@ export function routeChatHistoryEvent(
   ctx.screen.writeOutput("  \x1b[2m── restored session history ──\x1b[0m");
   for (const entry of evt.entries) {
     if (entry.role === "user") {
-      ctx.screen.writeOutput(`  \x1b[1m❯\x1b[0m ${entry.text}`);
+      ctx.screen.writeOutput(`  \x1b[1m❯\x1b[0m ${[entry.text, ...(entry.attachments ?? []).map(({ name }) => name)].filter(Boolean).join("\n  ")}`);
     } else {
       ctx.screen.writeOutput(`  ${entry.text}`);
     }

@@ -1,4 +1,14 @@
+import { createModelManagement } from "./model_management.ts";
 import type { ChatSession } from "../../chat_session_interface.ts";
+import {
+  canFlowTo,
+  type ClassificationLevel,
+} from "../../../core/types/classification.ts";
+import type { StorageProvider } from "../../../core/storage/provider.ts";
+import type { OrchestratorFactory } from "../../../scheduler/service_types.ts";
+import type { CronManager } from "../../../scheduler/cron/parser.ts";
+import type { WorkflowRunRegistry } from "../../../workflow/registry_types.ts";
+import type { A2UIHost } from "../../../tools/tidepool/host/host_types.ts";
 /**
  * Tidepool topic handler registration and supporting providers.
  *
@@ -67,17 +77,31 @@ export function registerTidepoolTopicHandlers(
       readCaseEvidence,
     ),
   );
+  const models = createModelManagement(
+    bootstrap.baseDir,
+    bootstrap.config,
+    toolInfra.registry,
+    toolInfra.mainKeychain,
+  );
+  tidepoolHost.registerTopicHandler(
+    "models",
+    (message, socket) => void models.handle(message, socket),
+  );
+  tidepoolHost.registerSocketCleanup((socket) => models.close(socket));
   registerLogsHandler(tidepoolHost);
   registerHealthHandler(tidepoolHost, coreInfra, bootstrap);
   registerAgentsHandler(tidepoolHost, coreInfra, toolInfra);
   registerMemoryHandler(tidepoolHost, toolInfra);
   registerSettingsHandler(tidepoolHost, bootstrap);
-  registerWorkflowsHandler(
-    tidepoolHost,
-    coreInfra,
-    toolInfra,
+  registerWorkflowsHandler(tidepoolHost, {
+    storage: coreInfra.storage,
+    factory: coreInfra.factory,
+    cronManager: coreInfra.cronManager,
+    workflowRunRegistry: toolInfra.workflowRunRegistry,
+    sessionTaint: () => toolInfra.state.session.taint,
+    sessionUser: () => toolInfra.state.session.userId,
     runSavedWorkflow,
-  );
+  });
 }
 
 /** Wire logs topic: create sink, register handler, pipe log file. */
@@ -185,24 +209,40 @@ function buildSimplifiedTasks(yaml: string): SimplifiedTask[] {
 }
 
 /** Wire workflows topic with store, run registry, executor, and cron. */
-function registerWorkflowsHandler(
-  tidepoolHost: Awaited<ReturnType<typeof startTidepoolHost>>,
-  coreInfra: CoreInfraResult,
-  toolInfra: ToolInfraResult,
-  runSavedWorkflow?: ChatSession["runSavedWorkflow"],
+export function registerWorkflowsHandler(
+  tidepoolHost: A2UIHost,
+  options: {
+    readonly storage: StorageProvider;
+    readonly factory: OrchestratorFactory;
+    readonly cronManager?: CronManager;
+    readonly workflowRunRegistry: WorkflowRunRegistry;
+    readonly sessionTaint: () => ClassificationLevel;
+    readonly sessionUser: () => string;
+    readonly runSavedWorkflow?: ChatSession["runSavedWorkflow"];
+  },
 ): void {
-  const store = createWorkflowStore(coreInfra.storage);
+  const { factory, sessionTaint, sessionUser, runSavedWorkflow } = options;
+  const store = createWorkflowStore(options.storage);
   const handler = createTidepoolWorkflowsHandler(
     store,
-    toolInfra.workflowRunRegistry,
+    options.workflowRunRegistry,
     {
-      workflowExecutor: runSavedWorkflow
-        ? (_tool, { name }, signal) =>
-          typeof name === "string"
-            ? runSavedWorkflow(name, signal)
-            : Promise.reject(new Error("Workflow name is required."))
-        : undefined,
-      cronManager: coreInfra.cronManager,
+      async workflowExecutor(_tool, { name }, signal, classification) {
+        if (typeof name !== "string") {
+          throw new Error("Workflow name is required.");
+        }
+        if (runSavedWorkflow && canFlowTo(classification, sessionTaint())) {
+          return await runSavedWorkflow(name, signal);
+        }
+        const runtime = await factory.create("tidepool-workflow", {
+          savedWorkflowClassification: classification,
+        });
+        if (!runtime.runSavedWorkflow) {
+          throw new Error("Workflow execution is unavailable.");
+        }
+        return await runtime.runSavedWorkflow(name, signal);
+      },
+      cronManager: options.cronManager,
       parseWorkflow: buildSimplifiedTasks,
     },
   );
@@ -210,8 +250,8 @@ function registerWorkflowsHandler(
     "workflows",
     createWorkflowsTopicDispatcher(
       handler,
-      () => toolInfra.state.session.taint,
-      { sessionUserProvider: () => toolInfra.state.session.userId },
+      sessionTaint,
+      { sessionUserProvider: sessionUser, minimumStartCeiling: "INTERNAL" },
     ),
   );
   tidepoolHost.registerSocketCleanup((socket) => handler.removeSocket(socket));

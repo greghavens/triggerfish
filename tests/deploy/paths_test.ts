@@ -72,7 +72,7 @@ Deno.test("resolveBaseDir returns $HOME/.triggerfish by default", () => {
     { TRIGGERFISH_DATA_DIR: undefined, TRIGGERFISH_DOCKER: undefined },
     () => {
       const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? ".";
-      assertEquals(resolveBaseDir(), `${home}/.triggerfish`);
+      assertEquals(resolveBaseDir(), `${Deno.realPathSync(home)}/.triggerfish`);
     },
   );
 });

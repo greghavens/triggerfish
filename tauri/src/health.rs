@@ -21,22 +21,28 @@ pub fn spawn_health_poller(app: AppHandle) {
     });
 
     tauri::async_runtime::spawn(async move {
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(Duration::from_secs(3))
+            .build()
+        else {
+            return;
+        };
         let mut tick = interval(Duration::from_secs(5));
         loop {
             tick.tick().await;
-            poll_once(&app, &state).await;
+            poll_once(&app, &state, &client).await;
         }
     });
 }
 
 /// Execute a single health poll cycle.
-async fn poll_once(app: &AppHandle, state: &Mutex<HealthState>) {
+async fn poll_once(app: &AppHandle, state: &Mutex<HealthState>, client: &reqwest::Client) {
     let current_key = {
         let guard = state.lock().unwrap();
         guard.last_known_key.clone().unwrap_or_default()
     };
 
-    let result = probe_gateway(&current_key).await;
+    let result = probe_gateway(client, &current_key).await;
 
     match result {
         ProbeResult::Ok => handle_online(app, state),
@@ -66,12 +72,12 @@ fn handle_online(app: &AppHandle, state: &Mutex<HealthState>) {
 fn handle_auth_failed(app: &AppHandle, state: &Mutex<HealthState>) {
     let mut guard = state.lock().unwrap();
     if let Ok(fresh_key) = session_key::read_session_key() {
-        guard.last_known_key = Some(fresh_key.clone());
-        guard.was_online = true;
-        reload_webview(app, &fresh_key);
-    } else {
-        guard.was_online = false;
+        if guard.last_known_key.as_deref() != Some(&fresh_key) {
+            guard.last_known_key = Some(fresh_key.clone());
+            reload_webview(app, &fresh_key);
+        }
     }
+    guard.was_online = false;
 }
 
 /// Gateway is unreachable.
@@ -96,18 +102,9 @@ enum ProbeResult {
 }
 
 /// HTTP GET the gateway with Bearer token auth and classify the response.
-async fn probe_gateway(key: &str) -> ProbeResult {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(3))
-        .build();
-
-    let client = match client {
-        Ok(c) => c,
-        Err(_) => return ProbeResult::Unreachable,
-    };
-
+async fn probe_gateway(client: &reqwest::Client, key: &str) -> ProbeResult {
     match client
-        .get("http://127.0.0.1:18790")
+        .get("http://127.0.0.1:18790/health")
         .header("Authorization", format!("Bearer {}", key))
         .send()
         .await

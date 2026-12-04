@@ -93,7 +93,11 @@ the size recorded during import. Open a result to see its recorded metadata.
 
 ## Use Sentinel from chat
 
-In Tidepool chat or a `triggerfish chat` session, type `/sentinel` to open a
+In a named Tidepool chat, type `/sentinel` to talk to Sentinel in that tab.
+Sentinel asks what you want to assess or review. If you say “start an assessment,”
+it asks which service or asset to cover and what you want to find out.
+Type `/sentinel` again to return to the ordinary conversation.
+In Tidepool Owner chat or a `triggerfish chat` session, type `/sentinel` to open a
 fresh Sentinel conversation. `/sentinel status` shows the current mode. Type `/sentinel`
 again to return to normal chat. Reconnecting starts a new chat mode session.
 Assessments run in the gateway, so they continue when you close chat.

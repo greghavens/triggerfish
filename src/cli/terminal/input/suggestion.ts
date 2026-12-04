@@ -12,8 +12,11 @@
 const SLASH_COMMANDS: readonly string[] = [
   "/clear",
   "/compact",
+  "/connect",
   "/exit",
   "/help",
+  "/model",
+  "/models",
   "/quit",
   "/verbose",
 ];

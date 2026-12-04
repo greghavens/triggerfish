@@ -26,6 +26,7 @@ function convertParameterToProperty(
   if (v.default !== undefined) prop.default = v.default;
   if (v.items) prop.items = v.items;
   if (v.enum) prop.enum = v.enum;
+  if (v.minLength !== undefined) prop.minLength = v.minLength;
   return prop;
 }
 

@@ -413,6 +413,7 @@ const messages = {
   "Use gateway default": ["Usar el valor predeterminado de la pasarela", "게이트웨이 기본값 사용", "使用网关默认值", "ゲートウェイの既定値を使用"],
   "Gateway worker limit": ["Límite de agentes de la pasarela", "게이트웨이 작업자 한도", "网关工作代理上限", "ゲートウェイのワーカー上限"],
   "Case model output language": ["Idioma de salida del modelo para el caso", "사례 모델 출력 언어", "案件模型输出语言", "ケースのモデル出力言語"],
+  "Case settings": ["Configuración del caso", "사례 설정", "案件设置", "ケース設定"],
   "Case hints": ["Pistas del caso", "사례 단서", "案件提示", "ケースのヒント"],
   "Investigation hint": ["Pista para la investigación", "조사 단서", "调查提示", "調査のヒント"],
   "Save case hint": ["Guardar pista del caso", "사례 단서 저장", "保存案件提示", "ケースのヒントを保存"],

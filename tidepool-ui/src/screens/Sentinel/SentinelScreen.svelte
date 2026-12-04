@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import SectionHeading from "../../lib/components/SectionHeading.svelte";
   import { onMount, tick } from "svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import {
@@ -264,6 +265,7 @@
   let pendingInventoryAsset: string | undefined;
   let caseHints = $state<readonly { id: number; at: string; text: string; revision: number | null }[]>([]);
   let caseHint = $state("");
+  let caseSettingsOpen = $state(false);
   let workerSettings = $state<{ gatewayLimit: number; caseLimit: number | null }>();
   let revisions = $state<readonly { revision: number; updatedAt: string }[]>([]);
   let historyOpen = $state(false);
@@ -1236,6 +1238,7 @@
   function selectCase(id: string) {
     if (id === caseId || pending) return;
     caseId = id;
+    caseSettingsOpen = false;
     findingEvidenceDownload = undefined;
     trafficDownload = undefined;
     recheckLineage = undefined;
@@ -1556,35 +1559,11 @@
               {/each}
             </select>
           </label>
-          <button type="button" class="button" disabled={!online || !!pending}
-            aria-expanded={caseOverview !== undefined}
-            onclick={() => caseOverview ? caseOverview = undefined : request("case_overview")}>{t("Case overview")}</button>
-          <button type="button" class="button" disabled={!online || !!pending}
-            aria-expanded={containment !== undefined}
-            onclick={() => containment !== undefined ? containment = undefined : request("containment_overview")}>{t("Web containment")}</button>
-          <button type="button" class="button" disabled={!online || !!pending}
-            aria-expanded={assetDiscoveryProposals !== undefined}
-            onclick={() => assetDiscoveryProposals !== undefined ? assetDiscoveryProposals = undefined : request("asset_discovery_proposals")}>{t("Asset discovery proposals")}</button>
-          <button type="button" class="button" disabled={!online || !!pending}
-            aria-expanded={sharedInventory !== undefined}
-            onclick={() => {
-              if (sharedInventory) { sharedInventory = undefined; sharedAssetLinks = undefined; }
-              else {
-                requestedInventoryQuery = inventoryQuery;
-                request("shared_inventory", { query: inventoryQuery, offset: 0 });
-              }
-            }}>{t("Shared asset inventory")}</button>
-          <button
-            type="button"
-            class="button"
-            aria-expanded={newCaseOpen}
-            disabled={!online || !!pending}
-            onclick={() => (newCaseOpen = !newCaseOpen)}
-          >
-            {t("New case")}
-          </button>
+
         </div>
       </div>
+      <SectionHeading label={t("Web containment")} expanded={containment !== undefined || pending === "containment_overview"}
+        disabled={!online || !!pending} onclick={() => containment !== undefined ? containment = undefined : request("containment_overview")} />
       {#if containment !== undefined}
         <section class="panel" aria-label={t("Web containment")}>
           <h2>{t("Gateway web containment")}</h2>
@@ -1641,6 +1620,8 @@
           {/if}
         </section>
       {/if}
+      <SectionHeading label={t("Asset discovery proposals")} expanded={assetDiscoveryProposals !== undefined || pending === "asset_discovery_proposals"}
+        disabled={!online || !!pending} onclick={() => assetDiscoveryProposals !== undefined ? assetDiscoveryProposals = undefined : request("asset_discovery_proposals")} />
       {#if assetDiscoveryProposals !== undefined}
         <section class="panel shared-assets" aria-label={t("Asset discovery proposals")}>
           <header class="panel-header">
@@ -1703,6 +1684,8 @@
           {/if}
         </section>
       {/if}
+      <SectionHeading label={t("Shared asset inventory")} expanded={sharedInventory !== undefined || pending === "shared_inventory"}
+        disabled={!online || !!pending} onclick={() => { if (sharedInventory) { sharedInventory = undefined; sharedAssetLinks = undefined; } else { requestedInventoryQuery = inventoryQuery; request("shared_inventory", { query: inventoryQuery, offset: 0 }); } }} />
       {#if sharedInventory}
         <section class="panel shared-assets" aria-label={t("Shared asset inventory")}>
           <AssetCatalog {t} allocateRequestId={() => ++requestSequence} />
@@ -1848,6 +1831,8 @@
           {/if}
         </section>
       {/if}
+      <SectionHeading label={t("Case overview")} expanded={caseOverview !== undefined || pending === "case_overview"}
+        disabled={!online || !!pending} onclick={() => caseOverview ? caseOverview = undefined : request("case_overview")} />
       {#if caseOverview}
         <section class="panel" aria-label={t("Case overview")}>
           <button type="button" class="button" disabled={!online || !!pending}
@@ -1908,6 +1893,81 @@
           <AssessmentCatalog {t} openCase={selectCase} />
         </section>
       {/if}
+      <SectionHeading label={t("Case settings")} expanded={caseSettingsOpen}
+        onclick={() => caseSettingsOpen = !caseSettingsOpen} />
+      {#if caseSettingsOpen}
+        <section class="case-settings" aria-label={t("Case settings")}>
+          {#if workerSettings}
+            {@const gatewayLimit = workerSettings.gatewayLimit}
+            <form class="manual-assignment worker-limit" onsubmit={(event) => {
+              event.preventDefault();
+              request("worker_limit", { limit: Number(new FormData(event.currentTarget).get("workerLimit")) });
+            }}>
+              <label for="case-worker-limit">{t("Case model worker limit")}</label>
+              <div class="worker-limit-row">
+                <input id="case-worker-limit" type="number" name="workerLimit" min="1" max={gatewayLimit}
+                  value={Math.min(workerSettings.caseLimit ?? gatewayLimit, gatewayLimit)} required
+                  disabled={!online || !!pending} />
+                <button type="submit" class="button" disabled={!online || !!pending}>{t("Save worker limit")}</button>
+                {#if workerSettings.caseLimit !== null}
+                  <button type="button" class="button" disabled={!online || !!pending}
+                    onclick={() => request("worker_limit", { limit: null })}>{t("Use gateway default")}</button>
+                {/if}
+                <span class="muted">{t("Gateway worker limit")} · {gatewayLimit}</span>
+              </div>
+            </form>
+          {/if}
+          {#if modelOutputSettings}
+            {@const gatewayLanguage = workspaceLanguages.find(({ id }) => id === modelOutputSettings?.gatewayLanguage)?.label}
+            <div class="manual-assignment">
+              <label>
+                <span>{t("Case model output language")}</span>
+                <select value={modelOutputSettings.caseLanguage ?? ""}
+                  disabled={!online || !!pending}
+                  onchange={(event) => {
+                    const language = event.currentTarget.value;
+                    if (language === "" || isWorkspaceLanguage(language)) {
+                      request("model_output_language", { language: language || null });
+                    }
+                  }}>
+                  <option value="">{t("Use gateway default")} · {gatewayLanguage}</option>
+                  {#each workspaceLanguages as language (language.id)}
+                    <option value={language.id}>{language.label}</option>
+                  {/each}
+                </select>
+              </label>
+            </div>
+          {/if}
+          <details class="case-hints">
+            <summary>{t("Case hints")}</summary>
+            <form class="manual-assignment" onsubmit={(event) => {
+              event.preventDefault();
+              if (caseHint.trim()) request("add_case_hint", { hint: caseHint.trim() });
+            }}>
+              <label>
+                <span>{t("Investigation hint")}</span>
+                <textarea bind:value={caseHint} maxlength="1000" required disabled={!online || !!pending}></textarea>
+              </label>
+              <button type="submit" class="button" disabled={!online || !!pending || !caseHint.trim()}>
+                {t("Save case hint")}
+              </button>
+            </form>
+            {#if caseHints.length}
+              <ol>
+                {#each caseHints as hint (hint.id)}
+                  <li>
+                    <span>#{hint.id} · </span><time datetime={hint.at}>{dateLabel(hint.at)}</time>
+                    {#if hint.revision} · {t("Revision")} {hint.revision}{/if}
+                    <p>{hint.text}</p>
+                  </li>
+                {/each}
+              </ol>
+            {/if}
+          </details>
+        </section>
+      {/if}
+      <SectionHeading label={t("New case")} expanded={newCaseOpen}
+        disabled={!online || !!pending} onclick={() => newCaseOpen = !newCaseOpen} />
       {#if newCaseOpen}
         <form class="case-form" onsubmit={openCase}>
           <label class="case-field">
@@ -2081,17 +2141,12 @@
               {pending === "start" ? t("Starting…") : t("Start assessment")}
             </button>
           {/if}
+        </div>
+      </form>
           {#if assessment?.result}
             <div class="export-menu">
-              <button
-                type="button"
-                class="button"
-                disabled={!online || !!pending}
-                aria-expanded={exportOpen}
-                onclick={() => (exportOpen = !exportOpen)}
-              >
-                {t(pending === "export" ? "Exporting…" : "Export")}
-              </button>
+              <SectionHeading label={t(pending === "export" ? "Exporting…" : "Export")}
+                expanded={exportOpen} disabled={!online || !!pending} onclick={() => exportOpen = !exportOpen} />
               {#if exportOpen}
                 <div class="export-options">
                   <label>
@@ -2162,12 +2217,10 @@
               {/if}
             </div>
           {/if}
-        </div>
-      </form>
       {#if assessment}
         <div class="manual-assignment">
-          <button type="button" class="button" disabled={!online || !!pending}
-            onclick={() => request("history")}>{t("Evidence revisions")}</button>
+          <SectionHeading label={t("Evidence revisions")} expanded={historyOpen || pending === "history"}
+            disabled={!online || !!pending} onclick={() => historyOpen ? historyOpen = false : request("history")} />
           {#if historyOpen}
             <label>
               <span>{t("Revision to inspect")}</span>
@@ -2748,76 +2801,6 @@
                 {#if waitingCount} · {t("{count} waiting for input or review", { count: waitingCount })}{/if}
               </span>{/if}
           </header>
-          {#if adaptive?.modelUsage}{@render modelUsage(adaptive.modelUsage)}{/if}
-          {#if interactiveModelUsage}{@render modelUsage(interactiveModelUsage, "Interactive model usage")}{/if}
-          {#if workerSettings}
-            {@const gatewayLimit = workerSettings.gatewayLimit}
-            <form class="manual-assignment" onsubmit={(event) => {
-              event.preventDefault();
-              request("worker_limit", { limit: Number(new FormData(event.currentTarget).get("workerLimit")) });
-            }}>
-              <label>
-                <span>{t("Case model worker limit")}</span>
-                <input type="number" name="workerLimit" min="1" max={gatewayLimit}
-                  value={Math.min(workerSettings.caseLimit ?? gatewayLimit, gatewayLimit)} required
-                  disabled={!online || !!pending} />
-              </label>
-              <button type="submit" class="button" disabled={!online || !!pending}>{t("Save worker limit")}</button>
-              {#if workerSettings.caseLimit !== null}
-                <button type="button" class="button" disabled={!online || !!pending}
-                  onclick={() => request("worker_limit", { limit: null })}>{t("Use gateway default")}</button>
-              {/if}
-              <span>{t("Gateway worker limit")} · {gatewayLimit}</span>
-            </form>
-          {/if}
-          {#if modelOutputSettings}
-            {@const gatewayLanguage = workspaceLanguages.find(({ id }) => id === modelOutputSettings?.gatewayLanguage)?.label}
-            <div class="manual-assignment">
-              <label>
-                <span>{t("Case model output language")}</span>
-                <select value={modelOutputSettings.caseLanguage ?? ""}
-                  disabled={!online || !!pending}
-                  onchange={(event) => {
-                    const language = event.currentTarget.value;
-                    if (language === "" || isWorkspaceLanguage(language)) {
-                      request("model_output_language", { language: language || null });
-                    }
-                  }}>
-                  <option value="">{t("Use gateway default")} · {gatewayLanguage}</option>
-                  {#each workspaceLanguages as language (language.id)}
-                    <option value={language.id}>{language.label}</option>
-                  {/each}
-                </select>
-              </label>
-            </div>
-          {/if}
-          <details class="case-hints">
-            <summary>{t("Case hints")}</summary>
-            <form class="manual-assignment" onsubmit={(event) => {
-              event.preventDefault();
-              if (caseHint.trim()) request("add_case_hint", { hint: caseHint.trim() });
-            }}>
-              <label>
-                <span>{t("Investigation hint")}</span>
-                <textarea bind:value={caseHint} maxlength="1000" required disabled={!online || !!pending}></textarea>
-              </label>
-              <button type="submit" class="button" disabled={!online || !!pending || !caseHint.trim()}>
-                {t("Save case hint")}
-              </button>
-            </form>
-            {#if caseHints.length}
-              <ol>
-                {#each caseHints as hint (hint.id)}
-                  <li>
-                    <span>#{hint.id} · </span><time datetime={hint.at}>{dateLabel(hint.at)}</time>
-                    {#if hint.revision} · {t("Revision")} {hint.revision}{/if}
-                    <p>{hint.text}</p>
-                  </li>
-                {/each}
-              </ol>
-            {/if}
-          </details>
-          {@render modelPlannerHistory(adaptive?.modelPlannerHistory ?? [], assessment?.revision)}
           {#if adaptive?.modelPlanner}
             <p>{t("Model planner")} · {t(humanize(adaptive.modelPlanner.status))} · {t("Attempt")} {adaptive.modelPlanner.attempt}</p>
           {/if}
@@ -3112,6 +3095,9 @@
           {:else}
             <p class="empty">{t("Tasks appear when an assessment starts.")}</p>
           {/if}
+          {#if adaptive?.modelUsage}{@render modelUsage(adaptive.modelUsage)}{/if}
+          {#if interactiveModelUsage}{@render modelUsage(interactiveModelUsage, "Interactive model usage")}{/if}
+          {@render modelPlannerHistory(adaptive?.modelPlannerHistory ?? [], assessment?.revision)}
         </section>
 
         <section class="panel activity" aria-labelledby="activity-heading">
@@ -3303,9 +3289,8 @@
     overflow-y: auto;
   }
   .shell {
-    margin: 0 auto;
-    max-width: 1450px;
-    padding: clamp(16px, 3vw, 36px);
+    margin: 0;
+    padding: 16px;
     display: flex;
     flex-direction: column;
     gap: 16px;
@@ -3396,7 +3381,7 @@
     font: inherit;
     padding: 0 8px;
     color: var(--fg);
-    background: var(--bg);
+    background-color: var(--bg);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
   }
@@ -3475,11 +3460,12 @@
     cursor: default;
   }
   .export-menu {
-    display: flex;
+    display: grid;
     gap: 4px;
   }
   .export-options {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
   }
   .error {
@@ -3624,7 +3610,7 @@
     font: inherit;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
-    background: var(--bg);
+    background-color: var(--bg);
     color: var(--fg);
   }
   .prior {
@@ -3682,6 +3668,17 @@
       flex-wrap: wrap;
     }
   }
+  .case-settings {
+    min-width: 0;
+    padding: 0 16px 12px;
+  }
+  .case-settings .manual-assignment, .queue .manual-assignment { justify-content: flex-start; }
+  .case-settings .manual-assignment label { min-width: 0; max-width: 100%; }
+  .case-settings .worker-limit { display: grid; justify-items: start; gap: .25rem; }
+  .worker-limit-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .case-settings input[type="number"] { width: 5rem; max-width: 100%; }
+  .case-settings select, .case-settings textarea { max-width: 100%; }
+  .case-settings .case-hints textarea { min-width: 0; width: min(24rem, 100%); }
   .case-hints p { overflow-wrap: anywhere; white-space: pre-wrap; }
   .case-hints textarea { min-width: min(14rem, 100%); resize: vertical; }
   .shared-assets { overflow-wrap: anywhere; }

@@ -11,11 +11,17 @@
 import type {
   LlmCompletionResult,
   LlmStreamChunk,
+  LlmUsage,
 } from "../../core/types/llm.ts";
+import { addModelUsage } from "../orchestrator/orchestrator.ts";
+import { selectChatToolSchemas } from "../dispatch/tool_search.ts";
 import { convertToolsToNativeFormat } from "../dispatch/tool_format.ts";
 import { detectRepetition } from "../dispatch/response_quality.ts";
 import { isTransientModelAvailabilityError } from "../providers/retry.ts";
 import { createLogger } from "../../core/logger/mod.ts";
+import { createThinkingFilter } from "../../core/streaming/think_filter.ts";
+import { evaluatePreOutputHook } from "../dispatch/response_handling.ts";
+import { canFlowTo } from "../../core/types/classification.ts";
 
 const log = createLogger("llm-streaming");
 import type { OrchestratorEventCallback } from "../orchestrator/orchestrator_types.ts";
@@ -39,6 +45,7 @@ const STREAMING_REPETITION_CHECK_INTERVAL = 500;
 interface ConsumeStreamOptions {
   /** Abort signal — checked each chunk to honour ESC/Ctrl+C during streaming. */
   readonly signal?: AbortSignal;
+  readonly onText?: (text: string) => Promise<void>;
 }
 
 /** Consume a provider stream, emitting response_chunk events, and return a completion result. */
@@ -85,6 +92,8 @@ export async function consumeProviderStream(
       }
     }
 
+    if (chunk.text && options?.onText) await options.onText(chunk.text);
+
     if (chunk.done) {
       if (chunk.usage) usage = chunk.usage;
       if (chunk.toolCalls) toolCalls = chunk.toolCalls;
@@ -103,14 +112,44 @@ export async function consumeProviderStream(
   };
 }
 
+/** Preview answer text only when the destination policy is independent of the complete reply. */
+function authorizeReplyChunks(ctx: AgentLoopContext) {
+  const { onReplyChunk, signal, session, targetClassification } = ctx;
+  const { config, sourceBoundTurn } = ctx.state;
+  if (
+    !onReplyChunk || ctx.toolPersistence || ctx.workerBoundary ||
+    sourceBoundTurn?.active || !config.hookRunner.canStreamOutput?.()
+  ) return undefined;
+
+  const filter = createThinkingFilter(false);
+  return async (text: string) => {
+    if (signal?.aborted || !config.hookRunner.canStreamOutput?.()) return;
+    const visible = filter.filter(text).visible;
+    if (!visible) return;
+    const taint = config.getSessionTaint?.() ?? session.taint;
+    if (!canFlowTo(taint, targetClassification)) return;
+    const decision = await evaluatePreOutputHook(
+      config,
+      session,
+      visible,
+      targetClassification,
+      true,
+    );
+    if (
+      decision.ok && !signal?.aborted &&
+      taint === (config.getSessionTaint?.() ?? session.taint) &&
+      config.hookRunner.canStreamOutput?.()
+    ) onReplyChunk(visible);
+  };
+}
+
 /** Accumulate token usage and log iteration stats. */
 function accumulateTokenUsage(
   ctx: AgentLoopContext,
-  completion: { usage: { inputTokens: number; outputTokens: number } },
+  completion: { usage: LlmUsage },
   iterations: number,
 ): void {
-  ctx.tokens.inputTokens += completion.usage.inputTokens;
-  ctx.tokens.outputTokens += completion.usage.outputTokens;
+  addModelUsage(ctx.tokens, completion.usage);
   ctx.state.orchLog.debug(
     `iter${iterations} tokens — input: ${completion.usage.inputTokens}, output: ${completion.usage.outputTokens}, cumulative: ${ctx.tokens.inputTokens}+${ctx.tokens.outputTokens}`,
   );
@@ -140,22 +179,47 @@ async function runLlmProviderCall(
     `iter${iterations} provider`,
     `taint=${taint} provider=${provider.name}`,
   );
-  const messages = buildLlmMessages(ctx.systemPrompt, ctx.history);
+  const tools = ctx.state.toolExecutor
+    ? structuredClone(resolveActiveToolList(ctx.state))
+    : [];
+  const interactiveOwner = ctx.state.config.isOwnerSession?.() === true &&
+    !ctx.toolPersistence && !ctx.workerBoundary;
+  const offer = interactiveOwner
+    ? selectChatToolSchemas(tools, ctx.discovery.selected)
+    : tools;
+  ctx.discovery.offered = offer === tools
+    ? undefined
+    : new Set(offer.map((tool) => tool.name));
+  const instructions = ctx.state.config.getOfferedToolPrompt?.(
+    ctx.discovery.offered ?? new Set(offer.map((tool) => tool.name)),
+  );
+  const systemPrompt = instructions ? ctx.systemPrompt + "\n\n" + instructions : ctx.systemPrompt;
+  const messages = buildLlmMessages(systemPrompt, ctx.history, provider, ctx.activeUser);
   traceLog(
     ctx.state,
     `iter${iterations} sending`,
-    `${messages.length} msgs, sysPrompt=${ctx.systemPrompt.length}chars, history=${ctx.history.length} entries`,
+    `${messages.length} msgs, sysPrompt=${systemPrompt.length}chars, history=${ctx.history.length} entries`,
   );
   if (
     iterations === 1 && !ctx.toolPersistence &&
     !ctx.state.sourceBoundTurn?.active
   ) {
-    logFirstIterationDetails(ctx.state, ctx.systemPrompt, ctx.history);
+    logFirstIterationDetails(ctx.state, systemPrompt, ctx.history);
   }
-  const tools = ctx.state.toolExecutor
-    ? structuredClone(resolveActiveToolList(ctx.state))
-    : [];
-  const nativeTools = convertToolsToNativeFormat(tools);
+  const nativeTools = convertToolsToNativeFormat(offer);
+  if (ctx.discovery.offered) {
+    const deferred = tools.filter((tool) =>
+      !ctx.discovery.offered!.has(tool.name)
+    );
+    const search = nativeTools.find((tool) =>
+      tool.function.name === "search_tools"
+    )!;
+    search.function.description +=
+      " Use select: with one or more names to load their functions for the next call. Available names: " +
+      deferred.map((tool) => tool.name).filter((name) =>
+        /^[a-zA-Z0-9_.:-]{1,128}$/.test(name)
+      ).join(", ");
+  }
   const callOptions = {
     ...(ctx.signal ? { signal: ctx.signal } : {}),
     sessionId: ctx.sessionKey,
@@ -173,11 +237,11 @@ async function runLlmProviderCall(
       const stream = provider.stream!(messages, nativeTools, callOptions);
       const completion = await consumeProviderStream(
         stream,
-        // Content policy may match across frames. Hold all provider text
-        // until the final response has passed destination authorization.
+        // Keep final-response publication on its existing enforcement path.
         () => {},
         {
           signal: ctx.signal,
+          onText: authorizeReplyChunks(ctx),
         },
       );
       return {

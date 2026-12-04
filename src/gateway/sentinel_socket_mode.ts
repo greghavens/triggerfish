@@ -4,7 +4,7 @@ import { observeSentinelAssessmentInterruption } from "../sentinel/assessment_in
 /** Select the agent and conversation context for an authenticated chat socket. */
 import {
   extractText,
-  hasImages,
+  chatAttachments,
   type MessageContent,
 } from "../core/image/content.ts";
 import {
@@ -89,11 +89,13 @@ export function createSentinelSocketMode(
 ) {
   let enabled = false;
   let caseId = "main";
+  let assessmentIntake: { goal?: string } | undefined;
   let agent: SentinelWorker | undefined;
   let generation = 0;
   const workers = new Set<SentinelWorker>();
 
   function clearAgents() {
+    assessmentIntake = undefined;
     generation++;
     agent?.clear();
     agent = undefined;
@@ -132,7 +134,19 @@ export function createSentinelSocketMode(
       const sendCurrent: ChatEventSender = (event) => {
         if (!signal.aborted && generation === turnGeneration) send(event);
       };
+      const attached = chatAttachments(content).length > 0;
       const text = extractText(content).trim();
+      if (attached) {
+        if (!enabled) return false;
+        const path = casePath(caseId);
+        if (!path || !options.createAgent) {
+          sendCurrent({ type: "error", message: "Sentinel model access is unavailable." });
+          return true;
+        }
+        agent ??= options.createAgent(false, path);
+        await executeCaseChat(path, agent, content, sendCurrent, signal, true);
+        return true;
+      }
       if (
         /^\/(sentinel-recheck|sentinel-retest|sentinel-traffic)(?:\s|$)/
           .test(text)
@@ -151,11 +165,6 @@ export function createSentinelSocketMode(
       const language =
         options.readOutputLanguage?.(snapshotPath ?? mainSnapshotPath) ?? "en";
       const t = sentinelReportText(language);
-      if (hasImages(content)) {
-        send({ type: "response", text: t("Sentinel accepts text requests.") });
-        return true;
-      }
-
       const caseCommand = /^\/sentinel\s+case(?:\s+(\S+))?$/.exec(text);
       if (caseCommand) {
         const selected = caseCommand[1];
@@ -277,11 +286,62 @@ export function createSentinelSocketMode(
         return true;
       }
 
+      let assessmentCommand = text;
+      const startRequest =
+        /^(?:assessment start|start(?: an?| the)? (?:assessment|scan))[.!]?$/i
+          .test(text);
+      if (enabled && (startRequest || assessmentIntake)) {
+        if (startRequest && !assessmentIntake?.goal) {
+          assessmentIntake = {};
+          sendCurrent({
+            type: "response",
+            text: t(
+              "Which service or asset should the assessment cover, and what do you want to find out?",
+            ),
+            taint: "INTERNAL",
+          });
+          return true;
+        }
+        const goal = assessmentIntake?.goal;
+        if (
+          goal &&
+          (startRequest || /^(?:yes|start|sí|네|是|はい)[.!]?$/i.test(text))
+        ) {
+          assessmentCommand = "assessment start " + goal;
+          assessmentIntake = undefined;
+        } else if (
+          /^(?:no|cancel|never mind|nevermind|cancelar|취소|取消|キャンセル)[.!]?$/i
+            .test(text)
+        ) {
+          assessmentIntake = undefined;
+          sendCurrent({
+            type: "response",
+            text: t("Assessment request cancelled."),
+            taint: "INTERNAL",
+          });
+          return true;
+        } else if (
+          !modeCommand &&
+          !/^(?:assessment|report|coverage|trace|impact|path|provenance|help)(?:\s|$)/
+            .test(text)
+        ) {
+          assessmentIntake = { goal: text };
+          sendCurrent({
+            type: "response",
+            text: t("Start an assessment with this goal?") + "\n\n" + text,
+            taint: "INTERNAL",
+          });
+          return true;
+        }
+      }
       if (
         enabled &&
-        /^assessment(?: (?:start(?: .+)?|goal .+|pause|resume|stop|status|refresh|history|observations))?$/
-          .test(text)
+        /^assessment(?: (?:start(?: [\s\S]+)?|goal .+|pause|resume|stop|status|refresh|history|observations))?$/
+          .test(assessmentCommand)
       ) {
+        if (assessmentCommand.startsWith("assessment start ")) {
+          assessmentIntake = undefined;
+        }
         const { handleSentinelAssessmentChat } = await import(
           "./sentinel_assessment_chat.ts"
         );
@@ -289,7 +349,7 @@ export function createSentinelSocketMode(
           send({
             type: "response",
             text: handleSentinelAssessmentChat(
-              text,
+              assessmentCommand,
               snapshotPath ?? mainSnapshotPath,
               options.webContainmentConfigured,
               language,

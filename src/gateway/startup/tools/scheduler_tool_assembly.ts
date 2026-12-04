@@ -42,6 +42,7 @@ import { createSessionToolExecutor } from "../../tools/session/session_tools.ts"
 import type { EnhancedSessionManager } from "../../sessions.ts";
 import type { CronManager } from "../../../scheduler/cron/parser.ts";
 import type { StorageProvider } from "../../../core/storage/provider.ts";
+import type { WorkflowRunRegistry } from "../../../workflow/registry_types.ts";
 import { scopedExecutionChecklistStorage } from "../../../core/execution_traces.ts";
 import type { ExecutionChecklistScope } from "../../../core/execution_checklists.ts";
 import { allowRecoverableChecklistItems } from "../../execution_checklist_recovery.ts";
@@ -54,6 +55,7 @@ import {
 } from "../../../tools/skills/mod.ts";
 import type { SkillContextTracker } from "../../../tools/skills/mod.ts";
 import { createToolExecutor } from "../../tools/agent_tools.ts";
+import type { SubsystemExecutor } from "../../tools/executor/executor_types.ts";
 import type { buildWebTools } from "../factory/web_tools.ts";
 import { buildGoogleExecutor } from "../factory/google_executor.ts";
 import { resolveWorkspacePathForTaint } from "./tool_executor.ts";
@@ -194,6 +196,9 @@ export function assembleSchedulerToolExecutor(opts: {
   readonly workspace: Awaited<ReturnType<typeof createWorkspace>>;
   readonly cronManager?: CronManager;
   readonly storage?: StorageProvider;
+  readonly workflowRunRegistry?: WorkflowRunRegistry;
+  readonly activeTodosOnly?: boolean;
+  readonly triggerManageExecutor?: SubsystemExecutor;
   readonly executionChecklist?:
     & { readonly path: string }
     & Omit<ExecutionChecklistScope, "sessionId">
@@ -246,6 +251,8 @@ export function assembleSchedulerToolExecutor(opts: {
       store: createWorkflowStore(storage),
       getSessionTaint: getTaint,
       allowShellExecution: false,
+      registry: opts.workflowRunRegistry,
+      allowRunControl: false,
     })
     : undefined;
   const checklistScope = opts.executionChecklist && {
@@ -261,6 +268,7 @@ export function assembleSchedulerToolExecutor(opts: {
     }),
     filesystemSandbox,
     cronManager: opts.cronManager,
+    triggerManageExecutor: opts.triggerManageExecutor,
     // Scope lists to the trusted session identity retained in run traces.
     // Preserve the namespace already used by recoverable sessions.
     todoManager: storage
@@ -275,6 +283,7 @@ export function assembleSchedulerToolExecutor(opts: {
           )
           : storage,
         agentId: `recovery-${session.id}`,
+        activeOnly: opts.activeTodosOnly,
         getClassification: getTaint,
         ...(checklistScope && {
           allowScopedItems: (items) =>

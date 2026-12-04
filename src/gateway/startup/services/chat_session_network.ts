@@ -8,6 +8,7 @@
  */
 
 import type { TriggerFishConfig } from "../../../core/config.ts";
+import { preserveChatSocketBinding } from "../../../core/owner_socket.ts";
 import type { UserId } from "../../../core/types/session.ts";
 import type { createLogger } from "../../../core/logger/mod.ts";
 import type {
@@ -53,7 +54,7 @@ export function wrapChatSessionForTidepool(
   cliCredentialPrompt: CredentialPromptCallback,
   cliConfirmPrompt: (message: string) => Promise<boolean>,
 ) {
-  return {
+  return preserveChatSocketBinding(chatSession, {
     ...chatSession,
     get providerName() {
       return chatSession.providerName;
@@ -71,10 +72,9 @@ export function wrapChatSessionForTidepool(
       return chatSession.bumpersEnabled;
     },
     executeAgentTurn: (
-      content: Parameters<typeof chatSession.executeAgentTurn>[0],
-      sendEvent: Parameters<typeof chatSession.executeAgentTurn>[1],
-      signal?: Parameters<typeof chatSession.executeAgentTurn>[2],
+      ...args: Parameters<typeof chatSession.executeAgentTurn>
     ) => {
+      const [, sendEvent] = args;
       isTidepoolCallRef.value = true;
       state.activeSecretPrompt = chatSession.createTidepoolSecretPrompt(
         sendEvent,
@@ -85,7 +85,7 @@ export function wrapChatSessionForTidepool(
       state.activeConfirmPrompt = chatSession.createTidepoolConfirmPrompt(
         sendEvent,
       );
-      return chatSession.executeAgentTurn(content, sendEvent, signal).finally(
+      return chatSession.executeAgentTurn(...args).finally(
         () => {
           isTidepoolCallRef.value = false;
           state.activeSecretPrompt = cliSecretPrompt;
@@ -94,7 +94,7 @@ export function wrapChatSessionForTidepool(
         },
       );
     },
-  };
+  });
 }
 
 const sessionKeyLog = createLoggerFn("tidepool-session-key");
@@ -135,6 +135,7 @@ export async function startTidepoolHost(
   tidepoolChatSession: ReturnType<typeof wrapChatSessionForTidepool>,
   notificationService: ReturnType<typeof createNotificationService>,
   log: ReturnType<typeof createLogger>,
+  port = TIDEPOOL_PORT,
 ) {
   const sessionKey = await resolveSessionKey();
   const tidepoolHost = createA2UIHost({
@@ -146,11 +147,12 @@ export async function startTidepoolHost(
       });
     },
   });
-  await tidepoolHost.start(TIDEPOOL_PORT);
-  const tidepoolUrl = `http://127.0.0.1:${TIDEPOOL_PORT}?key=${sessionKey}`;
+  await tidepoolHost.start(port);
+  const tidepoolOrigin = `http://127.0.0.1:${tidepoolHost.port}`;
+  const tidepoolUrl = `${tidepoolOrigin}?key=${sessionKey}`;
   log.info("Tidepool host started", {
     operation: "startTidepoolHost",
-    url: `http://127.0.0.1:${TIDEPOOL_PORT}`,
+    url: tidepoolOrigin,
   });
 
   const state: DaemonState = {
@@ -187,7 +189,7 @@ export function wrapChatSessionForGateway(
   cliCredentialPrompt: CredentialPromptCallback,
   cliConfirmPrompt: (message: string) => Promise<boolean>,
 ) {
-  return {
+  return preserveChatSocketBinding(chatSession, {
     ...chatSession,
     get providerName() {
       return chatSession.providerName;
@@ -226,7 +228,7 @@ export function wrapChatSessionForGateway(
         },
       );
     },
-  };
+  });
 }
 
 /** Start the gateway WebSocket server and register notification channel. */

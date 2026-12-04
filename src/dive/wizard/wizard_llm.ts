@@ -14,13 +14,15 @@ import {
 } from "./wizard_llm_triggerfish.ts";
 import { verifyLlmConnection } from "./wizard_llm_verify.ts";
 
-import type { ProviderChoice } from "./wizard_types.ts";
+import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
+import { promptGatewayConnection } from "../gateway_connection.ts";
 
 // ── Result type ───────────────────────────────────────────────────────────────
 
 /** Result of the LLM provider selection step. */
 export interface LlmProviderResult {
-  readonly provider: ProviderChoice;
+  readonly provider: string;
+  readonly providerConnection?: ProviderConnectionConfig;
   readonly providerModel: string;
   readonly apiKey: string;
   readonly localEndpoint: string;
@@ -36,6 +38,19 @@ export async function promptLlmProviderStep(): Promise<LlmProviderResult> {
   console.log("");
 
   const { provider, providerModel } = await selectLlmProvider();
+
+  if (provider === "gateway") {
+    const answer = await promptGatewayConnection();
+    return {
+      provider: answer.provider,
+      providerModel: answer.model,
+      providerConnection: answer.connection,
+      apiKey: answer.connection.apiKey ?? "",
+      localEndpoint: "",
+      licenseKey: "",
+      gatewayUrl: "",
+    };
+  }
 
   // Triggerfish Gateway has its own setup flow
   if (provider === "triggerfish") {

@@ -185,7 +185,7 @@ export function bindScheduledAgent(
                 journal,
                 execution.id,
               );
-              if (terminal) return { ok: false as const, error: terminal };
+              if (terminal) return { ok: false as const, error: terminal, alreadySettled: true };
               const receipt = journal.admit(scope);
               if (!receipt || receipt.status !== "running") {
                 return {

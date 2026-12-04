@@ -26,7 +26,7 @@ export function autoScroll(
   });
 
   node.addEventListener("scroll", checkScroll);
-  observer.observe(node, { childList: true, subtree: true });
+  observer.observe(node, { childList: true, characterData: true, subtree: true });
 
   // Initial scroll
   scrollToBottom();

@@ -1,60 +1,30 @@
-/**
- * Trigger management tool definition.
- *
- * Provides a `trigger_manage` tool for viewing, updating, and checking
- * trigger status without filesystem access. Trigger instructions stored
- * via this tool are kept in memory at PUBLIC classification, preventing
- * write-down from classified sessions into the trigger's PUBLIC context.
- *
- * @module
- */
-
+/** Tool definitions for owner-managed trigger instructions. */
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 
-/** Build the trigger_manage tool definition. */
-function buildTriggerManageDef(): ToolDefinition {
-  return {
+export function buildTriggerManageToolDefinitions(): readonly ToolDefinition[] {
+  return [{
     name: "trigger_manage",
     description:
-      "Manage trigger instructions and status. Actions: view, status, update.\n" +
-      "- view: read current trigger instructions (from memory override or TRIGGER.md file)\n" +
-      "- status: show trigger config (enabled, interval, ceiling) and last run result\n" +
-      "- update: set new trigger instructions. Stored in memory at PUBLIC — blocked if session taint > PUBLIC (write-down). Use /clear first if tainted.",
+      "Manage the periodic trigger entries in TRIGGER.md. Use status for the schedule and last run, view to read the file, create to append one entry, remove to delete one exact entry, or update to replace the whole file.",
     parameters: {
       action: {
         type: "string",
-        description: "The operation: view, status, update",
+        description: "The trigger operation",
         required: true,
+        enum: ["status", "view", "create", "remove", "update"],
       },
       instructions: {
         type: "string",
         description:
-          "New trigger instructions (update only). Replaces the current instructions.",
-        required: false,
+          "For create, the exact new instructions. For remove, copy the complete entry from view, including its Markdown. For update, the complete replacement file.",
       },
     },
-  };
-}
-
-/** Build the trigger management tool definitions. */
-export function buildTriggerManageToolDefinitions(): readonly ToolDefinition[] {
-  return [buildTriggerManageDef()];
+  }];
 }
 
 /** @deprecated Use buildTriggerManageToolDefinitions instead */
 export const getTriggerManageToolDefinitions =
   buildTriggerManageToolDefinitions;
 
-/** System prompt section explaining trigger_manage to the LLM. */
-export const TRIGGER_MANAGE_SYSTEM_PROMPT = `## Trigger Management
-
-Use \`trigger_manage\` to view or update trigger instructions without touching the filesystem.
-
-- \`action: "view"\` — read the current trigger instructions (memory override or TRIGGER.md)
-- \`action: "status"\` — show trigger config and last run result
-- \`action: "update", instructions: "..."\` — set new trigger instructions
-
-**IMPORTANT:** TRIGGER.md is write-protected. Never use write_file or edit_file on TRIGGER.md.
-Use trigger_manage(action: "update") instead. Updates are stored in memory at PUBLIC classification.
-If your session taint is above PUBLIC, you must /clear first — writing classified data into
-trigger instructions is a write-down violation (triggers run at PUBLIC).`;
+export const TRIGGER_MANAGE_SYSTEM_PROMPT =
+  'Call trigger_manage directly for periodic triggers. Use "status" for configuration and notifications. Use "create" to add an entry, copying the owner’s exact wording after a request such as "Add a trigger: [instructions]". For "remove", use "view" and copy the full entry exactly. Preserve other entries. Use "update" only for an explicitly requested full rewrite. TRIGGER.md is PUBLIC and is managed through this tool.';

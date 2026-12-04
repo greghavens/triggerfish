@@ -1,0 +1,96 @@
+export interface ModelVariantConfig {
+  readonly contextWindow?: number;
+  readonly maxTokens?: number;
+  readonly temperature?: number;
+  readonly providerOptions?: Readonly<Record<string, unknown>>;
+}
+
+/** One operator-configured model exposed under a provider's local ID. */
+export interface ModelConnectionConfig {
+  readonly modelID?: string;
+  readonly package?: string;
+  readonly settings?: Readonly<Record<string, unknown>>;
+  readonly contextWindow?: number;
+  readonly variants?: Readonly<Record<string, ModelVariantConfig>>;
+  readonly maxTokens?: number;
+}
+
+/** Connection shared by the provider's configured models. */
+export interface ProviderConnectionConfig {
+  readonly model?: string;
+  readonly apiKey?: string;
+  readonly endpoint?: string;
+  readonly gatewayUrl?: string;
+  readonly oauth?: ProviderOAuthConfig;
+  readonly account?: "chatgpt" | "copilot";
+  readonly modelsURL?: string;
+  readonly licenseKey?: string;
+  readonly package?: string;
+  readonly env?: readonly string[];
+  readonly settings?: Readonly<Record<string, unknown>>;
+  readonly models?: Readonly<Record<string, ModelConnectionConfig>>;
+}
+
+export type ProviderConnections = Readonly<
+  Record<string, ProviderConnectionConfig>
+>;
+
+export function validModelId(value: unknown): value is string {
+  return typeof value === "string" && value.trim() === value &&
+    value.length > 0 && value.length <= 256 &&
+    // deno-lint-ignore no-control-regex
+    !/[\x00-\x1f\x7f]/.test(value);
+}
+
+/** Metadata for a registered OAuth device application. Tokens live in the keychain. */
+export interface ProviderOAuthConfig {
+  readonly audience: string;
+  readonly resource?: string;
+  readonly deviceUrl: string;
+  readonly tokenUrl: string;
+  readonly clientId: string;
+  readonly clientSecret?: string;
+  readonly scope?: string;
+}
+
+export function isProviderOAuthConfig(
+  value: unknown,
+): value is ProviderOAuthConfig {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Partial<ProviderOAuthConfig>;
+  return [item.deviceUrl, item.tokenUrl].every((endpoint) => {
+    const url = typeof endpoint === "string" ? URL.parse(endpoint) : null;
+    return !!url && url.protocol === "https:" && !url.username &&
+      !url.password && !url.hash;
+  }) && typeof item.audience === "string" &&
+    hasOAuthAudience(item.audience, item.audience) &&
+    typeof item.clientId === "string" && item.clientId.length > 0 &&
+    item.clientId.length <= 255 &&
+    (item.resource === undefined || (typeof item.resource === "string" &&
+      hasOAuthAudience(item.resource, item.audience))) &&
+    [item.scope, item.clientSecret].every((detail) =>
+      detail === undefined ||
+      (typeof detail === "string" && detail.length <= 4096)
+    );
+}
+
+export function hasOAuthAudience(endpoint: string, audience: string): boolean {
+  const url = URL.parse(endpoint);
+  const origin = URL.parse(audience);
+  return !!url && !!origin && origin.protocol === "https:" &&
+    !origin.username && !origin.password && !origin.search && !origin.hash &&
+    origin.pathname === "/" && !url.username && !url.password &&
+    url.origin === origin.origin;
+}
+
+/** Only HTTPS and explicitly local HTTP model inventory endpoints are supported. */
+export function modelInventoryURL(value: unknown): URL | undefined {
+  const url = typeof value === "string" && value.length <= 2048
+    ? URL.parse(value)
+    : null;
+  if (
+    url && !url.username && !url.password && !url.hash &&
+    (url.protocol === "https:" || (url.protocol === "http:" &&
+      ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)))
+  ) return url;
+}

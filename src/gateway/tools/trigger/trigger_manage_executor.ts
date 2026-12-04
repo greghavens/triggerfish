@@ -1,15 +1,4 @@
-/**
- * Trigger management tool executor.
- *
- * Handles view, status, and update actions for the trigger_manage tool.
- * Instructions are stored in memory at PUBLIC classification to prevent
- * write-down from classified sessions into the trigger context.
- *
- * Uses MemoryStore directly (not tool executor) to avoid circular
- * dependency with the tool executor construction.
- *
- * @module
- */
+/** Manage the periodic trigger instructions in TRIGGER.md. */
 
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import type { TriggerStore } from "../../../scheduler/triggers/store.ts";
@@ -17,7 +6,7 @@ import type { MemoryStore } from "../../../tools/memory/store.ts";
 import { canFlowTo } from "../../../core/types/classification.ts";
 import { TRIGGER_INSTRUCTIONS_MEMORY_KEY } from "../../../core/security/constants.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
-import type { SessionId } from "../../../core/types/session.ts";
+import { editTriggerFile, readTriggerFile } from "./trigger_file.ts";
 
 const log = createLogger("trigger-manage");
 
@@ -30,6 +19,7 @@ export interface TriggerManageContext {
     readonly enabled: boolean;
     readonly intervalMinutes: number;
     readonly classificationCeiling: ClassificationLevel;
+    readonly quietHours?: { readonly start: number; readonly end: number };
   };
   /** Trigger store for last-run results. */
   readonly triggerStore?: TriggerStore;
@@ -39,72 +29,33 @@ export interface TriggerManageContext {
   readonly agentId: string;
   /** Current session taint getter. */
   readonly getSessionTaint: () => ClassificationLevel;
-  /** Current session ID getter (for memory save). */
-  readonly getSessionId: () => SessionId;
+  /** The exact input from the authenticated owner for this turn. */
+  readonly ownerMessage?: string;
 }
 
-/** Load instructions from memory store. */
+/** Older versions could store instructions outside TRIGGER.md. */
 async function loadMemoryInstructions(
   store: MemoryStore,
   agentId: string,
 ): Promise<string | null> {
-  try {
-    const record = await store.get({
-      key: TRIGGER_INSTRUCTIONS_MEMORY_KEY,
-      agentId,
-      sessionTaint: "PUBLIC",
-    });
-    if (!record || !record.content || record.content.trim().length === 0) {
-      return null;
-    }
-    return record.content;
-  } catch (err) {
-    log.warn("Memory instructions lookup failed", {
-      operation: "loadMemoryInstructions",
-      err,
-    });
-    return null;
-  }
+  const record = await store.get({
+    key: TRIGGER_INSTRUCTIONS_MEMORY_KEY,
+    agentId,
+    sessionTaint: "PUBLIC",
+  });
+  return record?.content.trim() ? record.content : null;
 }
 
-/** Load instructions from the TRIGGER.md file. */
-async function loadFileInstructions(path: string): Promise<string | null> {
-  try {
-    return await Deno.readTextFile(path);
-  } catch (err) {
-    if (err instanceof Deno.errors.NotFound) {
-      return null;
-    }
-    log.warn("TRIGGER.md read failed unexpectedly", {
-      operation: "loadFileInstructions",
-      path,
-      err,
-    });
-    return null;
-  }
-}
-
-/** Handle the view action. */
 async function executeView(ctx: TriggerManageContext): Promise<string> {
-  const memoryInstructions = await loadMemoryInstructions(
+  const instructions = readTriggerFile(ctx.triggerMdPath);
+  const legacyOverride = (await loadMemoryInstructions(
     ctx.memoryStore,
     ctx.agentId,
-  );
-  if (memoryInstructions) {
-    return JSON.stringify({
-      source: "memory",
-      instructions: memoryInstructions,
-    });
-  }
-  const fileInstructions = await loadFileInstructions(ctx.triggerMdPath);
-  if (fileInstructions) {
-    return JSON.stringify({ source: "file", instructions: fileInstructions });
-  }
+  )) !== null;
   return JSON.stringify({
-    source: "none",
-    instructions: null,
-    message:
-      "No trigger instructions found. Use trigger_manage(action: 'update') to set them.",
+    source: instructions?.trim() ? "file" : "none",
+    instructions: instructions?.trim() ? instructions : null,
+    legacyOverride,
   });
 }
 
@@ -115,13 +66,16 @@ async function executeStatus(ctx: TriggerManageContext): Promise<string> {
     : null;
   const hasMemoryOverride =
     (await loadMemoryInstructions(ctx.memoryStore, ctx.agentId)) !== null;
-  const hasFileInstructions =
-    (await loadFileInstructions(ctx.triggerMdPath)) !== null;
+  const hasFileInstructions = !!readTriggerFile(ctx.triggerMdPath)?.trim();
+  const visibleResult = lastResult &&
+    canFlowTo(lastResult.classification, ctx.getSessionTaint());
 
   return JSON.stringify({
     enabled: ctx.triggerConfig.enabled,
     intervalMinutes: ctx.triggerConfig.intervalMinutes,
+    quietHours: ctx.triggerConfig.quietHours,
     classificationCeiling: ctx.triggerConfig.classificationCeiling,
+    fileConfigured: hasFileInstructions,
     instructionSource: hasMemoryOverride
       ? "memory"
       : hasFileInstructions
@@ -131,101 +85,85 @@ async function executeStatus(ctx: TriggerManageContext): Promise<string> {
       ? {
         firedAt: lastResult.firedAt,
         classification: lastResult.classification,
-        messagePreview: lastResult.message.length > 200
-          ? lastResult.message.slice(0, 200) + "..."
-          : lastResult.message,
+        ...(visibleResult && {
+          messagePreview: lastResult.message.length > 200
+            ? lastResult.message.slice(0, 200) + "..."
+            : lastResult.message,
+        }),
       }
       : null,
   });
 }
 
-/** Handle the update action. */
-async function executeUpdate(
-  ctx: TriggerManageContext,
+/** A named chat may copy instructions explicitly supplied by the operator. */
+function requestedOwnerEntry(
+  message: string | undefined,
   instructions: string,
-): Promise<string> {
-  const sessionTaint = ctx.getSessionTaint();
-  if (!canFlowTo(sessionTaint, "PUBLIC")) {
-    log.warn("Trigger instruction update blocked by write-down", {
-      operation: "triggerManageUpdate",
-      sessionTaint,
-    });
-    return `Error: Write-down blocked — your session taint is ${sessionTaint}, ` +
-      `but trigger instructions are PUBLIC (triggers start at PUBLIC taint). ` +
-      `Use /clear to reset your session before updating trigger instructions.`;
-  }
-
-  try {
-    const result = await ctx.memoryStore.save({
-      key: TRIGGER_INSTRUCTIONS_MEMORY_KEY,
-      agentId: ctx.agentId,
-      sessionTaint: "PUBLIC",
-      content: instructions,
-      tags: ["trigger", "instructions"],
-      sourceSessionId: ctx.getSessionId(),
-    });
-    if (!result.ok) {
-      log.error("Trigger instruction update failed", {
-        operation: "triggerManageUpdate",
-        err: result.error,
-      });
-      return `Error: Failed to save trigger instructions: ${result.error.message}`;
-    }
-    log.info("Trigger instructions updated via trigger_manage", {
-      operation: "triggerManageUpdate",
-      contentLength: instructions.length,
-    });
-    return JSON.stringify({
-      success: true,
-      message:
-        "Trigger instructions updated. Changes take effect on the next trigger run.",
-      contentLength: instructions.length,
-    });
-  } catch (err) {
-    log.error("Trigger instruction update threw unexpectedly", {
-      operation: "triggerManageUpdate",
-      err,
-    });
-    return `Error: Failed to save trigger instructions: ${
-      err instanceof Error ? err.message : String(err)
-    }`;
-  }
+): boolean {
+  if (!message) return false;
+  const request = message.match(
+    /^(?:(?:please|can you|could you)\s+)*(?:add|create)\s+(?:(?:a|the|this|new)\s+)*trigger\b[ \t]*(?::|\bthat\b|\bto\b)[ \t]*([\s\S]+)$/i,
+  );
+  return request?.[1].trim() === instructions;
 }
 
-/**
- * Create a SubsystemExecutor for trigger_manage.
- *
- * Returns null for non-matching tool names so the dispatch chain
- * continues to the next executor.
- */
+async function executeEdit(
+  ctx: TriggerManageContext,
+  action: "create" | "remove" | "update",
+  input: Record<string, unknown>,
+): Promise<string> {
+  const instructions = input.instructions;
+  if (typeof instructions !== "string" || instructions.trim().length === 0) {
+    return "Error: Supply the trigger instructions. For removal, use view and copy the exact entry.";
+  }
+  const sessionTaint = ctx.getSessionTaint();
+  if (
+    action !== "remove" && !canFlowTo(sessionTaint, "PUBLIC") &&
+    !(sessionTaint === "INTERNAL" && action === "create" &&
+      requestedOwnerEntry(ctx.ownerMessage, instructions.trim()))
+  ) {
+    return "Error: Trigger instructions are PUBLIC. In a named chat, ask to add a trigger and supply its exact wording in the same message. Use the PUBLIC Owner chat for a full rewrite.";
+  }
+  const legacyOverride = await loadMemoryInstructions(
+    ctx.memoryStore,
+    ctx.agentId,
+  );
+  const result = editTriggerFile(
+    ctx.triggerMdPath,
+    action,
+    instructions.trim(),
+  );
+  return legacyOverride && !result.startsWith("Error:")
+    ? result +
+      " A legacy memory override is still the active instruction source."
+    : result;
+}
+
+/** Create the trigger management executor. */
 export function createTriggerManageExecutor(
   ctx: TriggerManageContext,
 ): (name: string, input: Record<string, unknown>) => Promise<string | null> {
-  return async (
-    name: string,
-    input: Record<string, unknown>,
-  ): Promise<string | null> => {
+  return async (name, input) => {
     if (name !== "trigger_manage") return null;
-
-    const action = input.action as string | undefined;
-    if (!action) {
-      return "Error: trigger_manage requires an 'action' parameter (view, status, update).";
-    }
-
-    switch (action) {
-      case "view":
-        return await executeView(ctx);
-      case "status":
-        return await executeStatus(ctx);
-      case "update": {
-        const instructions = input.instructions as string | undefined;
-        if (!instructions || instructions.trim().length === 0) {
-          return "Error: trigger_manage(update) requires a non-empty 'instructions' parameter.";
-        }
-        return await executeUpdate(ctx, instructions);
+    try {
+      switch (input.action) {
+        case "view":
+          return await executeView(ctx);
+        case "status":
+          return await executeStatus(ctx);
+        case "create":
+        case "remove":
+        case "update":
+          return await executeEdit(ctx, input.action, input);
+        default:
+          return "Error: Choose view, status, create, remove, or update.";
       }
-      default:
-        return `Error: Unknown action "${action}". Use view, status, or update.`;
+    } catch (error) {
+      log.warn("Trigger instructions could not be accessed", {
+        operation: "triggerManage",
+        err: error,
+      });
+      return "Error: Could not complete the requested operation on TRIGGER.md.";
     }
   };
 }

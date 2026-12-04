@@ -4,7 +4,7 @@
  * Tests API request construction, auth headers, response parsing,
  * error handling, base64 decode, rate limit errors, and classification mapping.
  */
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import {
   createGitHubClient,
   visibilityToClassification,
@@ -522,14 +522,10 @@ Deno.test("GitHubClient: listReleases returns mapped releases with assets", asyn
     ],
   };
 
-  // Mock fetch returns releases on first call, repo detail on second (for classification)
-  let callCount = 0;
-  const fetchFn = (
-    _url: string | URL | Request,
-    _init?: RequestInit,
-  ): Promise<Response> => {
-    callCount++;
-    const body = callCount === 1 ? [rawRelease] : {
+  const fetchFn = (url: string | URL | Request): Promise<Response> => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    assert(["/repos/o/r", "/repositories/1/releases"].includes(path));
+    const body = path === "/repositories/1/releases" ? [rawRelease] : {
       id: 1,
       full_name: "o/r",
       description: null,

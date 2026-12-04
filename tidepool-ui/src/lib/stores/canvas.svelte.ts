@@ -1,102 +1,70 @@
-/**
- * Canvas store — render history and visibility.
- */
-
 import type { CanvasRender, ChatEvent } from "../types.js";
 import { onTopic } from "./websocket.svelte.js";
 
-/** Render history. */
-let _renders: CanvasRender[] = $state([]);
+export class ChatCanvas {
+  renders: CanvasRender[] = $state([]);
+  widthPercent = $state(50);
+  activeId = $state("");
+  visible = $state(false);
+  current = $derived(this.renders.find((render) => render.id === this.activeId)?.payload ?? null);
 
-/** Currently active render ID. */
-let _activeRenderId: string = $state("");
-
-/** Whether canvas panel is visible. */
-let _canvasVisible: boolean = $state(false);
-
-/** Current canvas event for rendering. */
-let _currentPayload: ChatEvent | null = $state(null);
-
-/** Get the render history. */
-export function getRenders(): CanvasRender[] {
-  return _renders;
-}
-
-/** Get the currently active render ID. */
-export function getActiveRenderId(): string {
-  return _activeRenderId;
-}
-
-/** Get whether canvas panel is visible. */
-export function getCanvasVisible(): boolean {
-  return _canvasVisible;
-}
-
-/** Get the current canvas payload. */
-export function getCurrentPayload(): ChatEvent | null {
-  return _currentPayload;
-}
-
-/** Show the canvas panel. */
-export function showCanvas(): void {
-  _canvasVisible = true;
-}
-
-/** Hide the canvas panel. */
-export function hideCanvas(): void {
-  _canvasVisible = false;
-}
-
-/** Toggle the canvas panel. */
-export function toggleCanvas(): void {
-  _canvasVisible = !_canvasVisible;
-}
-
-/** Show a specific render by ID. */
-export function showRender(id: string): void {
-  const render = _renders.find((r) => r.id === id);
-  if (render) {
-    _activeRenderId = id;
-    _currentPayload = render.payload;
-    _canvasVisible = true;
+  show(id: string) {
+    this.activeId = id;
+    this.visible = true;
   }
-}
 
-/** Clear the canvas. */
-export function clearCanvas(): void {
-  _renders = [];
-  _activeRenderId = "";
-  _currentPayload = null;
-  _canvasVisible = false;
-}
-
-/** Handle canvas events. */
-function handleMessage(msg: Record<string, unknown>): void {
-  const type = msg.type as string;
-
-  switch (type) {
-    case "canvas_render_component":
-    case "canvas_render_html":
-    case "canvas_render_file": {
-      const id = msg.id as string;
-      const label = msg.label as string;
-      _renders.push({ id, label, payload: msg as ChatEvent });
-      _activeRenderId = id;
-      _currentPayload = msg as ChatEvent;
-      _canvasVisible = true;
-      break;
-    }
-
-    case "canvas_update":
-      if (_currentPayload) {
-        _currentPayload = { ..._currentPayload, tree: msg.tree };
+  receive(event: ChatEvent) {
+    switch (event.type) {
+      case "canvas_render_component":
+      case "canvas_render_html":
+      case "canvas_render_file": {
+        if (this.renders.some((render) => render.id === event.id)) break;
+        this.renders = [...this.renders, { id: event.id, label: event.label, payload: event }].slice(-50);
+        this.show(event.id);
+        this.widthPercent = event.widthPercent || 50;
+        this.visible = event.widthPercent !== 0;
+        break;
       }
-      break;
+      case "canvas_resize":
+        if (event.widthPercent > 0) this.widthPercent = event.widthPercent;
+        this.visible = event.widthPercent > 0;
+        break;
+      case "canvas_update": {
+        const component = this.renders.findLast((render) => render.payload.type === "canvas_render_component");
+        if (component) component.payload = { ...component.payload, tree: event.tree };
+        break;
+      }
+      case "canvas_clear":
+        this.renders = [];
+        this.activeId = "";
+        this.visible = false;
+        break;
+    }
+  }
 
-    case "canvas_clear":
-      clearCanvas();
-      break;
+  restore(events: ChatEvent[]) {
+    const previous = this.current;
+    const visible = this.visible;
+    const width = this.widthPercent;
+    this.receive({ type: "canvas_clear" });
+    for (const event of events) this.receive(event);
+    if (previous && this.current?.id === previous.id && this.current?.widthPercent === previous.widthPercent) {
+      this.widthPercent = width;
+      this.visible = visible;
+    }
   }
 }
 
-onTopic("chat", handleMessage);
+const canvases = new Map<string, ChatCanvas>();
+export function chatCanvas(id: string): ChatCanvas {
+  let canvas = canvases.get(id);
+  if (!canvas) {
+    canvas = new ChatCanvas();
+    canvases.set(id, canvas);
+  }
+  return canvas;
+}
+
+onTopic("chat", (event) => {
+  if (typeof event.type === "string" && event.type.startsWith("canvas_")) chatCanvas("owner").receive(event as ChatEvent);
+});

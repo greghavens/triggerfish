@@ -20,19 +20,20 @@ export const compactOwnerContext: ToolDefinition = {
 export const ownerCompactionRequested = "Owner context compaction requested.";
 
 export async function checkpointOwnerCompaction(
-  config: ChatSessionConfig,
+  config: Pick<ChatSessionConfig, "providerRegistry" | "hookRunner">,
   session: SessionState,
   taint: ClassificationLevel,
   store: NonNullable<ChatSessionConfig["messageStore"]>,
-  activeTurn?: { readonly signal?: AbortSignal },
+  options?: { readonly signal?: AbortSignal; readonly duringTurn?: boolean },
 ) {
+  const signal = options?.signal;
   const records = (await store.loadActive(session.id))
     .sort((left, right) => left.sequence - right.sequence);
   const last = records.findLast((record) =>
     record.role === "compaction_summary" && record.compaction
   );
   const through = last?.compaction?.throughSequence ?? -1;
-  const activeSequence = activeTurn
+  const activeSequence = options?.duringTurn
     ? records.findLast(({ role }) => role === "user")?.sequence ?? -1
     : Infinity;
   const candidates = records.filter((record) =>
@@ -62,7 +63,7 @@ export async function checkpointOwnerCompaction(
       input: { source_type: "OWNER", operation: "compact_owner_history" },
     },
   );
-  if (!admitted.allowed || !latestSource || activeTurn?.signal?.aborted) {
+  if (!admitted.allowed || !latestSource || signal?.aborted) {
     return { result: empty, saved: false };
   }
   const projection: HistoryEntry[] = source.map((record) => ({
@@ -76,13 +77,13 @@ export async function checkpointOwnerCompaction(
     config.providerRegistry,
     createCompactor(),
     taint,
-    activeTurn?.signal,
+    signal,
   );
   const summary = projection[0]?.content;
   if (
     result.messagesAfter !== 1 || typeof summary !== "string" ||
     summary.length > 8000 || summary.trim().length === 0 ||
-    activeTurn?.signal?.aborted
+    signal?.aborted
   ) {
     return { result: empty, saved: false };
   }

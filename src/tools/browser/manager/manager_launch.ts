@@ -280,8 +280,16 @@ export async function launchFlatpak(
     };
   }
   const wrapperPath = `${config.profileBaseDir}/.flatpak-chrome-wrapper.sh`;
-  const wrapperScript =
-    `#!/bin/sh\nexec ${detection.flatpakBin} run --filesystem=${config.profileBaseDir} ${detection.target} "$@"\n`;
+  const quoteArg = (value: string) =>
+    "'" + value.replaceAll("'", "'\\''") + "'";
+  const command = [
+    detection.flatpakBin!,
+    "run",
+    ...(config.headless !== false ? ["--no-documents-portal"] : []),
+    "--filesystem=" + config.profileBaseDir,
+    detection.target,
+  ].map(quoteArg).join(" ");
+  const wrapperScript = `#!/bin/sh\nexec ${command} "$@"\n`;
 
   try {
     await Deno.writeTextFile(wrapperPath, wrapperScript);

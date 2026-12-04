@@ -3,6 +3,8 @@
 
 /* Triggerfish Design Tokens */
 :root {
+  color-scheme: dark;
+
   /* Backgrounds — deep ocean */
   --bg: #0a0e14;
   --bg2: #111820;
@@ -43,15 +45,25 @@
   --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
 
   /* Spacing */
-  --nav-width: 64px;
+  --nav-width: 218px;
   --radius: 8px;
   --radius-sm: 4px;
   --radius-lg: 12px;
+
+  /* Chat attachment geometry, including the hairline */
+  --attachment-draft-size: 122px;
+  --attachment-sent-size: 80px;
+  --attachment-gap: 8px;
+  --attachment-border: rgba(255, 255, 255, 0.16);
 
   /* Transitions */
   --transition-fast: 150ms ease;
   --transition-normal: 250ms ease;
   --transition-slow: 400ms ease;
+}
+
+@media (max-width: 640px) {
+  :root { --nav-width: 132px; }
 }
 
 /* Reduce motion */
@@ -244,6 +256,26 @@ select {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 8px 12px;
+}
+
+select {
+  appearance: none;
+  max-inline-size: 100%;
+}
+
+select:not([multiple]):is(:not([size]), [size="1"]) {
+  padding-inline-end: 2rem;
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 15px center, right 10px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+select option, select optgroup {
+  color: var(--fg);
+  background-color: var(--bg2);
 }
 
 input:focus,

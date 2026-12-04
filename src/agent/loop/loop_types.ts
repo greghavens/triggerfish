@@ -14,6 +14,8 @@ import type {
 import type { SessionState } from "../../core/types/session.ts";
 import { socketPermitsOwnerTools } from "../../core/owner_socket.ts";
 import { isTerminalTool } from "../../core/terminal_tool.ts";
+import { extractText, hasImages, MAX_IMAGE_BYTES } from "../../core/image/content.ts";
+import { modelChatContent } from "../../core/image/chat_file_text.ts";
 import type {
   HistoryEntry,
   ProcessMessageOptions,
@@ -24,7 +26,7 @@ import type {
   OrchestratorState,
   TokenAccumulator,
 } from "../orchestrator/orchestrator.ts";
-import type { LlmMessage } from "../llm.ts";
+import type { LlmMessage, LlmProvider } from "../llm.ts";
 
 // ─── Debug logging ───────────────────────────────────────────────────────────
 
@@ -69,11 +71,42 @@ export function logFirstIterationDetails(
 // ─── LLM message helpers ────────────────────────────────────────────────────
 
 /** Build the LLM messages array from system prompt and history. */
+export function imageModelRoute(provider: LlmProvider): string {
+  return JSON.stringify([provider.name, provider.model ?? "", provider.variant ?? ""]);
+}
+
 export function buildLlmMessages(
   systemPrompt: string,
   history: readonly HistoryEntry[],
+  provider?: LlmProvider,
+  activeUser?: HistoryEntry,
 ): LlmMessage[] {
-  return [{ role: "system", content: systemPrompt }, ...history];
+  const route = provider && imageModelRoute(provider);
+  let remainingImageBytes = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
+  const messages = history.toReversed().map((item) => {
+    const { imageModelRoute: attachedRoute, ...fields } = item;
+    const entry = fields.role === "user"
+      ? { ...fields, content: modelChatContent(fields.content) }
+      : fields;
+    if (!provider || entry.role !== "user" || typeof entry.content === "string" || !hasImages(entry.content)) return entry;
+    const imageBytes = entry.content.reduce(
+      (total, block) => total + (block.type === "image" ? block.source.data.length : 0),
+      0,
+    );
+    // The current attachment belongs to this turn. Historical attachments
+    // follow only the same route, or Cloud, which can select a vision model.
+    if (item === activeUser ||
+      (imageBytes <= remainingImageBytes && (attachedRoute === route || provider.name === "triggerfish"))) {
+      remainingImageBytes -= imageBytes;
+      return entry;
+    }
+    const text = extractText(entry.content);
+    return {
+      ...entry,
+      content: text ? text + "\n\n[Earlier image omitted for this model.]" : "[Earlier image omitted for this model.]",
+    };
+  }).reverse();
+  return [{ role: "system", content: systemPrompt }, ...messages];
 }
 
 /** Resolve the live tool list for this iteration, applying skill and role filtering. */
@@ -208,9 +241,11 @@ export interface AgentLoopContext {
   readonly session: SessionState;
   readonly systemPrompt: string;
   history: HistoryEntry[];
+  readonly activeUser?: HistoryEntry;
   readonly sessionKey: string;
   readonly targetClassification: ClassificationLevel;
   readonly signal: AbortSignal | undefined;
+  readonly onReplyChunk?: ProcessMessageOptions["onReplyChunk"];
   readonly beforeToolBatch?: ProcessMessageOptions["beforeToolBatch"];
   readonly toolPersistence?: ProcessMessageOptions["toolPersistence"];
   readonly workerBoundary?: ProcessMessageOptions["workerBoundary"];
@@ -226,6 +261,11 @@ export interface AgentLoopContext {
   readonly tokens: TokenAccumulator;
   readonly nudge: NudgeState;
   readonly toolCallHistory: ToolCallHistory;
+  /** Selected schemas and the model-facing offer are private to this turn. */
+  readonly discovery: {
+    readonly selected: Set<string>;
+    offered?: ReadonlySet<string>;
+  };
 }
 
 /** Result of a single agent loop iteration. */

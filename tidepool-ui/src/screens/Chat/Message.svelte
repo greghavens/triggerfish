@@ -3,17 +3,20 @@
   import { classificationColor } from "../../lib/types.js";
   import { renderMarkdown } from "../../lib/utils/markdown.js";
   import { formatTimestamp } from "../../lib/utils/formatTime.js";
+  import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
   import ToolCall from "./ToolCall.svelte";
   import WebToolCall from "./WebToolCall.svelte";
 
   interface Props {
     message: ChatMessage;
+    chatId?: string;
+    streaming?: boolean;
   }
 
-  let { message }: Props = $props();
+  let { message, chatId = "owner", streaming = false }: Props = $props();
 
   const html = $derived(
-    message.role === "user" ? message.text : renderMarkdown(message.text),
+    message.role === "user" || streaming ? "" : renderMarkdown(message.text),
   );
 
   const taintStyle = $derived(
@@ -23,7 +26,7 @@
   );
 </script>
 
-<div class="message-wrap" class:user-wrap={message.role === "user"}>
+<div class="message-wrap" class:user-wrap={message.role === "user"} class:with-attachments={!!message.attachments?.length}>
   {#if message.toolCalls && message.toolCalls.length > 0}
     <div class="tool-section">
       {#each message.toolCalls as tool (tool.id)}
@@ -35,22 +38,30 @@
       {/each}
     </div>
   {/if}
-  <div
-    class="message"
-    class:user={message.role === "user"}
-    class:assistant={message.role === "assistant"}
-    class:error={message.role === "error"}
-    style={taintStyle}
-  >
-    {#if message.role === "user"}
-      <div class="message-content user-content">{message.text}</div>
-    {:else}
-      <div class="message-content">
-        {@html html}
-      </div>
-    {/if}
+  {#if message.attachments?.length}
+    <AttachmentRow attachments={message.attachments} {chatId} />
+  {/if}
+  {#if message.role !== "user" || message.text || !message.attachments?.length}
+    <div
+      class="message"
+      class:user={message.role === "user"}
+      class:assistant={message.role === "assistant"}
+      class:error={message.role === "error"}
+      class:streaming
+      style={taintStyle}
+    >
+      {#if message.role === "user" || streaming}
+        {#if message.text}<div class="message-content plain-text">{message.text}</div>{/if}
+      {:else}
+        <div class="message-content">
+          {@html html}
+        </div>
+      {/if}
+      {#if !streaming}<span class="message-time">{formatTimestamp(message.timestamp)}</span>{/if}
+    </div>
+  {:else if !streaming}
     <span class="message-time">{formatTimestamp(message.timestamp)}</span>
-  </div>
+  {/if}
 </div>
 
 <style>
@@ -112,6 +123,12 @@
     margin: 8px 0;
   }
 
+  .message-content :global(.chat-math) {
+    margin: 8px 0;
+    overflow-x: auto;
+    word-break: normal;
+  }
+
   .message-content :global(ul),
   .message-content :global(ol) {
     margin: 4px 0;
@@ -139,7 +156,16 @@
     font-weight: 600;
   }
 
-  .user-content {
+  .with-attachments {
+    width: 100%;
+    max-width: 100%;
+    align-items: flex-end;
+    gap: var(--attachment-gap);
+  }
+
+  .with-attachments .message { max-width: 85%; }
+
+  .plain-text {
     white-space: pre-wrap;
   }
 

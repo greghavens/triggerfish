@@ -13,23 +13,31 @@
   let cronExpression = $state("");
   let onceDateTime = $state("");
   let error = $state("");
+  let pending = $state(false);
+  let scheduled = $state(false);
 
-  function handleSubmit(): void {
+  async function handleSubmit(): Promise<void> {
+    let expression: string;
     if (scheduleType === "cron") {
       if (!cronExpression.trim()) {
         error = "Enter a cron expression";
         return;
       }
-      scheduleWorkflow(workflowName, cronExpression.trim());
+      expression = cronExpression.trim();
     } else {
-      if (!onceDateTime) {
+      const date = new Date(onceDateTime);
+      if (Number.isNaN(date.getTime())) {
         error = "Pick a date and time";
         return;
       }
-      const iso = new Date(onceDateTime).toISOString();
-      scheduleWorkflow(workflowName, `once:${iso}`);
+      expression = `once:${date.toISOString()}`;
     }
-    onclose();
+    pending = true;
+    error = "";
+    const result = await scheduleWorkflow(workflowName, expression);
+    pending = false;
+    if (result.ok) scheduled = true;
+    else error = result.error;
   }
 </script>
 
@@ -75,12 +83,19 @@
       </div>
     {/if}
     {#if error}
-      <div class="error">{error}</div>
+      <div class="error" role="alert">{error}</div>
     {/if}
-    <div class="actions">
-      <button class="cancel-btn" onclick={onclose}>Cancel</button>
-      <button class="confirm-btn" onclick={handleSubmit}>Schedule</button>
-    </div>
+    {#if scheduled}
+      <p role="status">Workflow scheduled.</p>
+      <div class="actions"><button class="confirm-btn" onclick={onclose}>Done</button></div>
+    {:else}
+      <div class="actions">
+        <button class="cancel-btn" onclick={onclose}>Cancel</button>
+        <button class="confirm-btn" onclick={handleSubmit} disabled={pending}>
+          {pending ? "Scheduling…" : "Schedule"}
+        </button>
+      </div>
+    {/if}
   </div>
 </Modal>
 

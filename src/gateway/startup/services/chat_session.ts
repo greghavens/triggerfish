@@ -48,6 +48,11 @@ export {
 
 /** Shared deps shape for assembleChatSession. */
 export interface ChatSessionDeps {
+  readonly executeCodingAction?:
+    import("../../chat_session_interface.ts").ChatSession[
+      "executeCodingAction"
+    ];
+
   readonly customToolsBaseDir?: string;
   readonly enableOwnerContextCompaction?: boolean;
   readonly sideQuestionTracePath?: string;

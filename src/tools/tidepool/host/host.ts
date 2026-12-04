@@ -12,6 +12,7 @@
  * @module
  */
 
+import { authenticatedChatEndpoint } from "../../../core/owner_socket.ts";
 import type { ComponentTree } from "../components.ts";
 import type {
   CanvasMessage,
@@ -53,6 +54,10 @@ export type { A2UIHost, A2UIHostOptions } from "./host_types.ts";
 export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
   const chatSession = options?.chatSession;
 
+  const pending = new Map<
+    string,
+    { chatId: string; endpoint?: object; finish: (loaded: boolean) => void }
+  >();
   const state: A2UIHostState = {
     clients: new Set<WebSocket>(),
     server: null,
@@ -65,11 +70,28 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     lastMcpConfigured: 0,
     socketCleanupCallbacks: [],
     canvasRenders: [],
+    acknowledgeCanvas(socket, id, chatId) {
+      const receipt = pending.get(id);
+      if (
+        receipt?.chatId === chatId &&
+        (!receipt.endpoint || receipt.endpoint === socket)
+      ) {
+        receipt.finish(true);
+      }
+    },
   };
 
   return {
+    get port() {
+      return state.resolvedPort;
+    },
     async start(port: number): Promise<void> {
       state.cachedHtml = buildTidepoolHtml();
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(state.cachedHtml),
+      );
+      state.uiRevision = new Uint8Array(digest).toHex();
       const ready = Promise.withResolvers<void>();
 
       state.server = Deno.serve(
@@ -99,6 +121,23 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
       state.currentTree = null;
       state.cachedHtml = null;
       state.canvasRenders = [];
+    },
+
+    waitForCanvasDisplay(id, chatId) {
+      const endpoint = authenticatedChatEndpoint();
+      if (
+        !state.sessionKey || !state.clients.size ||
+        (endpoint && !state.clients.has(endpoint as WebSocket))
+      ) return Promise.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        const finish = (loaded: boolean) => {
+          clearTimeout(timer);
+          pending.delete(id);
+          resolve(loaded);
+        };
+        const timer = setTimeout(() => finish(false), 2000);
+        pending.set(id, { chatId, endpoint, finish });
+      });
     },
 
     sendCanvas(message: CanvasMessage): void {
@@ -179,6 +218,14 @@ function updateTreeFromCanvasMessage(
     });
     if (state.canvasRenders.length > MAX_CANVAS_RENDERS) {
       state.canvasRenders = state.canvasRenders.slice(-MAX_CANVAS_RENDERS);
+    }
+  } else if (message.type === "canvas_resize") {
+    const last = state.canvasRenders.at(-1);
+    if (last) {
+      state.canvasRenders[state.canvasRenders.length - 1] = {
+        ...last,
+        message: { ...last.message, widthPercent: message.widthPercent },
+      };
     }
   } else if (message.type === "canvas_clear") {
     state.currentTree = null;

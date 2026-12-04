@@ -9,6 +9,7 @@
 
 import type { HistoryEntry } from "../orchestrator/orchestrator_types.ts";
 import { encode } from "gpt-tokenizer";
+import { fileContextText } from "../../core/image/chat_file_text.ts";
 
 /**
  * Count tokens in a string using cl100k_base tokenizer.
@@ -50,6 +51,8 @@ export function countContentTokens(
       tokens += countTokens(block.text);
     } else if (block.type === "image") {
       tokens += 1000; // Approximate token cost per image
+    } else if (block.type === "file") {
+      tokens += countTokens(fileContextText(block));
     }
   }
   return tokens;

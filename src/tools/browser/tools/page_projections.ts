@@ -255,17 +255,7 @@ export async function readPageProjection(
     : Object.hasOwn(browserProjections, canonical)
     ? browserProjections[canonical as keyof typeof browserProjections]
     : undefined;
-  if (!op) {
-    // An unknown expression is caller-supplied JavaScript, not a refusal.
-    return run
-      ? await readCallerRoutine(page, raw, check)
-      : await readCallerEvaluation(
-        page,
-        raw,
-        typeof args.selector === "string" ? args.selector : undefined,
-        check,
-      );
-  }
+  if (!op) throw denied();
   const element = ["text", "id", "class", "testid", "label", "display"]
     .includes(op);
   if (

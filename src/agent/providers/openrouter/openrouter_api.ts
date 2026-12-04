@@ -9,7 +9,7 @@
 
 import { createLogger } from "../../../core/logger/mod.ts";
 import type { LlmCompletionResult, LlmMessage } from "../../llm.ts";
-import type { ContentBlock } from "../../../core/image/content.ts";
+import type { ModelContentBlock } from "../../../core/image/content.ts";
 import { modelSupportsThinking } from "../../models.ts";
 import {
   formatDataPolicyHint,
@@ -28,12 +28,12 @@ export function toOpenAiContent(
 ): string | unknown[] {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ContentBlock[]).map(mapContentBlock);
+  return (content as ModelContentBlock[]).map(mapContentBlock);
 }
 
-/** Map a single ContentBlock to OpenAI multimodal format. */
+/** Map a single ModelContentBlock to OpenAI multimodal format. */
 function mapContentBlock(
-  block: ContentBlock,
+  block: ModelContentBlock,
 ): { type: string; text?: string; image_url?: { url: string } } {
   if (block.type === "text") return { type: "text", text: block.text };
   if (block.type === "image") {

@@ -23,6 +23,9 @@ export interface LlmMessage {
 export interface LlmUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
+  readonly cachedInputTokens?: number;
+  readonly reasoningTokens?: number;
+  readonly reportedCostUsd?: number;
 }
 
 /** Result of an LLM completion call. */
@@ -96,6 +99,11 @@ export interface LlmProvider {
   readonly model?: string;
   /** Model context window size in tokens, if known. */
   readonly contextWindow?: number;
+  readonly variant?: string;
+  readonly variants?: readonly string[];
+  forVariant?(variant: string): LlmProvider | undefined;
+  /** Check the provider's credentials and endpoint without requesting inference. */
+  checkConnection?(): Promise<ProviderConnectionHealth>;
   /** Send messages to the LLM and receive a completion response. */
   complete(
     messages: readonly LlmMessage[],
@@ -109,6 +117,11 @@ export interface LlmProvider {
     options: Record<string, unknown>,
   ): AsyncIterable<LlmStreamChunk>;
 }
+
+export type ProviderConnectionHealth =
+  | "authenticated"
+  | "unauthorized"
+  | "offline";
 
 /**
  * Registry for managing multiple LLM providers.
@@ -130,8 +143,16 @@ export interface LlmProviderRegistry {
   register(provider: LlmProvider): void;
   /** Get a provider by name, or undefined if not registered. */
   get(name: string): LlmProvider | undefined;
+  /** Register an additional configured model under the same provider name. */
+  registerModel?(provider: LlmProvider): void;
+  /** List configured chat models, including the provider's default. */
+  listModels?(): readonly LlmProvider[];
+  /** Install a validated provider configuration for subsequent turns. */
+  replaceConfiguration?(replacement: LlmProviderRegistry): void;
+  setPublicCompactionModel?(provider: LlmProvider): void;
+  getPublicCompactionModel?(): LlmProvider | undefined;
   /** Set the default provider by name. The provider must already be registered. */
-  setDefault(name: string): void;
+  setDefault(name: string, model?: string, variant?: string): void;
   /** Get the default provider, or undefined if none set. */
   getDefault(): LlmProvider | undefined;
   /** Register a provider override for a specific classification level. */

@@ -2,8 +2,11 @@
   import Icon from "../../lib/components/Icon.svelte";
   import TaintBadge from "../../lib/components/TaintBadge.svelte";
   import HexLoader from "../../lib/components/HexLoader.svelte";
+  import RunHistory from "./RunHistory.svelte";
   import {
     getWorkflowDetail,
+    getWorkflowStart,
+    getActiveRuns,
     startWorkflow,
     deleteWorkflow,
   } from "../../lib/stores/workflows.svelte.js";
@@ -17,6 +20,8 @@
   let { name, onschedule }: Props = $props();
 
   const detail = $derived(getWorkflowDetail());
+  const start = $derived(getWorkflowStart(name));
+  const active = $derived(getActiveRuns().some((run) => run.workflowName === name));
   const isLoaded = $derived(detail?.name === name && detail?.found !== false);
   const notFound = $derived(detail?.name === name && detail?.found === false);
   const description = $derived((detail?.description as string) ?? "");
@@ -39,10 +44,34 @@
 
   {#if notFound}
     <div class="not-found">Workflow not found</div>
+    <RunHistory />
   {:else if isLoaded}
     {#if description}
       <p class="detail-desc">{description}</p>
     {/if}
+    <div class="detail-actions">
+      <button class="run-btn" disabled={start?.pending} onclick={() => startWorkflow(name)}>
+        <Icon name="play" size={14} />
+        {#if start?.pending}
+          {active ? "Run in progress" : "Starting run…"}
+        {:else}
+          Run Workflow
+        {/if}
+      </button>
+      <button
+        class="schedule-btn"
+        onclick={() => { if (onschedule) onschedule(name); }}
+      >
+        <Icon name="refresh" size={14} /> Schedule
+      </button>
+      <button class="delete-btn" onclick={() => deleteWorkflow(name)}>
+        <Icon name="trash" size={14} /> Delete
+      </button>
+    </div>
+    {#if start?.error}
+      <p class="run-error" role="alert">{start.error}</p>
+    {/if}
+    <RunHistory />
     {#if tasks.length > 0}
       <div class="tasks-section">
         <h4>Tasks ({tasks.length})</h4>
@@ -63,20 +92,6 @@
         <pre class="yaml-block"><code>{yaml}</code></pre>
       </div>
     {/if}
-    <div class="detail-actions">
-      <button class="run-btn" onclick={() => startWorkflow(name)}>
-        <Icon name="play" size={14} /> Run Workflow
-      </button>
-      <button
-        class="schedule-btn"
-        onclick={() => { if (onschedule) onschedule(name); }}
-      >
-        <Icon name="refresh" size={14} /> Schedule
-      </button>
-      <button class="delete-btn" onclick={() => deleteWorkflow(name)}>
-        <Icon name="trash" size={14} /> Delete
-      </button>
-    </div>
   {:else}
     <div class="loading">
       <HexLoader />
@@ -87,8 +102,6 @@
 <style>
   .workflow-detail {
     padding: 16px;
-    overflow-y: auto;
-    height: 100%;
   }
 
   .not-found {
@@ -181,7 +194,7 @@
   }
 
   .detail-actions {
-    margin-top: 16px;
+    margin-bottom: 16px;
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
@@ -206,6 +219,15 @@
 
   .run-btn:hover {
     opacity: 0.9;
+  }
+
+  .run-btn:disabled {
+    opacity: 0.6;
+  }
+
+  .run-error {
+    color: var(--status-red);
+    margin-bottom: 16px;
   }
 
   .schedule-btn {

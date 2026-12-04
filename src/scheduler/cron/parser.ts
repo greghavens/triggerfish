@@ -38,6 +38,8 @@ export interface CronExpression {
 export interface CronJobOptions {
   readonly expression: string;
   readonly task: string;
+  /** Saved workflow target supplied by the authenticated workflow scheduler. */
+  readonly workflowName?: string;
   readonly classificationCeiling: ClassificationLevel;
 }
 
@@ -46,6 +48,9 @@ export interface CronJob {
   readonly id: string;
   readonly expression: string;
   readonly task: string;
+  readonly workflowName?: string;
+  /** UTC epoch milliseconds for a one-time saved workflow. */
+  readonly runAt?: number;
   readonly classificationCeiling: ClassificationLevel;
   readonly createdAt: Date;
   readonly enabled: boolean;
@@ -66,6 +71,8 @@ export interface CronManager {
   create(options: CronJobOptions): Result<CronJob, string>;
   /** List all registered jobs. */
   list(): readonly CronJob[];
+  /** Disable a one-time job before its execution begins. */
+  claimOnce?(job: CronJob): Promise<boolean>;
   /** Delete a job by ID. */
   delete(jobId: string): Result<void, string>;
   /** Get execution history for a job. */

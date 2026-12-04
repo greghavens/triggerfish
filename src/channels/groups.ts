@@ -42,6 +42,8 @@ export interface Poll {
 const OWNER_COMMANDS: ReadonlySet<string> = new Set([
   "/reset",
   "/model",
+  "/models",
+  "/connect",
   "/config",
   "/skill",
   "/cron",

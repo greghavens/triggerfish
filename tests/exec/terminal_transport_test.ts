@@ -23,9 +23,22 @@ Deno.test({
       36,
       91,
     );
+    const reader = t.output.getReader();
+    const decoder = new TextDecoder();
     try {
+      let output = "";
+      while (!output.includes("READY\r\n")) {
+        const next = await reader.read();
+        assert(!next.done);
+        output += decoder.decode(next.value, { stream: true });
+      }
       await t.write(encode("abcX\x7f!\r"));
-      const output = await new Response(t.output).text();
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        output += decoder.decode(next.value, { stream: true });
+      }
+      output += decoder.decode();
       assertStringIncludes(output, "/dev/pts/");
       assertStringIncludes(output, "36 91\r\nREADY\r\n");
       assertStringIncludes(output, "GOT:<abc!>\r\n");
@@ -33,6 +46,7 @@ Deno.test({
       assertEquals(t.stopReason(), undefined);
     } finally {
       await t.close();
+      reader.releaseLock();
     }
   },
 });
@@ -212,7 +226,10 @@ async function assertChildExited(pid: number) {
       const stat = await Deno.readTextFile(`/proc/${pid}/stat`);
       alive = !stat.includes(") Z ");
     } catch (err) {
-      if (!(err instanceof Deno.errors.NotFound)) throw err;
+      // A PID can exit between opening its proc entry and reading it.
+      const exited = err instanceof Deno.errors.NotFound ||
+        (err instanceof Error && err.message.includes("(os error 3)"));
+      if (!exited) throw err;
       alive = false;
     }
     if (alive) await new Promise((r) => setTimeout(r, 20));

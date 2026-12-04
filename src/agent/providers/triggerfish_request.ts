@@ -9,7 +9,7 @@
 
 import { createLogger } from "../../core/logger/mod.ts";
 import type { LlmCompletionResult, LlmMessage } from "../llm.ts";
-import type { ContentBlock } from "../../core/image/content.ts";
+import type { ModelContentBlock } from "../../core/image/content.ts";
 import { withReasoningContent } from "./reasoning_history.ts";
 
 const log = createLogger("triggerfish-cloud");
@@ -36,16 +36,13 @@ const THINKING_TEMPERATURE = 1.0;
 /** Budget for thinking tokens when reasoning mode is active. */
 const THINKING_BUDGET_TOKENS = 4096;
 
-/** Maximum retries for transient failures (502, 503, 429). */
-export const MAX_RETRIES = 2;
-
 // ─── Content formatting ──────────────────────────────────────────────────────
 
 /** Convert content blocks to OpenAI-compatible multimodal format. */
 function toOpenAiContent(content: string | unknown): string | unknown[] {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ContentBlock[]).map((block) => {
+  return (content as ModelContentBlock[]).map((block) => {
     if (block.type === "text") return { type: "text", text: block.text };
     if (block.type === "image") {
       return {
@@ -106,18 +103,18 @@ export function buildChatRequestBody(
 
   if (hasTools) body.tools = tools;
 
-  // Thinking stays enabled alongside tools. The gateway's upstream serves
-  // interleaved thinking with tool calling in a single pass, and Kimi K2.5
-  // rejects a tool-call turn whose `reasoning_content` is missing.
-  // Temperature must be 1.0 whenever thinking is on.
-  body.temperature = THINKING_TEMPERATURE;
-  body.thinking = { type: "enabled", budget_tokens: THINKING_BUDGET_TOKENS };
-  body.reasoning_history = "interleaved";
-  // Frequency penalty corrupts code generation, which leans on heavy reuse
-  // of punctuation tokens — keep it off whenever tools are in play.
-  if (!hasTools) body.frequency_penalty = THINKING_FREQUENCY_PENALTY;
+  // The gateway selects the reasoning effort. Preserve interleaved reasoning
+  // when continuing a tool turn that was started in thinking mode.
+  if (openaiMessages.some((message) => message.reasoning_content)) {
+    body.temperature = THINKING_TEMPERATURE;
+    body.thinking = { type: "enabled", budget_tokens: THINKING_BUDGET_TOKENS };
+    body.reasoning_history = "interleaved";
+    if (!hasTools) body.frequency_penalty = THINKING_FREQUENCY_PENALTY;
+  } else {
+    body.thinking = { type: "disabled" };
+  }
 
-  if (streaming) body.stream = true;
+  body.stream = streaming;
 
   log.debug("Request body built", {
     operation: "buildChatRequestBody",
@@ -186,11 +183,6 @@ export function logBudgetHeaders(headers: Headers): void {
   }
 }
 
-/** Check if an HTTP status is transiently retriable. */
-export function isRetriableStatus(status: number): boolean {
-  return status === 502 || status === 503 || status === 429;
-}
-
 // ─── Error formatting ────────────────────────────────────────────────────────
 
 /** Format an ISO timestamp as a short, human-readable UTC string. */
@@ -219,6 +211,7 @@ function extractFriendlyBody(body: string): string | null {
 
   if (!parsed) {
     const trimmed = body.trim().slice(0, 200);
+    if (trimmed.startsWith("<")) return null;
     return trimmed.length > 0 ? trimmed : null;
   }
 
@@ -274,7 +267,8 @@ function extractFriendlyBody(body: string): string | null {
  * @returns A human-readable error description
  */
 export function formatGatewayError(status: number, body: string): string {
-  const friendly = extractFriendlyBody(body);
+  const friendly = extractFriendlyBody(body) ??
+    (status === 504 ? "The model provider timed out before it could answer." : null);
   const prefix = status > 0
     ? `Triggerfish Gateway error (${status})`
     : "Triggerfish Gateway error";

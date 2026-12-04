@@ -11,6 +11,7 @@ import type { ManagedTranscriptIdentity } from "./managed_evidence.ts";
  */
 
 import type { ClassificationLevel } from "../types/classification.ts";
+import type { ContentBlock } from "../image/content.ts";
 
 /** Role of a conversation record. */
 export type ConversationRole =
@@ -32,6 +33,12 @@ interface ConversationFields {
   readonly session_id: string;
   readonly role: ConversationRole;
   readonly content: string;
+  /** Original user content when the message includes attachments. */
+  readonly multimodal_content?: readonly ContentBlock[];
+  /** Model binding under which this user image was attached. */
+  readonly image_model_route?: string;
+  /** Text projection for a conversation using a separate vision provider. */
+  readonly vision_text?: string;
   readonly classification: ClassificationLevel;
   readonly lineage_id?: string;
   readonly compaction?: {
@@ -87,6 +94,7 @@ export interface MessageRetentionConfig {
 export interface MessageStore {
   /** Append a new conversation record. Assigns message_id, timestamp, and sequence. */
   append(input: ConversationAppendInput): Promise<ConversationRecord>;
+  setVisionText?(sessionId: string, sequence: number, text: string): Promise<void>;
 
   /** Load all records for a session (full audit trail, no filters). */
   loadSession(sessionId: string): Promise<ConversationRecord[]>;

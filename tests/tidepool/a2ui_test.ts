@@ -379,6 +379,7 @@ function createMockHost(): A2UIHost & {
 } {
   const canvasMessages: CanvasMessage[] = [];
   return {
+    port: 0,
     start: async (_port: number) => {},
     stop: async () => {},
     sendCanvas: (msg: CanvasMessage) => {
@@ -386,7 +387,9 @@ function createMockHost(): A2UIHost & {
     },
     broadcast: (_tree: ComponentTree) => {},
     broadcastMcpStatus() {},
-    broadcastNotification() {},
+    broadcastNotification() {
+      return 0;
+    },
     broadcastChatEvent() {},
     registerTopicHandler() {},
     registerSocketCleanup() {},
@@ -525,14 +528,15 @@ Deno.test("TidePoolTools: clear sends canvas_clear message", () => {
 // Tool definitions
 // ---------------------------------------------------------------------------
 
-Deno.test("getTidepoolToolDefinitions: returns 5 tools with correct names", () => {
+Deno.test("getTidepoolToolDefinitions: returns Canvas tools with correct names", () => {
   const defs = getTidepoolToolDefinitions();
-  assertEquals(defs.length, 5);
+  assertEquals(defs.length, 6);
   const names = defs.map((d) => d.name);
   assert(names.includes("tidepool_render_component"));
   assert(names.includes("tidepool_render_html"));
   assert(names.includes("tidepool_render_file"));
   assert(names.includes("tidepool_update"));
+  assert(names.includes("tidepool_resize"));
   assert(names.includes("tidepool_clear"));
 });
 
@@ -572,9 +576,9 @@ Deno.test("executor: dispatches render_component correctly", async () => {
     label: "Test Render",
     tree,
   });
-  assertStringIncludes(result!, 'Rendered component tree "Test Render"');
-  assertStringIncludes(result!, "chars) in canvas.");
-  assertStringIncludes(result!, "The user can see it now.");
+  assertStringIncludes(result!, 'Submitted component tree "Test Render"');
+  assertStringIncludes(result!, "chars) to Canvas.");
+  assertStringIncludes(result!, "Display is unconfirmed.");
   assertEquals(mockHost.canvasMessages.length, 1);
 });
 
@@ -587,9 +591,9 @@ Deno.test("executor: dispatches render_html correctly", async () => {
     label: "HTML Test",
     html: "<h1>Hello</h1>",
   });
-  assertStringIncludes(result!, 'Rendered HTML "HTML Test"');
-  assertStringIncludes(result!, "(14 chars) in canvas.");
-  assertStringIncludes(result!, "The user can see it now.");
+  assertStringIncludes(result!, 'Submitted HTML "HTML Test"');
+  assertStringIncludes(result!, "(14 chars) to Canvas.");
+  assertStringIncludes(result!, "Display is unconfirmed.");
 });
 
 Deno.test("executor: dispatches render_file correctly", async () => {
@@ -603,10 +607,10 @@ Deno.test("executor: dispatches render_file correctly", async () => {
     mime: "image/png",
     data: "iVBORw0KGgo=",
   });
-  assertStringIncludes(result!, 'Rendered file "test.png"');
-  assertStringIncludes(result!, "(image/png,");
+  assertStringIncludes(result!, 'Submitted file "test.png"');
+  assertStringIncludes(result!, "(image/png)");
   assertStringIncludes(result!, 'as "File Test"');
-  assertStringIncludes(result!, "The user can see it now.");
+  assertStringIncludes(result!, "Display is unconfirmed.");
 });
 
 Deno.test("executor: lazy getter works after wiring", async () => {
@@ -823,5 +827,69 @@ Deno.test("buildTidepoolHtml: returns valid HTML document", () => {
       html.includes("<!DOCTYPE html>"),
       "fallback should be valid HTML document",
     );
+  }
+});
+
+Deno.test("Tidepool distinguishes a loaded Canvas from an undelivered render and requests a refresh for stale UI", async () => {
+  const sessionKey = crypto.randomUUID();
+  const host = createA2UIHost({ sessionKey });
+  await host.start(0);
+  try {
+    const url = new URL("http://127.0.0.1:" + host.port);
+    url.searchParams.set("key", sessionKey);
+    const page = await fetch(url);
+    assertEquals(page.headers.get("cache-control"), "no-store");
+    const revision = (await page.text()).match(
+      /name="tidepool-ui" content="([a-f0-9]+)"/,
+    )?.[1];
+    assert(revision);
+    url.protocol = "ws:";
+    url.searchParams.set("ui", "old");
+    const outdated = new WebSocket(url);
+    assertEquals(
+      await new Promise<number>((resolve) =>
+        outdated.onclose = (event) => resolve(event.code)
+      ),
+      4410,
+    );
+    url.searchParams.set("ui", revision);
+    const client = new WebSocket(url);
+    await new Promise<void>((resolve) => client.onopen = () => resolve());
+    try {
+      const tools = createTidePoolTools(host);
+      const execute = createTidepoolToolExecutor(() => tools);
+      let chatId = "unrelated";
+      client.onmessage = (event) => {
+        const render = JSON.parse(event.data);
+        if (render.type === "canvas_render_html") {
+          client.send(
+            JSON.stringify({
+              topic: "canvas",
+              action: "loaded",
+              chatId,
+              id: render.id,
+            }),
+          );
+        }
+      };
+      const input = { label: "Board", html: "<button>X</button>" };
+      assertStringIncludes(
+        (await execute("tidepool_render_html", input))!,
+        "Display is unconfirmed",
+      );
+      chatId = "owner";
+      assertStringIncludes(
+        (await execute("tidepool_render_html", input))!,
+        "window loaded",
+      );
+    } finally {
+      const closed = new Promise<void>((resolve) =>
+        client.onclose = () => resolve()
+      );
+      client.close();
+      await closed;
+    }
+  } finally {
+    await host.stop();
   }
 });

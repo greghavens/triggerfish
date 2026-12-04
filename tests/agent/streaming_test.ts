@@ -1,11 +1,12 @@
 /**
  * Tests for LLM streaming interface, SSE parsing, and in-flight repetition detection.
  */
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import type { LlmStreamChunk } from "../../src/agent/llm.ts";
 import { consumeProviderStream } from "../../src/agent/loop/mod.ts";
 import type { OrchestratorEvent } from "../../src/agent/orchestrator/orchestrator_types.ts";
 import { parseSseStream } from "../../src/agent/providers/sse.ts";
+import { ProviderStreamInterrupted } from "../../src/agent/providers/retry.ts";
 
 Deno.test("LlmStreamChunk: has correct shape", () => {
   const chunk: LlmStreamChunk = { text: "hello", done: false };
@@ -105,6 +106,31 @@ Deno.test("parseSseStream: skips empty and non-data lines", async () => {
   }
 
   assertEquals(chunks[0].text, "ok");
+});
+
+Deno.test("gateway SSE rejects clean EOF after partial tool arguments", async () => {
+  const source = new Response(
+    'data:{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"write_file","arguments":"{"}}]}}]}\n\n',
+  );
+  await assertRejects(
+    () =>
+      Array.fromAsync(
+        parseSseStream(source.body!, { requireCompletion: true }),
+      ),
+    ProviderStreamInterrupted,
+  );
+});
+
+Deno.test("gateway SSE surfaces a budget failure without yielding completion", async () => {
+  const source = new Response('data: {"error":"budget_limit_reached"}\n\n');
+  await assertRejects(
+    () =>
+      Array.fromAsync(
+        parseSseStream(source.body!, { requireCompletion: true }),
+      ),
+    Error,
+    "budget ran out",
+  );
 });
 
 // ─── consumeProviderStream: in-flight repetition detection ──────────────────

@@ -118,6 +118,13 @@ function runModelProvider(
   const approvedProvider = active ??
     (interactive ? defaultProvider() : undefined);
   if (!approvedProvider) return;
+  function previewProvider() {
+    if (!interactive || role !== "interactive") return;
+    const current = readRoute();
+    if (!current?.runnable || current.scope) return;
+    const provider = defaultProvider();
+    return provider?.supportsStreaming && provider.stream ? provider : undefined;
+  }
   return {
     get name() {
       return active?.name ?? approvedProvider.name;
@@ -125,7 +132,19 @@ function runModelProvider(
     get model() {
       return active?.model;
     },
-    supportsStreaming: false,
+    get supportsStreaming() {
+      return !!previewProvider();
+    },
+    get stream(): LlmProvider["stream"] {
+      if (!previewProvider()) return;
+      return async function* (messages, tools, options) {
+        const provider = previewProvider();
+        if (!provider?.stream) {
+          throw new Error("The approved Sentinel model route is unavailable.");
+        }
+        yield* provider.stream(messages, tools, options);
+      };
+    },
     get contextWindow() {
       const current = readRoute();
       if (!current) return approvedProvider.contextWindow;

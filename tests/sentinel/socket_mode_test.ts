@@ -375,7 +375,19 @@ Deno.test("Sentinel assessment chat uses the selected case language without chan
       await turn("assessment status"),
       "No hay una evaluación de Sentinel.",
     );
-    const started = await turn("assessment start Review source evidence");
+    assertStringIncludes(
+      await turn("assessment start"),
+      "¿Qué servicio o activo",
+    );
+    assertStringIncludes(
+      await turn("Review source evidence"),
+      "¿Iniciar una evaluación con este objetivo?",
+    );
+    assertStringIncludes(
+      await turn("assessment status"),
+      "No hay una evaluación de Sentinel.",
+    );
+    const started = await turn("sí");
     assertStringIncludes(started, "Estado de la evaluación · Activo");
     assertStringIncludes(started, '"active": true');
     assertStringIncludes(started, '"revision": 1');

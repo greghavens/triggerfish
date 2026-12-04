@@ -5,7 +5,12 @@
  * @module
  */
 
-import type { WorkflowDefinition } from "./types.ts";
+import type {
+  WorkflowDefinition,
+  WorkflowRunResult,
+  WorkflowRunStep,
+} from "./types.ts";
+import type { RichWorkflowEvent } from "./healing/types.ts";
 import type { WorkflowToolContext } from "./tools.ts";
 import { executeWorkflow } from "./engine.ts";
 import { parseWorkflowYaml } from "./parser.ts";
@@ -23,6 +28,27 @@ export {
 } from "./tool_handlers_crud.ts";
 
 const log = createLogger("workflow-tools");
+
+function projectRunStep(event: RichWorkflowEvent): WorkflowRunStep | undefined {
+  if (
+    event.type !== "STEP_STARTED" && event.type !== "STEP_COMPLETED" &&
+    event.type !== "STEP_FAILED" && event.type !== "STEP_SKIPPED"
+  ) return undefined;
+
+  const status = {
+    STEP_STARTED: "running",
+    STEP_COMPLETED: "completed",
+    STEP_FAILED: "failed",
+    STEP_SKIPPED: "skipped",
+  } as const;
+  return {
+    taskIndex: event.taskIndex,
+    taskName: event.taskName,
+    timestamp: event.timestamp,
+    status: status[event.type],
+    ...(event.type === "STEP_COMPLETED" && { duration: event.duration }),
+  };
+}
 
 /** Resolve a workflow definition from inline YAML or a stored name. */
 export async function resolveWorkflowDefinition(
@@ -93,11 +119,15 @@ export async function executeWorkflowRun(
 
   const workflowInput = parseJsonInput(input.input as string | undefined);
   const resolveSubWorkflow = buildSubWorkflowResolver(ctx);
+  const savedWorkflowName = !input.yaml && typeof input.name === "string"
+    ? input.name
+    : undefined;
 
   const runId = crypto.randomUUID();
+  const steps: WorkflowRunStep[] = [];
   const registration = ctx.registry?.registerRun({
     runId,
-    workflowName: definition.document.name,
+    workflowName: savedWorkflowName ?? definition.document.name,
     taint: ctx.getSessionTaint(),
   });
 
@@ -116,6 +146,13 @@ export async function executeWorkflowRun(
       ? AbortSignal.any([registration.signal, ctx.signal])
       : registration?.signal ?? ctx.signal,
     checkPause: registration?.checkPause,
+    onStepEvent: (event) => {
+      if (event.runId !== runId) return;
+      const step = projectRunStep(event);
+      if (!step) return;
+      steps.push(step);
+      ctx.registry?.reportStepEvent(runId, event);
+    },
     onTaskProgress: ctx.registry
       ? (taskIndex, taskName) =>
         ctx.registry!.reportTaskProgress(runId, {
@@ -159,11 +196,15 @@ export async function executeWorkflowRun(
     });
     ctx.afterApprovedResponse(async (approved) => {
       if (approved === receipt) {
-        await ctx.store.saveWorkflowRun(JSON.parse(approved));
+        const approvedRun: WorkflowRunResult = JSON.parse(approved);
+        await ctx.store.saveWorkflowRun(approvedRun, {
+          savedWorkflowName,
+          steps,
+        });
       }
     });
   } else {
-    await ctx.store.saveWorkflowRun(result.value);
+    await ctx.store.saveWorkflowRun(result.value, { savedWorkflowName, steps });
   }
   return receipt;
 }

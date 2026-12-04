@@ -121,6 +121,7 @@ export function assembleOrchestratorConfig(
     },
     compactorConfig: config.compactorConfig,
     systemPromptSections: config.systemPromptSections,
+    getOfferedToolPrompt: config.getOfferedToolPrompt,
     planManager: config.planManager,
     enableStreaming: config.enableStreaming,
     debug: config.debug,
@@ -213,6 +214,7 @@ export async function orchestrateOwnerAgentTurn(
     readonly getTaint?: () => ClassificationLevel;
   },
   refreshCommittedHistory?: ProcessMessageOptions["refreshCommittedHistory"],
+  onReplyChunk?: ProcessMessageOptions["onReplyChunk"],
 ): Promise<void> {
   const release = await acquireTurnMutex(state);
   state.ownerCompactionActive = !recovery &&
@@ -254,7 +256,7 @@ export async function orchestrateOwnerAgentTurn(
       message: content,
       targetClassification,
       signal,
-      ...(!recovery && { refreshCommittedHistory }),
+      ...(!recovery && { refreshCommittedHistory, onReplyChunk }),
       ...(scope && trace && {
         onToolDispatchOutcome: (entry: ToolDispatchOutcome) =>
           trace?.appendNext(scope, entry, entry.approvedPayload),

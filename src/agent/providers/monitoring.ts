@@ -78,6 +78,7 @@ export function monitorProviderRegistry(
     const model = provider.model ?? "";
     function checkCooldown(options: Record<string, unknown>) {
       (options.signal as AbortSignal | undefined)?.throwIfAborted();
+      if (options.probe === true) return;
       let openUntil = 0;
       try {
         openUntil = Number(
@@ -128,6 +129,12 @@ export function monitorProviderRegistry(
     const stream = provider.stream;
     return {
       ...provider,
+      ...(provider.forVariant && {
+        forVariant(id: string) {
+          const selected = provider.forVariant?.(id);
+          return selected ? wrap(selected) : undefined;
+        },
+      }),
       async complete(messages, tools, options) {
         checkCooldown(options);
         const start = performance.now();
@@ -188,6 +195,11 @@ export function monitorProviderRegistry(
       register(provider) {
         registry.register(wrap(provider));
       },
+      ...(registry.registerModel && {
+        registerModel(provider: LlmProvider) {
+          registry.registerModel!(wrap(provider));
+        },
+      }),
       registerClassificationOverride(level, provider) {
         registry.registerClassificationOverride(level, wrap(provider));
       },

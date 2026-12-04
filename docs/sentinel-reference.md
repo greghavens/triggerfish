@@ -2,7 +2,9 @@
 
 For a walkthrough, start with the [Sentinel guide](/sentinel).
 
-Type `/sentinel` inside terminal chat or the native Tidepool chat window to
+In a named Tidepool chat, type `/sentinel` to enter Sentinel mode in that tab. Type it again to resume the tab’s ordinary conversation.
+
+Type `/sentinel` inside terminal chat or the Tidepool Owner chat to
 switch modes. Switching clears the normal owner chat context and starts with a
 fresh Sentinel context. Type `/sentinel` again to return to a fresh normal
 context. `/sentinel status` shows the current mode. The mode is scoped to the

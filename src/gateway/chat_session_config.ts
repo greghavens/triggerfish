@@ -87,6 +87,9 @@ export interface ChannelRegistrationConfig {
 
 /** Configuration for creating a ChatSession. */
 export interface ChatSessionConfig {
+  readonly executeCodingAction?:
+    import("./chat_session_interface.ts").ChatSession["executeCodingAction"];
+
   readonly customToolsBaseDir?: string;
   readonly enableOwnerContextCompaction?: boolean;
   readonly sideQuestionTracePath?: string;
@@ -115,10 +118,12 @@ export interface ChatSessionConfig {
   readonly resolveSentinelChatCase?: (caseId: string) => string | undefined;
   readonly allowSentinelModelAccess?: boolean;
   readonly sentinelModelProfileAllowlists?: ModelProfileAllowlists;
+  readonly liveModelRouteAllowlists?: ModelProfileAllowlists;
   readonly agentModelProfileAllowlists?: ModelProfileAllowlists;
   readonly sentinelOutputLanguage?: SentinelOutputLanguage;
   readonly sentinelWebContainmentConfigured?: boolean;
   readonly hookRunner: HookRunner;
+  readonly providerConfigPath?: string;
   readonly providerRegistry: LlmProviderRegistry;
   readonly spinePath?: string;
   readonly tools?: readonly ToolDefinition[];
@@ -130,6 +135,7 @@ export interface ChatSessionConfig {
     | Promise<readonly string[]>;
   readonly toolExecutor?: ToolExecutor;
   readonly systemPromptSections?: readonly string[];
+  readonly getOfferedToolPrompt?: (offered: ReadonlySet<string>) => string;
   readonly compactorConfig?: Partial<CompactorConfig>;
   readonly session: SessionState;
   readonly targetClassification?: ClassificationLevel;
@@ -211,6 +217,8 @@ export interface ChatSessionConfig {
   readonly isOwnerTurnRef?: { value: boolean };
   /** Message store for conversation persistence. */
   readonly messageStore?: MessageStore;
+  /** Durable context selection for named chats opened through /conversation. */
+  readonly namedConversationStorage?: import("../core/storage/provider.ts").StorageProvider;
   /** Lineage store for automatic data provenance tracking. */
   readonly lineageStore?: LineageStore;
   /**

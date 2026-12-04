@@ -34,11 +34,21 @@ function buildWebhookSources(
 }
 
 /** Determine whether triggers are enabled from config. */
-function resolveTriggerEnabled(config: TriggerFishConfig): boolean {
+export function resolveSchedulerTriggerConfig(
+  config: TriggerFishConfig,
+): SchedulerServiceConfig["trigger"] {
   const trigger = config.scheduler?.trigger;
-  const enabled = trigger?.enabled ?? true;
-  const interval = trigger?.interval_minutes ?? 30;
-  return enabled && interval !== 0;
+  const intervalMinutes = trigger?.interval_minutes ?? 30;
+  return {
+    enabled: (trigger?.enabled ?? true) && intervalMinutes !== 0,
+    intervalMinutes,
+    quietHours: {
+      start: trigger?.quiet_hours?.start ?? 22,
+      end: trigger?.quiet_hours?.end ?? 7,
+    },
+    classificationCeiling: (trigger?.classification_ceiling ??
+      "CONFIDENTIAL") as ClassificationLevel,
+  };
 }
 
 /**
@@ -55,18 +65,7 @@ export function buildSchedulerConfig(
     orchestratorFactory: factory,
     executionTracePath: join(baseDir, "execution-traces.db"),
     triggerMdPath: join(baseDir, "TRIGGER.md"),
-    trigger: {
-      enabled: resolveTriggerEnabled(config),
-      intervalMinutes: sched?.trigger?.interval_minutes ?? 30,
-      quietHours: sched?.trigger?.quiet_hours
-        ? {
-          start: sched.trigger.quiet_hours.start ?? 22,
-          end: sched.trigger.quiet_hours.end ?? 7,
-        }
-        : { start: 22, end: 7 },
-      classificationCeiling: (sched?.trigger?.classification_ceiling ??
-        "CONFIDENTIAL") as ClassificationLevel,
-    },
+    trigger: resolveSchedulerTriggerConfig(config),
     webhooks: {
       enabled: sched?.webhooks?.enabled ?? false,
       sources: buildWebhookSources(config),

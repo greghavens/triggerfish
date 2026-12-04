@@ -8,7 +8,7 @@
  */
 
 import type { ClassificationLevel } from "./classification.ts";
-import type { MessageContent } from "../image/content.ts";
+import type { ChatAttachmentPreview, MessageContent } from "../image/content.ts";
 
 export interface SideQuestionEntry {
   readonly question: string;
@@ -19,12 +19,34 @@ export interface SideQuestionEntry {
 
 /** Events sent over the chat wire protocol. */
 export type ChatEvent =
+  | { readonly type: "connection_setup"; readonly provider?: string }
+  | {
+    readonly type: "coding_started";
+    readonly project: string;
+    readonly session: string;
+  }
+  | { readonly type: "coding_steered" }
+  | {
+    readonly type: "coding_result";
+    readonly project: string;
+    readonly session?: string;
+    readonly text: string;
+    readonly snapshot?: string;
+    readonly usage?: import("./llm.ts").LlmUsage;
+    readonly elapsedMs?: number;
+    readonly code?: number;
+  }
   | {
     readonly type: "connected";
     readonly provider: string;
     readonly model: string;
     readonly taint?: ClassificationLevel;
     readonly workspace?: string;
+  }
+  | {
+    readonly type: "model_status";
+    readonly provider: string;
+    readonly model: string;
   }
   | {
     readonly type: "llm_start";
@@ -187,16 +209,19 @@ export type ChatEvent =
 export interface ChatHistoryWireEntry {
   readonly role: "user" | "assistant";
   readonly text: string;
+  readonly attachments?: readonly ChatAttachmentPreview[];
   readonly taint?: ClassificationLevel;
   readonly timestamp: number;
 }
 
 /** Messages the client can send. */
 export type ChatClientMessage =
+  | { readonly type: "coding"; readonly request: unknown }
   | {
     readonly type: "message";
     readonly content: MessageContent;
     readonly supportsOwnerQuestions?: boolean;
+    readonly streamReplies?: boolean;
   }
   | { readonly type: "side_cancel" }
   | {

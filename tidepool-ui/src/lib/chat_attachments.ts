@@ -1,0 +1,60 @@
+import {
+  chatImageMediaType,
+  MAX_CHAT_THUMBNAIL_BYTES,
+  base64ByteLength,
+  type ChatAttachment,
+  type ImageContentBlock,
+} from "../../../src/core/image/content.ts";
+
+export function droppedNativeFile(file: { name: string; data: string }): File {
+  const bytes = Uint8Array.from(atob(file.data), (char) => char.charCodeAt(0));
+  return new File([bytes], file.name);
+}
+
+export function readChatFile(file: File, pasted = false): Promise<ChatAttachment> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = async () => {
+      const url = String(reader.result);
+      const data = url.slice(url.indexOf(",") + 1);
+      const mimeType = chatImageMediaType(file.name, file.type);
+      if (data && mimeType) {
+        resolve(await withThumbnail({
+          type: "image",
+          ...(!pasted && { name: file.name }),
+          source: { type: "base64", media_type: mimeType, data },
+        }));
+      } else resolve({ type: "file", name: file.name, data });
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Use the center square of the original at the density of the larger draft preview. */
+export async function withThumbnail(image: ImageContentBlock): Promise<ImageContentBlock> {
+  const preview = new Image();
+  preview.src = `data:${image.source.media_type};base64,${image.source.data}`;
+  try {
+    await preview.decode();
+    const side = Math.min(preview.naturalWidth, preview.naturalHeight);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = Math.min(side, 244);
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) return image;
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.imageSmoothingQuality = "high";
+    context.drawImage(preview, (preview.naturalWidth - side) / 2, (preview.naturalHeight - side) / 2,
+      side, side, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.92, 0.78, 0.6]) {
+      const thumbnail = canvas.toDataURL("image/jpeg", quality).split(",")[1];
+      if (thumbnail && base64ByteLength(thumbnail) <= MAX_CHAT_THUMBNAIL_BYTES) {
+        return { ...image, thumbnail, thumbnailVersion: 2 };
+      }
+    }
+  } catch {
+    // Keep the original attachment if the browser cannot decode its preview.
+  }
+  return image;
+}

@@ -21,7 +21,7 @@ import type {
 import { modelSupportsThinking, resolveModelInfo } from "../models.ts";
 import { parseSseStream } from "./sse.ts";
 import { discoverLocalModelLimits } from "./local_discovery.ts";
-import type { ContentBlock } from "../../core/image/content.ts";
+import type { ModelContentBlock } from "../../core/image/content.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 import { withReasoningContent } from "./reasoning_history.ts";
 
@@ -31,7 +31,7 @@ const log = createLogger("local-provider");
 function toOpenAiContent(content: string | unknown): string | unknown[] {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ContentBlock[]).map((block) => {
+  return (content as ModelContentBlock[]).map((block) => {
     if (block.type === "text") return { type: "text", text: block.text };
     if (block.type === "image") {
       return {

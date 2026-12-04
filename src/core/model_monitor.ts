@@ -126,11 +126,14 @@ export function modelMonitor(baseDir: string) {
           outputTokens INTEGER NOT NULL, PRIMARY KEY(classification, provider, model, day)
         );
       `);
-      const columns = () =>
-        db.prepare("PRAGMA table_info(model_calls)").all().map(({ name }) =>
-          name
-        );
-      const migrate = [
+      const columns = (table: string) =>
+        db.prepare(`PRAGMA table_info(${table})`).all().map(({ name }) => name);
+      const accounting = [
+        ["cachedInputTokens", "INTEGER"],
+        ["reasoningTokens", "INTEGER"],
+        ["reportedCostUsd", "REAL"],
+      ];
+      const callColumns = [
         [
           "failureReason",
           "TEXT CHECK (failureReason IN ('transient', 'hard', 'other'))",
@@ -140,17 +143,28 @@ export function modelMonitor(baseDir: string) {
         ["runId", "TEXT"],
         ["revision", "INTEGER"],
         ["assignmentId", "TEXT"],
+        ...accounting,
       ];
-      const existingColumns = columns();
-      if (migrate.some(([column]) => !existingColumns.includes(column))) {
+      const migrations = [
+        { table: "model_calls", fields: callColumns },
+        { table: "model_daily_usage", fields: accounting },
+      ];
+      if (
+        migrations.some(({ table, fields }) => {
+          const existing = columns(table);
+          return fields.some(([column]) => !existing.includes(column));
+        })
+      ) {
         db.exec("BEGIN IMMEDIATE");
         try {
-          const current = columns();
-          for (const [column, definition] of migrate) {
-            if (!current.includes(column)) {
-              db.exec(
-                `ALTER TABLE model_calls ADD COLUMN ${column} ${definition}`,
-              );
+          for (const { table, fields } of migrations) {
+            const current = columns(table);
+            for (const [column, definition] of fields) {
+              if (!current.includes(column)) {
+                db.exec(
+                  `ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`,
+                );
+              }
             }
           }
           db.exec("COMMIT");
@@ -289,6 +303,17 @@ export function modelMonitor(baseDir: string) {
       const time = Date.now();
       const input = count(usage?.inputTokens);
       const output = count(usage?.outputTokens);
+      const cached = usage?.cachedInputTokens === undefined
+        ? null
+        : count(usage.cachedInputTokens);
+      const reasoning = usage?.reasoningTokens === undefined
+        ? null
+        : count(usage.reasoningTokens);
+      const cost = usage?.reportedCostUsd;
+      const reported =
+        typeof cost === "number" && Number.isFinite(cost) && cost >= 0
+          ? cost
+          : null;
       const day = new Date(time).toISOString().slice(0, 10);
       transaction((db) => {
         const id = Number(
@@ -301,8 +326,8 @@ export function modelMonitor(baseDir: string) {
           INSERT INTO model_calls (
             classification,id,provider,model,outcome,elapsed,inputTokens,
             outputTokens,recordedAt,failureReason,httpStatus,caseId,runId,
-            revision,assignmentId
-          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            revision,assignmentId,cachedInputTokens,reasoningTokens,reportedCostUsd
+          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         `)
           .run(
             classification,
@@ -324,15 +349,24 @@ export function modelMonitor(baseDir: string) {
             scope?.runId ?? null,
             scope?.revision ?? null,
             scope?.assignmentId ?? null,
+            cached,
+            reasoning,
+            reported,
           );
         db.prepare("DELETE FROM model_calls WHERE classification=? AND id <= ?")
           .run(classification, id - retainRecords);
         db.prepare(`
-          INSERT INTO model_daily_usage VALUES (?,?,?,?,1,?,?,?)
+          INSERT INTO model_daily_usage (
+            classification,provider,model,day,calls,failures,inputTokens,outputTokens,
+            cachedInputTokens,reasoningTokens,reportedCostUsd
+          ) VALUES (?,?,?,?,1,?,?,?,?,?,?)
           ON CONFLICT(classification,provider,model,day) DO UPDATE SET
             calls=calls+1, failures=failures+excluded.failures,
             inputTokens=inputTokens+excluded.inputTokens,
-            outputTokens=outputTokens+excluded.outputTokens
+            outputTokens=outputTokens+excluded.outputTokens,
+            cachedInputTokens=CASE WHEN excluded.cachedInputTokens IS NULL THEN cachedInputTokens ELSE COALESCE(cachedInputTokens,0)+excluded.cachedInputTokens END,
+            reasoningTokens=CASE WHEN excluded.reasoningTokens IS NULL THEN reasoningTokens ELSE COALESCE(reasoningTokens,0)+excluded.reasoningTokens END,
+            reportedCostUsd=CASE WHEN excluded.reportedCostUsd IS NULL THEN reportedCostUsd ELSE COALESCE(reportedCostUsd,0)+excluded.reportedCostUsd END
         `).run(
           classification,
           provider,
@@ -341,6 +375,9 @@ export function modelMonitor(baseDir: string) {
           Number(outcome === "failed"),
           input,
           output,
+          cached,
+          reasoning,
+          reported,
         );
         if (outcome === "cancelled") return;
         if (outcome === "success") {
@@ -432,10 +469,15 @@ export function modelMonitor(baseDir: string) {
       provider: string,
       model: string,
       since: string,
+      includeAccounting = false,
     ) {
       return access((db) =>
         db.prepare(`
-        SELECT day,calls,failures,inputTokens,outputTokens FROM model_daily_usage
+        SELECT day,calls,failures,inputTokens,outputTokens${
+          includeAccounting
+            ? ",cachedInputTokens,reasoningTokens,reportedCostUsd"
+            : ""
+        } FROM model_daily_usage
         WHERE classification=? AND provider=? AND model=? AND day>=? ORDER BY day DESC
       `).all(classification, provider, model, since)
       );

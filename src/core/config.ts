@@ -1,3 +1,4 @@
+import { codingNamePattern, isCodingProject } from "./coding_config.ts";
 /**
  * Triggerfish configuration loading, validation, and secret resolution.
  *
@@ -8,6 +9,11 @@
 
 import { parse as parseYaml } from "@std/yaml";
 import { validPlannerHeartbeatSeconds } from "./evidence_task_progression.ts";
+import {
+  isProviderOAuthConfig,
+  modelInventoryURL,
+  validModelId,
+} from "./model_connection_config.ts";
 import { isModelProfileName } from "./model_profile_selection.ts";
 import { resolveConfigSecrets } from "./secrets/resolver.ts";
 import type { SecretStore } from "./secrets/keychain/keychain.ts";
@@ -66,6 +72,15 @@ export function loadConfig(path: string): Result<TriggerFishConfig, string> {
 export function enforceConfig(
   obj: Record<string, unknown>,
 ): Result<void, string> {
+  if (
+    obj.coding_projects !== undefined &&
+    (!modelRecord(obj.coding_projects) ||
+      Object.entries(obj.coding_projects).some(
+        ([name, project]) =>
+          !codingNamePattern.test(name) || !isCodingProject(project),
+      ))
+  ) return { ok: false, error: "Invalid coding_projects configuration." };
+
   if (typeof obj.models !== "object" || obj.models === null) {
     return { ok: false, error: "Missing required field: models" };
   }
@@ -73,6 +88,21 @@ export function enforceConfig(
   const models = obj.models as Record<string, unknown>;
   const primaryResult = validatePrimaryModel(models);
   if (!primaryResult.ok) return primaryResult;
+
+  const connectionError = validateModelConnections(models.providers);
+  if (connectionError) return { ok: false, error: connectionError };
+
+  const compaction = models.public_compaction_model;
+  if (
+    compaction !== undefined && (!modelRecord(compaction) ||
+      !isModelProfileName(compaction.provider) ||
+      !validModelId(compaction.model))
+  ) {
+    return {
+      ok: false,
+      error: "models.public_compaction_model requires a provider and model ID",
+    };
+  }
 
   const classResult = validateClassificationModels(models);
   if (!classResult.ok) return classResult;
@@ -295,6 +325,109 @@ function validDependencyPair(value: unknown): boolean {
     /^[a-f0-9]{40}$/.test(head) && base !== head;
 }
 
+function modelRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validateModelConnections(providers: unknown): string | undefined {
+  if (providers === undefined) return;
+  if (!modelRecord(providers)) return "models.providers must be an object";
+  for (const [provider, entry] of Object.entries(providers)) {
+    const path = `models.providers.${provider}`;
+    if (!isModelProfileName(provider) || !modelRecord(entry)) {
+      return `Invalid provider entry: ${path}`;
+    }
+    if (entry.oauth !== undefined && !isProviderOAuthConfig(entry.oauth)) {
+      return `${path}.oauth must describe a registered HTTPS device application`;
+    }
+    if (
+      entry.account !== undefined &&
+      !["chatgpt", "copilot"].includes(String(entry.account))
+    ) {
+      return `${path}.account must select a supported account connection`;
+    }
+    if (entry.account === "chatgpt" && entry.oauth !== undefined) {
+      return `${path}.account uses the built-in ChatGPT authorization flow`;
+    }
+    if (
+      entry.account === "copilot" && isProviderOAuthConfig(entry.oauth) &&
+      (entry.oauth.deviceUrl !== "https://github.com/login/device/code" ||
+        entry.oauth.tokenUrl !==
+          "https://github.com/login/oauth/access_token" ||
+        entry.oauth.audience !== "https://api.github.com")
+    ) {
+      return `${path}.oauth must point to GitHub's authorization endpoints`;
+    }
+    if (entry.modelsURL !== undefined && !modelInventoryURL(entry.modelsURL)) {
+      return `${path}.modelsURL must be an HTTPS or loopback HTTP URL`;
+    }
+    if (entry.model !== undefined && !validModelId(entry.model)) {
+      return `${path}.model must be a model ID`;
+    }
+    if (entry.package !== undefined && !validModelId(entry.package)) {
+      return `${path}.package must be a provider package name`;
+    }
+    if (
+      entry.env !== undefined && (!Array.isArray(entry.env) ||
+        !entry.env.every((name) =>
+          typeof name === "string" && /^[a-zA-Z_][a-zA-Z_0-9]*$/.test(name)
+        ))
+    ) {
+      return `${path}.env must be a list of environment variable names`;
+    }
+    if (entry.settings !== undefined && !modelRecord(entry.settings)) {
+      return `${path}.settings must be an object`;
+    }
+    if (entry.models === undefined) continue;
+    if (!modelRecord(entry.models)) return `${path}.models must be an object`;
+    for (const [id, model] of Object.entries(entry.models)) {
+      const modelPath = `${path}.models.${id}`;
+      if (
+        !validModelId(id) || !modelRecord(model) ||
+        (model.modelID !== undefined && !validModelId(model.modelID)) ||
+        (model.package !== undefined && !validModelId(model.package)) ||
+        (model.settings !== undefined && !modelRecord(model.settings))
+      ) {
+        return `Invalid model entry: ${modelPath}`;
+      }
+      if (
+        model.variants !== undefined &&
+        (!modelRecord(model.variants) ||
+          Object.entries(model.variants).some(([name, variant]) =>
+            !isModelProfileName(name) || !modelRecord(variant) ||
+            Object.keys(variant).some((field) =>
+              !["contextWindow", "maxTokens", "temperature", "providerOptions"]
+                .includes(field)
+            ) ||
+            (variant.contextWindow !== undefined &&
+              (typeof variant.contextWindow !== "number" ||
+                !Number.isSafeInteger(variant.contextWindow) ||
+                variant.contextWindow <= 0)) ||
+            (variant.providerOptions !== undefined &&
+              !modelRecord(variant.providerOptions)) ||
+            (variant.maxTokens !== undefined &&
+              (typeof variant.maxTokens !== "number" ||
+                !Number.isSafeInteger(variant.maxTokens) ||
+                variant.maxTokens <= 0)) ||
+            (variant.temperature !== undefined &&
+              (typeof variant.temperature !== "number" ||
+                !Number.isFinite(variant.temperature) ||
+                variant.temperature < 0 || variant.temperature > 2))
+          ))
+      ) return `${modelPath}.variants is invalid`;
+      for (const limit of ["contextWindow", "maxTokens"]) {
+        const value = model[limit];
+        if (
+          value !== undefined && (typeof value !== "number" ||
+            !Number.isSafeInteger(value) || value <= 0)
+        ) {
+          return `${modelPath}.${limit} must be a positive integer`;
+        }
+      }
+    }
+  }
+}
+
 /** Validate the models.primary field (string or structured object). */
 function validatePrimaryModel(
   models: Record<string, unknown>,
@@ -313,6 +446,9 @@ function validatePrimaryModel(
     }
     // The Triggerfish Gateway selects models internally; the agent does not
     // send a model field. All other providers require an explicit model.
+    if (primary.variant !== undefined && (typeof primary.variant !== "string" || !primary.variant.trim())) {
+      return { ok: false, error: "models.primary.variant must be a non-empty string" };
+    }
     if (primary.provider !== "triggerfish") {
       if (typeof primary.model !== "string" || primary.model.length === 0) {
         return {

@@ -7,22 +7,34 @@
  * @module
  */
 
-import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import {
+  type ClassificationLevel,
+  maxClassification,
+} from "../../../core/types/classification.ts";
 import type { TopicHandler } from "./host_types.ts";
 import type { TidepoolWorkflowsHandler } from "./host_workflows.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 import { reply } from "./host_dispatch_simple.ts";
 
 const log = createLogger("tidepool-dispatch");
+const OPERATOR_WORKFLOW_READ_CEILING: ClassificationLevel = "RESTRICTED";
 
 /** Create a topic handler for the workflows screen. */
 export function createWorkflowsTopicDispatcher(
   handler: TidepoolWorkflowsHandler,
   sessionTaintProvider: () => ClassificationLevel,
-  options?: { readonly sessionUserProvider?: () => string },
+  options?: {
+    readonly sessionUserProvider?: () => string;
+    readonly minimumStartCeiling?: ClassificationLevel;
+  },
 ): TopicHandler {
   const sessionUserProvider = options?.sessionUserProvider ??
     (() => "tidepool-user");
+  const startCeiling = () =>
+    maxClassification(
+      sessionTaintProvider(),
+      options?.minimumStartCeiling ?? "PUBLIC",
+    );
 
   return (message, socket) => {
     const action = message.action as string;
@@ -36,10 +48,16 @@ export function createWorkflowsTopicDispatcher(
       control: () => dispatchControl(handler, socket, payload),
       get_workflow: () => dispatchGetWorkflow(handler, socket, payload),
       get_history: () => dispatchGetHistory(handler, socket, payload),
-      start: () =>
-        dispatchStart(handler, socket, payload, sessionTaintProvider),
+      get_run_log: () => dispatchGetRunLog(handler, socket, payload),
+      start: () => dispatchStart(handler, socket, payload, startCeiling),
       schedule: () =>
-        dispatchSchedule(handler, socket, payload, sessionTaintProvider),
+        dispatchSchedule(
+          handler,
+          socket,
+          payload,
+          startCeiling,
+          message.requestId,
+        ),
       delete_workflow: () => dispatchDeleteWorkflow(handler, socket, payload),
       get_run_detail: () =>
         dispatchGetRunDetail(handler, socket, payload, sessionTaintProvider),
@@ -137,15 +155,48 @@ function dispatchGetHistory(
   const workflowName = payload.workflowName as string | undefined;
   const limit = payload.limit as number | undefined;
   handler
-    .fetchRunHistory("RESTRICTED" as ClassificationLevel, workflowName, limit)
+    .fetchRunHistory(OPERATOR_WORKFLOW_READ_CEILING, workflowName, limit)
     .then((data) => reply(socket, data))
     .catch((err: unknown) => {
       log.warn("Workflow run history fetch failed", {
         operation: "get_history",
         err,
       });
-      reply(socket, { topic: "workflows", type: "run_history", runs: [] });
+      reply(socket, {
+        topic: "workflows",
+        type: "run_history",
+        workflowName,
+        runs: [],
+      });
     });
+}
+
+/** Dispatch get_run_log action. */
+function dispatchGetRunLog(
+  handler: TidepoolWorkflowsHandler,
+  socket: WebSocket,
+  payload: Record<string, unknown>,
+): void {
+  const runId = payload.runId;
+  if (typeof runId !== "string" || !runId) return;
+  handler.fetchRunLog(runId, OPERATOR_WORKFLOW_READ_CEILING).then((data) =>
+    reply(socket, data)
+  ).catch(
+    (err: unknown) => {
+      log.warn("Workflow run log fetch failed", {
+        operation: "get_run_log",
+        runId,
+        err,
+      });
+      reply(socket, {
+        topic: "workflows",
+        type: "run_log",
+        runId,
+        found: false,
+        log: [],
+      });
+    },
+  );
 }
 
 /** Dispatch start action. */
@@ -190,18 +241,34 @@ function dispatchSchedule(
   handler: TidepoolWorkflowsHandler,
   socket: WebSocket,
   payload: Record<string, unknown>,
-  sessionTaintProvider: () => ClassificationLevel,
+  ceiling: () => ClassificationLevel,
+  requestId: unknown,
 ): void {
-  const name = payload.name as string;
-  const expression = payload.expression as string;
-  const classification = (payload.classification as ClassificationLevel) ||
-    sessionTaintProvider();
-  if (name && expression) {
-    reply(
-      socket,
-      handler.scheduleRun(name, expression, classification),
-    );
-  }
+  const { name, expression } = payload;
+  if (
+    typeof name !== "string" || !name || typeof expression !== "string" ||
+    !expression
+  ) return;
+  const responseId = typeof requestId === "string" ? requestId : undefined;
+  handler.scheduleRun(name, expression, ceiling()).then((data) =>
+    reply(socket, { ...data, requestId: responseId })
+  ).catch(
+    (err: unknown) => {
+      log.warn("Workflow schedule dispatch failed", {
+        operation: "schedule",
+        name,
+        err,
+      });
+      reply(socket, {
+        topic: "workflows",
+        type: "schedule_result",
+        requestId: responseId,
+        name,
+        ok: false,
+        error: "Workflow schedule failed.",
+      });
+    },
+  );
 }
 
 /** Dispatch delete_workflow action. */

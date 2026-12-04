@@ -57,11 +57,15 @@ export function listEffectiveModelProfiles(
  * @returns An empty LlmProviderRegistry ready for provider registration
  */
 export function createProviderRegistry(): LlmProviderRegistry {
-  const providers = new Map<string, LlmProvider>();
-  const classificationOverrides = new Map<string, LlmProvider>();
+  let providers = new Map<string, LlmProvider>();
+  let additionalModels = new Map<string, LlmProvider>();
+  let classificationOverrides = new Map<string, LlmProvider>();
   let defaultName: string | undefined;
+  let defaultModel: string | undefined;
+  let defaultVariant: string | undefined;
+  let publicCompaction: LlmProvider | undefined;
 
-  return {
+  const registry: LlmProviderRegistry = {
     register(provider: LlmProvider): void {
       providers.set(provider.name, provider);
     },
@@ -70,13 +74,88 @@ export function createProviderRegistry(): LlmProviderRegistry {
       return providers.get(name);
     },
 
-    setDefault(name: string): void {
-      defaultName = name;
+    registerModel(provider) {
+      additionalModels.set(
+        JSON.stringify([provider.name, provider.model]),
+        provider,
+      );
     },
+
+    listModels() {
+      const models = new Map(additionalModels);
+      for (const provider of providers.values()) {
+        models.set(JSON.stringify([provider.name, provider.model]), provider);
+      }
+      return [...models.values()];
+    },
+
+    replaceConfiguration(replacement) {
+      const members = replacement.listModels?.();
+      const primary = replacement.getDefault();
+      if (!members || !primary) {
+        throw new Error("The model configuration has no default.");
+      }
+      const newProviders = new Map<string, LlmProvider>();
+      const newModels = new Map<string, LlmProvider>();
+      const newRoutes = new Map<string, LlmProvider>();
+      for (const provider of members) {
+        const configured = replacement.get(provider.name);
+        if (configured) newProviders.set(provider.name, configured);
+        if (provider !== configured) {
+          newModels.set(
+            JSON.stringify([provider.name, provider.model]),
+            provider,
+          );
+        }
+      }
+      for (
+        const level of [
+          "PUBLIC",
+          "INTERNAL",
+          "CONFIDENTIAL",
+          "RESTRICTED",
+        ] as const
+      ) {
+        const provider = replacement.getClassificationOverride?.(level);
+        if (provider) newRoutes.set(level, provider);
+      }
+      providers = newProviders;
+      additionalModels = newModels;
+      classificationOverrides = newRoutes;
+      registry.setDefault(primary.name, primary.model, primary.variant);
+      publicCompaction = replacement.getPublicCompactionModel?.();
+    },
+
+    snapshotForTurn(prior) {
+      if (prior !== undefined) {
+        throw new Error("The prior route is unavailable.");
+      }
+      const snapshot = createProviderRegistry();
+      if (!registry.getDefault()) return registry;
+      snapshot.replaceConfiguration?.(registry);
+      return snapshot;
+    },
+
+    setDefault(name, model, variant): void {
+      defaultName = name;
+      defaultModel = model;
+      defaultVariant = variant;
+    },
+
+    setPublicCompactionModel(provider) {
+      publicCompaction = provider;
+    },
+
+    getPublicCompactionModel: () => publicCompaction,
 
     getDefault(): LlmProvider | undefined {
       if (defaultName === undefined) return undefined;
-      return providers.get(defaultName);
+      const base = providers.get(defaultName);
+      const selected =
+        defaultModel === undefined || base?.model === defaultModel
+          ? base
+          : additionalModels.get(JSON.stringify([defaultName, defaultModel]));
+      return defaultVariant ? selected?.forVariant?.(defaultVariant) : selected;
     },
 
     registerClassificationOverride(
@@ -93,4 +172,5 @@ export function createProviderRegistry(): LlmProviderRegistry {
       return classificationOverrides.get(level);
     },
   };
+  return registry;
 }

@@ -173,6 +173,7 @@ function handleHelpCommand(screen: ScreenManager): SlashCommandResult {
       "    /approve UUID        — Approve the exact pending tool request\n" +
       "    /deny UUID           — Deny the exact pending tool request\n" +
       "    /help                \u2014 Show this help\n" +
+      '    @path or @"path with spaces" — Attach a local file\n' +
       "    Ctrl+V               \u2014 Paste image from clipboard\n" +
       "    Ctrl+O               \u2014 Toggle tool display mode\n" +
       "    ESC                  \u2014 Interrupt current operation\n" +

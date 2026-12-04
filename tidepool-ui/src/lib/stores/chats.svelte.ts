@@ -1,0 +1,318 @@
+import { chatAttachments, extractText, type ChatAttachment, type ChatAttachmentPreview, type MessageContent } from "../../../../src/core/image/content.ts";
+import { chatCanvas } from "./canvas.svelte.js";
+import type { ChatEvent, ChatMessage, ClassificationLevel, ToolCall } from "../types.js";
+import { isConnected, onTopic, send } from "./websocket.svelte.js";
+import { showChatAction } from "./chat.svelte.js";
+
+export const OWNER_CHAT = "owner";
+const storageKey = "triggerfish.tidepool.chatTabs";
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export interface ChatSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+  pinnedAt: string | null;
+}
+
+interface Thread {
+  sentinel: boolean;
+  sentinelMessages: ChatMessage[];
+  messages: ChatMessage[];
+  tools: ToolCall[];
+  partial: string;
+  running: boolean;
+  pending: boolean;
+  queue: MessageContent[];
+  waitingForModel: boolean;
+  loaded: boolean;
+  provider: string;
+  model: string;
+  taint: ClassificationLevel;
+}
+
+function savedTabs(): { tabs: string[]; selected?: string } {
+  try {
+    const value = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    if (Array.isArray(value?.tabs)) {
+      const tabs = [...new Set<string>(value.tabs.filter((id: unknown) =>
+        typeof id === "string" && (id === OWNER_CHAT || uuid.test(id))))];
+      return { tabs, selected: tabs.includes(value.selected) ? value.selected : tabs[0] };
+    }
+  } catch { /* Storage can be unavailable in a browser profile. */ }
+  return { tabs: [OWNER_CHAT], selected: OWNER_CHAT };
+}
+
+const initial = savedTabs();
+let tabs = $state(initial.tabs);
+let selected = $state(initial.selected);
+let records = $state<ChatSummary[]>([]);
+let threads = $state<Record<string, Thread>>({});
+let creating = $state(false);
+let problem = $state("");
+const drafts = new Map<string, string>();
+const draftAttachments = $state<Record<string, ChatAttachment[]>>({});
+export function getDraftAttachments(id: string): readonly ChatAttachment[] {
+  return draftAttachments[id] ?? [];
+}
+export function setDraftAttachments(id: string, attachments: readonly ChatAttachment[]) {
+  if (attachments.length) draftAttachments[id] = [...attachments];
+  else delete draftAttachments[id];
+}
+let nextMessageId = 0;
+
+export function getTabs() { return tabs; }
+export function getSelectedChat() { return selected; }
+export function getChatHistory() { return records; }
+export function getThread(id: string) { return threads[id]; }
+export function getCreatingChat() { return creating; }
+export function getChatProblem() { return problem; }
+export function getDraft(id: string) { return drafts.get(id) ?? ""; }
+export function setDraft(id: string, text: string) { drafts.set(id, text); }
+
+export function chatName(id: string) {
+  return id === OWNER_CHAT ? "Owner chat" : records.find((item) => item.id === id)?.name ?? "New chat";
+}
+
+function saveTabs() {
+  try { localStorage.setItem(storageKey, JSON.stringify({ tabs, selected })); } catch { /* In-memory tabs still work. */ }
+}
+
+function request(action: string, chatId?: string, fields: Record<string, unknown> = {}) {
+  send({ topic: "chats", action, chatId, ...fields });
+}
+
+function thread(id: string): Thread {
+  if (!threads[id]) threads[id] = {
+    sentinel: false, sentinelMessages: [], messages: [], tools: [], partial: "", running: false, pending: false, queue: [], waitingForModel: false, loaded: false,
+    provider: "", model: "", taint: "PUBLIC",
+  };
+  return threads[id];
+}
+
+export function openChat(id: string) {
+  if (!tabs.includes(id)) tabs.push(id);
+  if (selected !== id) showChatAction();
+  selected = id;
+  problem = "";
+  if (id !== OWNER_CHAT && !thread(id).loaded) request("open", id);
+  saveTabs();
+}
+
+export function closeChat(id: string) {
+  const index = tabs.indexOf(id);
+  if (index === -1) return;
+  tabs.splice(index, 1);
+  if (selected === id) {
+    showChatAction();
+    selected = tabs[Math.min(index, tabs.length - 1)];
+  }
+  saveTabs();
+}
+
+export function createChat() {
+  if (!isConnected() || creating) return;
+  creating = true;
+  problem = "";
+  request("create");
+}
+
+export function sendThreadMessage(id: string, content: MessageContent) {
+  const chat = thread(id);
+  if (!chat.loaded || !isConnected()) return;
+  if (chat.running || chat.pending) {
+    chat.queue.push(content);
+    return;
+  }
+  chat.pending = true;
+  if (chat.sentinel || (typeof content === "string" && /^\/sentinel(?:\s|$)/.test(content.trim()))) {
+    if (chat.sentinel) {
+      chat.sentinelMessages.push({ id: `thread-${++nextMessageId}`, role: "user", text: extractText(content), attachments: chatAttachments(content), timestamp: Date.now(), taint: "INTERNAL" });
+    }
+    request("sentinel", id, { content });
+  } else request("message", id, { content });
+}
+
+export function changeThreadContext(id: string, action: "clear" | "compact") {
+  request(action, id);
+}
+
+export function stopThread(id: string) { request("cancel", id); }
+export function selectThreadModel(id: string, model: string) { request("model", id, { model }); }
+
+function replaceHistory(chat: Thread, entries: unknown) {
+  if (!Array.isArray(entries)) return;
+  const errors = chat.messages.filter((message) => message.role === "error");
+  chat.messages = entries.map((entry) => ({ ...entry, id: `thread-${++nextMessageId}` }));
+  if (errors.length) {
+    chat.messages = [...chat.messages, ...errors].sort((a, b) => a.timestamp - b.timestamp);
+  }
+}
+
+function applyModel(chat: Thread, message: Record<string, unknown>) {
+  if (typeof message.provider === "string") chat.provider = message.provider;
+  if (typeof message.model === "string") chat.model = message.model;
+  if (typeof message.taint === "string") chat.taint = message.taint as ClassificationLevel;
+}
+
+function applyEvent(chat: Thread, event: Record<string, unknown>) {
+  if (event.type === "llm_start") chat.waitingForModel = true;
+  if (event.type === "llm_complete") chat.waitingForModel = false;
+  if (event.type === "llm_start" || (event.type === "llm_complete" && event.hasToolCalls)) chat.partial = "";
+  if (event.type === "tool_call" && typeof event.name === "string") {
+    chat.partial = "";
+    chat.tools.push({ id: `tool-${++nextMessageId}`, name: event.name, args: JSON.stringify(event.args ?? {}), state: "running", isWeb: ["web_search", "web_fetch", "brave_search", "google_search"].includes(event.name) });
+  }
+  if (event.type === "tool_result") {
+    const tool = chat.tools.findLast((item) => item.name === event.name && item.state === "running");
+    if (tool) {
+      tool.state = "done";
+      if (typeof event.result === "string") tool.result = event.result;
+    }
+  }
+}
+
+onTopic("chats", (message) => {
+  if (message.type === "list" && Array.isArray(message.records)) {
+    records = message.records;
+    const available = new Set(records.map(({ id }) => id));
+    tabs = tabs.filter((id) => id === OWNER_CHAT || available.has(id));
+    if (selected && !tabs.includes(selected)) selected = tabs[0];
+    for (const id of tabs) if (id !== OWNER_CHAT) request("open", id);
+    saveTabs();
+    return;
+  }
+  if ((message.type === "record" || message.type === "created") && message.record) {
+    const record = message.record as ChatSummary;
+    records = [record, ...records.filter((item) => item.id !== record.id)].sort((a, b) =>
+      (b.pinnedAt ?? "").localeCompare(a.pinnedAt ?? "") || b.updatedAt.localeCompare(a.updatedAt));
+    if (message.type === "created") {
+      creating = false;
+      openChat(record.id);
+    }
+    return;
+  }
+  const id = message.chatId;
+  if (typeof id !== "string" || !uuid.test(id)) {
+    if (message.type === "error") {
+      creating = false;
+      problem = String(message.message);
+    }
+    return;
+  }
+  const chat = thread(id);
+  switch (message.type) {
+    case "sentinel_event": {
+      const event = message.event as ChatEvent;
+      if (event.type === "sentinel_mode") {
+        chat.sentinel = event.active;
+        chat.sentinelMessages = [];
+        chat.tools = [];
+      } else if (event.type === "response" || event.type === "error" || event.type === "cancelled") {
+        const messages = chat.sentinel ? chat.sentinelMessages : chat.messages;
+        messages.push({ id: `thread-${++nextMessageId}`, role: event.type === "error" ? "error" : "assistant",
+          text: event.type === "response" ? event.text : event.type === "error" ? event.message : "Generation cancelled.",
+          timestamp: Date.now(), taint: event.taint ?? "INTERNAL", toolCalls: [...chat.tools] });
+        chat.partial = "";
+        chat.tools = [];
+      } else if (event.type === "response_chunk") {
+        chat.partial += event.text;
+      } else applyEvent(chat, event);
+      break;
+    }
+    case "sentinel_error": {
+      const messages = chat.sentinel ? chat.sentinelMessages : chat.messages;
+      messages.push({ id: `thread-${++nextMessageId}`, role: "error", text: String(message.message), timestamp: Date.now() });
+      chat.pending = false;
+      break;
+    }
+    case "sentinel_end": {
+      chat.pending = false;
+      chat.waitingForModel = false;
+      chat.partial = "";
+      chat.tools = [];
+      const next = chat.queue.shift();
+      if (next !== undefined) sendThreadMessage(id, next);
+      break;
+    }
+    case "canvas":
+      if (message.event) chatCanvas(id).receive(message.event as ChatEvent);
+      break;
+    case "opened":
+      if (Array.isArray(message.canvas)) chatCanvas(id).restore(message.canvas as ChatEvent[]);
+      replaceHistory(chat, message.messages);
+      chat.loaded = true;
+      chat.running = message.running === true;
+      chat.partial = typeof message.preview === "string" ? message.preview : "";
+      applyModel(chat, message);
+      break;
+    case "started":
+      chat.pending = false;
+      chat.running = true;
+      chat.partial = "";
+      chat.tools = [];
+      chat.messages.push({ id: `thread-${++nextMessageId}`, role: "user", text: String(message.content), attachments: Array.isArray(message.attachments) ? message.attachments as ChatAttachmentPreview[] : undefined, timestamp: Number(message.timestamp), taint: chat.taint });
+      break;
+    case "chunk":
+      if (typeof message.text === "string") chat.partial += message.text;
+      break;
+    case "event":
+      if (message.event && typeof message.event === "object") applyEvent(chat, message.event as Record<string, unknown>);
+      break;
+    case "finished": {
+      replaceHistory(chat, message.messages);
+      const last = chat.messages.at(-1);
+      if (last?.role === "assistant" && chat.tools.length) last.toolCalls = [...chat.tools];
+      chat.running = false;
+      chat.pending = false;
+      chat.partial = "";
+      chat.tools = [];
+      applyModel(chat, message);
+      chat.waitingForModel = false;
+      const next = chat.queue.shift();
+      if (next !== undefined) sendThreadMessage(id, next);
+      break;
+    }
+    case "cleared":
+      chat.messages = [];
+      chat.partial = "";
+      chat.tools = [];
+      applyModel(chat, message);
+      break;
+    case "notice":
+      chat.messages.push({ id: `thread-${++nextMessageId}`, role: "assistant", text: String(message.message), timestamp: Date.now() });
+      break;
+    case "model":
+      applyModel(chat, message);
+      break;
+    case "error": {
+      chat.pending = false;
+      const messages = chat.sentinel ? chat.sentinelMessages : chat.messages;
+      messages.push({ id: `thread-${++nextMessageId}`, role: "error", text: String(message.message), timestamp: typeof message.timestamp === "number" ? message.timestamp : Date.now() });
+      break;
+    }
+  }
+});
+
+onTopic("chat", (message) => {
+  if (message.type === "model_status") {
+    for (const id of tabs) if (id !== OWNER_CHAT) request("model_status", id);
+  }
+});
+
+onTopic("shell", (message) => {
+  if (message.type === "ws_connected") request("list");
+  if (message.type === "ws_disconnected") {
+    creating = false;
+    for (const chat of Object.values(threads)) {
+      chat.pending = false;
+      chat.loaded = false;
+      chat.sentinel = false;
+      chat.sentinelMessages = [];
+      chat.waitingForModel = false;
+      for (const content of chat.queue.splice(0)) {
+        chat.messages.push({ id: `thread-${++nextMessageId}`, role: "error", text: "Disconnected before sending: " + content, timestamp: Date.now() });
+      }
+    }
+  }
+});

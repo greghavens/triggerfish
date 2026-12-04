@@ -27,7 +27,10 @@ import { configuredSentinelWorkflowReader } from "./sentinel_workflow_source.ts"
  * @module
  */
 
-import { join } from "@std/path";
+import { dirname, join } from "@std/path";
+import { isCodingPath } from "../../../core/coding_config.ts";
+import { projectPath } from "../../project_instructions.ts";
+import { projectFormattedInput } from "../../project_format.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import { sentinelLocalObservationKind } from "../../../core/config_types.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
@@ -49,6 +52,8 @@ import type {
 } from "../../../core/types/session.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
 import { createOrchestrator } from "../../../agent/orchestrator/orchestrator.ts";
+import { withAgentProfileRuntime } from "../../../agent/orchestrator/agent_profile_runtime.ts";
+import { namedConversationSessionId } from "../../named_conversation_turns.ts";
 import type { OrchestratorConfig } from "../../../agent/orchestrator/orchestrator_config.ts";
 import { createSavedSourceAuthorization } from "../../../agent/dispatch/saved_source_authorization.ts";
 import { createWorkspace } from "../../../exec/workspace.ts";
@@ -61,7 +66,12 @@ import {
 import type { EnhancedSessionManager } from "../../sessions.ts";
 import type { CronManager } from "../../../scheduler/cron/parser.ts";
 import type { StorageProvider } from "../../../core/storage/provider.ts";
+import type { WorkflowRunRegistry } from "../../../workflow/registry_types.ts";
 import { createMessageStore } from "../../../core/conversation/mod.ts";
+import { createTriggerStore } from "../../../scheduler/triggers/store.ts";
+import { createMemoryStore } from "../../../tools/memory/mod.ts";
+import { createTriggerManageExecutor } from "../../tools/trigger/trigger_manage_executor.ts";
+import { resolveSchedulerTriggerConfig } from "./scheduler_config.ts";
 import { createLineageStore } from "../../../core/session/lineage.ts";
 import type {
   OrchestratorCreateOptions,
@@ -75,6 +85,7 @@ import {
   filterProfileByAvailability,
   TOOL_PROFILES,
 } from "../../tools/defs/tool_profiles.ts";
+import { createChatToolPrompt } from "../../tools/defs/tool_profile_defs.ts";
 import { TOOL_BEHAVIOR_PROMPT } from "../../../agent/orchestrator/tool_behavior_prompt.ts";
 import type { ServiceAvailability } from "../../tools/defs/tool_profiles.ts";
 import { detectServiceAvailability } from "../tools/tool_infra.ts";
@@ -115,8 +126,11 @@ export function createOrchestratorFactory(
   schedulerToolFloorRegistry?: ToolFloorRegistry,
   serviceAvailability?: ServiceAvailability,
   scheduledGoals?: SchedulerGoalController,
-): OrchestratorFactory {
+  workflowRunRegistry?: WorkflowRunRegistry,
+): OrchestratorFactory & { registry: ReturnType<typeof initializeFactoryInfra>["registry"] } {
   const infra = initializeFactoryInfra(config, baseDir);
+  const ownerMemory = storage && createMemoryStore({ storage });
+  const triggerStore = storage && createTriggerStore(storage);
   const diagnostics = createCustomToolBindings(baseDir);
   const delegatedGoals = buildDelegatedGoalCompletion(
     baseDir,
@@ -136,6 +150,7 @@ export function createOrchestratorFactory(
   let cachedAvailability: ServiceAvailability | undefined = serviceAvailability;
 
   return {
+    registry: infra.registry,
     ...(delegatedGoals && {
       runDelegatedGoalCommand: delegatedGoals.runCommand,
     }),
@@ -149,6 +164,20 @@ export function createOrchestratorFactory(
       }
 
       const isTrigger = options?.isTrigger ?? false;
+      const ownerChat = options?.ownerChat;
+      const savedWorkflowClassification = options?.savedWorkflowClassification;
+      if (
+        savedWorkflowClassification &&
+        (isTrigger || ownerChat || options?.ceiling || options?.delegatedKind ||
+          options?.recoverySessionId || options?.codingTurn ||
+          options?.persistent)
+      ) throw new Error("Invalid saved workflow scope.");
+      if (
+        ownerChat && (!isValidSessionId(ownerChat.id) ||
+          (ownerChat.contextId !== undefined && !isValidSessionId(ownerChat.contextId)) || isTrigger ||
+          options?.ceiling || options?.delegatedKind ||
+          options?.recoverySessionId || options?.codingTurn)
+      ) throw new Error("Invalid owner chat scope.");
       const eventRecipient = options?.eventRecipient;
       const selectedSubagentModel = options?.subagentModel;
       const subagentTools = options?.subagentToolNames;
@@ -174,7 +203,7 @@ export function createOrchestratorFactory(
       if (eventRecipient && (!isTrigger || options?.ceiling !== "INTERNAL")) {
         throw new Error("Invalid event agent runtime");
       }
-      const ceiling = options?.ceiling ?? null;
+      const ceiling = savedWorkflowClassification ?? options?.ceiling ?? null;
       const recoverySessionId = options?.recoverySessionId;
       const recoveryTaint = options?.recoverySessionTaint;
       if (
@@ -199,7 +228,9 @@ export function createOrchestratorFactory(
       const teamChecklistRunId = options?.delegatedKind === "team"
         ? options.executionChecklistRunId
         : undefined;
-      const agentId = teamChecklistRunId
+      const agentId = ownerChat
+        ? `owner-chat-${ownerChat.contextId ?? ownerChat.id}`
+        : teamChecklistRunId
         ? `recovery-team-${teamChecklistRunId}`
         : teamObservation
         ? `recovery-team-${teamObservation.source.deliveryId}`
@@ -223,7 +254,17 @@ export function createOrchestratorFactory(
         await symlinkSpineToWorkspace(infra.spinePath, workspace.path);
       }
 
-      let session = recoverySessionId
+      let session = ownerChat
+        ? updateTaint(
+          restoreSession({
+            id: namedConversationSessionId(ownerChat.contextId ?? ownerChat.id),
+            userId: "owner" as UserId,
+            channelId: channelId as ChannelId,
+          }),
+          ownerChat.taint,
+          "Restore saved chat context",
+        )
+        : recoverySessionId
         ? restoreSession({
           id: recoverySessionId,
           userId: "owner" as UserId,
@@ -238,6 +279,20 @@ export function createOrchestratorFactory(
           session,
           recoveryTaint,
           "Restore trusted recovery scope",
+        );
+      }
+      if (savedWorkflowClassification) {
+        session = updateTaint(
+          session,
+          savedWorkflowClassification,
+          "Run saved workflow",
+        );
+      }
+      if (options?.codingTurn) {
+        session = updateTaint(
+          session,
+          options.codingTurn.classification,
+          "Coding project scope",
         );
       }
       if (selectedSubagentModel) {
@@ -301,12 +356,24 @@ export function createOrchestratorFactory(
               : undefined,
           )
           : undefined;
+      const triggerManageExecutor = ownerChat && ownerMemory
+        ? createTriggerManageExecutor({
+          triggerMdPath: join(baseDir, "TRIGGER.md"),
+          triggerConfig: resolveSchedulerTriggerConfig(config),
+          triggerStore,
+          memoryStore: ownerMemory,
+          agentId: OWNER_MEMORY_AGENT_ID,
+          getSessionTaint: () => session.taint,
+          ownerMessage: ownerChat.message,
+        })
+        : undefined;
       const toolExecutor = assembleSchedulerToolExecutor({
         infra,
         session,
         workspace,
         cronManager,
         storage,
+        workflowRunRegistry,
         ...(options?.executionChecklistRunId && {
           executionChecklist: {
             path: join(baseDir, "execution-traces.db"),
@@ -323,6 +390,8 @@ export function createOrchestratorFactory(
         getSessionTaint: () => session.taint,
         memoryAgentId: isTrigger ? OWNER_MEMORY_AGENT_ID : undefined,
         lineageStore: factoryLineageStore,
+        activeTodosOnly: ownerChat !== undefined,
+        triggerManageExecutor,
       });
 
       const delegated = options?.delegatedKind !== undefined;
@@ -371,15 +440,19 @@ export function createOrchestratorFactory(
             }
             : undefined
           : undefined;
-      const baseProfileName = delegated
+      const baseProfileName = ownerChat
+        ? "ownerChat"
+        : delegated
         ? "subagent"
         : isTrigger
         ? "triggerSession"
         : "cronJob";
       const toolProfile = filterProfileByAvailability(
-        TOOL_PROFILES[baseProfileName],
+        ownerChat?.executeCanvas
+          ? [...TOOL_PROFILES.ownerChat, "tidepool"]
+          : TOOL_PROFILES[baseProfileName],
         cachedAvailability,
-      );
+      ).filter((group) => group !== "triggerManage" || triggerManageExecutor !== undefined);
 
       const tools = [
         ...resolveToolsForProfile(toolProfile),
@@ -469,11 +542,20 @@ export function createOrchestratorFactory(
       };
       const delegatedTools = delegated &&
         new Set(tools.map(({ name }) => name));
+      const ownerTools = ownerChat && new Set(tools.map(({ name }) => name));
       const scopedToolExecutor: typeof toolExecutor = (
         name,
         input,
         context,
       ) => {
+        if (ownerChat) {
+          if (!ownerChat.isCurrent() || !ownerTools?.has(name)) {
+            return Promise.resolve("Tool unavailable in this chat.");
+          }
+          if (ownerChat.executeCanvas && name.startsWith("tidepool_")) {
+            return ownerChat.executeCanvas(name, input);
+          }
+        }
         if (
           eventRecipient &&
           (!eventRecipient.isCurrent() ||
@@ -605,7 +687,7 @@ export function createOrchestratorFactory(
             },
           }
           : infra.hookRunner,
-        providerRegistry: subagentRegistry ??
+        providerRegistry: ownerChat?.providerRegistry ?? subagentRegistry ??
           (eventRecipient?.profile
             ? withReviewedAgentModel(
               infra.registry,
@@ -621,9 +703,10 @@ export function createOrchestratorFactory(
         toolExecutor: scopedToolExecutor,
         messageStore: factoryMessageStore,
         lineageStore: factoryLineageStore,
+        ...(ownerChat && { getOfferedToolPrompt: createChatToolPrompt(toolProfile) }),
         systemPromptSections: [
           TOOL_BEHAVIOR_PROMPT,
-          ...resolvePromptsForProfile(toolProfile),
+          ...(ownerChat ? [] : resolvePromptsForProfile(toolProfile)),
           ...(!eventRecipient && skillState.prompt ? [skillState.prompt] : []),
           ...(options?.systemPromptSections ?? []),
           ...(isTrigger ? [TRIGGER_SESSION_SYSTEM_PROMPT] : []),
@@ -672,6 +755,13 @@ export function createOrchestratorFactory(
           }
           : schedulerToolFloorRegistry,
         getActiveSkillContext: () => skillContextTracker.getActive(),
+        ...(ownerChat && {
+          onEvent: ownerChat.onEvent,
+          enableStreaming: config.models.streaming !== false,
+          isOwnerSession: ownerChat.isCurrent,
+          isToolSessionCurrent: (id: string) =>
+            id === session.id && ownerChat.isCurrent(),
+        }),
         // Any session created with a ceiling is a non-owner machine session:
         // the ceiling is an enforced read/tool gate, not just an output gate.
         ...(isTrigger || ceiling !== null
@@ -681,7 +771,118 @@ export function createOrchestratorFactory(
           }
           : {}),
       };
-      const orchestrator = createOrchestrator(orchestratorConfig);
+      const project = options?.codingTurn;
+      const projectReadTools = [
+        "read_file",
+        "list_directory",
+        "glob_files",
+        "search_files",
+      ];
+      const projectTools = new Set(
+        project?.mode === "plan" ? projectReadTools : [
+          ...projectReadTools,
+          "write_file",
+          "edit_file",
+        ],
+      );
+      const orchestrator = createOrchestrator(
+        project
+          ? {
+            ...orchestratorConfig,
+            providerRegistry: project.registry,
+            tools: orchestratorConfig.tools?.filter(({ name }) =>
+              projectTools.has(name)
+            ),
+            getExtraTools: undefined,
+            onEvent: project.onEvent,
+            toolExecutor: async (name, input, context) => {
+              if (!projectTools.has(name)) {
+                return "Tool unavailable in a coding project.";
+              }
+              const raw = input.path;
+              const relative =
+                typeof raw === "string" && raw.startsWith("repo/")
+                  ? raw.slice(5)
+                  : undefined;
+              if (raw !== "repo" && !isCodingPath(relative)) {
+                return "Use a repository path beginning with repo/.";
+              }
+              let instructions: readonly string[] | undefined;
+              const writing = name === "write_file" || name === "edit_file";
+              try {
+                const path = await projectPath(
+                  project.repository,
+                  relative,
+                  name === "write_file",
+                );
+                const directory =
+                  relative && (await Deno.lstat(path).catch((error) => {
+                      if (
+                        !(error instanceof Deno.errors.NotFound) || !writing
+                      ) throw error;
+                      return undefined;
+                    }))?.isDirectory
+                    ? relative
+                    : relative
+                    ? dirname(relative)
+                    : undefined;
+                instructions = await project.pathInstructions?.(
+                  directory === "." ? undefined : directory,
+                );
+                if (instructions?.length && writing) {
+                  return `Project instructions for this file. Review them and retry the edit.\n\n${
+                    instructions.join("\n\n")
+                  }`;
+                }
+                if (relative && writing) {
+                  await project.beforeFileEdit?.(relative);
+                }
+              } catch {
+                return "The path is unavailable in this checkout.";
+              }
+              const authorize = context?.authorizeRecursiveSearchFile;
+              const prepared = relative && project.formatOnEdit &&
+                  (name === "write_file" || name === "edit_file")
+                ? await projectFormattedInput(
+                  project.repository,
+                  relative,
+                  name,
+                  input,
+                  context?.signal,
+                )
+                : input;
+              const result = await scopedToolExecutor(
+                name,
+                prepared,
+                authorize && {
+                      ...context,
+                      authorizeRecursiveSearchFile: (path) => {
+                        const relative =
+                          path.startsWith(project.repository + "/")
+                            ? path.slice(project.repository.length + 1)
+                            : path.startsWith("repo/")
+                            ? path.slice(5)
+                            : undefined;
+                        return isCodingPath(relative)
+                          ? authorize(path)
+                          : Promise.resolve(null);
+                      },
+                    } || context,
+              );
+              const output = name === "list_directory"
+                ? result.split("\n").filter((line) =>
+                  !/(?:^|\/)\.git\/?$/i.test(line)
+                ).join("\n")
+                : result;
+              return instructions?.length
+                ? instructions.join("\n\n") + "\n\n" + output
+                : output;
+            },
+          }
+          : ownerChat?.readProfile
+          ? withAgentProfileRuntime(orchestratorConfig, ownerChat.readProfile)
+          : orchestratorConfig,
+      );
 
       return {
         orchestrator: options?.delegatedKind && delegatedGoals
@@ -691,6 +892,23 @@ export function createOrchestratorFactory(
           : orchestrator,
         session,
         toolExecutor: delegated ? scopedToolExecutor : toolExecutor,
+        ...(savedWorkflowClassification && {
+          async runSavedWorkflow(name: string, signal?: AbortSignal) {
+            signal?.throwIfAborted();
+            const result = await orchestrator.executeOperatorTool({
+              name: "workflow_run",
+              args: { name },
+            }, {
+              session,
+              targetClassification: savedWorkflowClassification,
+              suppressToolEvents: true,
+              requireActiveTool: true,
+              signal,
+            });
+            if (!result.ok) throw new Error("Workflow execution was blocked.");
+            return result.value;
+          },
+        }),
         // Live taint accessor: `session` is reassigned by escalateTaint, so
         // callers must read taint here, not from the creation-time snapshot.
         getSessionTaint: () => session.taint,

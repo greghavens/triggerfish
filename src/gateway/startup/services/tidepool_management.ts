@@ -13,6 +13,7 @@ const connectorActions: Record<string, readonly string[]> = {
   list: [],
   status: ["server_id"],
   tools: ["server_id"],
+  catalog: ["server_id"],
   refresh_tools: ["server_id"],
   creation_status: ["server_id"],
   lifecycle_status: ["server_id"],

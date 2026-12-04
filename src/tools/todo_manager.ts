@@ -69,19 +69,23 @@ export class TodoScopeUnavailable extends Error {
 function preserveAbsentTodoItems(
   oldItems: readonly TodoItem[],
   newIds: ReadonlySet<string>,
+  preserveCompletedTimestamp: boolean,
 ): readonly TodoItem[] {
   return oldItems
     .filter((old) => !newIds.has(old.id))
-    .map((old): TodoItem => ({
-      ...old,
-      status: "completed" as TodoStatus,
-      updated_at: new Date().toISOString(),
-    }));
+    .map((old): TodoItem =>
+      preserveCompletedTimestamp && old.status === "completed" ? old : {
+        ...old,
+        status: "completed" as TodoStatus,
+        updated_at: new Date().toISOString(),
+      }
+    );
 }
 
 /** Write validated todo items to storage, merging preserved items. */
 async function writeTodoList(
-  { storage, getClassification, allowScopedItems }: TodoManagerOptions,
+  { storage, activeOnly, getClassification, allowScopedItems }:
+    TodoManagerOptions,
   key: string,
   todos: readonly TodoItem[],
   expectedRevision?: string,
@@ -109,6 +113,7 @@ async function writeTodoList(
       : preserveAbsentTodoItems(
         current.todos,
         new Set(validated.map((todo) => todo.id)),
+        activeOnly === true,
       );
     const items = [...preserved, ...validated];
     if (
@@ -142,6 +147,13 @@ async function writeTodoList(
 export function createTodoManager(options: TodoManagerOptions): TodoManager {
   const { storage, agentId } = options;
   const key = todoKey(agentId);
+  const visible = (list: RevisionedTodoList) =>
+    options.activeOnly
+      ? {
+        ...list,
+        todos: list.todos.filter(({ status }) => status !== "completed"),
+      }
+      : list;
 
   return {
     ...(options.getClassification && { requiresRootDispatch: true }),
@@ -156,15 +168,16 @@ export function createTodoManager(options: TodoManagerOptions): TodoManager {
             readCeiling ?? options.getClassification(),
           ))
       ) throw new TodoScopeUnavailable();
-      return list;
+      return visible(list);
     },
     async write(todos: readonly TodoItem[]): Promise<RevisionedTodoList> {
       const result = await writeTodoList(options, key, todos);
       if (!result) throw new Error("Unconditional todo write failed");
-      return result;
+      return visible(result);
     },
-    writeIfCurrent(todos, expectedRevision) {
-      return writeTodoList(options, key, todos, expectedRevision);
+    async writeIfCurrent(todos, expectedRevision) {
+      const result = await writeTodoList(options, key, todos, expectedRevision);
+      return result && visible(result);
     },
   };
 }

@@ -18,6 +18,13 @@ export const SCREENS: readonly ScreenId[] = [
   "memory",
 ];
 
+export const managementSections = [
+  { id: "tools", label: "Tool catalog" }, { id: "connectors", label: "MCP connectors" },
+  { id: "models", label: "Models" }, { id: "projects", label: "Projects" },
+] as const;
+
+export const managementView = $state<{ selected: typeof managementSections[number]["id"]; catalogSearch: string; openInbox: boolean }>({ selected: "tools", catalogSearch: "", openInbox: false });
+
 /** Currently active screen. */
 let _activeScreen: ScreenId = $state("chat");
 

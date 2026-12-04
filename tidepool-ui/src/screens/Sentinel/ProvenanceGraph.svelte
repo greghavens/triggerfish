@@ -706,7 +706,7 @@
   select {
     height: 34px;
     border: 1px solid var(--border);
-    background: var(--bg);
+    background-color: var(--bg);
     color: var(--fg);
     border-radius: var(--radius-sm);
   }

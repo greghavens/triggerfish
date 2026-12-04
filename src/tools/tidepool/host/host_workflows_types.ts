@@ -12,6 +12,7 @@ import type { HealingPhase } from "../../../core/types/healing.ts";
 
 /** Minimal workflow store interface to avoid cross-layer imports. */
 export interface MinimalWorkflowStore {
+  subscribe(listener: (change: "definitions" | "runs") => void): () => void;
   listWorkflowDefinitions(
     sessionTaint: ClassificationLevel,
   ): Promise<
@@ -40,6 +41,7 @@ export interface MinimalWorkflowStore {
     options?: {
       readonly workflowName?: string;
       readonly limit?: number;
+      readonly useSavedNames?: boolean;
     },
   ): Promise<
     readonly {
@@ -52,13 +54,31 @@ export interface MinimalWorkflowStore {
       readonly error?: string;
     }[]
   >;
+  loadWorkflowRunLog(
+    runId: string,
+    sessionTaint: ClassificationLevel,
+  ): Promise<
+    {
+      readonly events: readonly {
+        readonly type: string;
+        readonly timestamp: string;
+      }[];
+      readonly steps?: readonly {
+        readonly taskName: string;
+        readonly status: string;
+        readonly timestamp: string;
+        readonly duration?: number;
+      }[];
+    } | null
+  >;
 }
 
 /** Minimal workflow executor callback — runs a workflow by tool name + input. */
 export type WorkflowExecutorFn = (
   name: string,
   input: Record<string, unknown>,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  classification: ClassificationLevel,
 ) => Promise<string | null>;
 
 /** Minimal cron manager interface to avoid cross-layer imports. */
@@ -66,6 +86,7 @@ export interface MinimalCronManager {
   create(options: {
     readonly expression: string;
     readonly task: string;
+    readonly workflowName?: string;
     readonly classificationCeiling: ClassificationLevel;
   }): { ok: true; value: { id: string } } | { ok: false; error: string };
 }
@@ -182,6 +203,11 @@ export interface TidepoolWorkflowsHandler {
     workflowName?: string,
     limit?: number,
   ): Promise<Record<string, unknown>>;
+  /** Read structural execution logs for a saved run. */
+  fetchRunLog(
+    runId: string,
+    taint: ClassificationLevel,
+  ): Promise<Record<string, unknown>>;
   /** Control a running workflow (stop/pause/unpause). */
   controlRun(
     runId: string,
@@ -200,7 +226,7 @@ export interface TidepoolWorkflowsHandler {
     name: string,
     expression: string,
     classification: ClassificationLevel,
-  ): Record<string, unknown>;
+  ): Promise<Record<string, unknown>>;
   /** Fetch run detail with task graph and step states. */
   fetchRunDetail(
     runId: string,

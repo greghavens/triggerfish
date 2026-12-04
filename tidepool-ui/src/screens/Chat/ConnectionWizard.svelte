@@ -1,0 +1,219 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { isConnected, offTopic, onTopic, send } from "../../lib/stores/websocket.svelte.js";
+
+  type Preset = { id: string; label: string; endpoint?: string; anonymous?: boolean; account?: string };
+  type Configured = { provider: string; model: string; reference: string };
+  type Choice = { id: string; label: string };
+  let { initialProvider, close, useModel }: {
+    initialProvider?: string;
+    close: () => void;
+    useModel: (reference: string, needsSignIn?: boolean) => void;
+  } = $props();
+
+  let step = $state<"provider" | "credentials" | "model">("provider");
+  let provider = $state("");
+  let connectionName = $state("");
+  let endpoint = $state("");
+  let credential = $state("");
+  let choices = $state<Preset[]>([]);
+  let existing = $state<Configured[]>([]);
+  let models = $state<Choice[]>([]);
+  let model = $state("");
+  let search = $state("");
+  let savedLicense = $state(false);
+  let busy = $state("");
+  let problem = $state("");
+  let authLink = $state("");
+  let requestId = "";
+  let initialized = false;
+  const selected = $derived(choices.find((item) => item.id === provider));
+  const available = $derived(models.filter(({ id, label }) =>
+    (label + " " + id).toLowerCase().includes(search.trim().toLowerCase())
+  ).slice(0, 100));
+
+  function request(action: string, args: Record<string, unknown> = {}) {
+    if (!isConnected()) { problem = "The gateway is disconnected."; return; }
+    if (busy) return;
+    requestId = crypto.randomUUID();
+    busy = action;
+    problem = "";
+    authLink = "";
+    send({ topic: "models", action, requestId, ...args });
+  }
+  function enterCredentials() {
+    if (!provider) return;
+    model = existing.find((item) => item.provider === provider)?.model ?? "";
+    credential = "";
+    endpoint = selected?.endpoint ?? "";
+    connectionName = "";
+    step = "credentials";
+  }
+  function back() {
+    if (busy) return;
+    if (step === "model" && provider === "openrouter") send({ topic: "models", action: "setup_cancel" });
+    step = step === "model" ? "credentials" : "provider";
+    credential = ""; models = []; model = ""; problem = ""; authLink = "";
+  }
+  function save() {
+    const name = provider === "custom" ? connectionName.trim() : provider;
+    request("setup_save", {
+      provider: name,
+      model: provider === "triggerfish" ? undefined : model.trim(),
+      baseURL: endpoint.trim() || undefined,
+      apiKey: provider !== "openrouter" ? credential : undefined,
+    });
+  }
+  function receive(event: Record<string, unknown>) {
+    if (event.requestId !== requestId) return;
+    if (event.type === "setup_login") {
+      authLink = String(event.url);
+      return;
+    }
+    busy = "";
+    authLink = "";
+    if (event.type === "setup_catalog") {
+      choices = [...(event.presets as Preset[]), { id: "custom", label: "Custom OpenAI-compatible endpoint" }];
+      existing = event.configured as Configured[];
+      savedLicense = event.savedLicense === true;
+      if (!initialized && initialProvider && choices.some(({ id }) => id === initialProvider)) {
+        provider = initialProvider;
+        enterCredentials();
+      }
+      initialized = true;
+    } else if (event.type === "setup_models") {
+      credential = "";
+      models = event.models as Choice[];
+      if (!models.some(({ id }) => id === model)) model = "";
+      step = "model";
+    } else if (event.type === "setup_connected" && typeof event.reference === "string") {
+      credential = "";
+      useModel(event.reference, event.needsSignIn === true);
+    } else if (event.type === "setup_error" || event.type === "error") {
+      problem = String(event.message);
+    }
+  }
+
+  onMount(() => {
+    const handleSocket = (event: Record<string, unknown>) => {
+      if (event.type === "ws_connected") request("setup_catalog");
+      if (event.type === "ws_disconnected") {
+        busy = ""; authLink = ""; credential = ""; models = [];
+        if (provider === "openrouter") step = "credentials";
+        problem = "The gateway disconnected during setup.";
+      }
+    };
+    onTopic("models", receive);
+    onTopic("shell", handleSocket);
+    if (isConnected()) request("setup_catalog");
+    return () => {
+      send({ topic: "models", action: "setup_cancel" });
+      offTopic("models", receive);
+      offTopic("shell", handleSocket);
+    };
+  });
+</script>
+
+<section class="wizard" aria-label="Connect a model provider">
+  <header><h2>Connect a model provider</h2><button type="button" onclick={close}>Close</button></header>
+  {#if step === "provider"}
+    <form onsubmit={(event) => { event.preventDefault(); enterCredentials(); }}>
+      <label>Provider
+        <select bind:value={provider} required>
+          <option value="">Choose a provider</option>
+          {#each choices as item}<option value={item.id}>{item.label}</option>{/each}
+        </select>
+      </label>
+      <button class="primary" type="submit" disabled={!provider || !!busy}>Continue</button>
+    </form>
+    {#if existing.length}
+      <label>Configured models
+        <select value="" onchange={(event) => {
+          if (event.currentTarget.value) useModel(event.currentTarget.value);
+        }}>
+          <option value="">Choose a configured model</option>
+          {#each existing as item}<option value={item.reference}>{item.reference}</option>{/each}
+        </select>
+      </label>
+    {/if}
+  {:else if step === "credentials"}
+    <h3>{selected?.label ?? provider}</h3>
+    {#if provider === "openrouter"}
+      <button type="button" disabled={!!busy} onclick={() => request("setup_openrouter", { browser: true })}>Sign in with OpenRouter</button>
+      <form onsubmit={(event) => {
+        event.preventDefault();
+        const apiKey = credential;
+        credential = "";
+        request("setup_openrouter", { apiKey });
+      }}>
+        <label>OpenRouter API key <input type="password" bind:value={credential} autocomplete="off" maxlength="4096" required /></label>
+        <button class="primary" type="submit" disabled={!credential.trim() || !!busy}>Verify key and find models</button>
+      </form>
+      {#if authLink}<a href={authLink} target="_blank" rel="noopener noreferrer">Continue sign-in in your browser</a>{/if}
+    {:else}
+      <form onsubmit={(event) => {
+        event.preventDefault();
+        if (provider === "triggerfish") save();
+        else step = "model";
+      }}>
+        {#if provider === "custom"}
+          <label>Connection name <input bind:value={connectionName} pattern={"[a-z0-9][a-z0-9_.\\-]{0,63}"} required /></label>
+        {/if}
+        {#if provider !== "triggerfish" && !selected?.account}
+          <label>API base URL <input type="url" bind:value={endpoint} placeholder="Provider default" required={provider === "custom"} /></label>
+        {/if}
+        {#if selected?.account !== "chatgpt"}
+          <label>
+            {provider === "triggerfish" ? "Triggerfish Gateway license" : "API key"}
+            <input type="password" bind:value={credential} maxlength="4096" autocomplete="off"
+              placeholder={provider === "triggerfish" && savedLicense ? "Use saved license" : provider !== "triggerfish" ? "Use configured credentials or leave blank" : ""}
+              required={provider === "triggerfish" && !savedLicense} />
+          </label>
+        {/if}
+        <button class="primary" type="submit" disabled={!!busy}>{provider === "triggerfish" ? "Verify and use in chat" : "Continue to model selection"}</button>
+      </form>
+    {/if}
+    <button type="button" disabled={!!busy} onclick={back}>Back</button>
+  {:else}
+    <h3>{selected?.label ?? provider}</h3>
+    <form onsubmit={(event) => { event.preventDefault(); save(); }}>
+      {#if provider === "openrouter" && models.length}
+        <label>Search models <input type="search" bind:value={search} /></label>
+        <label>Model
+          <select bind:value={model} required>
+            <option value="">Choose a model</option>
+            {#if model && !available.some(({ id }) => id === model)}<option value={model}>{model}</option>{/if}
+            {#each available as option (option.id)}
+              <option value={option.id}>{option.label} · {option.id}</option>
+            {/each}
+          </select>
+        </label>
+        {#if !available.length}<p>No matching models.</p>{/if}
+      {:else}
+        <label>Model ID <input bind:value={model} maxlength="256" required /></label>
+      {/if}
+      <button class="primary" type="submit" disabled={!model.trim() || !!busy}>
+        {selected?.account === "chatgpt" ? "Save connection" : "Verify and use in chat"}
+      </button>
+    </form>
+    <button type="button" disabled={!!busy} onclick={back}>Back</button>
+  {/if}
+  {#if busy}<p role="status">{authLink ? "Waiting for OpenRouter authorization…" : "Working…"}</p>{/if}
+  {#if problem}<p role="alert">{problem}</p>{/if}
+</section>
+
+<style>
+  .wizard { display: grid; gap: 1rem; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding-bottom: .75rem; border-bottom: 1px solid var(--border); }
+  h2 { font-size: 1.12rem; margin: 0; }
+  h3 { font-size: 1rem; }
+  form { display: grid; gap: .85rem; }
+  label { display: grid; min-width: 0; gap: .35rem; }
+  select, input { width: 100%; min-width: 0; }
+  button { justify-self: start; }
+  .wizard .primary { background-color: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+  .wizard :is(select, input) { background-color: var(--bg3); padding-block: .55rem; }
+  .wizard :is(select, input):focus { border-color: var(--accent); }
+  a { color: var(--accent); }
+  [role=alert] { color: var(--status-red); }
+</style>

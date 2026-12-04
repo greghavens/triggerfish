@@ -28,7 +28,13 @@
     if (!ctxMenu) return [];
     const wfName = ctxMenu.name;
     return [
-      { label: "Run Now", action: () => startWorkflow(wfName) },
+      {
+        label: "Run Now",
+        action: () => {
+          onselect(wfName);
+          startWorkflow(wfName);
+        },
+      },
       {
         label: "Schedule\u2026",
         action: () => { if (onschedule) onschedule(wfName); },
@@ -44,23 +50,24 @@
 
 <div class="workflow-list">
   {#each workflows as wf (wf.name)}
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div
+    <button
+      type="button"
       class="wf-item"
+      title={wf.name}
       class:selected={selectedName === wf.name}
+      aria-pressed={selectedName === wf.name}
       onclick={() => onselect(wf.name)}
       oncontextmenu={(e) => handleContextMenu(e, wf.name)}
     >
-      <div class="wf-top">
+      <span class="wf-top">
         <span class="wf-name">{wf.name}</span>
         <TaintBadge level={wf.classification} small />
-      </div>
+      </span>
       {#if wf.description}
-        <p class="wf-desc">{wf.description}</p>
+        <span class="wf-desc">{wf.description}</span>
       {/if}
       <span class="wf-time">Saved {formatAgo(wf.savedAt)}</span>
-    </div>
+    </button>
   {/each}
   {#if workflows.length === 0}
     <div class="empty">No saved workflows</div>
@@ -78,8 +85,14 @@
   }
 
   .wf-item {
+    display: block;
+    width: 100%;
     padding: 10px 12px;
+    border: 0;
     border-bottom: 1px solid var(--border);
+    text-align: left;
+    color: inherit;
+    background: transparent;
     cursor: pointer;
     transition: background var(--transition-fast);
   }
@@ -107,6 +120,7 @@
   }
 
   .wf-desc {
+    display: block;
     font-size: 12px;
     color: var(--fg2);
     margin-bottom: 4px;

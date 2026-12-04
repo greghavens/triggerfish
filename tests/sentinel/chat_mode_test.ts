@@ -29,7 +29,10 @@ Deno.test("Sentinel chat mode toggles per supplied session state", async () => {
   );
   const active = await handleSentinelChatTurn("/sentinel", false, readSnapshot);
   assertEquals(active?.enabled, true);
-  assertStringIncludes(active?.response ?? "", "Sentinel commands");
+  assertEquals(
+    active?.response,
+    "What would you like Sentinel to assess or review?",
+  );
   assertEquals(
     await handleSentinelChatTurn("/sentinel status", true, readSnapshot),
     { enabled: true, response: "Sentinel mode is on." },

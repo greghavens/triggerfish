@@ -79,6 +79,7 @@ interface ToolRegistryContext {
   readonly callId?: string;
   readonly configurationIsCurrent?: () => boolean;
   readonly offeredTools?: readonly ToolDefinition[];
+  readonly deferredDiscovery?: boolean;
   readonly workerBoundary?: WorkerBoundary;
   /** Workflow state may be persisted, so secret-backed handler output needs protection. */
   readonly workflowStep?: true;
@@ -430,9 +431,14 @@ async function describeAuthorizedPage(
 ): Promise<string | undefined> {
   const taint = config.getSessionTaint?.() ?? session.taint;
   const configured = config.providerRegistry;
-  const registry = configured.modelRouteIdentity !== undefined
+  const snapshot = configured.modelRouteIdentity !== undefined
     ? configured
-    : configured.snapshotForTurn?.() ?? configured;
+    : configured.snapshotForTurn?.();
+  // Reviewed routes validate their pinned grants. Plain registries must be
+  // consulted live again after output policy authorizes the image.
+  const registry = snapshot?.modelRouteIdentity !== undefined
+    ? snapshot
+    : configured;
   const select = () => {
     const explicit = (level: ClassificationLevel) =>
       registry.requireExactClassification
@@ -512,6 +518,7 @@ function sessionToolHandler(
             toolIsAvailable(tool.name, ctx.offeredTools!, live)
           ),
           args.query,
+          ctx.deferredDiscovery,
         );
       };
       const result = search();

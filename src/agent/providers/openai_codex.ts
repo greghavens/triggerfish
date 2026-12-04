@@ -1,5 +1,5 @@
 import type OpenAI from "openai";
-import type { ContentBlock } from "../../core/image/content.ts";
+import type { ModelContentBlock } from "../../core/image/content.ts";
 import type { LlmCompletionResult, LlmMessage } from "../../core/types/llm.ts";
 
 export function isOpenAiCodexModel(model: string): boolean {
@@ -26,7 +26,7 @@ function contentForResponses(
         : JSON.stringify(content ?? ""),
     }];
   }
-  return (content as ContentBlock[]).flatMap(
+  return (content as ModelContentBlock[]).flatMap(
     (block): OpenAI.Responses.ResponseInputMessageContentList => {
       if (block.type === "text") {
         return [{ type: "input_text", text: block.text }];

@@ -146,7 +146,7 @@ async function withGateway(
         socket.send(
           JSON.stringify({
             type: "message",
-            content: "Review the exact workspace draft.",
+            content: `Use ${name} to review the exact workspace draft.`,
           }),
         );
         await end.promise;

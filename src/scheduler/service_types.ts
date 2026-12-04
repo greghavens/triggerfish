@@ -45,6 +45,44 @@ export interface SchedulerExecutionIdentity {
 
 /** Options passed to OrchestratorFactory.create() to configure the session type. */
 export interface OrchestratorCreateOptions {
+  /** Classification of a saved workflow explicitly launched by the operator. */
+  readonly savedWorkflowClassification?: ClassificationLevel;
+  readonly ownerChat?: {
+    readonly id: string;
+    readonly contextId?: string;
+    readonly message?: string;
+    readonly taint: ClassificationLevel;
+    readonly providerRegistry:
+      import("../core/types/llm.ts").LlmProviderRegistry;
+    readonly onEvent: NonNullable<
+      import("../agent/orchestrator/orchestrator_config.ts").OrchestratorConfig[
+        "onEvent"
+      ]
+    >;
+    readonly isCurrent: () => boolean;
+    readonly executeCanvas?: (
+      name: string,
+      input: Record<string, unknown>,
+    ) => Promise<string>;
+    readonly readProfile?: () =>
+      | import("../core/agent_profiles.ts").AgentProfileRevision
+      | null;
+  };
+  readonly codingTurn?: {
+    readonly repository: string;
+    readonly formatOnEdit?: boolean;
+    readonly beforeFileEdit?: (path: string) => Promise<void>;
+    readonly pathInstructions?: (
+      directory?: string,
+    ) => Promise<readonly string[]>;
+    readonly classification: ClassificationLevel;
+    readonly registry: import("../core/types/llm.ts").LlmProviderRegistry;
+    readonly mode: "build" | "plan";
+    readonly onEvent?:
+      import("../agent/orchestrator/orchestrator_config.ts").OrchestratorConfig[
+        "onEvent"
+      ];
+  };
   readonly subagentModel?:
     import("../agent/providers/subagent_model.ts").SubagentModelSelection;
   readonly subagentToolNames?: readonly string[];
@@ -145,6 +183,11 @@ export interface OrchestratorFactory {
     readonly orchestrator: Orchestrator;
     readonly session: SessionState;
     readonly toolExecutor: ToolExecutor;
+    /** Present in an isolated saved-workflow session. */
+    readonly runSavedWorkflow?: (
+      name: string,
+      signal?: AbortSignal,
+    ) => Promise<string>;
     /**
      * Live taint of the session. The `session` field is an immutable
      * snapshot from creation time — taint escalations during the turn

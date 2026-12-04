@@ -18,11 +18,9 @@ import {
   routeApprovalInboxSocketRequest,
 } from "../approval_inbox_socket.ts";
 import { createLogger } from "../../core/logger/logger.ts";
+import { MAX_CHAT_FRAME_BYTES, MAX_CHAT_MESSAGE_BYTES, parseChatContent } from "../../core/image/content.ts";
 
 const log = createLogger("gateway");
-
-/** Maximum size of an incoming chat WebSocket message (256 KB). */
-const MAX_CHAT_MESSAGE_BYTES = 256 * 1024;
 
 interface ChatConnectionState {
   readonly questions?: ReturnType<typeof createOwnerQuestionSocket>;
@@ -221,6 +219,28 @@ function handleUserMessage(
   socket: WebSocket,
   abortRef: ChatConnectionState,
 ): void {
+  if (msg.type === "coding") {
+    const send = createWebSocketSender(socket);
+    if (
+      abortRef.sentinel.active || abortRef.controller ||
+      !chat.executeCodingAction
+    ) {
+      send({ type: "error", message: "Coding action unavailable." });
+      send({ type: "turn_end" });
+      return;
+    }
+    const controller = new AbortController();
+    abortRef.controller = controller;
+    chat.executeCodingAction(msg.request, send, controller.signal).catch(() => {
+      if (!controller.signal.aborted) {
+        send({ type: "error", message: "Coding action failed." });
+      }
+    }).finally(() => {
+      if (abortRef.controller === controller) abortRef.controller = null;
+      send({ type: "turn_end" });
+    });
+    return;
+  }
   if (msg.type !== "message") return;
   const hasContent = typeof msg.content === "string" ||
     (Array.isArray(msg.content) && msg.content.length > 0);
@@ -298,19 +318,35 @@ function handleChatSocketMessage(
 ): void {
   try {
     const data = parseSocketEventData(event);
-    if (data.length > MAX_CHAT_MESSAGE_BYTES) {
+    if (data.length > MAX_CHAT_FRAME_BYTES) {
       log.warn("Chat WebSocket message rejected: exceeds size limit", {
         operation: "handleChatSocketMessage",
         byteLength: data.length,
-        limitBytes: MAX_CHAT_MESSAGE_BYTES,
+        limitBytes: MAX_CHAT_FRAME_BYTES,
       });
       sendSafeWebSocket(socket, {
         type: "error",
-        message: "Message too large: exceeds 256KB limit",
+        message: "Message too large. Attachments can total up to 10 MB.",
       });
       return;
     }
-    const msg = JSON.parse(data) as ChatClientMessage;
+    let msg = JSON.parse(data) as ChatClientMessage;
+    if (msg.type === "message") {
+      const content = parseChatContent(msg.content);
+      if (!content) throw new Error("Invalid chat content");
+      const encodedFiles = typeof content === "string" ? 0 : content.reduce((total, block) => {
+        if (block.type === "image") {
+          return total + block.source.data.length + (block.thumbnail?.length ?? 0);
+        }
+        return total + (block.type === "file" ? block.data.length : 0);
+      }, 0);
+      if (data.length - encodedFiles > MAX_CHAT_MESSAGE_BYTES) {
+        throw new Error("Chat text exceeds size limit");
+      }
+      msg = { ...msg, content };
+    } else if (data.length > MAX_CHAT_MESSAGE_BYTES) {
+      throw new Error("Chat control message exceeds size limit");
+    }
     routeChatSocketMessage(msg, chat, socket, abortRef);
   } catch (err) {
     log.warn("Chat WebSocket message parse failed", {

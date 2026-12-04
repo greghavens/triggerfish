@@ -10,12 +10,10 @@
 </script>
 
 <div class="agents-screen">
-  <div class="agents-sidebar">
-    <div class="sidebar-header">
-      <h2>Agents</h2>
-    </div>
+  <section class="session-index" aria-label="Agent sessions">
+    <h2>Agent sessions</h2>
     <SessionList />
-  </div>
+  </section>
   <div class="agents-detail">
     {#if getSelectedSession()}
       <SessionDetail session={getSelectedSession()!} />
@@ -33,26 +31,8 @@
     display: flex;
   }
 
-  .agents-sidebar {
-    width: 320px;
-    min-width: 280px;
-    border-right: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    background: var(--bg2);
-  }
-
-  .sidebar-header {
-    padding: 16px;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .sidebar-header h2 {
-    font-size: 16px;
-    font-weight: 600;
-    color: var(--fg);
-  }
-
+  .session-index { width: min(40%, 300px); display: flex; flex-direction: column; border-right: 1px solid var(--border); }
+  .session-index h2 { margin: 0; padding: 12px 16px; font-size: 16px; }
   .agents-detail {
     flex: 1;
     min-width: 0;

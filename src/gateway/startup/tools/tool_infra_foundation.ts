@@ -26,11 +26,13 @@ import { buildWebTools as buildWebToolsFn } from "../factory/web_tools.ts";
 /** Build LLM, workspace, and path classifier foundation. */
 export async function buildLlmAndWorkspaceFoundation(
   bootstrap: BootstrapResult,
+  registrySource: CoreInfraResult["factory"]["registry"],
 ) {
   const { registry, hookRunner } = initializeLlmProviders(
     bootstrap.config,
     bootstrap.log,
     bootstrap.baseDir,
+    registrySource,
   );
   const { spinePath, mainWorkspace } = await initializeMainWorkspace(
     bootstrap.baseDir,
@@ -47,7 +49,7 @@ export async function initializeBaseToolDeps(
   const { initializeMainSessionState } = await import(
     "./tool_infra_session.ts"
   );
-  const foundation = await buildLlmAndWorkspaceFoundation(bootstrap);
+  const foundation = await buildLlmAndWorkspaceFoundation(bootstrap, coreInfra.factory.registry);
   const bumpersDefault = await loadBumpersPreference(coreInfra.storage);
   const { state, cliSecretPrompt, cliCredentialPrompt, cliConfirmPrompt } =
     await initializeMainSessionState({
@@ -78,6 +80,7 @@ export async function initializeBaseToolDeps(
   const todoManager = createTodoManager({
     storage: coreInfra.storage,
     agentId: "main-session",
+    activeOnly: true,
   });
   return {
     ...foundation,

@@ -1,3 +1,18 @@
+import { chatCommandName } from "../core/chat_command.ts";
+import {
+  connectChatProvider,
+  parseChatConnection,
+} from "./chat_connections.ts";
+import {
+  saveActiveChatModel,
+  canSelectChatModel,
+  chatModelName,
+  chatModelRef,
+  findChatModel,
+  isChatModelCommand,
+  withOwnerChatModel,
+} from "./chat_models.ts";
+import type { LlmProvider } from "../core/types/llm.ts";
 import { recoverSentinelArchivePurges } from "./operator_run_archive_purge.ts";
 import { reviewedRuleActions } from "./operator_reviewed_rules.ts";
 import {
@@ -6,7 +21,11 @@ import {
 } from "../core/named_records.ts";
 import { selectedModelProvider } from "../core/model_profile_selection.ts";
 import { namedRecordActions } from "./operator_named_records.ts";
-import { startNamedConversationTurn } from "./named_conversation_turns.ts";
+import {
+  namedConversationSessionId,
+  readNamedConversationContext,
+  startNamedConversationTurn,
+} from "./named_conversation_turns.ts";
 import { inventoryConnectorTools } from "./operator_scopesentry_import.ts";
 import { openAgentProfiles } from "../core/agent_profiles.ts";
 import { withAgentProfileRuntime } from "../agent/orchestrator/agent_profile_runtime.ts";
@@ -35,7 +54,9 @@ import {
 } from "./custom_tool_bindings.ts";
 import { isCustomToolName } from "../core/custom_tool_intent.ts";
 import {
+  authenticatedChatEndpoint,
   captureOwnerSocket,
+  chatSupportsInteractiveCredentials,
   ownerEndpointIdentity,
   socketPermitsOwnerTools,
 } from "../core/owner_socket.ts";
@@ -48,6 +69,7 @@ import {
   enforcePostToolResponse,
 } from "../agent/dispatch/security_pipeline.ts";
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
+import { withNonOutputHooks } from "../core/policy/hooks/hook_runner.ts";
 /**
  * Chat session factory — creates and returns the ChatSession interface.
  *
@@ -103,10 +125,11 @@ import {
 import { listSentinelFindingTrafficLinks } from "../sentinel/finding_traffic_links.ts";
 import {
   isSentinelCaseId,
+  listSentinelCaseIds,
   locateSentinelCase,
   resolveSentinelCasePath,
 } from "../sentinel/cases.ts";
-import { loadChatHistoryEntries } from "./chat_history.ts";
+import { loadChatHistoryEntries, loadChatImage } from "./chat_history.ts";
 import {
   createSideQuestionService,
   loadCommittedSideChatContext,
@@ -344,8 +367,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           },
         }
         : {}),
-      hookRunner: {
-        ...config.hookRunner,
+      hookRunner: withNonOutputHooks(config.hookRunner, {
         async evaluateHook(hook, context) {
           if (
             config.runManagedGoalCommand && (
@@ -618,7 +640,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           }
           return config.hookRunner.evaluateHook(hook, context);
         },
-      },
+      }),
       toolExecutor: (name, input, context) => {
         const owner = state.activeSessionId === state.ownerSessionId;
         if (isTerminalTool(name) && terminals && ownsTerminal(name)) {
@@ -1202,6 +1224,32 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
     state.activeSessionId === state.ownerSessionId
       ? readOwnerAgentProfile()
       : undefined;
+  const chatPreferences = config.customToolsBaseDir
+    ? namedConversations(config.customToolsBaseDir)
+    : undefined;
+  // The main chat survives context resets. Older builds keyed its preference
+  // by the current context ID. Import only the active context's selection.
+  let savedOwnerModel = chatPreferences?.readModel("owner");
+  if (!config.providerConfigPath && chatPreferences && savedOwnerModel === undefined) {
+    savedOwnerModel = chatPreferences.readModel("owner:" + state.ownerSessionId);
+    if (savedOwnerModel !== undefined) chatPreferences.saveModel("owner", savedOwnerModel);
+  }
+  let ownerModelReference = savedOwnerModel === "default" ? undefined : savedOwnerModel;
+  const ownerModelRegistry = withOwnerChatModel(
+    orchestratorConfig.providerRegistry,
+    () => {
+      if (
+        !ownerModelReference || state.activeSessionId !== state.ownerSessionId
+      ) return;
+      const base = config.providerRegistry;
+      const primary = base.getDefault();
+      return findChatModel(
+        base.listModels?.() ?? (primary ? [primary] : []),
+        ownerModelReference,
+      ) ?? null;
+    },
+    config.liveModelRouteAllowlists,
+  );
   const runtimeConfig = withAgentProfileRuntime({
     ...orchestratorConfig,
     captureBrowserSession(sessionId) {
@@ -1228,7 +1276,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       return { current, scope };
     },
     providerRegistry: withReviewedAgentModel(
-      orchestratorConfig.providerRegistry,
+      ownerModelRegistry,
       readActiveAgentProfile,
       config.agentModelProfileAllowlists,
     ),
@@ -1241,9 +1289,221 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
     },
   });
 
-  const providerName = config.providerRegistry.getDefault()?.name ?? "unknown";
-  const modelName = config.primaryModelName ??
-    config.providerRegistry.getDefault()?.name ?? "unknown";
+  function effectiveOwnerModel(taint: ClassificationLevel) {
+    const registry = runtimeConfig.providerRegistry;
+    try {
+      return (registry.snapshotForTurn?.() ?? registry).getForClassification(
+        taint,
+      );
+    } catch {
+      return undefined;
+    }
+  }
+  function publishModelStatus(
+    model: LlmProvider | undefined,
+    sendEvent?: ChatEventSender,
+  ) {
+    const send = config.broadcastChatEvent ?? sendEvent;
+    send?.({
+      type: "model_status",
+      provider: model?.name ?? "",
+      model: chatModelName(model) ?? "",
+    });
+  }
+  async function handleModelCommand(
+    content: string,
+    sendEvent: ChatEventSender,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const release = await acquireTurnMutex(state);
+    try {
+      if (signal?.aborted) return;
+      const taint = getSessionTaint();
+      if (
+        !socketPermitsOwnerTools() ||
+        !canFlowTo(taint, ownerTargetClassification)
+      ) {
+        sendEvent({
+          type: "error",
+          message: "Model selection is unavailable on this chat.",
+        });
+        return;
+      }
+      const base = config.providerRegistry;
+      const configured = base.getDefault();
+      const models = base.listModels?.() ?? (configured ? [configured] : []);
+      const query = content.trim().replace(/^\/models?/, "").trim();
+      if (query === "default") {
+        chatPreferences?.saveModel("owner", "default");
+        ownerModelReference = undefined;
+      } else if (query) {
+        const candidate = findChatModel(models, query);
+        if (!candidate) {
+          sendEvent({
+            type: "error",
+            message:
+              "Unknown or ambiguous model. Use /models to list configured models.",
+          });
+          return;
+        }
+        const profile = readOwnerAgentProfile();
+        if (
+          profile === null || profile?.definition?.modelProfile ||
+          !canSelectChatModel(base, taint, config.liveModelRouteAllowlists)
+        ) {
+          sendEvent({
+            type: "error",
+            message:
+              "This chat's current model route is managed by classification or an agent profile.",
+          });
+          return;
+        }
+        const reference = chatModelRef(candidate);
+        if (config.providerConfigPath) {
+          await saveActiveChatModel(config.providerConfigPath, base, candidate, () => !signal?.aborted && socketPermitsOwnerTools());
+          if (ownerModelReference !== undefined) chatPreferences?.saveModel("owner", "default");
+          ownerModelReference = undefined;
+        } else {
+          chatPreferences?.saveModel("owner", reference);
+          ownerModelReference = reference;
+        }
+      }
+      const active = effectiveOwnerModel(taint);
+      if (query) publishModelStatus(active, sendEvent);
+      const summary = `Active model: ${active ? chatModelRef(active) : "unavailable"}`;
+      const list = models.flatMap((model) => {
+        const reference = chatModelRef(model);
+        return [
+          reference,
+          ...(model.variants ?? []).map((id) => `${reference}#${id}`),
+        ];
+      }).sort().join("\n");
+      sendEvent({
+        type: "response",
+        text: query
+          ? summary
+          : `${summary}\n\n${list}\n\nUse /model <provider/model> to change the active model.`,
+        taint,
+      });
+    } catch {
+      sendEvent({ type: "error", message: "Could not save the active model. Check the model configuration and try again." });
+    } finally {
+      release();
+    }
+  }
+  const connectionPrompts = new Map<string, {
+    readonly endpoint: object;
+    readonly reply: (value: string | null) => void;
+  }>();
+  async function handleConnectCommand(
+    content: string,
+    sendEvent: ChatEventSender,
+    signal?: AbortSignal,
+  ) {
+    const endpoint = authenticatedChatEndpoint();
+    const owner = getSession().id;
+    const lifetime = questionLifetime.signal;
+    const current = () =>
+      endpoint !== undefined &&
+      authenticatedChatEndpoint() === endpoint &&
+      !signal?.aborted && !lifetime.aborted && getSession().id === owner;
+    const send = (text: string) =>
+      sendEvent({ type: "response", text, taint: getSession().taint });
+    if (
+      !current() || !canFlowTo(getSession().taint, ownerTargetClassification)
+    ) {
+      sendEvent({
+        type: "error",
+        message: "Provider setup requires an authenticated owner chat.",
+      });
+      return;
+    }
+    const request = parseChatConnection(content);
+    if (!config.providerConfigPath || !config.secretStore) {
+      sendEvent({
+        type: "error",
+        message: "The gateway could not open connection setup.",
+      });
+      return;
+    }
+    if (!request) {
+      const candidate = content.trim().split(/\s+/)[1];
+      sendEvent({
+        type: "connection_setup",
+        ...(/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(candidate ?? "") &&
+          { provider: candidate }),
+      });
+      return;
+    }
+    if (config.providerRegistry.get(request.name)) {
+      send(
+        "That provider is already configured. Use /models or update the connection in triggerfish dive.",
+      );
+      return;
+    }
+    let key: string | undefined;
+    if (request.promptForKey) {
+      if (!chatSupportsInteractiveCredentials()) {
+        send("Open Tidepool to enter a key securely, or use triggerfish dive.");
+        return;
+      }
+      const nonce = crypto.randomUUID();
+      const timeout = AbortSignal.timeout(120_000);
+      const promptSignal = AbortSignal.any([
+        timeout,
+        lifetime,
+        ...(signal ? [signal] : []),
+      ]);
+      const value = await new Promise<string | null>((resolve) => {
+        if (promptSignal.aborted) return resolve(null);
+        const abort = () => reply(null);
+        const reply = (result: string | null) => {
+          connectionPrompts.delete(nonce);
+          promptSignal.removeEventListener("abort", abort);
+          resolve(result);
+        };
+        connectionPrompts.set(nonce, { endpoint: endpoint!, reply });
+        promptSignal.addEventListener("abort", abort, { once: true });
+        sendEvent({
+          type: "secret_prompt",
+          nonce,
+          name: `${request.name} API key`,
+          hint:
+            "Triggerfish will verify the connection and store the key in its keychain.",
+        });
+      });
+      if (!current()) return;
+      if (typeof value !== "string" || !value.trim()) {
+        send("Provider setup cancelled.");
+        return;
+      }
+      key = value.trim();
+    }
+    const release = await acquireTurnMutex(state);
+    try {
+      if (!current()) return;
+      const result = await connectChatProvider(
+        config.providerConfigPath,
+        config.providerRegistry,
+        config.secretStore,
+        request,
+        key,
+        current,
+        signal,
+      );
+      if (current()) send(result);
+    } catch {
+      if (current()) {
+        sendEvent({
+          type: "error",
+          message:
+            "Provider setup failed. Check the model ID and credentials, or use triggerfish dive for advanced settings.",
+        });
+      }
+    } finally {
+      release();
+    }
+  }
   const pendingSecretPrompts = createPromptRegistry<string | null>("Secret");
   const pendingCredentialPrompts = createPromptRegistry<
     CredentialResult | null
@@ -1271,6 +1531,17 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
     };
     const execute = runCaseRead;
     return {
+      canReadOtherCases() {
+        if (selectedPath !== snapshotPath) return true;
+        if (!config.resolveSentinelChatCase) return false;
+        if (!caseRoot) return true;
+        try {
+          return listSentinelCaseIds(caseRoot).length > 0;
+        } catch {
+          // Preserve the reader when availability cannot be established.
+          return true;
+        }
+      },
       definition: {
         ...operatorRunTool,
         description:
@@ -2146,6 +2417,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         (worker ? createSentinelSubagent : createSentinelAgent)({
           snapshotPath: caseSnapshotPath,
           goalsOnly: role === "goals",
+          interactiveCaseId: !worker && !role ? locateSentinelCase(caseSnapshotPath)?.caseId : undefined,
           sharedInventoryBaseDir: config.sentinelSharedInventoryBaseDir,
           webContainmentConfigured: config.sentinelWebContainmentConfigured,
           ...sentinelAssessmentModelRouting(
@@ -2178,7 +2450,16 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         release();
       }
     },
-    async executeAgentTurn(content, sendEvent, signal) {
+    executeCodingAction: config.executeCodingAction,
+    async executeAgentTurn(content, sendEvent, signal, onReplyChunk) {
+      if (
+        typeof content === "string" && /^\/connect(?:\s|$)/.test(content.trim())
+      ) {
+        return handleConnectCommand(content, sendEvent, signal);
+      }
+      if (typeof content === "string" && isChatModelCommand(content)) {
+        return handleModelCommand(content, sendEvent, signal);
+      }
       if (
         typeof content === "string" && /^\/conversation(?:\s|$)/.test(content)
       ) {
@@ -2201,7 +2482,15 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           const [, id, prompt] = selected;
           const store = namedConversations(config.customToolsBaseDir);
           const binding = store.read(id)?.agentProfile;
-          const taint = maxClassification("INTERNAL", getSessionTaint());
+          turn = startNamedConversationTurn(config.customToolsBaseDir, id);
+          if (!turn) return unavailable();
+          const context = config.namedConversationStorage &&
+            await readNamedConversationContext(config.namedConversationStorage, id);
+          const sessionId = context ? context.sessionId : namedConversationSessionId(id);
+          const taint = (await config.messageStore.loadActive(sessionId)).reduce(
+            (level, record) => maxClassification(level, record.classification),
+            maxClassification(context ? context.taint : "INTERNAL", getSessionTaint()),
+          );
           const readProfile = () =>
             binding
               ? readNamedConversationProfile(binding, taint) ?? null
@@ -2218,7 +2507,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           }
           const owner = getSession();
           const conversation = restoreSession({
-            id: `named-conversation-${id}` as SessionState["id"],
+            id: sessionId,
             userId: owner.userId,
             channelId: owner.channelId,
           });
@@ -2248,7 +2537,6 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
               },
             },
           });
-          turn = startNamedConversationTurn(config.customToolsBaseDir, id);
           const turnSignal = signal
             ? AbortSignal.any([signal, turn.signal])
             : turn.signal;
@@ -2276,6 +2564,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           const id = command?.[1];
           if (
             !agentProfiles || !id ||
+            !socketPermitsOwnerTools() ||
             state.activeSessionId !== state.ownerSessionId
           ) {
             sendEvent({
@@ -2691,6 +2980,10 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         }
         return;
       }
+      if (typeof content === "string" && chatCommandName(content)) {
+        sendEvent({ type: "error", message: "Unknown chat command. Open /help to choose a command." });
+        return;
+      }
       await orchestrateOwnerAgentTurn(
         state,
         orchestrator,
@@ -2716,7 +3009,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
                 getSession(),
                 taint,
                 compactionStore,
-                { signal },
+                { signal, duringTurn: true },
               );
               return checkpoint.replacement;
             } catch {
@@ -2724,6 +3017,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
             }
           }
           : undefined,
+        onReplyChunk,
       );
     },
     registerChannel: (channelType, channelConfig) =>
@@ -2745,6 +3039,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         channelType,
         signal,
         config.isOwnerTurnRef,
+        handleModelCommand,
       ),
     clear() {
       questionLifetime.abort();
@@ -2762,6 +3057,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       state.activeSessionId = newSessionId;
       state.sessionStates.clear();
       state.sessionStates.set(newSessionId, getSession());
+      publishModelStatus(effectiveOwnerModel(getSessionTaint()));
       if (config.broadcastChatEvent) {
         config.broadcastChatEvent({
           type: "taint_changed",
@@ -2786,7 +3082,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           orchestrator,
           getSession,
           sendEvent,
-          config,
+          { ...config, providerRegistry: runtimeConfig.providerRegistry },
           getSessionTaint,
         );
       } finally {
@@ -2811,8 +3107,16 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         sendEvent,
       });
     },
-    handleSecretPromptResponse: (nonce, value) =>
-      resolveSecretPrompt(pendingSecretPrompts, nonce, value),
+    handleSecretPromptResponse(nonce, value) {
+      const connection = connectionPrompts.get(nonce);
+      if (connection) {
+        if (authenticatedChatEndpoint() === connection.endpoint) {
+          connection.reply(value);
+        }
+        return;
+      }
+      resolveSecretPrompt(pendingSecretPrompts, nonce, value);
+    },
     handleCredentialPromptResponse: (nonce, username, password) =>
       resolveCredentialPrompt(
         pendingCredentialPrompts,
@@ -2837,10 +3141,16 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       mcpStatusConfigured = configured;
     },
     get providerName() {
-      return providerName;
+      return effectiveOwnerModel(ownerGetTaint?.() ?? getSession().taint)
+        ?.name ?? "unknown";
     },
     get modelName() {
-      return modelName;
+      const provider = effectiveOwnerModel(
+        ownerGetTaint?.() ?? getSession().taint,
+      );
+      if (!provider) return "unknown";
+      return chatModelName(provider) ?? config.primaryModelName ??
+        provider?.name ?? "unknown";
     },
     get workspacePath() {
       return config.getWorkspacePath?.() ?? config.workspacePath ?? "";
@@ -2858,6 +3168,12 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
     loadChatHistory(): Promise<readonly ChatHistoryEntry[]> {
       if (!config.messageStore) return Promise.resolve([]);
       return loadChatHistoryEntries(config.messageStore, state.ownerSessionId);
+    },
+    async loadChatImage(messageId, index) {
+      if (!config.messageStore) return;
+      const sessionId = state.ownerSessionId;
+      const image = await loadChatImage(config.messageStore, sessionId, messageId, index);
+      if (state.ownerSessionId === sessionId) return image;
     },
   };
   return session;

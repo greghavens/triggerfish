@@ -184,7 +184,7 @@ export function dispatchWorkflowControlAction(
     }));
   }
 
-  if (!ctx.registry) {
+  if (!ctx.registry || ctx.allowRunControl === false) {
     return Promise.resolve(JSON.stringify({
       error: "Workflow run registry not available",
     }));

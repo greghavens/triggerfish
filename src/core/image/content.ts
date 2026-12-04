@@ -20,6 +20,9 @@ export interface TextContentBlock {
 /** An image content block with base64-encoded data. */
 export interface ImageContentBlock {
   readonly type: "image";
+  readonly name?: string;
+  readonly thumbnail?: string;
+  readonly thumbnailVersion?: 2;
   readonly source: {
     readonly type: "base64";
     readonly media_type: string;
@@ -27,14 +30,177 @@ export interface ImageContentBlock {
   };
 }
 
+/** An original file attached to a chat message. */
+export interface FileContentBlock {
+  readonly type: "file";
+  readonly name: string;
+  readonly data: string;
+  /** Bounded text extracted by the gateway. */
+  readonly excerpt?: string;
+}
+
+export type ChatAttachment = ImageContentBlock | FileContentBlock;
+
 /** A content block in a message. */
-export type ContentBlock = TextContentBlock | ImageContentBlock;
+export type ModelContentBlock = TextContentBlock | ImageContentBlock;
+export type ContentBlock = ModelContentBlock | FileContentBlock;
 
 /** Message content: either a plain string or an array of content blocks. */
 export type MessageContent = string | readonly ContentBlock[];
 
 /** Maximum image size accepted by imageBlock (10 MB). */
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_CHAT_ATTACHMENTS = 16;
+export const MAX_CHAT_THUMBNAIL_BYTES = 48 * 1024;
+export const MAX_CHAT_MESSAGE_BYTES = 256 * 1024;
+export const MAX_CHAT_FRAME_BYTES = MAX_CHAT_MESSAGE_BYTES +
+  Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4 * MAX_CHAT_ATTACHMENTS +
+  Math.ceil(MAX_CHAT_THUMBNAIL_BYTES / 3) * 4 * MAX_CHAT_ATTACHMENTS;
+
+export const CHAT_IMAGE_MEDIA_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+
+export function chatImageMediaType(
+  name: string,
+  mediaType?: string,
+): string | undefined {
+  const declared = CHAT_IMAGE_MEDIA_TYPES.find((type) =>
+    type === mediaType?.toLowerCase()
+  );
+  if (declared) return declared;
+  const dot = name.lastIndexOf(".");
+  if (dot === -1) return;
+  const extension = name.slice(dot + 1).toLowerCase();
+  const inferred = "image/" + (extension === "jpg" ? "jpeg" : extension);
+  return CHAT_IMAGE_MEDIA_TYPES.find((type) => type === inferred);
+}
+
+export function validAttachmentName(name: unknown): name is string {
+  return typeof name === "string" && name.length <= 255 &&
+    name.trim().length > 0 && name !== "." && name !== ".." &&
+    !/[\\/\p{Cc}\p{Cf}]/u.test(name);
+}
+
+function validBase64(data: unknown): data is string {
+  return typeof data === "string" && data.length % 4 === 0 &&
+    (data.length === 0 || /^[A-Za-z0-9+/]+={0,2}$/.test(data));
+}
+
+export function base64ByteLength(data: string): number {
+  return data.length / 4 * 3 -
+    (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+}
+
+export function attachmentBytes(attachment: ChatAttachment): number {
+  return base64ByteLength(
+    attachment.type === "image" ? attachment.source.data : attachment.data,
+  );
+}
+
+/** Read a chat message from the wire, with a bounded attachment payload. */
+export function parseChatContent(value: unknown): MessageContent | undefined {
+  if (typeof value === "string") {
+    return value.length <= MAX_CHAT_MESSAGE_BYTES
+      ? value.trim() || undefined
+      : undefined;
+  }
+  if (!Array.isArray(value) || value.length === 0) return;
+  const blocks: ContentBlock[] = [];
+  let total = 0;
+  let attachments = 0;
+  let textLength = 0;
+  for (const block of value) {
+    if (block?.type === "text" && typeof block.text === "string") {
+      textLength += block.text.length;
+      if (textLength > MAX_CHAT_MESSAGE_BYTES) return;
+      if (block.text.trim()) blocks.push({ type: "text", text: block.text });
+      continue;
+    }
+    if (++attachments > MAX_CHAT_ATTACHMENTS) return;
+    if (block?.type === "file") {
+      if (!validAttachmentName(block.name) || !validBase64(block.data)) return;
+      total += base64ByteLength(block.data);
+      if (total > MAX_IMAGE_BYTES) return;
+      blocks.push({ type: "file", name: block.name, data: block.data });
+      continue;
+    }
+    const source = block?.source;
+    if (
+      block?.type !== "image" || source?.type !== "base64" ||
+      !CHAT_IMAGE_MEDIA_TYPES.some((type) => type === source.media_type) ||
+      !validBase64(source.data) || source.data.length === 0 ||
+      (block.name !== undefined && !validAttachmentName(block.name))
+    ) return;
+    const thumbnail = block.thumbnail;
+    if (
+      thumbnail !== undefined && (
+        typeof thumbnail !== "string" ||
+        thumbnail.length > Math.ceil(MAX_CHAT_THUMBNAIL_BYTES / 3) * 4 ||
+        !validBase64(thumbnail) ||
+        base64ByteLength(thumbnail) > MAX_CHAT_THUMBNAIL_BYTES
+      )
+    ) return;
+    total += base64ByteLength(source.data);
+    if (total > MAX_IMAGE_BYTES) return;
+    blocks.push({
+      type: "image",
+      ...(block.name !== undefined && { name: block.name }),
+      ...(thumbnail && { thumbnail }),
+      ...(thumbnail && block.thumbnailVersion === 2 && { thumbnailVersion: 2 }),
+      source: {
+        type: "base64",
+        media_type: source.media_type,
+        data: source.data,
+      },
+    });
+  }
+  return blocks.length ? blocks : undefined;
+}
+
+export function chatMessageText(content: MessageContent): string {
+  const files = chatAttachments(content).map(({ name }) => name);
+  return [extractText(content), ...files].filter(Boolean).join("\n");
+}
+
+export interface ChatAttachmentPreview {
+  readonly name: string;
+  readonly kind: "file" | "image";
+  readonly thumbnail?: string;
+  readonly original?: { readonly messageId: string; readonly index: number };
+}
+
+export function chatAttachments(
+  content: MessageContent,
+  messageId?: string,
+): ChatAttachmentPreview[] {
+  if (typeof content === "string") return [];
+  return content.flatMap((block, index): ChatAttachmentPreview[] => {
+    if (block.type === "text") return [];
+    return [{
+      name: block.name ?? "Image attached",
+      kind: block.type,
+      ...(block.type === "image" && block.thumbnail &&
+        { thumbnail: block.thumbnail }),
+      ...(block.type === "image" && messageId && block.thumbnailVersion !== 2 &&
+        { original: { messageId, index } }),
+    }];
+  });
+}
+
+export function buildChatContent(
+  text: string,
+  attachments: readonly ChatAttachment[],
+): MessageContent {
+  const caption = text.trim();
+  if (!attachments.length) return caption;
+  return caption
+    ? [...attachments, { type: "text", text: caption }]
+    : [...attachments];
+}
 
 /**
  * Normalize message content to an array of content blocks.

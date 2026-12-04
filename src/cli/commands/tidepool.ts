@@ -12,6 +12,7 @@ import {
   daemonStatePath,
   TIDEPOOL_NATIVE_BINARY,
   TIDEPOOL_PORT,
+  tidepoolSessionKeyPath,
 } from "../constants.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 
@@ -138,7 +139,7 @@ function spawnNativeTidepool(binaryPath: string): void {
 function openTidepoolInBrowser(url: string): void {
   log.info("Opening Tidepool in browser", {
     operation: "openTidepoolInBrowser",
-    url,
+    origin: new URL(url).origin,
   });
   const opener = selectBrowserOpener();
   const args = Deno.build.os === "windows" ? ["", url] : [url];
@@ -150,6 +151,25 @@ function openTidepoolInBrowser(url: string): void {
   });
   const child = command.spawn();
   child.unref();
+}
+
+/** Open the authenticated provider wizard from a standalone terminal command. */
+export async function openTidepoolConnectionSetup(
+  provider?: string,
+): Promise<boolean> {
+  try {
+    const key = (await Deno.readTextFile(tidepoolSessionKeyPath())).trim();
+    if (!key) return false;
+    const url = new URL(`http://127.0.0.1:${TIDEPOOL_PORT}/`);
+    url.searchParams.set("key", key);
+    url.hash = provider && /^[a-z0-9][a-z0-9_.-]{0,63}$/.test(provider)
+      ? "connect/" + provider
+      : "connect";
+    openTidepoolInBrowser(url.href);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Select the platform-appropriate URL opener command. */

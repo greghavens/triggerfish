@@ -218,7 +218,12 @@ export async function handleSentinelChatTurn(
   if (/^\/sentinel(?:\s|$)/.test(command)) {
     const [, action = enabled ? "off" : "on", ...rest] = command.split(/\s+/);
     if (rest.length === 0) {
-      if (action === "on") return { enabled: true, response: sentinelHelp(t) };
+      if (action === "on") {
+        return {
+          enabled: true,
+          response: t("What would you like Sentinel to assess or review?"),
+        };
+      }
       if (action === "off") {
         return { enabled: false, response: t("Sentinel mode is off.") };
       }

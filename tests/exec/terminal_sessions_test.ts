@@ -55,10 +55,25 @@ Deno.test("terminal input preserves named keys, hex and bracketed paste; malform
       { command: "printf hi", watch: ["hi"] },
       { command: "printf hi", prompt_regex: "(a)\\1" },
       { command: "ok", rows: 800 },
-      { command: "", mode: "interactive" },
     ]
   ) assertThrows(() => openParameters(request));
   assertThrows(() => readParameters({ view: "screen", since_cursor: 0 }));
+});
+
+Deno.test("starting a terminal requires an explicit nonempty command", () => {
+  for (const command of [undefined, "", " \n\t "]) {
+    assertThrows(
+      () => openParameters({ command, mode: "interactive", quiet_ms: 100000 }),
+      Error,
+      "Pass a nonempty command",
+    );
+  }
+  assertThrows(
+    () => openParameters({ command: "printf '\0'" }),
+    Error,
+    "cannot contain NUL bytes",
+  );
+  assertEquals(openParameters({ command: "/bin/sh" }).command, "/bin/sh");
 });
 
 Deno.test("terminal output pages keep byte cursors and a real VT cursor, screen and alternate buffer", async () => {

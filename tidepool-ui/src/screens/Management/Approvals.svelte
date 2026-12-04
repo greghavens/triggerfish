@@ -1,6 +1,16 @@
 <script lang="ts">
   import { decideApproval, listApprovals, type Approval } from "../../lib/management.js";
 
+  import { managementView } from "../../lib/stores/nav.svelte.js";
+  let inbox: HTMLElement;
+  $effect(() => {
+    if (managementView.openInbox && inbox) {
+      managementView.openInbox = false;
+      inbox.scrollIntoView({ block: "start" });
+      void load();
+    }
+  });
+
   let approvals = $state<Approval[]>();
   let next = $state<number | null>(null);
   let busy = $state(false);
@@ -36,7 +46,7 @@
   }
 </script>
 
-<section aria-label="Approval inbox" class="management-panel">
+<section bind:this={inbox} aria-label="Approval inbox" class="management-panel">
   <div class="management-actions">
     <h2>Approval inbox</h2>
     <button type="button" disabled={busy} onclick={() => load()}>Refresh approvals</button>

@@ -8,6 +8,7 @@
  */
 
 import { createLogger } from "../core/logger/mod.ts";
+import { attachmentBytes, chatAttachments, MAX_IMAGE_BYTES } from "../core/image/content.ts";
 import type {
   ConversationRecord,
   MessageStore,
@@ -24,12 +25,35 @@ function mapRecordToHistoryEntry(
   // Tool-requesting assistant turns carry no user-visible text — they exist
   // for trace export. Rendering them produces blank chat bubbles.
   if (record.tool_calls && record.tool_calls.length > 0) return null;
+  const attachments = chatAttachments(record.multimodal_content ?? record.content, record.message_id);
   return {
     role: record.role,
     text: record.content,
+    ...(attachments.length && { attachments }),
     taint: record.classification,
     timestamp: new Date(record.timestamp).getTime(),
   };
+}
+
+/** Resolve an original image from the active conversation history. */
+export async function loadChatImage(
+  messageStore: MessageStore,
+  sessionId: string,
+  messageId: string,
+  index: number,
+) {
+  const records = await messageStore.loadActive(sessionId);
+  const record = records.find((entry) => entry.role === "user" && entry.message_id === messageId);
+  const image = record?.multimodal_content?.[index];
+  if (image?.type === "image" && attachmentBytes(image) <= MAX_IMAGE_BYTES) return image.source;
+}
+
+/** Project just the visible messages from a context snapshot. */
+export function chatHistoryEntries(records: readonly ConversationRecord[]): ChatHistoryEntry[] {
+  return records.flatMap((record) => {
+    const entry = mapRecordToHistoryEntry(record);
+    return entry ? [entry] : [];
+  });
 }
 
 /** Load persisted chat history and map to wire-format entries for Tidepool clients. */
@@ -39,12 +63,7 @@ export async function loadChatHistoryEntries(
 ): Promise<readonly ChatHistoryEntry[]> {
   try {
     const records = await messageStore.loadActive(sessionId);
-    const entries: ChatHistoryEntry[] = [];
-    for (const record of records) {
-      const entry = mapRecordToHistoryEntry(record);
-      if (entry) entries.push(entry);
-    }
-    return entries;
+    return chatHistoryEntries(records);
   } catch (err: unknown) {
     log.warn("Chat history load failed for session restoration", {
       operation: "loadChatHistoryEntries",

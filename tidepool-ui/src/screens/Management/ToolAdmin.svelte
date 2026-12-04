@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { managementView } from "../../lib/stores/nav.svelte.js";
   import { onMount } from "svelte";
   import { managementCall, stageProposal } from "../../lib/management.js";
   import { isConnected, offTopic, onTopic } from "../../lib/stores/websocket.svelte.js";
@@ -10,7 +11,7 @@
   let bindings = $state<Binding[]>([]);
   let operations = $state<Operation[]>([]);
   let definitions = $state<Definition[]>([]);
-  let search = $state("");
+
   let name = $state("");
   let component = $state("config");
   let review = $state<Review>();
@@ -18,7 +19,7 @@
   let notice = $state("");
   let error = $state("");
   let busy = $state(false);
-  const query = $derived(search.trim().toLowerCase());
+  const query = $derived(managementView.catalogSearch.trim().toLowerCase());
   const visibleBindings = $derived(bindings.filter((row) => `${row.name} ${row.component}`.toLowerCase().includes(query)));
   const visibleOperations = $derived(operations.filter((row) => `${row.tool} ${row.description}`.toLowerCase().includes(query)));
   const visibleDefinitions = $derived(definitions.filter((row) => `${row.name} ${row.description}`.toLowerCase().includes(query)));
@@ -98,7 +99,7 @@
 
 <section aria-label="Tool catalog" class="management-panel">
   <div class="management-actions">
-    <label>Search tools <input type="search" bind:value={search} /></label>
+    <label>Search tools <input type="search" bind:value={managementView.catalogSearch} /></label>
     <button type="button" disabled={busy} onclick={() => act(load)}>Refresh tools</button>
   </div>
   <details>

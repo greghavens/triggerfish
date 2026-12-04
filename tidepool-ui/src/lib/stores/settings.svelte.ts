@@ -16,6 +16,16 @@ export const SECTIONS: readonly SettingsSection[] = [
   "advanced",
 ];
 
+export const settingsLabels: Record<SettingsSection, string> = {
+    general: "General",
+    providers: "LLM Providers",
+    channels: "Channels",
+    classification: "Classification",
+    scheduler: "Scheduler",
+    integrations: "Integrations",
+    advanced: "Advanced",
+  };
+
 /** Currently active section. */
 let _activeSection: SettingsSection = $state("general");
 

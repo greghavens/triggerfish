@@ -1,5 +1,6 @@
 import { dirname, join } from "@std/path";
 import { resolveSentinelCasePath } from "../../src/sentinel/cases.ts";
+import { sentinelAssessmentModelRouting } from "../../src/gateway/sentinel_model_routing.ts";
 import { createSentinelLiveWorkflowReader } from "../../src/gateway/sentinel_live_workflow.ts";
 import type { AdaptivePeerFindingCitation } from "../../src/sentinel/adaptive_store.ts";
 import { createHash } from "node:crypto";
@@ -28,6 +29,7 @@ import {
   recordSentinelModelUsage,
 } from "../../src/gateway/sentinel_adaptive_runtime.ts";
 import {
+  readSentinelAssessment,
   refreshSentinelAssessment,
   type SentinelReviewStep,
   startSentinelAssessment,
@@ -2837,5 +2839,135 @@ Deno.test("A pinned worker reconstructs only its cited shared relationship after
     );
   } finally {
     await Deno.remove(baseDir, { recursive: true });
+  }
+});
+
+Deno.test("interactive review distinguishes an empty case from a saved assessment on the next turn", async () => {
+  const root = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(root);
+  try {
+    await Deno.mkdir(dirname(path), { recursive: true });
+    const prompts: string[] = [];
+    const schemas: string[] = [];
+    let hasOtherCase = false;
+    const agent = createSentinelAgent({
+      interactiveCaseId: "main",
+      operatorRunReader: {
+        definition: { name: "operator_runs", description: "Read saved runs", parameters: {} },
+        execute: () => Promise.resolve("[]"),
+        canReadOtherCases: () => hasOtherCase,
+      },
+      snapshotPath: path,
+      allowModelAccess: true,
+      hookRunner: allowHooks,
+      providerRegistry: registryWith((messages, tools) => {
+        schemas.push(JSON.stringify(tools));
+        prompts.push(messages.filter((message) => message.role === "system")
+          .map((message) => message.content).join("\n"));
+        return Promise.resolve(complete("Reviewed the supplied evidence."));
+      }),
+    });
+    const events: ChatEvent[] = [];
+    const ask = () => agent.execute("Review the configuration I supplied.", (event) => events.push(event));
+    await ask();
+    assertEquals(readSentinelAssessment(path), undefined);
+    hasOtherCase = true;
+    await ask();
+    await Deno.writeTextFile(path, JSON.stringify({ version: 1, nodes: [], edges: [] }));
+    await ask();
+    startSentinelAssessment(path, { goal: "Review saved configuration evidence" });
+    await ask();
+    assertEquals(responses(events).length, 4);
+    assertEquals(prompts.length, 4);
+    assertStringIncludes(prompts[0], "already in Sentinel case main");
+    assertStringIncludes(prompts[0], "no recorded assessment run");
+    assertStringIncludes(prompts[1], "no recorded assessment run");
+    assert(!prompts[3].includes("no recorded assessment run"));
+    assert(!schemas[0].includes("sentinel_report"));
+    assert(!schemas[0].includes("operator_runs"));
+    assertStringIncludes(schemas[1], "operator_runs");
+    assertStringIncludes(schemas[2], "sentinel_report");
+    agent.clear();
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("interactive review reports a gateway timeout without exposing its response body", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const registry = createProviderRegistry();
+    registry.register({
+      name: "triggerfish",
+      supportsStreaming: false,
+      complete: () => Promise.reject(new Error("Triggerfish Gateway error (504): private diagnostic payload")),
+    });
+    registry.setDefault("triggerfish");
+    const agent = createSentinelAgent({
+      interactiveCaseId: "main",
+      snapshotPath: resolveSentinelCasePath(root),
+      allowModelAccess: true,
+      hookRunner: allowHooks,
+      providerRegistry: registry,
+    });
+    const events: ChatEvent[] = [];
+    await agent.execute("Review these sample headers.", (event) => events.push(event));
+    const failure = events.find((event) => event.type === "error");
+    assertEquals(failure?.message, "Triggerfish Gateway timed out while answering. You can retry in this chat.");
+    agent.clear();
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("interactive review previews approved text only in a tool-free chat with streamable output policy", async () => {
+  const root = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(root);
+  const registry = createProviderRegistry();
+  const release = Promise.withResolvers<void>();
+  const first = Promise.withResolvers<void>();
+  registry.register({
+    name: "fixture",
+    supportsStreaming: true,
+    complete: () => Promise.resolve(complete("Final answer.")),
+    async *stream() {
+      yield { text: "First ", done: false };
+      first.resolve();
+      await release.promise;
+      yield { text: "answer.", done: true, usage: { inputTokens: 1, outputTokens: 2 } };
+    },
+  });
+  registry.setDefault("fixture");
+  let streamable = true;
+  const agent = createSentinelAgent({
+    interactiveCaseId: "main", snapshotPath: path,
+    ...sentinelAssessmentModelRouting(registry).interactiveOptions(path),
+    hookRunner: { ...allowHooks, canStreamOutput: () => streamable },
+  });
+  const events: ChatEvent[] = [];
+  try {
+    const pending = agent.execute("Discuss these notes.", (event) => events.push(event));
+    await first.promise;
+    assertEquals(events.filter((e) => e.type === "response_chunk").map((e) => e.text), ["First "]);
+    assertEquals(responses(events).length, 0);
+    release.resolve();
+    await pending;
+    assertEquals(responses(events).at(-1)?.text, "First answer.");
+    streamable = false;
+    events.length = 0;
+    await agent.execute("Continue.", (event) => events.push(event));
+    assert(!events.some((e) => e.type === "response_chunk"));
+    assertEquals(responses(events).at(-1)?.text, "Final answer.");
+    streamable = true;
+    await Deno.mkdir(dirname(path), { recursive: true });
+    await Deno.writeTextFile(path, JSON.stringify({ version: 1, nodes: [], edges: [] }));
+    events.length = 0;
+    await agent.execute("Review the saved case.", (event) => events.push(event));
+    assert(!events.some((e) => e.type === "response_chunk"));
+    assertEquals(responses(events).at(-1)?.text, "Final answer.");
+  } finally {
+    release.resolve();
+    agent.clear();
+    await Deno.remove(root, { recursive: true });
   }
 });

@@ -85,22 +85,51 @@ function buildAndStoreCronJob(
   history: Map<string, CronJobExecution[]>,
   options: CronJobOptions,
 ): Result<CronJob, string> {
-  const parseResult = parseCronExpression(options.expression);
-  if (!parseResult.ok) return { ok: false, error: parseResult.error };
+  const createdAt = new Date();
+  const once = options.expression.startsWith("once:");
+  const runAt = once
+    ? Date.parse(options.expression.slice("once:".length))
+    : undefined;
+  if (runAt !== undefined) {
+    if (!options.workflowName) {
+      return {
+        ok: false,
+        error: "One-time schedules require a saved workflow.",
+      };
+    }
+    if (!Number.isFinite(runAt) || runAt <= createdAt.getTime()) {
+      return { ok: false, error: "Choose a future date and time." };
+    }
+  } else {
+    const parsed = parseCronExpression(options.expression);
+    if (!parsed.ok) return parsed;
+  }
 
   const id = crypto.randomUUID();
   const job: CronJob = {
     id,
     expression: options.expression,
     task: options.task,
+    ...(options.workflowName !== undefined &&
+      { workflowName: options.workflowName }),
+    ...(runAt !== undefined && { runAt }),
     classificationCeiling: options.classificationCeiling,
-    createdAt: new Date(),
+    createdAt,
     enabled: true,
   };
 
   jobs.set(id, job);
   history.set(id, []);
   return { ok: true, value: job };
+}
+
+function matchesOneTimeJob(
+  current: CronJob | undefined,
+  job: CronJob,
+): current is CronJob {
+  return current?.enabled === true && current.runAt !== undefined &&
+    current.runAt === job.runAt && current.workflowName === job.workflowName &&
+    current.classificationCeiling === job.classificationCeiling;
 }
 
 /** Delete a job from in-memory maps. */
@@ -128,6 +157,12 @@ export function createCronManager(): CronManager {
   return {
     create: (options) => buildAndStoreCronJob(jobs, history, options),
     list: () => [...jobs.values()],
+    claimOnce(job) {
+      const current = jobs.get(job.id);
+      if (!matchesOneTimeJob(current, job)) return Promise.resolve(false);
+      jobs.set(job.id, { ...current, enabled: false });
+      return Promise.resolve(true);
+    },
     delete: (jobId) => deleteCronJob(jobs, jobId),
     history: (jobId) => history.get(jobId) ?? [],
     recordExecution(execution) {
@@ -205,6 +240,12 @@ export async function createPersistentCronManager(
 
   return {
     create(options) {
+      if (options.expression.startsWith("once:") && !storage.compareAndSet) {
+        return {
+          ok: false,
+          error: "One-time scheduling requires atomic storage.",
+        };
+      }
       const result = buildAndStoreCronJob(jobs, history, options);
       if (result.ok) {
         storage.set(
@@ -216,6 +257,25 @@ export async function createPersistentCronManager(
       return result;
     },
     list: () => [...jobs.values()],
+    async claimOnce(job) {
+      const key = CRON_JOB_PREFIX + job.id;
+      const raw = await storage.get(key);
+      if (raw === null) {
+        jobs.delete(job.id);
+        return false;
+      }
+      const current = deserialiseJob(raw);
+      if (!matchesOneTimeJob(current, job)) {
+        jobs.set(job.id, current);
+        return false;
+      }
+      const claimed = { ...current, enabled: false };
+      if (!await storage.compareAndSet?.(key, raw, serialiseJob(claimed))) {
+        return false;
+      }
+      jobs.set(job.id, claimed);
+      return true;
+    },
     delete(jobId) {
       const result = deleteCronJob(jobs, jobId);
       if (result.ok) {

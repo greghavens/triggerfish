@@ -1,3 +1,5 @@
+import type { ChatAttachmentPreview } from "../../../src/core/image/content.ts";
+
 /** Classification levels mirroring server-side types. */
 export type ClassificationLevel =
   | "PUBLIC"
@@ -104,6 +106,7 @@ export interface ChatMessage {
   id: string;
   role: MessageRole;
   text: string;
+  attachments?: readonly ChatAttachmentPreview[];
   taint?: ClassificationLevel;
   timestamp: number;
   toolCalls?: ToolCall[];
@@ -215,6 +218,23 @@ export interface WorkflowActiveRun {
   startedAt: string;
   paused: boolean;
   taint?: ClassificationLevel;
+}
+
+export interface WorkflowRunHistoryEntry {
+  runId: string;
+  workflowName: string;
+  status: "completed" | "failed" | "cancelled";
+  startedAt: string;
+  completedAt: string;
+  taskCount: number;
+  error?: string;
+}
+
+export interface WorkflowRunLogEntry {
+  label: string;
+  status: "running" | "completed" | "failed" | "skipped" | "emitted";
+  timestamp: string;
+  duration?: number;
 }
 
 /** Workflow run tree node. */

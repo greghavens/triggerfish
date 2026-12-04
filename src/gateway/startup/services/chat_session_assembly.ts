@@ -1,3 +1,4 @@
+import { resolveConfigPath } from "../../../cli/config/paths.ts";
 /**
  * Chat session lifecycle callbacks and assembly.
  *
@@ -20,7 +21,6 @@ import type { createLogger } from "../../../core/logger/mod.ts";
 import type { createAutoLaunchBrowserExecutor } from "../../../tools/browser/mod.ts";
 import { createChatSession } from "../../chat.ts";
 import {
-  resolvePromptsForProfile,
   resolveToolsForProfile,
 } from "../../tools/agent_tools.ts";
 import {
@@ -28,6 +28,7 @@ import {
   filterProfileByAvailability,
   TOOL_PROFILES,
 } from "../../tools/defs/tool_profiles.ts";
+import { createChatToolPrompt } from "../../tools/defs/tool_profile_defs.ts";
 import { TOOL_BEHAVIOR_PROMPT } from "../../../agent/orchestrator/tool_behavior_prompt.ts";
 import {
   buildExtraSystemPromptGetter,
@@ -129,9 +130,9 @@ export function buildChatSessionDynamicOptions(
       deps.personaOptions,
       () => deps.state.session.bumpersEnabled,
     ),
+    getOfferedToolPrompt: createChatToolPrompt(filteredProfile),
     systemPromptSections: [
       TOOL_BEHAVIOR_PROMPT,
-      ...resolvePromptsForProfile(filteredProfile),
       deps.skillsPrompt,
       deps.triggersPrompt,
       ...(unconfiguredPrompt ? [unconfiguredPrompt] : []),
@@ -159,6 +160,7 @@ export function assembleChatSession(
     deps.serviceAvailability,
   );
   return createChatSession({
+    executeCodingAction: deps.executeCodingAction,
     operatorRunExecutor: deps.operatorRunExecutor,
     customToolsBaseDir: deps.customToolsBaseDir,
     enableOwnerContextCompaction: deps.enableOwnerContextCompaction,
@@ -178,10 +180,14 @@ export function assembleChatSession(
     allowSentinelModelAccess: deps.config.sentinel?.allow_model_access === true,
     sentinelModelProfileAllowlists: deps.config.sentinel
       ?.model_profile_allowlists,
+    liveModelRouteAllowlists: deps.config.models.live_route_allowlists,
     agentModelProfileAllowlists: deps.config.models.live_route_allowlists,
     sentinelOutputLanguage: deps.config.sentinel?.output_language,
     hookRunner: deps.hookRunner,
     providerRegistry: deps.registry,
+    providerConfigPath: deps.customToolsBaseDir
+      ? resolveConfigPath(deps.customToolsBaseDir)
+      : undefined,
     spinePath: deps.spinePath,
     tools: resolveToolsForProfile(filteredProfile),
     ...buildChatSessionDynamicOptions(deps),
@@ -206,6 +212,7 @@ export function assembleChatSession(
     getWorkspacePath: deps.getWorkspacePath,
     isOwnerTurnRef: deps.isOwnerTurnRef,
     messageStore: deps.messageStore,
+    namedConversationStorage: deps.storage,
     lineageStore: deps.lineageStore,
   });
 }

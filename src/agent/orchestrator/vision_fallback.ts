@@ -14,6 +14,7 @@ import type {
 } from "../../core/image/content.ts";
 import type { MessageContent } from "../../core/image/content.ts";
 import { hasImages, normalizeContent } from "../../core/image/content.ts";
+import { fileContextText } from "../../core/image/chat_file_text.ts";
 import type { LlmMessage, LlmProvider } from "../llm.ts";
 import type { HistoryEntry } from "./orchestrator_types.ts";
 import type { OrchestratorState } from "./orchestrator.ts";
@@ -89,6 +90,8 @@ function buildTextOnlyFromImageDescriptions(
           descriptions[descIdx++]
         }]`,
       );
+    } else if (block.type === "file") {
+      parts.push(fileContextText(block));
     } else {
       parts.push(block.text);
     }

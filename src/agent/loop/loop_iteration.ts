@@ -446,12 +446,29 @@ async function handleToolCallsIteration(
       ctx.workerBoundary,
       ctx.onToolDispatchOutcome,
       iter.tools,
+      ctx.discovery.offered,
     );
   } catch (error) {
     if (!ctx.toolPersistence) throw error;
     return { ok: false, error: "The protected tool batch failed." };
   }
   if (!batchResult.ok) return batchResult;
+  if (ctx.discovery.offered) {
+    for (const result of batchResult.value.results) {
+      if (result.toolName !== "search_tools" || result.blocked) continue;
+      // Only the discovery handler returns this receipt. Errors and withheld output grant no schemas.
+      try {
+        const receipt = JSON.parse(result.content);
+        if (Array.isArray(receipt.tools)) {
+          for (const tool of receipt.tools) {
+            if (typeof tool?.name === "string") {
+              ctx.discovery.selected.add(tool.name);
+            }
+          }
+        }
+      } catch { /* The search returned a validation or policy message. */ }
+    }
+  }
 
   if (batchResult.value.bumpersBlocked) {
     // Force-end the turn: emit canned response, add to history, stop.

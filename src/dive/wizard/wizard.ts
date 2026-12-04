@@ -1,3 +1,5 @@
+import { promptGatewayConnection } from "../gateway_connection.ts";
+import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
 /**
  * Interactive dive wizard for first-time Triggerfish setup.
  *
@@ -168,6 +170,7 @@ function mapLlmToAnswerFields(llm: LlmProviderResult): Partial<WizardAnswers> {
   return {
     provider: llm.provider,
     providerModel: llm.providerModel,
+    providerConnection: llm.providerConnection,
     apiKey: llm.apiKey,
     localEndpoint: llm.localEndpoint,
     licenseKey: llm.licenseKey,
@@ -238,6 +241,23 @@ async function collectAllWizardSteps(
   baseDir: string,
 ): Promise<WizardAnswers> {
   const llm = await promptLlmProviderStep();
+  const additionalProviders: Record<string, ProviderConnectionConfig> = {};
+  while (
+    await Confirm.prompt({
+      message: "Add another model connection?",
+      default: false,
+    })
+  ) {
+    const answer = await promptGatewayConnection({
+      ...additionalProviders,
+      [llm.provider]: llm.providerConnection ?? { model: llm.providerModel },
+    });
+    if (answer.provider === llm.provider) {
+      console.log("  Choose a different name for the additional connection.");
+      continue;
+    }
+    additionalProviders[answer.provider] = answer.connection;
+  }
   console.log("");
 
   const classificationModels = await promptClassificationModelsStep();
@@ -264,15 +284,18 @@ async function collectAllWizardSteps(
   }
   const installDaemon = await promptDaemonInstallStep();
 
-  return assembleWizardAnswers({
-    llm,
-    classificationModels,
-    identity,
-    channelSelection,
-    plugins,
-    search,
-    installDaemon,
-  });
+  return {
+    ...assembleWizardAnswers({
+      llm,
+      classificationModels,
+      identity,
+      channelSelection,
+      plugins,
+      search,
+      installDaemon,
+    }),
+    additionalProviders,
+  };
 }
 
 /** Build the final DiveResult from answers and generated file paths. */

@@ -1,7 +1,7 @@
 /**
  * Tidepool tool definitions and system prompt.
  *
- * Defines the 5 A2UI canvas tool schemas (tidepool_render_component,
+ * Defines the A2UI canvas tool schemas (tidepool_render_component,
  * tidepool_render_html, tidepool_render_file, tidepool_update,
  * tidepool_clear) and the LLM system prompt section.
  *
@@ -126,6 +126,19 @@ export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
     buildRenderComponentDef(),
     buildRenderHtmlDef(),
     buildRenderFileDef(),
+    {
+      name: "tidepool_resize",
+      description:
+        "Resize the current Canvas without replacing its contents. Use 0 to collapse the panel.",
+      parameters: {
+        width_percent: {
+          type: "number",
+          description:
+            "Canvas share of the chat width, as a whole percentage from 0 to 100.",
+          required: true,
+        },
+      },
+    },
     buildUpdateDef(),
     buildClearDef(),
   ];
@@ -134,12 +147,13 @@ export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
 /** System prompt section explaining Tidepool canvas tools to the LLM. */
 export const TIDEPOOL_SYSTEM_PROMPT = `## Tidepool Canvas
 
-You have a visual canvas panel. Render content ONCE per user request — do not re-render or iterate.
+Use the Canvas for playable games, interactive apps, and simulations the owner asks to see or use here. Render a working self-contained HTML app with inline JavaScript for interactions. Use the render result to report whether the chat window loaded it.
 
 ### Tools
 - **tidepool_render_component** — Structured UI (cards, tables, charts, forms, images, markdown, layouts)
 - **tidepool_render_html** — Raw HTML/SVG
 - **tidepool_render_file** — File preview + download (base64 data)
+- **tidepool_resize** — Change the share of chat width used by the current Canvas. Zero collapses it and a positive percentage reopens it with its live contents intact.
 - **tidepool_update** — Patch a component's props by ID
 - **tidepool_clear** — Clear the canvas
 
