@@ -406,3 +406,43 @@ Deno.test("resolveVisionProvider: returns undefined when provider not in config"
   const result = resolveVisionProvider(config);
   assertEquals(result, undefined);
 });
+
+Deno.test("a scanned attachment reaches the separate vision provider and its transcription reaches the primary model", async () => {
+  const registry = createProviderRegistry();
+  const vision = createMockProvider("vision", "Transcribed sample");
+  const primary = createMockProvider("text-only");
+  let receivedPage = false;
+  let receivedText = "";
+  registry.register({
+    ...primary,
+    complete(messages, tools, options) {
+      const input = messages.findLast(message => message.role === "user")?.content;
+      if (typeof input === "string") receivedText = input;
+      return primary.complete(messages, tools, options);
+    },
+  });
+  registry.setDefault(primary.name);
+  const orchestrator = createOrchestrator({
+    hookRunner: makeHookRunner(),
+    providerRegistry: registry,
+    visionProvider: {
+      ...vision,
+      complete(messages, tools, options) {
+        const input = messages[0].content;
+        receivedPage = typeof input !== "string" && input.some(block =>
+          block.type === "image" && block.source.media_type === "image/jpeg" &&
+          block.source.data.startsWith("/9j/"));
+        return vision.complete(messages, tools, options);
+      },
+    },
+  });
+  const bytes = await Deno.readFile(new URL("../image/fixtures/scanned.pdf", import.meta.url));
+  const result = await orchestrator.executeAgentTurn({
+    session: makeSession(),
+    message: [{ type: "file", name: "worksheet.pdf", data: bytes.toBase64() }],
+    targetClassification: "INTERNAL",
+  });
+  assert(result.ok);
+  assert(receivedPage);
+  assert(receivedText.includes("Transcribed sample") && receivedText.includes("worksheet.pdf"));
+});

@@ -39,7 +39,7 @@ function buildRenderHtmlDef(): ToolDefinition {
   return {
     name: "tidepool_render_html",
     description: "Render raw HTML or SVG in the Tidepool canvas. " +
-      "The content is displayed in a sandboxed iframe.",
+      "The sandbox displays your document as authored. Set a readable foreground and background together, and use the available width by default.",
     parameters: {
       label: {
         type: "string",
@@ -164,7 +164,7 @@ Use the Canvas for playable games, interactive apps, and simulations the owner a
 
 ### Rules
 - Call ONE render tool per request, then respond to the user. Never call render tools multiple times for the same content.
-- The canvas iframe has its own dark theme styling — do not include background colors or font styles in your HTML.
+- Raw HTML owns its full Canvas viewport. Set foreground and background together for readable contrast. Start at the available edge and use the available width unless the requested design calls for a narrower layout.
 - If Tidepool is not connected, fall back to text output.`;
 
 /** @deprecated Use buildTidepoolToolDefinitions instead */

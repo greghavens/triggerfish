@@ -9,6 +9,7 @@
 
 import { recordedFileChange } from "../core/conversation/file_change.ts";
 import { maxClassification } from "../core/types/classification.ts";
+import { previewableDocument } from "../core/image/document_processing.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import { attachmentBytes, chatAttachments, MAX_IMAGE_BYTES } from "../core/image/content.ts";
 import type {
@@ -37,8 +38,8 @@ function mapRecordToHistoryEntry(
   };
 }
 
-/** Resolve an original image from the active conversation history. */
-export async function loadChatImage(
+/** Resolve the original bytes of a previewable attachment from the active conversation history. */
+export async function loadChatPreviewSource(
   messageStore: MessageStore,
   sessionId: string,
   messageId: string,
@@ -46,8 +47,10 @@ export async function loadChatImage(
 ) {
   const records = await messageStore.loadActive(sessionId);
   const record = records.find((entry) => entry.role === "user" && entry.message_id === messageId);
-  const image = record?.multimodal_content?.[index];
-  if (image?.type === "image" && attachmentBytes(image) <= MAX_IMAGE_BYTES) return image.source;
+  const block = record?.multimodal_content?.[index];
+  if (!block || block.type === "text" || attachmentBytes(block) > MAX_IMAGE_BYTES) return;
+  if (block.type === "image") return block.source;
+  if (previewableDocument(block)) return { type: "base64" as const, media_type: "application/octet-stream", data: block.data };
 }
 
 /** Project just the visible messages from a context snapshot. */

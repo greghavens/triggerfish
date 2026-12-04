@@ -52,7 +52,7 @@ export function countContentTokens(
     } else if (block.type === "image") {
       tokens += 1000; // Approximate token cost per image
     } else if (block.type === "file") {
-      tokens += countTokens(fileContextText(block));
+      tokens += countTokens(fileContextText(block)) + 1000 * (block.documentReading?.pages.length ?? 0);
     }
   }
   return tokens;

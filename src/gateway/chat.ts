@@ -129,7 +129,7 @@ import {
   locateSentinelCase,
   resolveSentinelCasePath,
 } from "../sentinel/cases.ts";
-import { loadChatHistoryEntries, loadChatImage } from "./chat_history.ts";
+import { loadChatHistoryEntries, loadChatPreviewSource } from "./chat_history.ts";
 import {
   createSideQuestionService,
   loadCommittedSideChatContext,
@@ -3169,10 +3169,10 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       if (!config.messageStore) return Promise.resolve([]);
       return loadChatHistoryEntries(config.messageStore, state.ownerSessionId);
     },
-    async loadChatImage(messageId, index) {
+    async loadChatPreviewSource(messageId, index) {
       if (!config.messageStore) return;
       const sessionId = state.ownerSessionId;
-      const image = await loadChatImage(config.messageStore, sessionId, messageId, index);
+      const image = await loadChatPreviewSource(config.messageStore, sessionId, messageId, index);
       if (state.ownerSessionId === sessionId) return image;
     },
   };

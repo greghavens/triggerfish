@@ -9,6 +9,7 @@
  * @module
  */
 
+import { previewableDocument, type DocumentReading } from "./document_processing.ts";
 import type { Result } from "../types/classification.ts";
 
 /** A text content block. */
@@ -32,6 +33,8 @@ export interface ImageContentBlock {
 
 /** An original file attached to a chat message. */
 export interface FileContentBlock {
+  readonly documentReading?: DocumentReading;
+  readonly thumbnail?: string;
   readonly type: "file";
   readonly name: string;
   readonly data: string;
@@ -121,11 +124,20 @@ export function parseChatContent(value: unknown): MessageContent | undefined {
       continue;
     }
     if (++attachments > MAX_CHAT_ATTACHMENTS) return;
+    const thumbnail = block?.thumbnail;
+    if (
+      thumbnail !== undefined && (
+        typeof thumbnail !== "string" ||
+        thumbnail.length > Math.ceil(MAX_CHAT_THUMBNAIL_BYTES / 3) * 4 ||
+        !validBase64(thumbnail) ||
+        base64ByteLength(thumbnail) > MAX_CHAT_THUMBNAIL_BYTES
+      )
+    ) return;
     if (block?.type === "file") {
       if (!validAttachmentName(block.name) || !validBase64(block.data)) return;
       total += base64ByteLength(block.data);
       if (total > MAX_IMAGE_BYTES) return;
-      blocks.push({ type: "file", name: block.name, data: block.data });
+      blocks.push({ type: "file", name: block.name, data: block.data, ...(thumbnail && { thumbnail }) });
       continue;
     }
     const source = block?.source;
@@ -134,15 +146,6 @@ export function parseChatContent(value: unknown): MessageContent | undefined {
       !CHAT_IMAGE_MEDIA_TYPES.some((type) => type === source.media_type) ||
       !validBase64(source.data) || source.data.length === 0 ||
       (block.name !== undefined && !validAttachmentName(block.name))
-    ) return;
-    const thumbnail = block.thumbnail;
-    if (
-      thumbnail !== undefined && (
-        typeof thumbnail !== "string" ||
-        thumbnail.length > Math.ceil(MAX_CHAT_THUMBNAIL_BYTES / 3) * 4 ||
-        !validBase64(thumbnail) ||
-        base64ByteLength(thumbnail) > MAX_CHAT_THUMBNAIL_BYTES
-      )
     ) return;
     total += base64ByteLength(source.data);
     if (total > MAX_IMAGE_BYTES) return;
@@ -183,9 +186,9 @@ export function chatAttachments(
     return [{
       name: block.name ?? "Image attached",
       kind: block.type,
-      ...(block.type === "image" && block.thumbnail &&
+      ...(block.thumbnail &&
         { thumbnail: block.thumbnail }),
-      ...(block.type === "image" && messageId && block.thumbnailVersion !== 2 &&
+      ...(messageId && (block.type === "image" ? block.thumbnailVersion !== 2 : !block.thumbnail && previewableDocument(block)) &&
         { original: { messageId, index } }),
     }];
   });

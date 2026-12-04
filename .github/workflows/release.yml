@@ -66,7 +66,7 @@ jobs:
           --target ${{ matrix.target }}
           --include config/
           --include src/skills/
-          --include src/exec/sandbox/worker.ts
+          --include src/core/image/document_worker.ts --include src/core/image/fonts/ --include src/exec/sandbox/worker.ts
           --include src/tools/tidepool/dist/index.html
           --output=${{ matrix.output }}
           src/cli/main.ts

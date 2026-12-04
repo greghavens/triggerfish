@@ -338,7 +338,7 @@ function handleChatSocketMessage(
         if (block.type === "image") {
           return total + block.source.data.length + (block.thumbnail?.length ?? 0);
         }
-        return total + (block.type === "file" ? block.data.length : 0);
+        return total + (block.type === "file" ? block.data.length + (block.thumbnail?.length ?? 0) : 0);
       }, 0);
       if (data.length - encodedFiles > MAX_CHAT_MESSAGE_BYTES) {
         throw new Error("Chat text exceeds size limit");

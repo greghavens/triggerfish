@@ -7,7 +7,7 @@ set -e
 
 DIST_DIR="dist"
 ENTRY="src/cli/main.ts"
-INCLUDE_FLAGS="--include config/ --include src/skills/ --include src/exec/sandbox/worker.ts --include src/tools/tidepool/dist/index.html"
+INCLUDE_FLAGS="--include config/ --include src/skills/ --include src/core/image/document_worker.ts --include src/core/image/fonts/ --include src/exec/sandbox/worker.ts --include src/tools/tidepool/dist/index.html"
 VERSION_TAG="${1:-dev}"
 
 TARGETS=(

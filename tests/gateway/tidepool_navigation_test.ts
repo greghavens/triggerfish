@@ -65,14 +65,18 @@ Deno.test({
       assert(focused !== resting && focused !== "rgb(61, 255, 192)", focused);
       await page.keyboard.press("Tab");
       assertEquals(await page.$eval(".send-btn", node => getComputedStyle(node).outlineStyle), "solid");
+      const rawHtml = '<!doctype html><html><head><style>body{margin:0;color:#172033}</style></head><body><button onclick="this.textContent=1">0</button></body></html>';
       const result = await tools("tidepool_render_html", {
-        html: '<button onclick="this.textContent=1">0</button>',
+        html: rawHtml,
         label: "Counter",
       });
       assert(result?.includes("window loaded"), result ?? undefined);
       const iframe = "#canvas-owner iframe";
       const frame = await (await page.waitForSelector(iframe))!.contentFrame();
       assert(frame);
+      assertEquals(await page.$eval(iframe, element => (element as HTMLIFrameElement).srcdoc), rawHtml);
+      assertEquals(await frame.evaluate(() => getComputedStyle(document.body).padding), "0px");
+      assertEquals(await page.$eval(iframe, element => getComputedStyle(element).backgroundColor), "rgb(255, 255, 255)");
       await frame.click("button");
       for (const width of [1280, 800, 600]) {
         await page.setViewport({ width, height: 800 });

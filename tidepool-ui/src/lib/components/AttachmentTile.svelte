@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ChatAttachmentPreview, ImageContentBlock } from "../../../../src/core/image/content.ts";
+  import { documentThumbnail } from "../document_thumbnail.js";
   import { withThumbnail } from "../chat_attachments.js";
   import { getConnectionState, offTopic, onTopic, send } from "../stores/websocket.svelte.js";
   import Icon from "./Icon.svelte";
@@ -25,8 +26,10 @@
       offTopic("chats", receive);
       const source = reply.source as ImageContentBlock["source"] | undefined;
       if (source?.type !== "base64") return;
-      const result = await withThumbnail({ type: "image", source });
-      if (active) restored = result.thumbnail;
+      const preview = attachment.kind === "file"
+        ? await documentThumbnail(source.data)
+        : (await withThumbnail({ type: "image", source })).thumbnail;
+      if (active) restored = preview;
     }
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return;

@@ -71,6 +71,7 @@
     // -------------------------------------------------------------------------
 
     function injectPayload(evt) {
+      canvasFrame.classList.toggle("raw", evt.type === "canvas_render_html");
       switch (evt.type) {
         case "canvas_render_component":
           canvasFrame.srcdoc = buildComponentDoc(evt.tree.root);
@@ -346,7 +347,7 @@
     }
 
     function buildHtmlDoc(html) {
-      return wrapDoc(html);
+      return html;
     }
 
     function buildFileDoc(filename, mime, data) {

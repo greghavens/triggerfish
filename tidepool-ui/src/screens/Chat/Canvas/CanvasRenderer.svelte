@@ -130,8 +130,7 @@
         body = renderComponent(payload.tree?.root as A2UIComponent);
         break;
       case "canvas_render_html":
-        body = payload.html as string;
-        break;
+        return payload.html;
       case "canvas_render_file": {
         const mime = payload.mime as string;
         const data = payload.data as string;
@@ -169,6 +168,7 @@
   title="Canvas"
   sandbox="allow-scripts"
   class="canvas-frame"
+  class:raw={payload.type === "canvas_render_html"}
 ></iframe>
 {/key}
 {/if}
@@ -180,4 +180,5 @@
     border: none;
     background: var(--bg2);
   }
+  .canvas-frame.raw { color-scheme: light; background: Canvas; }
 </style>

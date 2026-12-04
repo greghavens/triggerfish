@@ -23,6 +23,7 @@ import { createLogger } from "../../core/logger/mod.ts";
 import type { SessionState } from "../../core/types/session.ts";
 import type { MessageContent } from "../../core/image/content.ts";
 import { chatAttachments, extractText, hasImages } from "../../core/image/content.ts";
+import { previewableDocument } from "../../core/image/document_processing.ts";
 import { modelChatContent, prepareChatFiles } from "../../core/image/chat_file_text.ts";
 import { countContentTokens, countTokens } from "../compactor/compactor_tokens.ts";
 import { buildFullSystemPrompt } from "../orchestrator/system_prompt.ts";
@@ -167,7 +168,10 @@ export async function restoreSessionHistoryIfEmpty(
       continue;
     }
     const entry = recordToHistoryEntry(record);
-    if (entry) entries.push(entry);
+    if (entry && Array.isArray(entry.content) && entry.content.some(block =>
+      block.type === "file" && previewableDocument(block) && !block.documentReading)) {
+      entries.push({...entry, content: await prepareChatFiles(entry.content)});
+    } else if (entry) entries.push(entry);
   }
 
   if (entries.length > 0) {
@@ -315,7 +319,7 @@ async function prepareAgentTurnContext(
   // meaningful within the turn that produced it.
   expirePreviousTurnReasoning(history);
   const registry = state.config.providerRegistry;
-  const provider = hasImages(message)
+  const provider = hasImages(modelChatContent(message))
     ? registry.getForClassification(sessionTaint) ??
       (registry.requireExactClassification ? undefined : registry.getDefault())
     : undefined;
@@ -414,7 +418,7 @@ export async function orchestrateAgentTurn(
     refreshCommittedHistory,
     onToolBatchCheckpoint,
   } = options;
-  const message = prepareChatFiles(originalMessage);
+  const message = await prepareChatFiles(originalMessage);
   const snapshot = state.config.providerRegistry.snapshotForTurn;
   if (resume?.modelRouteIdentity !== undefined && !snapshot) {
     return {

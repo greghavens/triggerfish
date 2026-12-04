@@ -22,9 +22,12 @@
     "vite-plugin-singlefile": "^2.3.4"
   },
   "dependencies": {
+    "@hyzyla/pdfium": "3.0.1",
     "dompurify": "^3.4.0",
+    "jpeg-js": "0.4.4",
     "katex": "0.19.1",
-    "marked": "^15.0.0"
+    "marked": "^15.0.0",
+    "reamkit": "1.37.0"
   },
   "overrides": {
     "deepmerge": "$deepmerge"

@@ -184,6 +184,11 @@ Deno.test({
       async *stream(prompt, tools, options): AsyncIterable<LlmStreamChunk> {
         providerCalls++;
         const content = prompt.findLast(({ role }) => role === "user")?.content;
+        if (JSON.stringify(content).includes("The lilac schedule calls for eleven samples.")) {
+          assert(JSON.stringify(content).includes("The teal schedule calls for ninety samples."));
+          yield {text: "Both document texts received.", done: true};
+          return;
+        }
         if (Array.isArray(content)) {
           if (content.some((block) => block.type === "text" && block.text.includes("pond-notes.txt"))) {
             assert(content.some((block) => block.type === "text" && block.text.includes("Blue heron count: 19")));
@@ -710,6 +715,28 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
         )
       ));
 
+      const pdfNames = ["lesson-a.pdf", "lesson-b.pdf"];
+      const pdfs = pdfNames.map(name => new URL("../image/fixtures/" + name, import.meta.url).pathname);
+      const pdfSelector = (state: string) => pdfNames.map(name => state + ' img[alt="' + name + '"]').join(",");
+      const [pdfChooser] = await Promise.all([page.waitForFileChooser(), page.click('button[aria-label="Attach files"]')]);
+      await pdfChooser.accept(pdfs);
+      async function assertPdfTiles(state: string, size: number) {
+        await page.waitForFunction((selector, size) => {
+          const items = [...document.querySelectorAll<HTMLImageElement>(selector)];
+          return items.length === 2 && items.every(img => img.naturalWidth > 0 && img.getBoundingClientRect().width === size);
+        }, {}, pdfSelector(state), size);
+      }
+      await assertPdfTiles(".draft", 122);
+      await page.click('button[aria-label="Send"]');
+      await waitText(content, "Both document texts received.");
+      await assertPdfTiles(".user-wrap", 80);
+      await page.reload();
+      await assertPdfTiles(".user-wrap", 80);
+      const oldPdf = await Deno.readFile(pdfs[0]);
+      await messages.append({session_id: context.sessionId, role: "user", content: "Older PDF", classification: "PUBLIC",
+        multimodal_content: [{type: "file", name: "older.pdf", data: btoa(String.fromCharCode(...oldPdf))}]});
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector<HTMLImageElement>('.user-wrap img[alt="older.pdf"]')?.naturalWidth);
       // Model a wide original with dark side bars, including a chat saved by an older client.
       const original = await page.evaluate(() => {
         const canvas = document.createElement("canvas");

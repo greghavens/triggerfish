@@ -42,7 +42,7 @@ import type { LlmProviderRegistry } from "../../../core/types/llm.ts";
 import type { OrchestratorFactory } from "../../../scheduler/service_types.ts";
 import type { A2UIHost } from "../../../tools/tidepool/host/mod.ts";
 import { trySendSocketPayload } from "../../../tools/tidepool/host/host_broadcast.ts";
-import { chatHistoryEntries, loadChatImage } from "../../chat_history.ts";
+import { chatHistoryEntries, loadChatPreviewSource } from "../../chat_history.ts";
 import {
   saveActiveChatModel,
   canSelectChatModel,
@@ -82,7 +82,7 @@ export function registerTidepoolChats(options: {
   storage: StorageProvider;
   registry: LlmProviderRegistry;
   hookRunner: ChatSessionConfig["hookRunner"];
-  ownerChat?: Pick<ChatSession, "loadChatImage">;
+  ownerChat?: Pick<ChatSession, "loadChatPreviewSource">;
   sentinelChat?: Pick<
     ChatSession,
     | "sentinelSnapshotPath"
@@ -369,10 +369,10 @@ export function registerTidepoolChats(options: {
             typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) return;
         let source;
         if (id === "owner") {
-          source = await options.ownerChat?.loadChatImage?.(messageId, index);
+          source = await options.ownerChat?.loadChatPreviewSource?.(messageId, index);
         } else if (isValidSessionId(id) && subscriptions.has(id) && records.read(id)?.deleted === false) {
           const context = await readNamedConversationContext(options.storage, id);
-          const image = await loadChatImage(messages, context.sessionId, messageId, index);
+          const image = await loadChatPreviewSource(messages, context.sessionId, messageId, index);
           const active = await readNamedConversationContext(options.storage, id);
           if (records.read(id)?.deleted === false && active.sessionId === context.sessionId) source = image;
         }

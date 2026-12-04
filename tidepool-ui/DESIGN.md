@@ -16,7 +16,7 @@ The two December 4 reference captures show the same attachment in two states. At
 | Resting appearance | Image alone | Image alone |
 | Editing | Remove control on pointer hover or keyboard focus, visible on touch | Read-only |
 
-Crop the preview from original pixels. A panorama uses its center square. A portrait uses the same rule vertically. Preserve the original attachment for the conversation. Colors and black pixels inside that crop belong to the image. A file without a usable image preview uses its filename and type icon. An image-only message consists of the image row and the usual message time.
+Crop the preview from original pixels. A panorama uses its center square. A portrait uses the same rule vertically. Preserve the original attachment for the conversation. Colors and black pixels inside that crop belong to the image. For PDF, Word, PowerPoint and Excel files, render the first page, slide or worksheet into the same square thumbnail in drafts, sent messages and restored history. Use the filename and type icon when a preview cannot be rendered. An image-only message consists of the image row and the usual message time.
 
 Fit whole items in a single row, in attachment order. Measure the available **chat column** so opening the canvas or resizing a split pane updates the count. When all items fit, use the entire width. When they overflow, reserve room for an inline `+N` showing the exact remaining count. Selecting the count exposes those attachments. Draft removal and resizing both recalculate it. For example, a 293 px draft row with five images shows two thumbnails and `+3`. At 642 px all five fit.
 
@@ -67,6 +67,8 @@ Give long conversations a shared reading column. Align the composer, user-messag
 - Give keyboard users a visible focus indicator. In the chat composer, text focus subtly brightens the single neutral outer border. The attachment and send buttons retain individual keyboard focus rings. Respect reduced motion. State changes must remain legible with animations turned off and with color removed.
 
 Use the existing building blocks for shared interactions. [Icon](src/lib/components/Icon.svelte) · [Modal](src/lib/components/Modal.svelte) · [Section heading](src/lib/components/SectionHeading.svelte) · [Classification badge](src/lib/components/TaintBadge.svelte)
+
+Raw HTML Canvas outputs own their document styles, including width, alignment, padding, text color and background. Display the supplied HTML directly in a sandboxed frame with a light default surface for transparent documents.
 
 ## Content and application states
 

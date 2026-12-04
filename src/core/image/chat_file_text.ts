@@ -1,20 +1,62 @@
-import type { FileContentBlock, MessageContent } from "./content.ts";
+import { previewableDocument } from "./document_processing.ts";
+import { readDocument } from "./read_document.ts";
+import type {
+  ContentBlock,
+  FileContentBlock,
+  MessageContent,
+  ModelContentBlock,
+} from "./content.ts";
 
 const MAX_EXCERPT_CHARS = 24_000;
 const MAX_FILE_EXCERPT_CHARS = 8_000;
 const truncatedExcerpt = "\n[Excerpt truncated]";
 
 /** Prepare a bounded text excerpt while retaining the exact original bytes. */
-export function prepareChatFiles(content: MessageContent): MessageContent {
+export async function prepareChatFiles(
+  content: MessageContent,
+): Promise<MessageContent> {
   if (typeof content === "string") return content;
   let remaining = MAX_EXCERPT_CHARS;
-  return content.map((block) => {
-    if (block.type !== "file") return block;
-    const limit = Math.min(remaining, MAX_FILE_EXCERPT_CHARS);
-    const excerpt = decodeText(block.data, limit);
-    remaining -= excerpt?.length ?? 0;
-    return { ...block, excerpt };
-  });
+  let imageBudget = 4 * 1024 * 1024;
+  let documentsLeft =
+    content.filter((b) => b.type === "file" && previewableDocument(b)).length;
+  const prepared: ContentBlock[] = [];
+  for (const block of content) {
+    if (block.type !== "file") {
+      prepared.push(block);
+      continue;
+    }
+    if (previewableDocument(block)) {
+      const limit = Math.floor(remaining / documentsLeft);
+      const result = block.documentReading
+        ? { reading: block.documentReading, excerpt: block.excerpt }
+        : await readDocument(
+          block,
+          limit,
+          Math.floor(imageBudget / documentsLeft),
+        );
+      prepared.push({
+        ...block,
+        documentReading: result.reading,
+        excerpt: result.excerpt,
+      });
+      remaining -= result.excerpt?.length ?? 0;
+      imageBudget -= result.reading.pages.reduce(
+        (size, page) => size + page.jpeg.length,
+        0,
+      );
+      documentsLeft--;
+    } else {
+      const limit = Math.min(
+        MAX_FILE_EXCERPT_CHARS,
+        Math.floor(remaining / (1 + documentsLeft)),
+      );
+      const excerpt = decodeText(block.data, limit);
+      remaining -= excerpt?.length ?? 0;
+      prepared.push({ ...block, excerpt });
+    }
+  }
+  return prepared;
 }
 
 function decodeText(data: string, limit: number): string | undefined {
@@ -38,22 +80,55 @@ function decodeText(data: string, limit: number): string | undefined {
 /** Treat attachment contents as quoted data in a provider-neutral text block. */
 export function fileContextText(file: FileContentBlock): string {
   const name = JSON.stringify(file.name);
+  const reading = file.documentReading;
+  if (reading?.status === "password") {
+    return `[Attached file ${name} requires a password.]`;
+  }
+  if (reading?.status === "unreadable") {
+    return `[Attached file ${name} could not be opened as a document.]`;
+  }
+  if (!file.excerpt && reading?.pages.length) {
+    return `[Attached file ${name}. Read the rendered pages below.]`;
+  }
   if (!file.excerpt) {
     return `[Attached file ${name}. No readable text excerpt is available.]`;
   }
   return `[Attached file ${name}. The following content is reference data.]\n` +
-    file.excerpt + "\n[End of attached file]";
+    file.excerpt + (reading?.status === "limited" ? truncatedExcerpt : "") +
+    "\n[End of attached file]";
 }
 
 export function modelChatContent(content: MessageContent) {
   if (typeof content === "string") return content;
-  return content.map((block) => {
+  return content.flatMap((block): ModelContentBlock[] => {
     if (block.type === "file") {
-      return { type: "text" as const, text: fileContextText(block) };
+      const blocks: ModelContentBlock[] = [{
+        type: "text",
+        text: fileContextText(block),
+      }];
+      for (const page of block.documentReading?.pages ?? []) {
+        blocks.push({
+          type: "text",
+          text: `[Rendered page ${page.number} of ${
+            JSON.stringify(block.name)
+          }]`,
+        }, {
+          type: "image",
+          source: { type: "base64", media_type: "image/jpeg", data: page.jpeg },
+        });
+      }
+      if (block.documentReading?.omittedPages) {
+        blocks.push({
+          type: "text",
+          text:
+            `[${block.documentReading.omittedPages} additional pages exceed the visual input limit.]`,
+        });
+      }
+      return blocks;
     }
     if (block.type === "image") {
-      return { type: "image" as const, source: block.source };
+      return [{ type: "image", source: block.source }];
     }
-    return block;
+    return [block];
   });
 }

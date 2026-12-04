@@ -1,7 +1,9 @@
+import { previewableDocument } from "../../../src/core/image/document_processing.ts";
+import { encodeThumbnail } from "./thumbnail_encoding.js";
+import { documentThumbnail } from "./document_thumbnail.js";
 import {
   chatImageMediaType,
-  MAX_CHAT_THUMBNAIL_BYTES,
-  base64ByteLength,
+
   type ChatAttachment,
   type ImageContentBlock,
 } from "../../../src/core/image/content.ts";
@@ -25,7 +27,12 @@ export function readChatFile(file: File, pasted = false): Promise<ChatAttachment
           ...(!pasted && { name: file.name }),
           source: { type: "base64", media_type: mimeType, data },
         }));
-      } else resolve({ type: "file", name: file.name, data });
+      } else {
+        const attachment = { type: "file" as const, name: file.name, data };
+        const thumbnail = file.type === "application/pdf" || previewableDocument(attachment)
+          ? await documentThumbnail(data) : undefined;
+        resolve({ ...attachment, ...(thumbnail && { thumbnail }) });
+      }
     };
     reader.readAsDataURL(file);
   });
@@ -47,12 +54,8 @@ export async function withThumbnail(image: ImageContentBlock): Promise<ImageCont
     context.imageSmoothingQuality = "high";
     context.drawImage(preview, (preview.naturalWidth - side) / 2, (preview.naturalHeight - side) / 2,
       side, side, 0, 0, canvas.width, canvas.height);
-    for (const quality of [0.92, 0.78, 0.6]) {
-      const thumbnail = canvas.toDataURL("image/jpeg", quality).split(",")[1];
-      if (thumbnail && base64ByteLength(thumbnail) <= MAX_CHAT_THUMBNAIL_BYTES) {
-        return { ...image, thumbnail, thumbnailVersion: 2 };
-      }
-    }
+    const thumbnail = encodeThumbnail(canvas);
+    if (thumbnail) return { ...image, thumbnail, thumbnailVersion: 2 };
   } catch {
     // Keep the original attachment if the browser cannot decode its preview.
   }

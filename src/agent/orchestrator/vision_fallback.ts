@@ -14,7 +14,7 @@ import type {
 } from "../../core/image/content.ts";
 import type { MessageContent } from "../../core/image/content.ts";
 import { hasImages, normalizeContent } from "../../core/image/content.ts";
-import { fileContextText } from "../../core/image/chat_file_text.ts";
+import { fileContextText, modelChatContent } from "../../core/image/chat_file_text.ts";
 import type { LlmMessage, LlmProvider } from "../llm.ts";
 import type { HistoryEntry } from "./orchestrator_types.ts";
 import type { OrchestratorState } from "./orchestrator.ts";
@@ -32,7 +32,7 @@ function buildImageDescriptionMessage(
       { type: "image", source: image.source },
       {
         type: "text",
-        text: "Describe this image in detail. Be specific about what you see.",
+        text: "Describe this image in detail. Transcribe visible document text, tables and labels accurately.",
       },
     ],
   };
@@ -114,9 +114,8 @@ export async function orchestrateVisionFallback(
   signal: AbortSignal | undefined,
 ): Promise<string> {
   if (!state.visionProvider || typeof message === "string") return "";
-  if (!hasImages(message as readonly ContentBlock[])) return "";
-
-  const blocks = normalizeContent(message);
+  const blocks = normalizeContent(modelChatContent(message));
+  if (!hasImages(blocks)) return "";
   const images = blocks.filter(
     (b): b is ImageContentBlock => b.type === "image",
   );

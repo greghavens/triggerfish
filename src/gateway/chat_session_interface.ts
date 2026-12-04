@@ -263,5 +263,5 @@ export interface ChatSession {
    * to the wire format consumed by Tidepool clients.
    */
   loadChatHistory(): Promise<readonly ChatHistoryEntry[]>;
-  loadChatImage?(messageId: string, index: number): Promise<ImageContentBlock["source"] | undefined>;
+  loadChatPreviewSource?(messageId: string, index: number): Promise<ImageContentBlock["source"] | undefined>;
 }
