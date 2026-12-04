@@ -191,6 +191,7 @@
   .caret.expanded { transform: rotate(45deg); }
 
   .nav-children {
+    padding-block-start: var(--space-2);
     padding-inline: 22px var(--space-1);
     margin-bottom: var(--space-1);
   }

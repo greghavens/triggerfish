@@ -374,3 +374,21 @@ Deno.test("path classification: real absolute workspace path is not double-remap
   assertEquals(result.classification, "INTERNAL");
   assertEquals(result.source, "workspace");
 });
+
+Deno.test("Installed workspace searches retain the active partition level", async () => {
+  const root = await Deno.makeTempDir();
+  const {resolvePathClassification} = await import("../../../src/core/security/path_classification_rules.ts");
+  try {
+    const paths = makeWorkspacePaths(join(root,".triggerfish","workspaces","chat"));
+    await Deno.mkdir(paths.internalPath,{recursive:true});
+    const configDir = join(root,".triggerfish","data");
+    await Deno.mkdir(configDir);
+    await Deno.symlink(configDir,join(paths.internalPath,"alias"));
+    const classify = (path:string) => resolvePathClassification(path,root,makeConfig(),paths).classification;
+    assertEquals(classify(paths.internalPath),"INTERNAL");
+    assertEquals(classify(join(paths.internalPath,"note.txt")),"INTERNAL");
+    assertEquals(classify(join(paths.internalPath,"SPINE.md")),"RESTRICTED");
+    assertEquals(classify(join(paths.internalPath,"alias","child")),"RESTRICTED");
+    assertEquals(classify(configDir),"RESTRICTED");
+  } finally {await Deno.remove(root,{recursive:true});}
+});

@@ -8,13 +8,27 @@
  * @module
  */
 
-import type { ClassificationLevel } from "../core/types/classification.ts";
+import {
+  type ClassificationLevel,
+  maxClassification,
+  parseClassification,
+} from "../core/types/classification.ts";
 import type { ToolDefinition } from "../core/types/tool.ts";
 import type { RegisteredPlugin } from "./types.ts";
 import { createLogger } from "../core/logger/logger.ts";
 import { fenceExternalMetadata } from "../core/security/mod.ts";
 
 const log = createLogger("plugin-registry");
+
+/** A configured plugin floor can raise the classification declared by its manifest. */
+export function pluginClassification(
+  declared: ClassificationLevel,
+  configured?: unknown,
+) {
+  if (configured === undefined) return declared;
+  const result = parseClassification(String(configured));
+  return result.ok ? maxClassification(declared, result.value) : "RESTRICTED";
+}
 
 /** Plugin registry holding loaded, validated, and initialized plugins. */
 export interface PluginRegistry {
@@ -110,7 +124,7 @@ export function createPluginRegistry(): PluginRegistry {
         const manifest = plugin.loaded.exports.manifest;
         classifications.set(
           `plugin_${manifest.name}_`,
-          manifest.classification,
+          plugin.classification ?? manifest.classification,
         );
       }
       return classifications;

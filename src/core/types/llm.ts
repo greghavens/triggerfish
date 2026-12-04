@@ -87,6 +87,7 @@ export interface LlmStreamChunk {
  * Implementations exist per provider (Anthropic, OpenAI, Google, Local, OpenRouter, ZenMux).
  */
 export interface LlmProvider {
+  generateImage?(prompt: string, sessionId: string, signal?: AbortSignal): Promise<import("../image/generated_image.ts").GeneratedImage>;
   /** Provider name identifier. */
   readonly name: string;
   /** Whether this provider supports streaming responses. */
@@ -150,7 +151,7 @@ export interface LlmProviderRegistry {
   /** Install a validated provider configuration for subsequent turns. */
   replaceConfiguration?(replacement: LlmProviderRegistry): void;
   setSystemOne?(provider: import("./system_one.ts").SystemOneProvider | undefined): void;
-  getSystemOne?(): import("./system_one.ts").SystemOneProvider | undefined;
+  getSystemOne?(level?: ClassificationLevel): import("./system_one.ts").SystemOneProvider | undefined;
   setPublicCompactionModel?(provider: LlmProvider): void;
   getPublicCompactionModel?(): LlmProvider | undefined;
   /** Set the default provider by name. The provider must already be registered. */

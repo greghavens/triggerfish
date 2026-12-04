@@ -75,6 +75,7 @@ export type ChatEvent =
   }
   | {
     readonly type: "response";
+    readonly generatedImageId?: string;
     readonly text: string;
     readonly taint?: ClassificationLevel;
     readonly sentinelRecheckCommand?: string;
@@ -177,6 +178,7 @@ export type ChatEvent =
     /** Optional human-readable hint for the user. */
     readonly hint?: string;
   }
+  | { readonly type: "trigger_context_added"; readonly entry: ChatHistoryWireEntry }
   /** Server → client: a trigger/scheduler notification delivered to the owner. */
   | { readonly type: "notification"; readonly message: string }
   /** Server → client: a trigger produced actionable output; prompt user to add to context. */
@@ -211,6 +213,9 @@ export type ChatEvent =
 
 /** Single entry in the chat_history wire event. */
 export interface ChatHistoryWireEntry {
+  readonly generatedImageId?: string;
+  readonly triggerSource?: string;
+  readonly messageId?: string;
   readonly fileChanges?: readonly ChatFileChange[];
   readonly role: "user" | "assistant";
   readonly text: string;
@@ -227,6 +232,7 @@ export type ChatClientMessage =
   | {
     readonly type: "message";
     readonly content: MessageContent;
+    readonly selectedOutput?: string;
     readonly supportsOwnerQuestions?: boolean;
     readonly streamReplies?: boolean;
   }

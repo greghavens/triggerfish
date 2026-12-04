@@ -462,6 +462,13 @@ async function handleToolCallsIteration(
     return { ok: false, error: "The protected tool batch failed." };
   }
   if (!batchResult.ok) return batchResult;
+  const generation = ctx.state.imageGeneration;
+  if (generation?.pending) {
+    if (!batchResult.value.bumpersBlocked && batchResult.value.results.some(result =>
+      result.toolName === "generate_image" && !result.blocked && result.content.includes("Image generated for inline delivery.")
+    )) generation.accepted = generation.pending;
+    delete generation.pending;
+  }
   if (ctx.discovery.offered) {
     for (const result of batchResult.value.results) {
       if (result.toolName !== "search_tools" || result.blocked) continue;
@@ -608,6 +615,13 @@ function emitToolCallParseResult(
   });
 }
 
+/** Run a decided action through the normal tool policy, persistence and history pipeline. */
+export function dispatchDecisionTool(ctx: AgentLoopContext, tools: readonly ToolDefinition[], iteration: number, call: ParsedToolCall & {id:string}) {
+  return handleToolCallsIteration(ctx, {iteration,tools,parsedCalls:[call],completion:{
+    content:"",toolCalls:[{id:call.id,type:"function",function:{name:call.name,arguments:JSON.stringify(call.args)}}],
+  }});
+}
+
 /** Parse tool calls from LLM output and dispatch to appropriate handler. */
 export async function dispatchIterationOutcome(
   ctx: AgentLoopContext,
@@ -646,6 +660,12 @@ export async function dispatchIterationOutcome(
       };
     }
     return { action: "return", result: toolResult };
+  }
+  if (ctx.state.imageGeneration?.accepted && parsedCalls.length === 1 && parsedCalls[0].name === "generate_image") {
+    const result = await deliverFinalResponse("", { content: "Generated an inline image." }, false, 0,
+      ctx.state, ctx.session, ctx.history, ctx.targetClassification, ctx.tokens,
+      !ctx.toolPersistence && !ctx.state.sourceBoundTurn?.active, ctx.signal);
+    if (result) return {action: "return", result};
   }
   return { action: "continue" };
 }

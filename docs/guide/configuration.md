@@ -710,9 +710,9 @@ providers:
 
 A direct TypeSafe connection also accepts `TYPESAFE_API_KEY`. To use another System One-compatible service, set `provider` to its configured provider name and supply its full POST URL in `models.providers.<name>.endpoint` and token in `apiKey`.
 
-The managed browser can click, fill a field, or select an option by control description. Context compaction can keep relevant tool calls and results verbatim. The bundled jev-no-bullshit reviewer checks proposed replies against recorded actions and can request one revision per turn. It requires Python 3.10 or later. Set `plugins.jev-no-bullshit.enabled: false` to disable review independently.
+For an owner’s browser task, System One can choose the next action from controls on the current page and execute it through the managed browser tools. A single request such as “Click the Save button” uses one control decision. For a sequence, start with “Use the browser to” and quote any text to enter. The ordinary model handles requests that need planning beyond the available browser actions. Context compaction can keep relevant tool calls and results verbatim. The bundled jev-no-bullshit reviewer checks proposed replies against recorded actions and can request one revision per turn. It requires Python 3.10 or later. Set `plugins.jev-no-bullshit.enabled: false` to disable review independently.
 
-These auxiliary requests use unconstrained PUBLIC sessions. Explicit classification routes take precedence. Plugins can declare `systemOne: true` in their manifest and use the third argument of their tool executor, `askSystemOne(state, questions)`, when the host supplies it.
+System One is available at every session classification by default. Requests retain the session classification and respect explicit backend or exact-model restrictions. Plugins can declare `systemOne: true` in their manifest and use the third argument of their tool executor, `askSystemOne(state, questions)`, when the host supplies it.
 
 ## Project configuration
 

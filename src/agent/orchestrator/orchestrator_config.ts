@@ -85,6 +85,7 @@ export interface OrchestratorConfig {
    * the foundation — these sections layer platform behaviour on top.
    */
   readonly systemPromptSections?: readonly string[];
+  readonly readChatResults?: () => Promise<import("../../core/conversation/chat_results.ts").ChatResults | undefined>;
   readonly getOfferedToolPrompt?: (offered: ReadonlySet<string>) => string;
   /**
    * Maximum character budget for tool responses.
@@ -142,6 +143,7 @@ export interface OrchestratorConfig {
   /** Path classifier for filesystem tool security checks. */
   readonly pathClassifier?: PathClassifier;
   /** Returns the workspace root path for shell command classification. */
+  readonly requestedSearchLocations?: readonly string[];
   readonly getWorkspacePath?: () => string | null;
   /** Domain classifier for URL-based tool security checks. Uses same infrastructure as pathClassifier. */
   readonly domainClassifier?: DomainClassifier;

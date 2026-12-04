@@ -153,6 +153,7 @@ Deno.test({
               const bounds = node.getBoundingClientRect();
               return row.getAttribute("aria-controls") === node.id &&
                 row.getBoundingClientRect().bottom === bounds.top &&
+                node.querySelector(".destination")!.getBoundingClientRect().top - bounds.top === 8 &&
                 bounds.height > 0 && bounds.bottom <= next.getBoundingClientRect().top;
             }));
             await page.focus(row);
@@ -203,13 +204,23 @@ Deno.test({
       await page.waitForSelector(iframe, { hidden: true });
       await tools("tidepool_resize", { width_percent: 35 });
       await page.waitForSelector(iframe, { visible: true });
+      await tools("tidepool_render_html", { label:"Second", html:"<h1>Second</h1>" });
+      await page.waitForFunction(() => [...document.querySelectorAll<HTMLIFrameElement>(".canvas-frame")]
+        .some(f => f.getBoundingClientRect().width && f.srcdoc.includes("<h1>Second</h1>")));
+      await page.setViewport({width:2560,height:900});
+      await page.click('.session-panel .wide button[title="Counter"]');
+      await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('.wide button[title="Counter"]')?.getAttribute("aria-pressed") === "true");
+      assertEquals(await frame.$eval("button", (b) => [b.textContent,b.getBoundingClientRect().width > 0]), ["1",true]);
+      await page.focus('.session-panel .wide button[aria-label="Delete Second"]');
+      await page.keyboard.press("Enter");
+      await page.waitForSelector('.session-panel .wide button[title="Second"]',{hidden:true});
       const share = await page.$eval(
         "#canvas-owner",
         (slot) =>
           slot.getBoundingClientRect().width /
           slot.parentElement!.getBoundingClientRect().width,
       );
-      assert(Math.abs(share - 0.35) < 0.01);
+      assert(Math.abs(share - 0.5) < 0.01);
       assertEquals(await frame.$eval("button", (b) => b.textContent), "1");
     } finally {
       await browser.close();

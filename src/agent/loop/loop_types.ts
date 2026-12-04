@@ -14,7 +14,11 @@ import type {
 import type { SessionState } from "../../core/types/session.ts";
 import { socketPermitsOwnerTools } from "../../core/owner_socket.ts";
 import { isTerminalTool } from "../../core/terminal_tool.ts";
-import { extractText, hasImages, MAX_IMAGE_BYTES } from "../../core/image/content.ts";
+import {
+  extractText,
+  hasImages,
+  MAX_IMAGE_BYTES,
+} from "../../core/image/content.ts";
 import { modelChatContent } from "../../core/image/chat_file_text.ts";
 import type {
   HistoryEntry,
@@ -72,7 +76,68 @@ export function logFirstIterationDetails(
 
 /** Build the LLM messages array from system prompt and history. */
 export function imageModelRoute(provider: LlmProvider): string {
-  return JSON.stringify([provider.name, provider.model ?? "", provider.variant ?? ""]);
+  return JSON.stringify([
+    provider.name,
+    provider.model ?? "",
+    provider.variant ?? "",
+  ]);
+}
+
+export function projectCanvasHistory(
+  history: readonly HistoryEntry[],
+  activeUser?: HistoryEntry,
+  results?: import("../../core/conversation/chat_results.ts").ChatResults,
+): HistoryEntry[] {
+  const pagedReads = new Set<string>();
+  let previousTurn = true;
+  const hasPage = (page: string) =>
+    !previousTurn && results?.matchesPage?.(page) === true;
+  return history.map((entry) => {
+    if (entry === activeUser) previousTurn = false;
+    if (
+      entry.role === "tool" && pagedReads.has(entry.tool_call_id ?? "") &&
+      (typeof entry.content !== "string" || !hasPage(entry.content))
+    ) {
+      return { ...entry, content: "Earlier Canvas page." };
+    }
+    if (
+      entry.role === "user" && entry !== activeUser &&
+      typeof entry.content === "string" &&
+      entry.content.startsWith("[TOOL_RESULT ") &&
+      entry.content.includes('[TOOL_RESULT name="read_canvas_output"]')
+    ) {
+      return {
+        ...entry,
+        content: entry.content.replace(
+          /(\[TOOL_RESULT name="read_canvas_output"\]\n)([^\n]*)(\n\[\/TOOL_RESULT\])/g,
+          (all, start, page, end) =>
+            hasPage(page) ? all : start + "Earlier Canvas page." + end,
+        ),
+      };
+    }
+    if (entry.role !== "assistant" || !entry.tool_calls) return entry;
+    return {
+      ...entry,
+      tool_calls: entry.tool_calls.map((raw) => {
+        if (!raw || typeof raw !== "object") return raw;
+        const call = raw as {
+          id?: string;
+          name?: string;
+          function?: { name?: string };
+          input?: unknown;
+        };
+        const name = call.function?.name ?? call.name ?? "";
+        if (name === "read_canvas_output" && call.id) pagedReads.add(call.id);
+        if (
+          !name.startsWith("tidepool_render_") && name !== "tidepool_output" &&
+          name !== "tidepool_update"
+        ) return raw;
+        return call.function
+          ? { ...call, function: { ...call.function, arguments: "{}" } }
+          : { ...call, input: {} };
+      }),
+    };
+  });
 }
 
 export function buildLlmMessages(
@@ -80,32 +145,53 @@ export function buildLlmMessages(
   history: readonly HistoryEntry[],
   provider?: LlmProvider,
   activeUser?: HistoryEntry,
+  chatResults?: import("../../core/conversation/chat_results.ts").ChatResults,
+  canvasWorkspace = false,
 ): LlmMessage[] {
   const route = provider && imageModelRoute(provider);
   let remainingImageBytes = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
-  const messages = history.toReversed().map((item) => {
+  const committed = canvasWorkspace
+    ? projectCanvasHistory(history, activeUser, chatResults)
+    : history;
+  const messages = committed.toReversed().map((item) => {
     const { imageModelRoute: attachedRoute, ...fields } = item;
     const entry = fields.role === "user"
       ? { ...fields, content: modelChatContent(fields.content) }
       : fields;
-    if (!provider || entry.role !== "user" || typeof entry.content === "string" || !hasImages(entry.content)) return entry;
+    if (
+      !provider || entry.role !== "user" || typeof entry.content === "string" ||
+      !hasImages(entry.content)
+    ) return entry;
     const imageBytes = entry.content.reduce(
-      (total, block) => total + (block.type === "image" ? block.source.data.length : 0),
+      (total, block) =>
+        total + (block.type === "image" ? block.source.data.length : 0),
       0,
     );
     // The current attachment belongs to this turn. Historical attachments
     // follow only the same route, or Cloud, which can select a vision model.
-    if (item === activeUser ||
-      (imageBytes <= remainingImageBytes && (attachedRoute === route || provider.name === "triggerfish"))) {
+    if (
+      item === activeUser ||
+      (imageBytes <= remainingImageBytes &&
+        (attachedRoute === route || provider.name === "triggerfish"))
+    ) {
       remainingImageBytes -= imageBytes;
       return entry;
     }
     const text = extractText(entry.content);
     return {
       ...entry,
-      content: text ? text + "\n\n[Earlier image omitted for this model.]" : "[Earlier image omitted for this model.]",
+      content: text
+        ? text + "\n\n[Earlier image omitted for this model.]"
+        : "[Earlier image omitted for this model.]",
     };
   }).reverse();
+  if (chatResults) {
+    const position = activeUser ? history.indexOf(activeUser) : -1;
+    messages.splice(Math.max(0, position), 0, {
+      role: "user",
+      content: chatResults.content,
+    });
+  }
   return [{ role: "system", content: systemPrompt }, ...messages];
 }
 

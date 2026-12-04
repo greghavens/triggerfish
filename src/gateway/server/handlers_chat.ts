@@ -337,8 +337,8 @@ function handleChatSocketMessage(
       const {requestId} = msg;
       if(typeof requestId !== "string" || requestId.length > 64 || !authenticatedChatEndpoint()) return;
       const respond = (fields:object) => sendSafeWebSocket(socket,{type:"clipboard_result",requestId,...fields});
-      if(!chat.approveClipboardDraft) respond({message:"Clipboard classification unavailable."});
-      else void chat.approveClipboardDraft().then(respond,error=>respond({message:error instanceof Error ? error.message : "Clipboard approval failed."}));
+      if(!chat.approveInputDraft) respond({message:"Clipboard classification unavailable."});
+      else void chat.approveInputDraft().then(respond,error=>respond({message:error instanceof Error ? error.message : "Clipboard approval failed."}));
       return;
     }
     if (msg.type === "message") {

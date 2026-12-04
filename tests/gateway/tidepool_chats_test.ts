@@ -7,6 +7,7 @@ import { createMessageStore } from "../../src/core/conversation/mod.ts";
 import { namedConversations } from "../../src/core/named_records.ts";
 import { createPolicyEngine } from "../../src/core/policy/engine.ts";
 import { createHookRunner } from "../../src/core/policy/hooks/hooks.ts";
+import { configureChatIntake } from "../../src/core/security/chat_intake.ts";
 import { createMemoryStorage } from "../../src/core/storage/memory.ts";
 import type { LlmStreamChunk } from "../../src/core/types/llm.ts";
 import {
@@ -652,6 +653,18 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
         "$z$",
       );
       await page.waitForSelector('button[title="Send"]');
+      configureChatIntake(config, root);
+      const dialog = '[role="dialog"][aria-label="Input classification"]';
+      await page.$eval(".input-bar textarea", (textarea) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File(["document"], "copied.pdf", {type: "application/pdf"}));
+        textarea.dispatchEvent(new ClipboardEvent("paste", {bubbles: true, cancelable: true, clipboardData}));
+      });
+      await waitText(dialog, "from PUBLIC to CONFIDENTIAL");
+      assertEquals(await page.$(".draft-previews"), null);
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(dialog, {hidden: true});
+      assertEquals((await readNamedConversationContext(storage, legacy)).taint, "PUBLIC");
       await page.$eval(".input-bar textarea", (textarea, encoded) => {
         const transfer = new DataTransfer();
         transfer.items.add(new File(
@@ -664,6 +677,9 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
           bubbles: true, cancelable: true, clipboardData: transfer,
         }));
       }, pastedImage);
+      await waitText(dialog, "from PUBLIC to INTERNAL");
+      await page.locator(dialog + " button::-p-text(OK)").click();
+      await page.waitForSelector('.thread-panel .taint-badge[data-level="INTERNAL"]');
       await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".draft .attachment-thumbnail")?.naturalWidth);
       assertEquals(await page.$eval(".draft .attachment-thumbnail", (image) => {
         const style = getComputedStyle(image);
@@ -692,6 +708,10 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
         page.click('button[aria-label="Attach files"]'),
       ]);
       await chooser.accept([report]);
+      await waitText(dialog, "from INTERNAL to CONFIDENTIAL");
+      assertEquals(await page.$(".draft-previews"), null);
+      await page.locator(dialog + " button::-p-text(OK)").click();
+      await page.waitForSelector('.thread-panel .taint-badge[data-level="CONFIDENTIAL"]');
       await waitText(".draft-previews", "pond-notes.txt");
       await page.evaluate((encoded) => {
         const transfer = new DataTransfer();

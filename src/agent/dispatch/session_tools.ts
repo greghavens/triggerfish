@@ -1,3 +1,5 @@
+import { imageGenerationProvider } from "./image_generation.ts";
+import { isGeneratedImage } from "../../core/image/generated_image.ts";
 import { authorizedSystemOne } from "./system_one.ts";
 import {inspectFile} from "../../core/image/attachment_inspection.ts";
 /** Session-bound model-facing tools. Each registered callable owns its complete policy lifecycle. */
@@ -512,6 +514,30 @@ function sessionToolHandler(
   ctx: ToolRegistryContext,
 ): ToolExecutor | undefined {
   const state = ctx.orchestratorState;
+  if (name === "generate_image" && state.imageGeneration && !ctx.workerBoundary && !ctx.workflowStep && !ctx.projectedAuditArgs) {
+    const generation = state.imageGeneration;
+    return async (_tool, args, context) => {
+      const prompt = args.prompt;
+      if (typeof prompt !== "string" || !prompt.trim() || prompt.length > 4000) return "Image generation needs a description up to 4000 characters.";
+      if (generation.busy || generation.pending || generation.accepted) return "An image was already requested this turn.";
+      const route = () => imageGenerationProvider(state.config.providerRegistry, state.config.getSessionTaint?.() ?? ctx.session.taint);
+      const provider = route();
+      if (!provider?.generateImage) return "Image generation is unavailable on the current model route.";
+      generation.busy = true;
+      try {
+        const image = await provider.generateImage(prompt, ctx.sessionKey, context?.signal);
+        if (context?.signal?.aborted || context?.isDispatchCurrent?.() === false || provider !== route() || !isGeneratedImage(image)) return "The generated image is unavailable.";
+        generation.pending = image;
+        return "Image generated for inline delivery.";
+      } finally {
+        generation.busy = false;
+      }
+    };
+  }
+  if (name === "read_canvas_output" && state.config.readChatResults) {
+    const load = state.config.readChatResults;
+    return async (_tool,args) => (await load())?.read?.(args) ?? "Output unavailable or already included in context.";
+  }
   if(name==="read_attachment") {
     return async (_tool,args)=>{
       const history=state.histories.get(ctx.sessionKey);

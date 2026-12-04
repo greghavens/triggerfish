@@ -530,11 +530,12 @@ Deno.test("TidePoolTools: clear sends canvas_clear message", () => {
 
 Deno.test("getTidepoolToolDefinitions: returns Canvas tools with correct names", () => {
   const defs = getTidepoolToolDefinitions();
-  assertEquals(defs.length, 6);
+  assertEquals(defs.length, 7);
   const names = defs.map((d) => d.name);
   assert(names.includes("tidepool_render_component"));
   assert(names.includes("tidepool_render_html"));
   assert(names.includes("tidepool_render_file"));
+  assert(names.includes("tidepool_output"));
   assert(names.includes("tidepool_update"));
   assert(names.includes("tidepool_resize"));
   assert(names.includes("tidepool_clear"));

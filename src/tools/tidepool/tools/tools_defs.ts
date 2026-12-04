@@ -123,6 +123,20 @@ function buildClearDef(): ToolDefinition {
 /** Get Tidepool A2UI tool definitions for the agent orchestrator. */
 export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
   return [
+    {
+      name: "tidepool_output",
+      description: "Manage an exact saved Canvas output in this chat. For a revision, update the existing ID. List gives active and deleted IDs and restorable version numbers.",
+      parameters: {
+        action: { type: "string", enum: ["list","update","delete","restore"], description: "Operation", required: true },
+        id: { type:"string", description:"Output ID for update, delete or restore" },
+        old_text: {type:"string",description:"Exact, unique HTML passage to replace"},
+        new_text: {type:"string",description:"Replacement for old_text"},
+        html: {type:"string",description:"Entire replacement HTML if a targeted edit is unsuitable"},
+        tree: {type:"object",description:"Replacement component tree"},
+        data: {type:"string",description:"Replacement file bytes in base64"},
+        version: {type:"number",description:"Version to restore, defaulting to the most recent saved version"},
+      },
+    },
     buildRenderComponentDef(),
     buildRenderHtmlDef(),
     buildRenderFileDef(),
@@ -147,7 +161,7 @@ export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
 /** System prompt section explaining Tidepool canvas tools to the LLM. */
 export const TIDEPOOL_SYSTEM_PROMPT = `## Tidepool Canvas
 
-Use the Canvas for playable games, interactive apps, and simulations the owner asks to see or use here. Render a working self-contained HTML app with inline JavaScript for interactions. Use the render result to report whether the chat window loaded it.
+For image generation, call generate_image to return an image inline. If it is unavailable or fails, say so. Use SVG or HTML illustrations only when the user asks for that format.\n\nUse the Canvas for playable games, interactive apps, and simulations the owner asks to see or use here. Render a working self-contained HTML app with inline JavaScript for interactions. Use the render result to report whether the chat window loaded it.
 
 ### Tools
 - **tidepool_render_component** — Structured UI (cards, tables, charts, forms, images, markdown, layouts)
@@ -163,7 +177,8 @@ Use the Canvas for playable games, interactive apps, and simulations the owner a
 - image: { src, alt? } | markdown: { content } | layout: { direction: "row"|"column" } + children
 
 ### Rules
-- Call ONE render tool per request, then respond to the user. Never call render tools multiple times for the same content.
+- Use tidepool_output with the existing ID to revise, remove or restore a saved item. For a targeted HTML fix use old_text and new_text.
+- To create a new item, call ONE render tool per request, then respond to the user. Never call render tools multiple times for the same content.
 - Raw HTML owns its full Canvas viewport. Set foreground and background together for readable contrast. Start at the available edge and use the available width unless the requested design calls for a narrower layout.
 - If Tidepool is not connected, fall back to text output.`;
 

@@ -4,6 +4,9 @@
 
 import { onTopic, send } from "./websocket.svelte.js";
 
+import { openChat, OWNER_CHAT } from "./chats.svelte.js";
+import { navigateTo } from "./nav.svelte.js";
+
 export type ModalKind = "secret" | "credential" | "trigger" | "confirm" | null;
 
 /** Current modal kind. */
@@ -141,6 +144,10 @@ export function submitCredential(
 
 /** Submit trigger response. */
 export function submitTrigger(accepted: boolean): void {
+  if (accepted) {
+    openChat(OWNER_CHAT);
+    navigateTo("chat");
+  }
   send({
     type: "trigger_prompt_response",
     source: _triggerSource,

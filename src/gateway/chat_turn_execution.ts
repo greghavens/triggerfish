@@ -22,7 +22,10 @@ import type {
 } from "../agent/orchestrator/orchestrator.ts";
 import type { SessionState } from "../core/types/session.ts";
 import { updateTaint } from "../core/types/session.ts";
-import type { ClassificationLevel } from "../core/types/classification.ts";
+import {
+  canFlowTo,
+  type ClassificationLevel,
+} from "../core/types/classification.ts";
 import type { MessageContent } from "../core/image/content.ts";
 import type { ChannelAdapter, ChannelMessage } from "../channels/types.ts";
 import type { UserSessionManager } from "../channels/user_sessions.ts";
@@ -216,7 +219,11 @@ export async function orchestrateOwnerAgentTurn(
   },
   refreshCommittedHistory?: ProcessMessageOptions["refreshCommittedHistory"],
   onReplyChunk?: ProcessMessageOptions["onReplyChunk"],
-  admit?: () => Promise<void>,
+  input?: {
+    admit?: () => void | Promise<void>;
+    readChatResults?: () => Promise<import("../core/conversation/chat_results.ts").ChatResults | undefined>;
+    triggerInput?: ProcessMessageOptions["triggerInput"];
+  },
 ): Promise<void> {
   const release = await acquireTurnMutex(state);
   state.ownerCompactionActive = !recovery &&
@@ -231,7 +238,7 @@ export async function orchestrateOwnerAgentTurn(
   state.activeSessionId = state.ownerSessionId;
   let trace: ReturnType<typeof openExecutionTraces> | undefined;
   try {
-    await admit?.();
+    await input?.admit?.();
     const owner = getSession();
     const scope: ExecutionTraceScope | undefined = recovery?.tracePath
       ? {
@@ -259,7 +266,7 @@ export async function orchestrateOwnerAgentTurn(
       message: content,
       targetClassification,
       signal,
-      ...(!recovery && { refreshCommittedHistory, onReplyChunk }),
+      ...(!recovery && { refreshCommittedHistory, onReplyChunk, readChatResults: input?.readChatResults, triggerInput: input?.triggerInput }),
       ...(scope && trace && {
         onToolDispatchOutcome: (entry: ToolDispatchOutcome) =>
           trace?.appendNext(scope, entry, entry.approvedPayload),
@@ -346,40 +353,52 @@ export async function orchestrateNonOwnerAgentTurn(
   const senderId = msg.senderId ?? "";
   const effectiveSenderId = senderId || "unknown";
   const userSessions = channelState.userSessions;
-  const userSession = userSessions.getOrCreate(channelType, effectiveSenderId);
   const userCls = userSessions.getClassification(effectiveSenderId);
-  const sendEvent = buildSendEvent(
-    channelState.adapter,
-    channelState.channelName,
-    msg,
-  );
-
+  const group = msg.isGroup && msg.groupId
+    ? msg.groupClassification
+    : undefined;
+  if (group && !canFlowTo(group, userCls)) return;
+  const target = group ?? userCls;
+  // A classified group has its own audience and conversation history.
+  const conversation = group
+    ? JSON.stringify([channelType, msg.groupId])
+    : channelType;
   const release = await acquireTurnMutex(state);
+  const userSession = userSessions.getOrCreate(conversation, effectiveSenderId);
   const userSessionId = userSession.id as string;
   const taintedSession = updateTaint(
     userSession,
-    userCls,
-    `Non-owner classification: ${userCls}`,
+    target,
+    `Non-owner classification: ${target}`,
   );
   log.warn("Non-owner taint applied", {
     operation: "updateTaint",
     sessionId: userSessionId,
-    classification: userCls,
+    classification: target,
     resultTaint: taintedSession.taint,
   });
   state.sessionStates.set(userSessionId, taintedSession);
+  const sendEvent = buildSendEvent(
+    channelState.adapter,
+    channelState.channelName,
+    msg,
+    () =>
+      !group ||
+      canFlowTo(
+        state.sessionStates.get(userSessionId)?.taint ?? "RESTRICTED",
+        group,
+      ),
+  );
   state.activeSend = sendEvent;
   state.activeSessionId = userSessionId;
-  state.activeNonOwnerCeiling = resolveNonOwnerCeiling(
-    userSessions,
-    effectiveSenderId,
-  );
+  state.activeNonOwnerCeiling =
+    userSessions.hasExplicitClassification(effectiveSenderId) ? target : null;
 
   try {
     const result = await orchestrator.executeAgentTurn({
       session: taintedSession,
       message: msg.content,
-      targetClassification: userCls,
+      targetClassification: target,
       signal,
     });
     if (!result.ok && !signal?.aborted) {
@@ -391,7 +410,7 @@ export async function orchestrateNonOwnerAgentTurn(
     persistNonOwnerSession(
       state,
       userSessions,
-      channelType,
+      conversation,
       effectiveSenderId,
       userSessionId,
     );

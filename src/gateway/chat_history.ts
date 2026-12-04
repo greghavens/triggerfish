@@ -29,8 +29,13 @@ function mapRecordToHistoryEntry(
   // for trace export. Rendering them produces blank chat bubbles.
   if (record.tool_calls && record.tool_calls.length > 0) return null;
   const attachments = chatAttachments(record.multimodal_content ?? record.content, record.message_id);
+  // Older trigger turns stored the formatted result without source metadata.
+  const triggerSource = record.role === "user" && (record.triggerSource ??
+    /^\[Trigger output loaded into context\]\nSource: ([^\n]+)\nClassification: (?:PUBLIC|INTERNAL|CONFIDENTIAL|RESTRICTED)\nFired at: /.exec(record.content)?.[1]);
   return {
+    ...(triggerSource && { triggerSource, messageId: record.message_id }),
     role: record.role,
+    ...(record.role === "assistant" && record.generatedImage && {generatedImageId: record.message_id}),
     text: record.content,
     ...(attachments.length && { attachments }),
     taint: record.classification,
@@ -46,7 +51,9 @@ export async function loadChatPreviewSource(
   index: number,
 ) {
   const records = await messageStore.loadActive(sessionId);
-  const record = records.find((entry) => entry.role === "user" && entry.message_id === messageId);
+  const record = records.find((entry) => entry.message_id === messageId);
+  if (record?.role === "assistant" && record.generatedImage && index === 0) return {type: "base64" as const, ...record.generatedImage};
+  if (record?.role !== "user") return;
   const block = record?.multimodal_content?.[index];
   if (!block || block.type === "text" || attachmentBytes(block) > MAX_IMAGE_BYTES) return;
   if (block.type === "image") return block.source;

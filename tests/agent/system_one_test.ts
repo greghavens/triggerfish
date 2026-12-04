@@ -19,14 +19,29 @@ Deno.test("Gateway automatically selects ARC decisions, preserves snapshots and 
   const registry = createProviderRegistry();
   loadProvidersFromConfig(models, registry);
   const live = registry.snapshotForTurn!();
-  assertEquals(sessionSystemOne(live, "PUBLIC")?.model, "arc-decisions-0.1");
-  assertEquals(sessionSystemOne(live, "INTERNAL"), undefined);
+  for (
+    const level of ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const
+  ) {
+    assertEquals(sessionSystemOne(live, level)?.model, "arc-decisions-0.1");
+  }
   assertEquals(
     sessionSystemOne({ ...live, requireExactClassification: true }, "PUBLIC"),
     undefined,
   );
   live.registerClassificationOverride("PUBLIC", live.getDefault()!);
-  assertEquals(sessionSystemOne(live, "PUBLIC"), undefined);
+  assertEquals(sessionSystemOne(live, "PUBLIC")?.name, "triggerfish");
+  live.registerClassificationOverride("RESTRICTED", {
+    ...live.getDefault()!,
+    name: "local",
+  });
+  assertEquals(sessionSystemOne(live, "RESTRICTED"), undefined);
+  assertEquals(
+    resolveSystemOne({
+      ...models,
+      live_route_allowlists: { PUBLIC: ["local"] },
+    })?.name,
+    "triggerfish",
+  );
   assertEquals(
     resolveSystemOne({ ...models, system_one: { enabled: false } }),
     undefined,
@@ -234,4 +249,136 @@ Deno.test("normal chat reviews a candidate reply and publishes the corrected ans
   assertEquals(checks, 1);
   assertEquals(completions, 2);
   assertEquals(published, [revised]);
+});
+
+Deno.test("browser decisions replace both chat planning and chat wrap-up at INTERNAL", async () => {
+  const { createOrchestrator } = await import(
+    "../../src/agent/orchestrator/orchestrator.ts"
+  );
+  const { createPolicyEngine } = await import(
+    "../../src/core/policy/engine.ts"
+  );
+  const { createHookRunner } = await import(
+    "../../src/core/policy/hooks/hooks.ts"
+  );
+  const { createSession } = await import("../../src/core/types/session.ts");
+  const { buildBrowserToolDefinitions } = await import(
+    "../../src/tools/browser/executor/tools_defs.ts"
+  );
+  const registry = createProviderRegistry();
+  let chatCalls = 0, decisions = 0, clicks = 0;
+  registry.register({
+    name: "chat",
+    supportsStreaming: false,
+    complete() {
+      chatCalls++;
+      return Promise.resolve({
+        content: "ordinary chat",
+        toolCalls: [],
+        usage: { inputTokens: 1, outputTokens: 1 },
+      });
+    },
+  });
+  registry.setDefault("chat");
+  registry.setSystemOne!({
+    name: "decisions",
+    model: "test",
+    ask(_state, qs) {
+      decisions++;
+      const q = qs.next;
+      if (q.type !== "choice") throw new Error("Expected browser choice");
+      const choice = clicks && !q.criteria.save
+        ? "done"
+        : Object.keys(q.criteria).find((k) => q.criteria[k] === "Click Save")!;
+      return Promise.resolve({
+        answers: {
+          next: {
+            type: "choice",
+            choice,
+            confidence: 1,
+            probabilities: { [choice]: 1 },
+          },
+        },
+      });
+    },
+  });
+  const policy = createHookRunner(createPolicyEngine());
+  const levels: unknown[] = [];
+  const agent = createOrchestrator({
+    providerRegistry: registry,
+    hookRunner: {
+      ...policy,
+      evaluateHook(hook, context) {
+        if (hook === "PRE_OUTPUT" && context.input.operation === "system_one") {
+          levels.push([
+            context.session.taint,
+            context.input.target_classification,
+          ]);
+        }
+        return policy.evaluateHook(hook, context);
+      },
+    },
+    isOwnerSession: () => true,
+    getSessionTaint: () => "INTERNAL",
+    captureBrowserSession: () => ({ current: () => true, scope: {} }),
+    tools: buildBrowserToolDefinitions(),
+    async toolExecutor(name, args, context) {
+      if (name === "browser_snapshot") {
+        return JSON.stringify({
+          url: "https://example.com",
+          text: "Settings",
+          controls: [{ kind: "click", id: "ref1", label: "Save" }],
+        });
+      }
+      assertEquals(name, "browser_click");
+      if (args.target) {
+        const picked = await context!.askSystemOne!({ target: args.target }, {
+          next: {
+            type: "choice",
+            instructions: "Select the control",
+            criteria: { save: "Click Save", none: "No match" },
+          },
+        });
+        assertEquals(
+          "choice" in picked.answers.next && picked.answers.next.choice,
+          "save",
+        );
+        return "Clicked: Save";
+      }
+      if (args.selector === "#save") return "Clicked: #save";
+      assertEquals(args.control, "ref1");
+      clicks++;
+      return "Clicked: selected control";
+    },
+  });
+  const session = createSession({
+    userId: "owner" as import("../../src/core/types/session.ts").UserId,
+    channelId: "chat" as import("../../src/core/types/session.ts").ChannelId,
+  });
+  const result = await agent.executeAgentTurn({
+    session,
+    message: "Use the browser to save my settings.",
+    targetClassification: "INTERNAL",
+  });
+  assertEquals(result.ok && result.value.response, "Click Save");
+  assertEquals(clicks, 1);
+  assertEquals(chatCalls, 0);
+  assertEquals(decisions, 2);
+  assertEquals(levels, [["INTERNAL", "INTERNAL"], ["INTERNAL", "INTERNAL"]]);
+  for (
+    const [message, expected, count] of [[
+      "Click the Save button",
+      "Clicked: Save",
+      3,
+    ], ["Click #save", "Clicked: #save", 3]] as const
+  ) {
+    const reply = await agent.executeAgentTurn({
+      session,
+      message,
+      targetClassification: "INTERNAL",
+    });
+    assertEquals(reply.ok && reply.value.response, expected);
+    assertEquals(decisions, count);
+    assertEquals(chatCalls, 0);
+  }
 });

@@ -41,6 +41,7 @@ export interface RenderFileOptions {
 /** A2UI tools interface for agent interaction with the Tide Pool canvas. */
 export interface TidePoolTools {
   resize(widthPercent: number): void;
+  manageCanvasOutput?(input: Record<string, unknown>): Promise<string>;
   confirmDisplay?(id: string): Promise<boolean>;
   /** Render a component tree in the canvas, broadcasting to all clients. */
   renderComponent(label: string, tree: ComponentTree): Result<string, string>;
@@ -189,12 +190,13 @@ export function applyComponentUpdate(
  * @param host The A2UI WebSocket host to send canvas messages through
  */
 export function createTidePoolTools(
-  host: Pick<A2UIHost, "sendCanvas" | "waitForCanvasDisplay">,
+  host: Pick<A2UIHost, "sendCanvas" | "waitForCanvasDisplay" | "manageCanvasOutput" | "getCanvasTree">,
   initialTree: ComponentTree | null = null,
 ): TidePoolTools {
   let currentTree = initialTree;
 
   return {
+    manageCanvasOutput: host.manageCanvasOutput,
     resize(widthPercent) {
       host.sendCanvas({ type: "canvas_resize", widthPercent });
     },
@@ -211,6 +213,7 @@ export function createTidePoolTools(
       return sendRenderFile(host, label, options);
     },
     update(componentId, props) {
+      if (host.getCanvasTree) currentTree = host.getCanvasTree();
       if (!currentTree) {
         return { ok: false, error: "No tree rendered yet" };
       }

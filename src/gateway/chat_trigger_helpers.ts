@@ -38,6 +38,7 @@ export function formatTriggerOutput(result: TriggerResult): string {
 /** Options for accepting a trigger result into the chat session. */
 export interface AcceptTriggerOptions {
   readonly source: string;
+  readonly readChatResults?: () => Promise<import("../core/conversation/chat_results.ts").ChatResults | undefined>;
   readonly config: ChatSessionConfig;
   readonly state: ChatSessionMutableState;
   readonly orchestrator: Orchestrator;
@@ -91,31 +92,6 @@ export async function acceptTriggerResult(
       return;
     }
 
-    const currentTaint = config.getSessionTaint?.() ??
-      "PUBLIC" as ClassificationLevel;
-
-    if (!canFlowTo(currentTaint, result.classification)) {
-      resetSessionForWriteDown(
-        config,
-        orchestrator,
-        getSession,
-        source,
-        currentTaint,
-        result.classification,
-      );
-    } else if (!canFlowTo(result.classification, currentTaint)) {
-      chatLog.warn("Trigger prompt escalating session taint", {
-        operation: "acceptTriggerResult",
-        source,
-        from: currentTaint,
-        to: result.classification,
-      });
-      config.escalateTaint?.(
-        result.classification,
-        `trigger prompt: ${source}`,
-      );
-    }
-
     const formatted = formatTriggerOutput(result);
     await orchestrateOwnerAgentTurn(
       state,
@@ -124,6 +100,52 @@ export async function acceptTriggerResult(
       formatted,
       opts.ownerTargetClassification,
       sendEvent,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        readChatResults: opts.readChatResults,
+        admit() {
+          const currentTaint = config.getSessionTaint?.() ?? getSession().taint;
+
+          if (!canFlowTo(currentTaint, result.classification)) {
+            resetSessionForWriteDown(
+              config,
+              orchestrator,
+              getSession,
+              source,
+              currentTaint,
+              result.classification,
+            );
+            state.ownerSessionId = getSession().id;
+            state.activeSessionId = state.ownerSessionId;
+            state.sessionStates.set(state.ownerSessionId, getSession());
+          }
+          if (
+            !canFlowTo(
+              result.classification,
+              config.getSessionTaint?.() ?? getSession().taint,
+            )
+          ) {
+            chatLog.warn("Trigger prompt escalating session taint", {
+              operation: "acceptTriggerResult",
+              source,
+              from: currentTaint,
+              to: result.classification,
+            });
+            config.escalateTaint?.(
+              result.classification,
+              `trigger prompt: ${source}`,
+            );
+          }
+        },
+        triggerInput: {
+          source,
+          onAccepted: (entry) =>
+            sendEvent({ type: "trigger_context_added", entry }),
+        },
+      },
     );
   } catch (err: unknown) {
     chatLog.error("Trigger prompt accept failed", {

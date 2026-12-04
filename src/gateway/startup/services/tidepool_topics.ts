@@ -1,3 +1,7 @@
+import {
+  resolvePluginsRoot,
+  scanPluginsDirectory,
+} from "../../../plugin/loader.ts";
 import { editableSourceSettings } from "./source_settings.ts";
 import { createModelManagement } from "./model_management.ts";
 import type { ChatSession } from "../../chat_session_interface.ts";
@@ -66,6 +70,7 @@ export function registerTidepoolTopicHandlers(
   readWorkerNarrative?: ChatSession["readSentinelWorkerNarrative"],
   runSavedWorkflow?: ChatSession["runSavedWorkflow"],
   readCaseEvidence?: ChatSession["readSentinelCaseEvidence"],
+  catalog?: Pick<ChatSession, "readTidepoolToolCatalog" | "knownChannelUsers">,
 ): void {
   tidepoolHost.registerTopicHandler(
     "sentinel",
@@ -93,7 +98,13 @@ export function registerTidepoolTopicHandlers(
   registerHealthHandler(tidepoolHost, coreInfra, bootstrap);
   registerAgentsHandler(tidepoolHost, coreInfra, toolInfra);
   registerMemoryHandler(tidepoolHost, toolInfra);
-  registerSettingsHandler(tidepoolHost, bootstrap, coreInfra);
+  registerSettingsHandler(
+    tidepoolHost,
+    bootstrap,
+    coreInfra,
+    toolInfra,
+    catalog,
+  );
   registerWorkflowsHandler(tidepoolHost, {
     storage: coreInfra.storage,
     factory: coreInfra.factory,
@@ -175,18 +186,64 @@ function registerMemoryHandler(
   );
 }
 
-/** Wire settings topic with read-only config handler. */
+/** Wire the classification editor to the registered channels, contacts, tools, and plugins. */
 function registerSettingsHandler(
   tidepoolHost: Awaited<ReturnType<typeof startTidepoolHost>>,
   bootstrap: BootstrapResult,
   core: CoreInfraResult,
+  tools: ToolInfraResult,
+  catalog?: Pick<ChatSession, "readTidepoolToolCatalog" | "knownChannelUsers">,
 ): void {
   const configHandler = createTidepoolConfigHandler(
     bootstrap.config as unknown as Record<string, unknown>,
   );
   tidepoolHost.registerTopicHandler(
     "settings",
-    createSettingsTopicDispatcher(editableSourceSettings(configHandler, bootstrap.config, bootstrap.baseDir, core.fsPathMap)),
+    createSettingsTopicDispatcher(
+      editableSourceSettings(
+        configHandler,
+        bootstrap.config,
+        bootstrap.baseDir,
+        core.fsPathMap,
+        async () => ({
+          tools: [
+            ...(catalog?.readTidepoolToolCatalog?.() ?? []),
+            ...tools.pluginRegistry.getToolDefinitions(),
+          ].map((tool) => tool.name),
+          integrations: Object.entries(tools.serviceAvailability).filter((
+            [, available],
+          ) => available).map(([name]) => name),
+          channels: Object.fromEntries(
+            Array.from(
+              tools.channelAdapters,
+              ([name, channel]) => [name, channel.classification],
+            ),
+          ),
+          installedPlugins: await scanPluginsDirectory(resolvePluginsRoot()),
+          plugins: Object.fromEntries(
+            tools.pluginRegistry.getAllPlugins().map(
+              (plugin) => [
+                plugin.loaded.exports.manifest.name,
+                plugin.loaded.exports.manifest.classification,
+              ],
+            ),
+          ),
+          contacts: Object.fromEntries(
+            await Promise.all(
+              Object.keys(bootstrap.config.channels).map(async (channel) => [
+                channel,
+                [
+                  ...new Set([
+                    ...(catalog?.knownChannelUsers?.(channel) ?? []),
+                    ...await core.pairingService.getLinkedUsers(channel),
+                  ]),
+                ].sort(),
+              ]),
+            ),
+          ),
+        }),
+      ),
+    ),
   );
 }
 

@@ -111,6 +111,8 @@ export interface BrowserTools {
     includeScreenshot?: boolean,
   ): Promise<Result<SnapshotResult, string>>;
   /** Click an element by CSS selector. */
+  observeControls?(): Promise<import("./decision_observation.ts").BrowserDecisionPage>;
+  actOnObservedControl?(id: string, action: import("./system_one_control.ts").DescribedAction, current: () => boolean): Promise<void>;
   actOnTarget?(action: import("./system_one_control.ts").DescribedAction, target: string, ask: import("../../../core/types/system_one.ts").AskSystemOne, current: () => boolean): Promise<void>;
   click(selector: string, check?: () => boolean): Promise<Result<void, string>>;
   /** Type text into an element by CSS selector. */

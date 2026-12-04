@@ -1,5 +1,9 @@
+import { requestedSearchLocations } from "../dispatch/workspace_search.ts";
+import { generateImageTool, imageGenerationProvider } from "../dispatch/image_generation.ts";
+import { projectCanvasHistory } from "./loop_types.ts";
 import { pruneToolHistory, selectCheckpointText } from "../compactor/system_one_compaction.ts";
 import { authorizedSystemOne } from "../dispatch/system_one.ts";
+import {readCanvasOutput} from "../../core/conversation/chat_results.ts";
 import {readAttachmentTool} from "../../core/image/attachment_inspection.ts";
 import { toolIsAvailable } from "../dispatch/session_tools.ts";
 import { imageModelRoute, resolveActiveToolList } from "./loop_types.ts";
@@ -264,6 +268,7 @@ async function persistUserMessage(
   message: MessageContent,
   sessionTaint: ClassificationLevel,
   imageRoute?: string,
+  triggerSource?: string,
 ): Promise<ConversationRecord | undefined> {
   if (!config.messageStore) return;
   const text = extractText(message);
@@ -271,6 +276,7 @@ async function persistUserMessage(
     session_id: sessionKey,
     role: "user",
     content: text,
+    ...(triggerSource && { triggerSource }),
     ...(typeof message !== "string" && chatAttachments(message).length > 0 && {
       multimodal_content: message,
       image_model_route: imageRoute,
@@ -314,6 +320,9 @@ async function prepareAgentTurnContext(
   signal: AbortSignal | undefined,
   resume: AgentTurnCheckpoint | undefined,
   protectPrompt: boolean,
+  resultTokens: number,
+  canvasWorkspace: boolean,
+  triggerInput?: ProcessMessageOptions["triggerInput"],
 ): Promise<
   { systemPrompt: string; history: HistoryEntry[]; activeUser?: HistoryEntry }
 > {
@@ -341,6 +350,7 @@ async function prepareAgentTurnContext(
   // A new user message ends the previous turn, and reasoning is only
   // meaningful within the turn that produced it.
   expirePreviousTurnReasoning(history);
+  if (canvasWorkspace) history.splice(0,history.length,...projectCanvasHistory(history));
   const registry = state.config.providerRegistry;
   const provider = hasImages(modelChatContent(message))
     ? registry.getForClassification(sessionTaint) ??
@@ -362,7 +372,16 @@ async function prepareAgentTurnContext(
       message,
       sessionTaint,
       state.visionProvider ? undefined : imageRoute,
+      triggerInput?.source,
     );
+    triggerInput?.onAccepted({
+      role: "user",
+      text: extractText(message),
+      taint: sessionTaint,
+      triggerSource: triggerInput.source,
+      messageId: saved?.message_id ?? crypto.randomUUID(),
+      timestamp: saved ? Date.parse(saved.timestamp) : Date.now(),
+    });
     await recordUserMessageLineage(state.config, session, message);
   }
   const visionAddendum = await orchestrateVisionFallback(
@@ -378,7 +397,7 @@ async function prepareAgentTurnContext(
   systemPrompt += visionAddendum;
 
   alignCompactorBudgetToSession(state);
-  await autoCompactHistory(history, state, countTokens(systemPrompt), session, signal);
+  await autoCompactHistory(history, state, countTokens(systemPrompt)+resultTokens, session, signal);
   return { systemPrompt, history, activeUser };
 }
 
@@ -647,6 +666,7 @@ export async function orchestrateAgentTurn(
   }
   const sessionKey = session.id as string;
   const protectContext = toolPersistence !== undefined || protectedResume;
+  const readChatResults = !protectContext && !workerBoundary ? options.readChatResults : undefined;
   let ctx: Awaited<ReturnType<typeof prepareAgentTurnContext>>;
   try {
     ctx = await prepareAgentTurnContext(
@@ -657,6 +677,9 @@ export async function orchestrateAgentTurn(
       signal,
       resume,
       protectContext,
+      readChatResults ? countTokens((await readChatResults())?.content ?? "") : 0,
+      !!readChatResults,
+      workerBoundary ? undefined : options.triggerInput,
     );
   } catch (error) {
     if (!protectContext) throw error;
@@ -666,6 +689,23 @@ export async function orchestrateAgentTurn(
     };
   }
   const { activeUser } = ctx;
+  const workspace = turnState.config.getWorkspacePath?.();
+  if (workspace && !protectContext && !workerBoundary) {
+    const text = turnState.config.isOwnerSession?.() && !options.triggerInput && !turnState.config.isTriggerSession?.()
+      ? extractText(message) : "";
+    turnState = { ...turnState, config: {...turnState.config, requestedSearchLocations: requestedSearchLocations(text, workspace)} };
+  }
+  if (readChatResults) {
+    const registry = turnState.config.providerRegistry;
+    const level = turnState.config.getSessionTaint?.() ?? turnSession.taint;
+    const canGenerate = turnState.config.messageStore && imageGenerationProvider(registry, level)?.generateImage;
+    turnState = {
+      ...turnState,
+      ...(canGenerate && { imageGeneration: {} }),
+      config: {...turnState.config, readChatResults},
+      baseTools: [...turnState.baseTools, readCanvasOutput, ...(canGenerate ? [generateImageTool] : [])],
+    };
+  }
   if(!protectContext && ctx.history.some(entry=>entry.role==="user" && Array.isArray(entry.content) && entry.content.some(b=>b.type==="file"))) {
     turnState={...turnState,baseTools:[...turnState.baseTools,readAttachmentTool]};
   }

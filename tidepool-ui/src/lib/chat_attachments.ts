@@ -5,6 +5,7 @@ import {
   chatImageMediaType,
 
   type ChatAttachment,
+  type ChatFileSource,
   type ImageContentBlock,
 } from "../../../src/core/image/content.ts";
 
@@ -14,6 +15,12 @@ export function droppedNativeFile(file: { name: string; data: string; origin?:st
   const item=new File([bytes],file.name); if(file.origin) paths.set(item,file.origin); return item;
 }
 
+export function chatFileSource(file: File, pasted: boolean): ChatFileSource {
+  const origin = paths.get(file);
+  const clipboardImage = !origin && pasted && !!chatImageMediaType(file.name, file.type);
+  return { name: file.name, origin, ...(clipboardImage && {clipboardImage: true}) };
+}
+
 export function readChatFile(file: File, pasted = false): Promise<ChatAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -21,12 +28,13 @@ export function readChatFile(file: File, pasted = false): Promise<ChatAttachment
     reader.onload = async () => {
       const url = String(reader.result);
       const data = url.slice(url.indexOf(",") + 1);
-      const origin=pasted?"clipboard":paths.get(file);
+      const metadata = chatFileSource(file, pasted);
+      const origin = metadata.clipboardImage ? "clipboard" : metadata.origin;
       const mimeType = chatImageMediaType(file.name, file.type);
       if (data && mimeType) {
         resolve(await withThumbnail({
           type: "image",origin,
-          ...(!pasted && { name: file.name }),
+          ...(!metadata.clipboardImage && { name: file.name }),
           source: { type: "base64", media_type: mimeType, data },
         }));
       } else {

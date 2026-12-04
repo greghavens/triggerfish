@@ -51,6 +51,7 @@ export function buildSendEvent(
   adapter: ChannelAdapter,
   channelName: string,
   msg: ChannelMessage,
+  canDeliver: () => boolean = () => true,
 ): ChatEventSender {
   let typingInterval: number | undefined;
 
@@ -63,12 +64,13 @@ export function buildSendEvent(
         msg.sessionId ?? "",
       );
     }
-    if (event.type === "tool_result" && event.blocked) {
+    if (event.type === "tool_result" && event.blocked && canDeliver()) {
       sendAdapterMessage(adapter, channelName, msg.sessionId, event.result);
     }
     if (event.type === "response") {
       clearInterval(typingInterval);
       typingInterval = undefined;
+      if (!canDeliver()) return;
       const text = event.text.trim();
       if (text.length > 0) {
         sendAdapterMessage(adapter, channelName, msg.sessionId, text);
@@ -81,6 +83,7 @@ export function buildSendEvent(
     if (event.type === "error") {
       clearInterval(typingInterval);
       typingInterval = undefined;
+      if (!canDeliver()) return;
       sendAdapterMessage(
         adapter,
         channelName,

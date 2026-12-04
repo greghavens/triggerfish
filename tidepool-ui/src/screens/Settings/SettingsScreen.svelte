@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import ClassificationSources from "./ClassificationSources.svelte";
-  import type { SourceSettings } from "../../../../src/core/types/source_settings.ts";
+  import type { ClassificationEditor } from "../../../../src/core/types/classification_settings.ts";
   import SectionContent from "./SectionContent.svelte";
   import HexLoader from "../../lib/components/HexLoader.svelte";
   import {
@@ -29,8 +29,8 @@
           <HexLoader />
         </div>
       {:else if getSectionData()}
-        {#if getActiveSection()==="classification" && getSectionData()?.sourceSettings}
-          <ClassificationSources settings={getSectionData()!.sourceSettings as SourceSettings}/>
+        {#if getActiveSection()==="classification" && getSectionData()?.editor}
+          <ClassificationSources editor={getSectionData()!.editor as ClassificationEditor}/>
         {:else}<SectionContent section={getActiveSection()} data={getSectionData()!} />{/if}
       {/if}
     </div>

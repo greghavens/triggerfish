@@ -1,3 +1,4 @@
+import {chatCanvas} from "./canvas.svelte.js";
 /**
  * Chat store — messages, tool calls, thinking state, images.
  */
@@ -131,6 +132,7 @@ export function getVisionActive(): boolean {
 }
 
 interface OwnerTurn {
+  selectedOutput:string;
   content: MessageContent;
   text: string;
 }
@@ -148,12 +150,12 @@ function dispatchNextTurn(): void {
   turnInFlight = true;
   _thinking = true;
   _messages.push({ id: genId(), role: "user", text: turn.text, attachments: chatAttachments(turn.content), timestamp: Date.now() });
-  send({ type: "message", content: turn.content, supportsOwnerQuestions: true, streamReplies: true });
+  send({ type: "message", content: turn.content, supportsOwnerQuestions: true, streamReplies: true, selectedOutput:turn.selectedOutput });
 }
 
 /** Send a user message. */
 export function sendMessage(text: string,pasted=false,clipboardTicket?:string): void {
-  if(pasted){const content=markClipboardText(buildChatContent(text,_pendingAttachments),clipboardTicket);_pendingAttachments=[];queue.push({content,text:extractText(content)});dispatchNextTurn();return;}
+  if(pasted){const content=markClipboardText(buildChatContent(text,_pendingAttachments),clipboardTicket);_pendingAttachments=[];queue.push({content,selectedOutput:chatCanvas("owner").activeId,text:extractText(content)});dispatchNextTurn();return;}
   if (!text.trim() && _pendingAttachments.length === 0) return;
 
   const trimmed = text.trim();
@@ -204,7 +206,7 @@ export function sendMessage(text: string,pasted=false,clipboardTicket?:string): 
 
   const content = buildChatContent(text, /^\/sentinel(?:\s|$)/.test(trimmed) ? [] : _pendingAttachments);
   if (typeof content !== "string") _pendingAttachments = [];
-  queue.push({ content, text: extractText(content) });
+  queue.push({ content, selectedOutput:chatCanvas("owner").activeId, text: extractText(content) });
   dispatchNextTurn();
 }
 
@@ -271,14 +273,17 @@ function hydrateChatHistory(
   messages: readonly ChatHistoryWireEntry[],
 ): void {
   // Only hydrate if the client has no messages (fresh page load)
-  if (_messages.length > 0) return;
+  const populated = _messages.length > 0;
   for (const entry of messages) {
+    if (populated && (!entry.triggerSource || _messages.some(message => message.id === entry.messageId))) continue;
     const role = entry.role as ChatMessage["role"];
     if (role !== "user" && role !== "assistant") continue;
     _messages.push({
-      id: genId(),
+      id: entry.messageId ?? genId(),
+      triggerSource: entry.triggerSource,
       role,
       text: entry.text,
+      generatedImageId: entry.generatedImageId,
       attachments: entry.attachments,
       fileChanges: entry.fileChanges,
       taint: entry.taint as ClassificationLevel | undefined,
@@ -342,6 +347,11 @@ function handleMessage(msg: Record<string, unknown>): void {
       _sentinelMode = msg.active === true;
       break;
 
+    case "trigger_context_added": {
+      const entry = msg.entry as ChatHistoryWireEntry;
+      if (entry.triggerSource) hydrateChatHistory([entry]);
+      break;
+    }
     case "chat_history": {
       const messages = msg.messages as ChatHistoryWireEntry[];
       if (Array.isArray(messages)) {
@@ -419,6 +429,7 @@ function handleMessage(msg: Record<string, unknown>): void {
         taint: msg.taint as ClassificationLevel | undefined,
         timestamp: Date.now(),
         toolCalls: turnTools,
+        generatedImageId: typeof msg.generatedImageId === "string" ? msg.generatedImageId : undefined,
       });
       // Reset tool calls for next turn
       _toolCalls = [];

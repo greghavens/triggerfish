@@ -1,5 +1,5 @@
 import type { CanvasRender, ChatEvent } from "../types.js";
-import { onTopic } from "./websocket.svelte.js";
+import { onTopic, send } from "./websocket.svelte.js";
 
 export class ChatCanvas {
   renders: CanvasRender[] = $state([]);
@@ -11,6 +11,10 @@ export class ChatCanvas {
   show(id: string) {
     this.activeId = id;
     this.visible = true;
+  }
+
+  remove(chatId: string, outputId: string) {
+    send({topic: chatId === "owner" ? "canvas" : "chats", chatId, action:"delete_output", outputId});
   }
 
   receive(event: ChatEvent) {
@@ -25,6 +29,20 @@ export class ChatCanvas {
         this.visible = event.widthPercent !== 0;
         break;
       }
+      case "canvas_replace": {
+        const output = event.output;
+        this.renders = this.renders.map(render => render.id === output.id
+          ? { id: output.id, label: output.label, payload: output }
+          : render);
+        break;
+      }
+      case "canvas_remove":
+        this.renders = this.renders.filter(render => render.id !== event.outputId);
+        if (this.activeId === event.outputId) {
+          this.activeId = this.renders.at(-1)?.id ?? "";
+          if (!this.activeId) this.visible = false;
+        }
+        break;
       case "canvas_resize":
         if (event.widthPercent > 0) this.widthPercent = event.widthPercent;
         this.visible = event.widthPercent > 0;

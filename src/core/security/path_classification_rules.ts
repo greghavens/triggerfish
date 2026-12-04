@@ -8,7 +8,8 @@
  * @module
  */
 
-import { basename, join, resolve } from "@std/path";
+import { canonicalPlannedPath } from "./path_jail.ts";
+import { basename, join, relative, resolve } from "@std/path";
 import type { ClassificationLevel } from "../types/classification.ts";
 import { PROTECTED_BASENAMES, PROTECTED_DIR_PATTERNS } from "./constants.ts";
 import { createLogger } from "../logger/mod.ts";
@@ -204,10 +205,20 @@ export function resolvePathClassification(
   config: FilesystemSecurityConfig,
   workspacePaths?: WorkspacePaths,
 ): PathClassificationResult {
+  const workspaceResult = classifyWorkspacePath(absolutePath, workspacePaths);
   if (isHardcodedProtectedPath(absolutePath, homeDir)) {
+    // The installed workspace partitions live inside ~/.triggerfish. Exempt only
+    // canonical paths in the active workspace, preserving protected filenames.
+    const canonicalHome = canonicalPlannedPath(homeDir);
+    if (canonicalHome && workspaceResult && workspacePaths &&
+      workspacePaths.basePath.startsWith(join(homeDir, ".triggerfish", "workspaces") + "/") &&
+      absolutePath.startsWith(workspacePaths.basePath + "/") &&
+      !PROTECTED_BASENAMES.includes(basename(absolutePath)) &&
+      canonicalPlannedPath(absolutePath) === join(canonicalHome, relative(homeDir, absolutePath))) {
+      return workspaceResult;
+    }
     return { classification: "RESTRICTED", source: "hardcoded" };
   }
-  const workspaceResult = classifyWorkspacePath(absolutePath, workspacePaths);
   if (workspaceResult) return workspaceResult;
   const configuredResult = matchConfiguredPath(absolutePath, config.paths);
   if (configuredResult) return configuredResult;

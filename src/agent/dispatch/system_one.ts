@@ -11,27 +11,29 @@ export function authorizedSystemOne(
   signal: AbortSignal,
   current: () => boolean,
 ): AskSystemOne | undefined {
-  const select = () =>
-    sessionSystemOne(
-      config.providerRegistry,
-      maxClassification(session.taint, config.getSessionTaint?.() ?? session.taint),
+  const classification = () =>
+    maxClassification(
+      session.taint,
+      config.getSessionTaint?.() ?? session.taint,
     );
-  const provider = select();
+  const provider = sessionSystemOne(config.providerRegistry, classification());
   if (!provider) return;
   return async (state, questions, sourceCurrent) => {
+    const taint = classification();
     const available = () =>
       !signal.aborted && current() && (sourceCurrent?.() ?? true) &&
-      select() === provider;
+      classification() === taint &&
+      sessionSystemOne(config.providerRegistry, taint) === provider;
     if (!available()) throw new Error("System One route unavailable");
     const payload = structuredClone({ state, questions });
     const destination = {
       operation: "system_one",
       destination: provider.name,
       model: provider.model,
-      target_classification: "PUBLIC",
+      target_classification: taint,
     };
     const verdict = await config.hookRunner.evaluateHook("PRE_OUTPUT", {
-      session: { ...session, taint: "PUBLIC" },
+      session: { ...session, taint },
       input: { ...destination, content: JSON.stringify(payload) },
       auditInput: destination,
     });

@@ -3,6 +3,7 @@
   import { chatCanvas } from "../../lib/stores/canvas.svelte.js";
   import { getMessages, getSentinelMode, getToolCalls } from "../../lib/stores/chat.svelte.js";
   import { getThread, OWNER_CHAT } from "../../lib/stores/chats.svelte.js";
+  import Icon from "../../lib/components/Icon.svelte";
   import type { ToolCall } from "../../lib/types.js";
 
   let { chatId }: { chatId: string } = $props();
@@ -12,6 +13,7 @@
   const canvas = $derived(chatCanvas(chatId));
   const outputs = $derived(sentinel ? [] : canvas.renders);
   const messages = $derived(owner ? getMessages() : (sentinel ? thread?.sentinelMessages : thread?.messages) ?? []);
+  const triggers = $derived(messages.filter(message => message.triggerSource));
   const tools = $derived(owner ? getToolCalls() : thread?.tools ?? []);
   const files = $derived.by(() => {
     const latest = new Map<string, ChatFileChange & { anchor: string }>();
@@ -40,14 +42,25 @@
 </script>
 
 {#snippet items()}
-  {#if !outputs.length && !files.length}
+  {#if !outputs.length && !files.length && !triggers.length}
     <p class="empty">No outputs or code changes yet.</p>
   {/if}
   {#if outputs.length}
     <section>
       <h2>Canvas outputs</h2>
       {#each outputs as output (output.id)}
-        <button title={output.label} onclick={() => canvas.show(output.id)}>{output.label}</button>
+        <div class="output-row">
+          <button title={output.label} aria-pressed={canvas.visible && canvas.activeId === output.id} onclick={() => canvas.show(output.id)}>{output.label}</button>
+          <button class="remove" aria-label={`Delete ${output.label}`} onclick={() => canvas.remove(chatId, output.id)}><Icon name="close" size={13} /></button>
+        </div>
+      {/each}
+    </section>
+  {/if}
+  {#if triggers.length}
+    <section>
+      <h2>Trigger results</h2>
+      {#each triggers as message (message.id)}
+        <button onclick={() => jumpToTurn("message-" + message.id)}>{message.triggerSource}</button>
       {/each}
     </section>
   {/if}
@@ -65,7 +78,7 @@
 
 <aside class="session-panel" aria-label="Session results">
   <div class="wide">
-    {#if !outputs.length && !files.length}<h2 class="panel-title">Session results</h2>{/if}
+    {#if !outputs.length && !files.length && !triggers.length}<h2 class="panel-title">Session results</h2>{/if}
     {@render items()}
   </div>
   <details>
@@ -91,6 +104,10 @@
     width: 100%; min-height: var(--target-min); padding: var(--space-1) 0;
     font-size: var(--text-control); text-align: start; overflow-wrap: anywhere;
   }
+  .output-row { display: flex; align-items: center; gap: var(--space-1); }
+  .output-row button:first-child { flex: 1; min-width: 0; }
+  .output-row button[aria-pressed="true"] { color: var(--accent); }
+  .output-row .remove { flex: none; width: var(--target-min); align-items: center; justify-content: center; color: var(--fg2); }
   button:hover { color: var(--accent); }
   small { color: var(--fg2); font-size: var(--text-meta); }
   details { display: none; }

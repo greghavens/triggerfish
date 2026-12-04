@@ -106,6 +106,11 @@ export function addModelUsage(total: TokenAccumulator, usage: LlmUsage): void {
 
 /** Shared orchestrator state passed to extracted helpers. */
 export interface OrchestratorState {
+  readonly imageGeneration?: {
+    pending?: import("../../core/image/generated_image.ts").GeneratedImage;
+    accepted?: import("../../core/image/generated_image.ts").GeneratedImage;
+    busy?: boolean;
+  };
   readonly sourceBoundTurn?:
     import("../dispatch/source_bound_turn.ts").SourceBoundTurn;
   readonly config: OrchestratorConfig;

@@ -56,7 +56,9 @@ function buildRecord(
     message_id: crypto.randomUUID(),
     session_id: input.session_id,
     role: input.role,
+    ...(input.role === "assistant" && input.generatedImage && { generatedImage: input.generatedImage }),
     content: input.content,
+    ...(input.role === "user" && input.triggerSource && { triggerSource: input.triggerSource }),
     ...(input.role === "user" && input.multimodal_content && {
       multimodal_content: input.multimodal_content,
       image_model_route: input.image_model_route,

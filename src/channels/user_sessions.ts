@@ -28,6 +28,7 @@ export interface UserClassificationConfig {
 export interface UserSessionManager {
   /** Get an existing session or create a new one for this user. */
   getOrCreate(channelType: string, senderId: string): SessionState;
+  knownUsers(): readonly string[];
   /** Resolve the classification ceiling for a user (override or channel default). */
   getClassification(senderId: string): ClassificationLevel;
   /** Whether this user has an explicit classification (config or runtime pairing). */
@@ -55,8 +56,8 @@ function resolveUserClassification(
   config: UserClassificationConfig,
   senderId: string,
 ): ClassificationLevel {
-  return runtimeOverrides.get(senderId) ??
-    config.userOverrides.get(senderId) ??
+  return config.userOverrides.get(senderId) ??
+    runtimeOverrides.get(senderId) ??
     config.channelDefault;
 }
 
@@ -94,6 +95,13 @@ export function createUserSessionManager(
   return {
     getOrCreate: (channelType, senderId) =>
       getOrCreateUserSession(sessions, channelType, senderId),
+    knownUsers: () => [
+      ...new Set([
+        ...config.userOverrides.keys(),
+        ...runtimeOverrides.keys(),
+        ...Array.from(sessions.values(), (session) => String(session.userId)),
+      ]),
+    ],
     getClassification: (senderId) =>
       resolveUserClassification(runtimeOverrides, config, senderId),
     hasExplicitClassification: (senderId) =>

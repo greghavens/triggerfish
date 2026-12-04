@@ -26,7 +26,7 @@ interface Thread {
   partial: string;
   running: boolean;
   pending: boolean;
-  queue: MessageContent[];
+  queue: {content:MessageContent; selectedOutput:string}[];
   waitingForModel: boolean;
   loaded: boolean;
   provider: string;
@@ -131,11 +131,11 @@ export function createChat() {
   request("create");
 }
 
-export function sendThreadMessage(id: string, content: MessageContent) {
+export function sendThreadMessage(id: string, content: MessageContent, selectedOutput = chatCanvas(id).activeId) {
   const chat = thread(id);
   if (!chat.loaded || !isConnected()) return;
   if (chat.running || chat.pending) {
-    chat.queue.push(content);
+    chat.queue.push({content,selectedOutput});
     return;
   }
   chat.pending = true;
@@ -144,7 +144,7 @@ export function sendThreadMessage(id: string, content: MessageContent) {
       chat.sentinelMessages.push({ id: `thread-${++nextMessageId}`, role: "user", text: extractText(content), attachments: chatAttachments(content), timestamp: Date.now(), taint: "INTERNAL" });
     }
     request("sentinel", id, { content });
-  } else request("message", id, { content });
+  } else request("message", id, { content,selectedOutput });
 }
 
 export function changeThreadContext(id: string, action: "clear" | "compact") {
@@ -261,7 +261,7 @@ onTopic("chats", (message) => {
       chat.partial = "";
       chat.tools = [];
       const next = chat.queue.shift();
-      if (next !== undefined) sendThreadMessage(id, next);
+      if (next !== undefined) sendThreadMessage(id, next.content, next.selectedOutput);
       break;
     }
     case "canvas":
@@ -299,7 +299,7 @@ onTopic("chats", (message) => {
       applyModel(chat, message);
       chat.waitingForModel = false;
       const next = chat.queue.shift();
-      if (next !== undefined) sendThreadMessage(id, next);
+      if (next !== undefined) sendThreadMessage(id, next.content, next.selectedOutput);
       break;
     }
     case "cleared":
@@ -342,8 +342,8 @@ onTopic("shell", (message) => {
       chat.sentinel = false;
       chat.sentinelMessages = [];
       chat.waitingForModel = false;
-      for (const content of chat.queue.splice(0)) {
-        chat.messages.push({ id: `thread-${++nextMessageId}`, role: "error", text: "Disconnected before sending: " + content, timestamp: Date.now() });
+      for (const {content} of chat.queue.splice(0)) {
+        chat.messages.push({ id: `thread-${++nextMessageId}`, role: "error", text: "Disconnected before sending: " + extractText(content), timestamp: Date.now() });
       }
     }
   }

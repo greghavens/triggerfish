@@ -9,6 +9,8 @@
  * @module
  */
 
+import { resolvePluginsRoot } from "../../../plugin/loader.ts";
+import { pluginClassification } from "../../../plugin/registry.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
@@ -47,8 +49,7 @@ export async function initializePlugins(
   integrationClassifications: Map<string, ClassificationLevel>,
 ): Promise<PluginRegistry> {
   const registry = createPluginRegistry();
-  const homeDir = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "";
-  const pluginsDir = `${homeDir}/.triggerfish/plugins`;
+  const pluginsDir = resolvePluginsRoot();
 
   const names = await scanPluginsDirectory(pluginsDir);
   const pluginsConfig = (config.plugins ?? {}) as Record<
@@ -129,7 +130,12 @@ async function initializeSinglePlugin(
     return;
   }
 
+  const classification = pluginClassification(
+    loaded.exports.manifest.classification,
+    pluginCfg?.classification,
+  );
   infra.registry.registerPlugin({
+    classification,
     loaded,
     executor,
     namespacedTools: namespaceToolDefinitions(
@@ -139,7 +145,6 @@ async function initializeSinglePlugin(
     ...(dispose ? { dispose } : {}),
   });
 
-  const classification = loaded.exports.manifest.classification;
   const prefix = `plugin_${name}_`;
   infra.toolClassifications.set(prefix, classification);
   infra.integrationClassifications.set(prefix, classification);

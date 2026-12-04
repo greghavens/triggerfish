@@ -90,6 +90,7 @@ function wireMessageListener(
   ref.questions = state.sessionKey ? createOwnerQuestionSocket() : undefined;
   const chatContext: ChatDispatchContext | undefined = chatSession
     ? {
+      readChatResults:state.readChatResults,
       questions: ref.questions,
       socket,
       chatSession,
@@ -111,6 +112,14 @@ function wireMessageListener(
       const topic = parsed.topic ?? "chat";
       if (typeof topic !== "string") return;
 
+      if (topic === "canvas" && parsed.action === "delete_output") {
+        if (upgradeKey && socketCurrent() && parsed.chatId === "owner" && typeof parsed.outputId === "string") {
+          void state.removeCanvasOutput?.(parsed.outputId).catch(() => {
+            if (socketCurrent()) socket.send(JSON.stringify({type:"error",message:"The Canvas output could not be deleted."}));
+          });
+        }
+        return;
+      }
       if (topic === "canvas" && parsed.action === "loaded") {
         if (
           upgradeKey && socketCurrent() && typeof parsed.id === "string" &&

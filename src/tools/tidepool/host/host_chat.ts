@@ -36,6 +36,7 @@ export interface ChatDispatchContext {
   readonly questions?: ReturnType<typeof createOwnerQuestionSocket>;
   readonly socket: WebSocket;
   readonly chatSession: ChatSession;
+  readonly readChatResults?: import("./host_types.ts").A2UIHostState["readChatResults"];
   readonly ref: AbortControllerRef;
   readonly sentinelMode?: Pick<
     ReturnType<typeof createSentinelSocketMode>,
@@ -174,7 +175,7 @@ export function dispatchClientChatMessage(
     const send = (evt: unknown) => {
       trySendSocketPayload(ctx.socket, JSON.stringify(evt));
     };
-    ctx.chatSession.handleTriggerPromptResponse(msg.source, msg.accepted, send);
+    ctx.chatSession.handleTriggerPromptResponse(msg.source, msg.accepted, send, ctx.readChatResults);
     return;
   }
   if (msg.type === "bumpers") {
@@ -212,6 +213,7 @@ export function dispatchClientChatMessage(
       ctx,
       msg.supportsOwnerQuestions === true,
       msg.streamReplies === true,
+      typeof msg.selectedOutput === "string" ? msg.selectedOutput : undefined,
     );
   }
 }
@@ -233,6 +235,7 @@ async function executeAgentTurnFromSocket(
   ctx: ChatDispatchContext,
   supportsOwnerQuestions: boolean,
   streamReplies: boolean,
+  selectedOutput?: string,
 ): Promise<void> {
   if (ctx.ref.current) return;
   const controller = new AbortController();
@@ -263,6 +266,7 @@ async function executeAgentTurnFromSocket(
           },
           signal,
           onReplyChunk,
+          current() && authenticatedChatEndpoint() && ctx.readChatResults ? () => current() ? ctx.readChatResults!(selectedOutput) : Promise.resolve(undefined) : undefined,
         );
       if (ctx.questions && supportsOwnerQuestions) {
         await ctx.questions.run(send, signal, turn);

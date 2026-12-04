@@ -34,7 +34,7 @@ fn dispatch(webview: &Webview<Wry>, detail: Value) {
     ));
 }
 
-fn read_files(paths: Vec<PathBuf>) -> Result<Vec<Value>, &'static str> {
+pub(crate) fn read_files(paths: Vec<PathBuf>) -> Result<Vec<Value>, &'static str> {
     const LIMIT: &str = "Attach up to 16 files totaling 10 MB per message.";
     const UNREADABLE: &str = "Could not read the dropped files.";
     if paths.len() > MAX_FILES {
@@ -66,7 +66,7 @@ fn read_files(paths: Vec<PathBuf>) -> Result<Vec<Value>, &'static str> {
             return Err(LIMIT);
         }
         remaining -= bytes.len();
-        files.push(json!({ "name": name, "origin": path.canonicalize().map_err(|_| UNREADABLE)?, "data": STANDARD.encode(bytes) }));
+        files.push(json!({ "name": name, "origin": path, "data": STANDARD.encode(bytes) }));
     }
     Ok(files)
 }

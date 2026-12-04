@@ -24,6 +24,7 @@ import { parseMcpLifecycleIntent } from "../../core/mcp_lifecycle_intent.ts";
 import { chatGoalMutation } from "../../core/chat_goal_intent.ts";
 import { isDeepStrictEqual } from "node:util";
 import { resolve } from "@std/path";
+import { workspaceSearchError } from "./workspace_search.ts";
 import { computeContentHash } from "../../core/session/lineage_serde.ts";
 import { canFlowTo } from "../../core/types/classification.ts";
 import type { SessionState } from "../../core/types/session.ts";
@@ -468,6 +469,9 @@ export async function dispatchSecurityEnforcedToolCall(
       blocked: true,
     };
   }
+  const workspace = config.getWorkspacePath?.();
+  const scopeError = workspace && workspaceSearchError(call, workspace, config.requestedSearchLocations);
+  if (scopeError) return { resultText: scopeError, blocked: true };
   const { input: secInput, ctx: secCtx } = assembleSecurityContext(
     call,
     config,

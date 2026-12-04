@@ -1,8 +1,9 @@
+import type { ChatFileSource } from "../../../src/core/image/content.ts";
 import { isConnected, offTopic, onTopic, send } from "./stores/websocket.svelte.js";
 
 /** Ask about the clipboard source before inserting any of its bytes into the draft. */
-export function approveClipboardPaste(chatId: string): Promise<string | undefined> {
-  if (!isConnected()) return Promise.reject(new Error("Reconnect before pasting."));
+export function approveDraftInput(chatId: string, files?: readonly ChatFileSource[]): Promise<string | undefined> {
+  if (!isConnected()) return Promise.reject(new Error("Reconnect before adding chat input."));
   const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     function cleanup() {
@@ -12,7 +13,7 @@ export function approveClipboardPaste(chatId: string): Promise<string | undefine
     function receive(event: Record<string, unknown>) {
       if (event.requestId !== requestId) return;
       cleanup();
-      if (event.type !== "clipboard_result" || !event.level) reject(new Error(String(event.message ?? "Clipboard approval failed.")));
+      if (event.type !== (files ? "attachment_result" : "clipboard_result") || !event.level) reject(new Error(String(event.message ?? "Clipboard approval failed.")));
       else resolve(typeof event.ticket === "string" ? event.ticket : undefined);
     }
     function disconnect(event: Record<string, unknown>) {
@@ -22,6 +23,6 @@ export function approveClipboardPaste(chatId: string): Promise<string | undefine
     }
     onTopic("chats", receive);
     onTopic("shell", disconnect);
-    send({ topic: "chats", action: "clipboard", chatId, requestId });
+    send({ topic: "chats", action: files ? "attach_files" : "clipboard", files, chatId, requestId });
   });
 }

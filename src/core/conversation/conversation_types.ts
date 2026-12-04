@@ -30,9 +30,11 @@ export type ConversationRole =
  * enough to export a distillation dataset row.
  */
 interface ConversationFields {
+  readonly generatedImage?: import("../image/generated_image.ts").GeneratedImage;
   readonly session_id: string;
   readonly role: ConversationRole;
   readonly content: string;
+  readonly triggerSource?: string;
   /** Original user content when the message includes attachments. */
   readonly multimodal_content?: readonly ContentBlock[];
   /** Model binding under which this user image was attached. */

@@ -5,7 +5,13 @@ import {
   type ClassificationLevel,
   maxClassification,
 } from "../types/classification.ts";
-import type { MessageContent } from "../image/content.ts";
+import {
+  type ChatFileSource,
+  type ContentBlock,
+  MAX_CHAT_ATTACHMENTS,
+  type MessageContent,
+  validAttachmentName,
+} from "../image/content.ts";
 import type { TriggerFishConfig } from "../config_types.ts";
 import { sourceSettings } from "./intake_settings.ts";
 import { createPathClassifier, expandTilde } from "./path_classification.ts";
@@ -24,23 +30,64 @@ type Choice = "ok" | "cancel" | "ignore";
 type Answer = { choice: Choice; remember: boolean };
 const saved = new Map<string, Map<string, Choice>>();
 const clipboardDrafts = new Map<string, WeakMap<object, string>>();
+type FileApproval = { ticket: string; sources: Set<string> };
+const fileDrafts = new Map<string, WeakMap<object, FileApproval>>();
+
+function fileSourceKey(block: ChatFileSource) {
+  return block.clipboardImage
+    ? "clipboard-image"
+    : JSON.stringify([block.name, block.origin ?? ""]);
+}
+
+export function parseDraftFileSources(value: unknown): ChatFileSource[] {
+  if (
+    !Array.isArray(value) || !value.length ||
+    value.length > MAX_CHAT_ATTACHMENTS
+  ) {
+    throw Error("Invalid attachment selection.");
+  }
+  return value.map((source) => {
+    if (
+      !validAttachmentName(source?.name) || (source.origin !== undefined &&
+        (typeof source.origin !== "string" || source.origin.length > 4096 ||
+          /[\p{Cc}]/u.test(source.origin) || !isAbsolute(source.origin)))
+    ) {
+      throw Error("Invalid attachment source.");
+    }
+    return {
+      name: source.name,
+      origin: source.origin,
+      clipboardImage: source.clipboardImage === true && !source.origin
+        ? true
+        : undefined,
+    };
+  });
+}
 export function clearIntakeChoices(id: string) {
+  fileDrafts.delete(id);
   saved.delete(id);
   clipboardDrafts.delete(id);
 }
-export async function approveClipboard(
+export async function approveDraftInput(
   id: string,
   current: ClassificationLevel,
   ceiling: ClassificationLevel,
   blocked: (level: ClassificationLevel) => boolean,
   signal?: AbortSignal,
   chatId?: string,
+  files?: readonly ChatFileSource[],
 ) {
-  const probe = [{
-    type: "text" as const,
-    origin: "clipboard" as const,
-    text: "",
-  }];
+  const probe: ContentBlock[] = files
+    ? files.map((source) =>
+      source.clipboardImage
+        ? { type: "text", origin: "clipboard", text: "" }
+        : { name: source.name, origin: source.origin, type: "file", data: "" }
+    )
+    : [{
+      type: "text" as const,
+      origin: "clipboard" as const,
+      text: "",
+    }];
   const level = await approveChatIntake(
     probe,
     id,
@@ -53,6 +100,15 @@ export async function approveClipboard(
   if (deployedInputLevel(probe) === "INTERNAL" && level === "PUBLIC") {
     const endpoint = authenticatedChatEndpoint();
     if (!endpoint) throw Error("Clipboard approval expired.");
+    if (files) {
+      const drafts = fileDrafts.get(id) ?? new WeakMap<object, FileApproval>();
+      const approval = drafts.get(endpoint) ??
+        { ticket: crypto.randomUUID(), sources: new Set<string>() };
+      for (const file of files) approval.sources.add(fileSourceKey(file));
+      drafts.set(endpoint, approval);
+      fileDrafts.set(id, drafts);
+      return { level, ticket: approval.ticket };
+    }
     const drafts = clipboardDrafts.get(id) ?? new WeakMap<object, string>();
     const ticket = drafts.get(endpoint) ?? crypto.randomUUID();
     drafts.set(endpoint, ticket);
@@ -87,9 +143,24 @@ export function classifyChatInput(
   base: string,
 ) {
   const settings = sourceSettings(config);
-  const root = join(base, "workspaces", "main-session");
+  // A desktop picker can return the physical home path while its rule uses $HOME.
+  const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE");
+  const physicalHome = expandTilde("~");
+  const homePath = (path: string) =>
+    home && (path === home || path.startsWith(home + "/"))
+      ? join(physicalHome, path.slice(home.length))
+      : expandTilde(path);
+  const directories = new Map<string, ClassificationLevel>();
+  for (const [pattern, level] of Object.entries(settings.directories)) {
+    const normalized = homePath(pattern);
+    directories.set(
+      normalized,
+      maxClassification(directories.get(normalized) ?? "PUBLIC", level),
+    );
+  }
+  const root = homePath(join(base, "workspaces", "main-session"));
   const classifier = createPathClassifier({
-    paths: new Map(Object.entries(settings.directories)),
+    paths: directories,
     defaultClassification: config.filesystem?.default as ClassificationLevel ??
       "CONFIDENTIAL",
   }, {
@@ -102,8 +173,9 @@ export function classifyChatInput(
   let floor: ClassificationLevel = "PUBLIC", label = "";
   for (const block of typeof content === "string" ? [] : content) {
     if (block.type === "text" && block.origin !== "clipboard") continue;
-    let level = settings.uploads, source = "Uploaded file";
-    if (block.origin === "clipboard") {
+    let level = settings.uploads,
+      source = block.type !== "text" && block.name || "Uploaded file";
+    if (block.origin === "clipboard" && block.type !== "file") {
       level = settings.clipboard;
       source = "Clipboard";
     } else if (
@@ -112,7 +184,7 @@ export function classifyChatInput(
       const path = block.origin;
       const real = Deno.realPathSync(path);
       level = maxClassification(
-        classifier.classifyRealPath(path).classification,
+        classifier.classifyRealPath(homePath(path)).classification,
         classifier.classifyRealPath(real).classification,
       );
       if (
@@ -141,13 +213,36 @@ export async function approveChatIntake(
   const client = authenticatedChatEndpoint();
   const tickets = clipboardDrafts.get(id);
   const ticket = client && tickets?.get(client);
-  const accepted =
+  const clipboardAccepted =
     ticket && sourceSettings(deployment.config).clipboard === "INTERNAL"
       ? content.filter((block) =>
-        block.origin !== "clipboard" || block.clipboardTicket !== ticket
+        block.type === "file" || block.origin !== "clipboard" ||
+        block.clipboardTicket !== ticket
       )
       : content;
-  if (client && accepted.length !== content.length) tickets?.delete(client);
+  if (client && clipboardAccepted.length !== content.length) {
+    tickets?.delete(client);
+  }
+  const fileTickets = fileDrafts.get(id);
+  const approval = client && fileTickets?.get(client);
+  const accepted = approval
+    ? clipboardAccepted.filter((block) =>
+      block.type === "text" || block.intakeTicket !== approval.ticket ||
+      !approval.sources.has(
+        fileSourceKey({
+          name: block.name ?? "",
+          origin: block.origin,
+          clipboardImage: block.type === "image" && block.origin === "clipboard"
+            ? true
+            : undefined,
+        }),
+      ) ||
+      deployedInputLevel([block]) !== "INTERNAL"
+    )
+    : clipboardAccepted;
+  if (client && accepted.length !== clipboardAccepted.length) {
+    fileTickets?.delete(client);
+  }
   const { floor, label } = classifyChatInput(
     accepted,
     deployment.config,

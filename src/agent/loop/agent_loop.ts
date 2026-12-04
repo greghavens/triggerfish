@@ -8,6 +8,7 @@
  * @module
  */
 
+import { tryBrowserDecisionTurn } from "./browser_decision_turn.ts";
 import { reviewReply } from "../../plugin/reply_review.ts";
 import type {
   ClassificationLevel,
@@ -249,7 +250,7 @@ async function forceTextOnlyResponse(
       ctx.state.sourceBoundTurn?.active &&
       !await ctx.state.sourceBoundTurn.authorize()
     ) throw new Error("The current tool source is unavailable.");
-    const messages = buildLlmMessages(ctx.systemPrompt, ctx.history, provider, ctx.activeUser);
+    const messages = buildLlmMessages(ctx.systemPrompt, ctx.history, provider, ctx.activeUser, await ctx.state.config.readChatResults?.(), !!ctx.state.config.readChatResults);
     return await provider.complete(messages, [], {
       sessionId: ctx.sessionKey,
       signal,
@@ -388,6 +389,13 @@ export async function orchestrateAgentLoop(
     : modelDeadline;
   const deadlineReached = () =>
     deadline !== undefined && performance.now() >= deadline;
+  if (!opts.resume && !opts.resumedPendingToolCall) {
+    const browser = await tryBrowserDecisionTurn(
+      modelSignal ? { ...ctx, signal: modelSignal } : ctx,
+      limit,
+    );
+    if (browser) return browser;
+  }
   for (let i = (opts.resume?.completedIterations ?? 0) + 1; i <= limit; i++) {
     if (opts.signal?.aborted) {
       return { ok: false, error: "Operation cancelled by user" };

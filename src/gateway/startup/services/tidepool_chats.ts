@@ -1,4 +1,4 @@
-import {approveChatIntake,approveClipboard,clearIntakeChoices} from "../../../core/security/chat_intake.ts";
+import {approveChatIntake,approveDraftInput,clearIntakeChoices,parseDraftFileSources} from "../../../core/security/chat_intake.ts";
 import type { ChatSession } from "../../chat_types.ts";
 import { createSentinelSocketMode } from "../../sentinel_socket_mode.ts";
 import { chatCommandName } from "../../../core/chat_command.ts";
@@ -22,6 +22,7 @@ import { ProviderHttpError } from "../../../agent/providers/retry.ts";
 import { withReviewedAgentModel } from "../../../agent/providers/reviewed_agent_model.ts";
 import { openAgentProfiles } from "../../../core/agent_profiles.ts";
 import type { StorageProvider } from "../../../core/storage/provider.ts";
+import {chatResults} from "../../../core/conversation/chat_results.ts";
 import { namedChatCanvas } from "./tidepool_chat_canvas.ts";
 import type { MessageStore } from "../../../core/conversation/mod.ts";
 import {
@@ -84,7 +85,7 @@ export function registerTidepoolChats(options: {
   storage: StorageProvider;
   registry: LlmProviderRegistry;
   hookRunner: ChatSessionConfig["hookRunner"];
-  ownerChat?: Pick<ChatSession, "loadChatPreviewSource" | "approveClipboardDraft">;
+  ownerChat?: Pick<ChatSession, "loadChatPreviewSource" | "approveInputDraft">;
   sentinelChat?: Pick<
     ChatSession,
     | "sentinelSnapshotPath"
@@ -230,7 +231,7 @@ export function registerTidepoolChats(options: {
     }
   }
 
-  async function run(record: NamedRecord, content: MessageContent) {
+  async function run(record: NamedRecord, content: MessageContent, selectedOutput?: string) {
     const id = record.id;
     const reservation = startNamedConversationTurn(baseDir, id);
     if (!reservation) throw new Error("This chat already has a running turn.");
@@ -267,7 +268,7 @@ export function registerTidepoolChats(options: {
           readProfile,
           isCurrent: current,
           executeCanvas: (name, input) =>
-            canvasFor(id, contextId).execute(name, input, current),
+            canvasFor(id, contextId).execute(name, input, current, runtime.getSessionTaint()),
           onEvent(event) {
             if (!current()) return;
             if (event.type === "llm_start" || event.type === "tool_call") {
@@ -295,7 +296,13 @@ export function registerTidepoolChats(options: {
         void nameAfterReply(record, titleSubject, { ...runtime.session, taint: level() }, offered, signal,
           () => current() && canFlowTo(level(), "INTERNAL"));
       }
+      const readChatResults = async () => {
+        const renders = await canvasFor(id,contextId).read(runtime.getSessionTaint());
+        return current() ? chatResults(renders,entries,selectedOutput) : undefined;
+      };
+      if (!current()) return;
       const result = await runtime.orchestrator.executeAgentTurn({
+        readChatResults,
         session: runtime.session,
         targetClassification: "RESTRICTED",
         message: content,
@@ -369,11 +376,13 @@ export function registerTidepoolChats(options: {
       if (current()) send(socket, { requestId: request.requestId, ...message });
     };
     void (async () => {
-      if (action === "clipboard") {
+      if (action === "clipboard" || action === "attach_files") {
+        const files = action === "attach_files" ? parseDraftFileSources(request.files) : undefined;
+        const resultType = files ? "attachment_result" : "clipboard_result";
         if (id === "owner") {
-          if(!options.ownerChat?.approveClipboardDraft) throw Error("Clipboard classification is unavailable.");
-          const decision=await options.ownerChat.approveClipboardDraft();
-          respond({type:"clipboard_result",...decision});
+          if(!options.ownerChat?.approveInputDraft) throw Error("Clipboard classification is unavailable.");
+          const decision=await options.ownerChat.approveInputDraft(files);
+          respond({type:resultType,...decision});
         } else {
           const saved=isValidSessionId(id) && records.read(id);
           if(!saved || saved.deleted || saved.archived || !subscriptions.has(id)) throw Error("Open the chat before pasting.");
@@ -382,13 +391,13 @@ export function registerTidepoolChats(options: {
           try {
             const context=await readNamedConversationContext(options.storage,id);
             const {taint}=await history(saved);
-            const decision=await approveClipboard(context.contextId,taint,"RESTRICTED",()=>false,reservation.signal,id);
+            const decision=await approveDraftInput(context.contextId,taint,"RESTRICTED",()=>false,reservation.signal,id,files);
             if(reservation.signal.aborted || !current()) throw Error("Clipboard approval expired.");
             if(decision.level!==taint) {
               await options.storage.set(context.floorKey,decision.level);
               publish(id,{type:"model",...modelStatus(saved,decision.level)});
             }
-            respond({type:"clipboard_result",...decision});
+            respond({type:resultType,...decision});
           } finally {reservation.finish();}
         }
         return;
@@ -538,7 +547,7 @@ export function registerTidepoolChats(options: {
         if (current()) respond({ type: "model", chatId: id, ...modelStatus(record, taint) });
       } else if (action === "open") {
         const { entries, taint, contextId } = await history(record);
-        const canvas = await canvasFor(id, contextId).read();
+        const canvas = await canvasFor(id, contextId).read(taint);
         const latest = records.read(id);
         if (!current() || !latest || latest.deleted || latest.archived) return;
         subscriptions.add(id);
@@ -552,6 +561,11 @@ export function registerTidepoolChats(options: {
           preview: turn?.preview ?? "",
           ...modelStatus(record, taint),
         });
+      } else if (action === "delete_output") {
+        if (!subscriptions.has(id) || mode?.chat.active) throw Error("Open the chat first.");
+        const { contextId, taint } = await history(record);
+        const result = await canvasFor(id,contextId).execute("tidepool_output", { action:"delete", id:request.outputId }, current, taint);
+        if (result.startsWith("Error:")) throw Error(result);
       } else if (action === "cancel") {
         active.get(id)?.controller.abort();
       } else if (action === "message") {
@@ -561,7 +575,7 @@ export function registerTidepoolChats(options: {
         if (chatCommandName(extractText(content))) {
           throw new Error("Open the command from the Tidepool composer.");
         }
-        await run(record, content);
+        await run(record, content, typeof request.selectedOutput === "string" ? request.selectedOutput : undefined);
       } else if (action === "clear" || action === "compact") {
         if (!subscriptions.has(id)) throw new Error("Open the chat first.");
         const reservation = startNamedConversationTurn(baseDir, id);
@@ -650,7 +664,7 @@ export function registerTidepoolChats(options: {
       }
     })().catch((error: unknown) => {
       respond({
-        type: action === "clipboard" ? "clipboard_result" : ["archive", "delete", "restore"].includes(String(action)) ? "record_error" : action === "sentinel" ? "sentinel_error" : "error",
+        type: action === "attach_files" ? "attachment_result" : action === "clipboard" ? "clipboard_result" : ["archive", "delete", "restore"].includes(String(action)) ? "record_error" : action === "sentinel" ? "sentinel_error" : "error",
         chatId: id,
         message: error instanceof Error
           ? error.message

@@ -468,6 +468,7 @@ export async function launchTidepoolService(
     notificationService,
     bootstrap.log,
     port,
+    coreInfra.storage,
   );
   toolInfra.tidepoolToolsRef.value = createTidePoolTools(tidepoolHost);
   toolInfra.mcpBroadcastRefs.tidepoolHost = tidepoolHost;
@@ -508,6 +509,7 @@ export async function launchTidepoolService(
     chatSession.readSentinelWorkerNarrative,
     chatSession.runSavedWorkflow,
     chatSession.readSentinelCaseEvidence,
+    chatSession,
   );
   const management = chatSession.runTidepoolManagement;
   if (management) {

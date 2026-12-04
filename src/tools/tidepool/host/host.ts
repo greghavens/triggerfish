@@ -1,3 +1,8 @@
+import {
+  applyCanvasMessage,
+  changeCanvasOutput,
+  loadCanvasWorkspace,
+} from "../canvas_workspace.ts";
 /**
  * Tide Pool host for A2UI (Agent-to-UI) protocol.
  *
@@ -12,6 +17,8 @@
  * @module
  */
 
+import { chatResults } from "../../../core/conversation/chat_results.ts";
+import { canFlowTo } from "../../../core/types/classification.ts";
 import { authenticatedChatEndpoint } from "../../../core/owner_socket.ts";
 import type { ComponentTree } from "../components.ts";
 import type {
@@ -81,11 +88,90 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     },
   };
 
+  let workspace = loadCanvasWorkspace(null);
+  let writes = Promise.resolve();
+  let canvasOwner = chatSession?.ownerContextId?.();
+  function projectWorkspace() {
+    state.canvasRenders = workspace.active.map((item) => ({
+      ...item,
+      id: item.message.id,
+      label: item.message.label,
+    }));
+    const last = workspace.active.findLast((item) =>
+      item.message.type === "canvas_render_component"
+    )?.message;
+    state.currentTree = last?.type === "canvas_render_component"
+      ? last.tree
+      : null;
+  }
+  function saveWorkspace() {
+    projectWorkspace();
+    if (!options?.storage || !canvasOwner) return Promise.resolve();
+    const key = "tidepool:owner-canvas:" + canvasOwner;
+    const snapshot = JSON.stringify(workspace);
+    writes = writes.catch(() => {}).then(() =>
+      options.storage!.set(key, snapshot)
+    );
+    return writes;
+  }
+  function syncCanvasOwner() {
+    const id = chatSession?.ownerContextId?.();
+    if (id === canvasOwner) return;
+    canvasOwner = id;
+    workspace = loadCanvasWorkspace(null);
+    projectWorkspace();
+    broadcastJsonToClients(
+      state.clients,
+      JSON.stringify({ type: "canvas_clear" }),
+    );
+  }
+  async function manageCanvasOutput(input: Record<string, unknown>) {
+    syncCanvasOwner();
+    const { result, event } = changeCanvasOutput(
+      workspace,
+      input,
+      chatSession?.sessionTaint ?? "PUBLIC",
+    );
+    if (event) {
+      const saved = saveWorkspace();
+      broadcastJsonToClients(state.clients, JSON.stringify(event));
+      await saved;
+    }
+    return result;
+  }
+  state.removeCanvasOutput = (id) =>
+    manageCanvasOutput({ action: "delete", id });
+  state.readChatResults = async (selected) => {
+    if (!chatSession?.ownerContextId || !authenticatedChatEndpoint()) return;
+    syncCanvasOwner();
+    const id = canvasOwner;
+    const entries = await chatSession.loadChatHistory();
+    if (chatSession.ownerContextId() !== id || !authenticatedChatEndpoint()) {
+      return;
+    }
+    return chatResults(
+      state.canvasRenders.filter((render) =>
+        canFlowTo(render.taint ?? "PUBLIC", chatSession.sessionTaint)
+      ).map((render) => render.message),
+      entries.filter((entry) =>
+        canFlowTo(entry.taint ?? "PUBLIC", chatSession.sessionTaint)
+      ),
+      selected,
+    );
+  };
   return {
+    manageCanvasOutput,
+    getCanvasTree: () => state.currentTree,
     get port() {
       return state.resolvedPort;
     },
     async start(port: number): Promise<void> {
+      if (options?.storage && canvasOwner) {
+        workspace = loadCanvasWorkspace(
+          await options.storage.get("tidepool:owner-canvas:" + canvasOwner),
+        );
+        projectWorkspace();
+      }
       state.cachedHtml = buildTidepoolHtml();
       const digest = await crypto.subtle.digest(
         "SHA-256",
@@ -111,6 +197,7 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     },
 
     async stop(): Promise<void> {
+      await writes;
       closeAllClientSockets(state.clients);
 
       if (state.server) {
@@ -141,18 +228,26 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     },
 
     sendCanvas(message: CanvasMessage): void {
-      updateTreeFromCanvasMessage(state, message);
+      syncCanvasOwner();
+      applyCanvasMessage(workspace, message, chatSession?.sessionTaint);
+      void saveWorkspace().catch((error) =>
+        console.error("Saving owner Canvas failed", error)
+      );
       broadcastJsonToClients(state.clients, JSON.stringify(message));
     },
 
     broadcast(tree: ComponentTree): void {
+      syncCanvasOwner();
       const msg: CanvasRenderComponentMessage = {
         type: "canvas_render_component",
         id: crypto.randomUUID(),
         label: "Component Tree",
         tree,
       };
-      updateTreeFromCanvasMessage(state, msg);
+      applyCanvasMessage(workspace, msg, chatSession?.sessionTaint);
+      void saveWorkspace().catch((error) =>
+        console.error("Saving owner Canvas failed", error)
+      );
       broadcastJsonToClients(state.clients, JSON.stringify(msg));
     },
 
@@ -175,6 +270,7 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     broadcastChatEvent(
       event: import("../../../core/types/chat_event.ts").ChatEvent,
     ): void {
+      syncCanvasOwner();
       broadcastJsonToClients(state.clients, JSON.stringify(event));
     },
 
@@ -193,42 +289,4 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
       return state.clients.size;
     },
   };
-}
-
-/** Maximum number of canvas renders kept for reconnect replay. */
-const MAX_CANVAS_RENDERS = 50;
-
-/** Update tracked component tree and render history based on canvas message type. */
-function updateTreeFromCanvasMessage(
-  state: A2UIHostState,
-  message: CanvasMessage,
-): void {
-  if (
-    message.type === "canvas_render_component" ||
-    message.type === "canvas_render_html" ||
-    message.type === "canvas_render_file"
-  ) {
-    if (message.type === "canvas_render_component") {
-      state.currentTree = message.tree;
-    }
-    state.canvasRenders.push({
-      id: message.id,
-      label: message.label,
-      message,
-    });
-    if (state.canvasRenders.length > MAX_CANVAS_RENDERS) {
-      state.canvasRenders = state.canvasRenders.slice(-MAX_CANVAS_RENDERS);
-    }
-  } else if (message.type === "canvas_resize") {
-    const last = state.canvasRenders.at(-1);
-    if (last) {
-      state.canvasRenders[state.canvasRenders.length - 1] = {
-        ...last,
-        message: { ...last.message, widthPercent: message.widthPercent },
-      };
-    }
-  } else if (message.type === "canvas_clear") {
-    state.currentTree = null;
-    state.canvasRenders = [];
-  }
 }

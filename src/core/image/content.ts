@@ -12,6 +12,13 @@
 import { previewableDocument, type DocumentReading } from "./document_processing.ts";
 import type { Result } from "../types/classification.ts";
 
+/** Source metadata used to classify an attachment before admitting it to a draft. */
+export interface ChatFileSource {
+  readonly clipboardImage?: true;
+  readonly name: string;
+  readonly origin?: string;
+}
+
 /** A text content block. */
 export interface TextContentBlock {
   readonly clipboardTicket?: string;
@@ -22,6 +29,7 @@ export interface TextContentBlock {
 
 /** An image content block with base64-encoded data. */
 export interface ImageContentBlock {
+  readonly intakeTicket?: string;
   readonly clipboardTicket?: string;
   readonly origin?: string;
   readonly type: "image";
@@ -37,6 +45,7 @@ export interface ImageContentBlock {
 
 /** An original file attached to a chat message. */
 export interface FileContentBlock {
+  readonly intakeTicket?: string;
   readonly clipboardTicket?: string;
   readonly origin?: string;
   readonly documentReading?: DocumentReading;
@@ -131,6 +140,8 @@ export function parseChatContent(value: unknown): MessageContent | undefined {
       if (block.text.trim()) blocks.push({ type: "text", text: block.text, ...clipboard, ...(origin==="clipboard" && {origin}) });
       continue;
     }
+    const intake = typeof block?.intakeTicket === "string" && /^[a-f0-9-]{36}$/.test(block.intakeTicket)
+      ? {intakeTicket: block.intakeTicket} : {};
     if (++attachments > MAX_CHAT_ATTACHMENTS) return;
     const thumbnail = block?.thumbnail;
     if (
@@ -145,7 +156,7 @@ export function parseChatContent(value: unknown): MessageContent | undefined {
       if (!validAttachmentName(block.name) || !validBase64(block.data)) return;
       total += base64ByteLength(block.data);
       if (total > MAX_IMAGE_BYTES) return;
-      blocks.push({ type: "file", name: block.name, data: block.data, ...clipboard, ...(origin && {origin}), ...(thumbnail && { thumbnail }) });
+      blocks.push({ type: "file", name: block.name, data: block.data, ...intake, ...clipboard, ...(origin && {origin}), ...(thumbnail && { thumbnail }) });
       continue;
     }
     const source = block?.source;
@@ -159,6 +170,7 @@ export function parseChatContent(value: unknown): MessageContent | undefined {
     if (total > MAX_IMAGE_BYTES) return;
     blocks.push({
       type: "image",
+      ...intake,
       ...clipboard,
       ...(origin && {origin}),
       ...(block.name !== undefined && { name: block.name }),

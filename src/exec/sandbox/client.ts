@@ -145,7 +145,7 @@ export function createFilesystemSandbox(
     if (shutdownRequested) {
       throw new Error("Sandbox has been shut down");
     }
-    const requiredPath = opts.resolveWorkspacePath();
+    const requiredPath = Deno.realPathSync(opts.resolveWorkspacePath());
     if (worker && activeWorkspacePath === requiredPath) {
       return;
     }

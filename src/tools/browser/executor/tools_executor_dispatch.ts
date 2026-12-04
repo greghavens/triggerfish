@@ -72,6 +72,22 @@ async function routeBrowserToolCall(
   isCurrent: () => boolean,
   context?: ToolExecutionContext,
 ): Promise<string | null> {
+  if (name === "browser_snapshot" && input.controls === true) {
+    if (!tools.observeControls || !isCurrent()) return "Error: Browser controls unavailable.";
+    return JSON.stringify(await tools.observeControls());
+  }
+  if (typeof input.control === "string" &&
+    (name === "browser_click" || name === "browser_type" || name === "browser_select")) {
+    if (!tools.actOnObservedControl || !isCurrent()) return "Error: Browser control unavailable.";
+    const value = name === "browser_type" ? input.text : input.value;
+    if (name !== "browser_click" && typeof value !== "string") return "Error: Missing control value.";
+    try {
+      await tools.actOnObservedControl(input.control, name === "browser_click" ? {kind:"click"} :
+        {kind:name === "browser_type" ? "type" : "select", value:value as string}, isCurrent);
+      return name === "browser_click" ? "Clicked: selected control" :
+        name === "browser_type" ? "Typed into selected control" : "Selected option";
+    } catch { return "Error: Could not act on the selected control."; }
+  }
   if (
     input.target !== undefined &&
     (name === "browser_click" || name === "browser_type" ||

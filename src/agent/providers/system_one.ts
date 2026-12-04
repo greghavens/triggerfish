@@ -15,10 +15,7 @@ export function resolveSystemOne(
 ): SystemOneProvider | undefined {
   const config = models.system_one;
   const gateway = models.primary.provider === "triggerfish";
-  if (
-    config?.enabled === false || (!config && !gateway) ||
-    Object.hasOwn(models.live_route_allowlists ?? {}, "PUBLIC")
-  ) return;
+  if (config?.enabled === false || (!config && !gateway)) return;
   const name = config?.provider ?? (gateway ? "triggerfish" : "typesafe");
   const connection = Object.hasOwn(models.providers ?? {}, name)
     ? models.providers[name]
@@ -125,15 +122,18 @@ export function resolveSystemOne(
   };
 }
 
-/** An auxiliary external model is eligible only on an unconstrained public route. */
+/** A configured decision backend is available at every level unless a route is pinned. */
 export function sessionSystemOne(
   registry: LlmProviderRegistry,
   taint: ClassificationLevel,
 ) {
+  const provider = registry.getSystemOne?.(taint);
+  if (!provider || !registry.getForClassification(taint)) return;
+  const pinned = registry.getClassificationOverride?.(taint);
   if (
-    taint !== "PUBLIC" || registry.requireExactClassification ||
-    registry.getClassificationOverride?.(taint) ||
-    !registry.getSystemOne?.() || !registry.getForClassification(taint)
+    registry.requireExactClassification &&
+    (pinned?.name !== provider.name || pinned.model !== provider.model)
   ) return;
-  return registry.getSystemOne?.();
+  if (pinned && pinned.name !== provider.name) return;
+  return provider;
 }

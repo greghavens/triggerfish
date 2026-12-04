@@ -3,6 +3,7 @@
   import { renderMarkdown } from "../../lib/utils/markdown.js";
   import { formatTimestamp } from "../../lib/utils/formatTime.js";
   import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
+  import GeneratedImage from "./GeneratedImage.svelte";
   import ToolCall from "./ToolCall.svelte";
   import WebToolCall from "./WebToolCall.svelte";
 
@@ -47,6 +48,7 @@
         {#if message.text}<div class="message-content plain-text">{message.text}</div>{/if}
       {:else}
         <div class="message-content">
+          {#if message.generatedImageId}<GeneratedImage {chatId} messageId={message.generatedImageId} />{/if}
           {@html html}
         </div>
       {/if}

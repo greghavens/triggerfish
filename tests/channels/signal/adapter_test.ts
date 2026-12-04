@@ -227,6 +227,7 @@ Deno.test("Signal: inbound group message creates correct sessionId", async () =>
     endpoint: "tcp://localhost:7583",
     account: "+15551234567",
     defaultGroupMode: "always",
+    groups: { abc123: { mode: "always", classification: "CONFIDENTIAL" } },
     _client: client,
   });
 
@@ -245,6 +246,7 @@ Deno.test("Signal: inbound group message creates correct sessionId", async () =>
   assert(received !== null, "Handler should have been called");
   assertEquals(received!.sessionId, "signal-group-abc123");
   assertEquals(received!.isOwner, false);
+  assertEquals(received!.groupClassification, "CONFIDENTIAL");
 
   await adapter.disconnect();
 });

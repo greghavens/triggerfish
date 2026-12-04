@@ -1,3 +1,4 @@
+import { isolateTidepoolPanelOperations } from "./tidepool_panel_session.ts";
 import { chatCommandName } from "../core/chat_command.ts";
 import {
   connectChatProvider,
@@ -70,7 +71,7 @@ import {
 } from "../agent/dispatch/security_pipeline.ts";
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
 import { withNonOutputHooks } from "../core/policy/hooks/hook_runner.ts";
-import { approveChatIntake, approveClipboard, clearIntakeChoices } from "../core/security/chat_intake.ts";
+import { approveChatIntake, approveDraftInput, clearIntakeChoices } from "../core/security/chat_intake.ts";
 /**
  * Chat session factory — creates and returns the ChatSession interface.
  *
@@ -253,6 +254,10 @@ async function compactChatHistory(
  * one message is processed at a time.
  */
 export function createChatSession(config: ChatSessionConfig): ChatSession {
+  return isolateTidepoolPanelOperations(buildChatSession(config), config, buildChatSession);
+}
+
+function buildChatSession(config: ChatSessionConfig): ChatSession {
   const ownerSessionId = config.session.id as string;
   const ownerTargetClassification = config.targetClassification ??
     "INTERNAL" as ClassificationLevel;
@@ -1906,6 +1911,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
   const archiveRecoveryBaseDir = config.operatorRunExecutor &&
     config.customToolsBaseDir;
   const session: ChatSession = {
+    knownChannelUsers: (channel) => channelStates.get(channel)?.userSessions.knownUsers() ?? [],
     readTidepoolToolCatalog() {
       if (
         !captureOwnerSocket()() ||
@@ -2452,7 +2458,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       }
     },
     executeCodingAction: config.executeCodingAction,
-    async executeAgentTurn(content, sendEvent, signal, onReplyChunk) {
+    async executeAgentTurn(content, sendEvent, signal, onReplyChunk, readChatResults) {
       if (
         typeof content === "string" && /^\/connect(?:\s|$)/.test(content.trim())
       ) {
@@ -3019,11 +3025,11 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
           }
           : undefined,
         onReplyChunk,
-        async () => {
+        { readChatResults, admit: async () => {
           const before = getSessionTaint();
           const level = await approveChatIntake(content,state.ownerSessionId,before,ownerTargetClassification,l=>!!config.checkBumpersBlock?.(l),signal);
           if(level!==before) { escalateTaint(level,"Classified chat input"); sendEvent({type:"taint_changed",level}); }
-        },
+        } },
       );
     },
     registerChannel: (channelType, channelConfig) =>
@@ -3096,7 +3102,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
         release();
       }
     },
-    handleTriggerPromptResponse(source, accepted, sendEvent) {
+    handleTriggerPromptResponse(source, accepted, sendEvent, readChatResults) {
       if (!accepted) {
         chatLog.debug("Trigger prompt declined", {
           operation: "handleTriggerPromptResponse",
@@ -3106,6 +3112,7 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
       }
       return acceptTriggerResult({
         source,
+        readChatResults,
         config,
         state,
         orchestrator,
@@ -3162,21 +3169,22 @@ export function createChatSession(config: ChatSessionConfig): ChatSession {
     get workspacePath() {
       return config.getWorkspacePath?.() ?? config.workspacePath ?? "";
     },
-    async approveClipboardDraft() {
+    async approveInputDraft(files) {
       const owner = state.ownerSessionId;
       const signal = questionLifetime.signal;
       const release = await acquireTurnMutex(state);
       try {
         if (signal.aborted || state.activeSessionId !== owner || state.ownerSessionId !== owner) throw Error("The active session changed.");
-        const decision = await approveClipboard(owner,getSessionTaint(),ownerTargetClassification,l=>!!config.checkBumpersBlock?.(l),signal);
+        const decision = await approveDraftInput(owner,getSessionTaint(),ownerTargetClassification,l=>!!config.checkBumpersBlock?.(l),signal,undefined,files);
         if(signal.aborted || !authenticatedChatEndpoint()) throw Error("Clipboard approval expired.");
         if (decision.level !== getSessionTaint()) {
-          escalateTaint(decision.level,"Clipboard paste approved");
+          escalateTaint(decision.level,files ? "File attachment approved" : "Clipboard paste approved");
           config.broadcastChatEvent?.({type:"taint_changed",level:getSessionTaint()});
         }
         return decision;
       } finally { release(); }
     },
+    ownerContextId: () => state.ownerSessionId,
     get sessionTaint() {
       return getSessionTaint();
     },

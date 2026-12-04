@@ -21,9 +21,10 @@ async function renderStatus(
   id: string,
   description: string,
 ) {
-  return await tools.confirmDisplay?.(id)
+  const receipt = await tools.confirmDisplay?.(id)
     ? `The Tidepool window loaded ${description} in the chat Canvas.`
     : `Submitted ${description} to Canvas. Display is unconfirmed. Tell the user the window has not confirmed loading it.`;
+  return receipt + " Output ID " + id + ".";
 }
 
 function executeTidepoolRenderComponent(
@@ -155,6 +156,12 @@ export function createTidepoolToolExecutor(
     }
 
     switch (name) {
+      case "tidepool_output":
+        try {
+          return await tools.manageCanvasOutput?.(input) ?? "Canvas output unavailable.";
+        } catch (error) {
+          return "Error: " + (error instanceof Error ? error.message : "Canvas change failed.");
+        }
       case "tidepool_render_component":
         return executeTidepoolRenderComponent(tools, input);
       case "tidepool_render_html":

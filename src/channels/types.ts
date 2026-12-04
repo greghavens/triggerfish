@@ -22,6 +22,8 @@ export interface ChannelMessage {
   readonly isGroup?: boolean;
   /** Platform-native group identifier when isGroup is true. */
   readonly groupId?: string;
+  /** Classification assigned to this group by local channel configuration. */
+  readonly groupClassification?: ClassificationLevel;
 }
 
 /** Status information for a channel adapter. */

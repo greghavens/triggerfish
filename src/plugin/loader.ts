@@ -25,6 +25,12 @@ const log = createLogger("plugin-loader");
 
 const PLUGIN_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
+/** Resolve the plugins root directory that plugin_install is jailed to. */
+export function resolvePluginsRoot(): string {
+  const homeDir = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "";
+  return `${homeDir}/.triggerfish/plugins`;
+}
+
 /** Scan a plugins directory for subdirectories containing mod.ts. */
 export async function scanPluginsDirectory(
   dir: string,
@@ -124,7 +130,7 @@ export function validatePluginManifest(
       description: m.description as string,
       classification: classResult.value,
       trust,
-      ...(m.systemOne === true && {systemOne:true}),
+      ...(m.systemOne === true && { systemOne: true }),
       declaredEndpoints: m.declaredEndpoints as string[],
     },
   };

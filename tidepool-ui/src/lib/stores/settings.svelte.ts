@@ -62,7 +62,7 @@ export function requestSection(section: SettingsSection): void {
 }
 
 function handleMessage(msg: Record<string, unknown>): void {
-  if (msg.type === "section_data") {
+  if (msg.type === "section_data" && msg.section === _activeSection) {
     _loading = false;
     _sectionData = msg.data as Record<string, unknown>;
   }

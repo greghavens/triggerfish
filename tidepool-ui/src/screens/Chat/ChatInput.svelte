@@ -8,14 +8,14 @@
     MAX_IMAGE_BYTES,
     type ImageContentBlock,
   } from "../../../../src/core/image/content.ts";
-  import { droppedNativeFile, readChatFile, withThumbnail } from "../../lib/chat_attachments.js";
+  import { chatFileSource, droppedNativeFile, readChatFile, withThumbnail } from "../../lib/chat_attachments.js";
   import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import { cancelGeneration, getThinking, getSentinelMode, getPendingAttachments, setPendingAttachments } from "../../lib/stores/chat.svelte.js";
   import BrowserAnnotation from "./BrowserAnnotation.svelte";
   import { getOwnerQuestion, replyToOwnerQuestion } from "../../lib/stores/chat.svelte.js";
   import { chatCommandName, submitChatInput } from "../../lib/chat_submit.js";
-  import { approveClipboardPaste } from "../../lib/clipboard_intake.js";
+  import { approveDraftInput } from "../../lib/clipboard_intake.js";
   import { pastedDrafts, getDraft, getDraftAttachments, setDraft, setDraftAttachments, getThread, OWNER_CHAT, stopThread } from "../../lib/stores/chats.svelte.js";
   import { isConnected } from "../../lib/stores/websocket.svelte.js";
   import { pickChatFiles, isNativeApp } from "../../lib/tauri.js";
@@ -34,9 +34,11 @@
   $effect(() => { inputText = getDraft(draftId); });
   $effect(() => {
     if (!isNativeApp()) return;
+    window.addEventListener("tidepool-native-file-paste", nativeFilePasted);
     window.addEventListener("tidepool-native-image-paste", nativeImagePasted);
     window.addEventListener("tidepool-native-file-drop", nativeFileDropped);
     return () => {
+      window.removeEventListener("tidepool-native-file-paste", nativeFilePasted);
       window.removeEventListener("tidepool-native-image-paste", nativeImagePasted);
       window.removeEventListener("tidepool-native-file-drop", nativeFileDropped);
     };
@@ -112,7 +114,7 @@
     return false;
   }
 
-  async function attachFiles(files: readonly File[], pasted = false, clipboardTicket?:string): Promise<void> {
+  async function attachFiles(files: readonly File[], pasted = false): Promise<void> {
     if (!files.length) return;
     const id = chatId;
     if (files.some((file) => !validAttachmentName(file.name))) {
@@ -124,10 +126,17 @@
     attachmentError = "";
     readingFiles++;
     try {
+      const target = textareaEl;
+      const ticket = await approveDraftInput(id ?? OWNER_CHAT, files.map(file => chatFileSource(file, pasted)));
+      if (!target.isConnected || target !== textareaEl || id !== chatId) return;
       const added = await Promise.all(files.map((file) => readChatFile(file, pasted)));
-      if (fits(id, added.length, bytes)) setPending(id, [...pending(id), ...added.map(file => clipboardTicket ? {...file,clipboardTicket} : file)]);
-    } catch {
-      if (id === chatId) attachmentError = "Could not read the selected files.";
+      if (target.isConnected && id === chatId && fits(id, added.length, bytes)) {
+        setPending(id, [...pending(id), ...added.map(file => ticket ? {...file, intakeTicket: ticket} : file)]);
+      }
+    } catch (error) {
+      if (id === chatId && !(error instanceof Error && error.message === "Input cancelled.")) {
+        attachmentError = error instanceof Error ? error.message : "Could not read the selected files.";
+      }
     } finally {
       readingFiles--;
     }
@@ -164,12 +173,12 @@
   }
 
   async function admitPaste(insert: (ticket?:string) => void | Promise<void>) {
-    const input=textareaEl;
+    const input=textareaEl, id=draftId;
     readingFiles++;
     attachmentError="";
     try {
-      const ticket=await approveClipboardPaste(draftId);
-      if (input.isConnected && input === textareaEl) await insert(ticket);
+      const ticket=await approveDraftInput(id);
+      if (id === draftId && input.isConnected && input === textareaEl) await insert(ticket);
     } catch(error) {
       if(input.isConnected && error instanceof Error && error.message!=="Input cancelled.") attachmentError=error.message;
     } finally {readingFiles--;}
@@ -187,9 +196,15 @@
       }
     }
     const text=clipboard.getData("text/plain");
+    if (!files.length && event.isTrusted && isNativeApp() && clipboard.types.includes("text/uri-list") &&
+      /(?:^|[\r\n])file:\/\//i.test(clipboard.getData("text/uri-list"))) {
+      event.preventDefault();
+      awaitingNativePaste = {chatId, expires: Date.now() + 1500};
+      return;
+    }
     if (files.length) {
       event.preventDefault();
-      void admitPaste(ticket => attachFiles(files,true,ticket));
+      void attachFiles(files, true);
     } else if (text) {
       event.preventDefault();
       const input=textareaEl;
@@ -228,6 +243,19 @@
     } catch {
       attachmentError = "Could not read the dropped files.";
     }
+  }
+
+  function nativeFilePasted(event: Event): void {
+    const target = awaitingNativePaste;
+    if (!target || target.chatId !== chatId || target.expires < Date.now() ||
+      document.activeElement !== textareaEl) return;
+    awaitingNativePaste = undefined;
+    const {files, error} = (event as CustomEvent<{
+      files?: {name: string; data: string; origin?: string}[];
+      error?: string;
+    }>).detail;
+    if (error) attachmentError = error;
+    else if (files?.length) void attachFiles(files.map(droppedNativeFile));
   }
 
   async function nativeImagePasted(event: Event): Promise<void> {

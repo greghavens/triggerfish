@@ -752,3 +752,25 @@ Deno.test("buildSendEvent: non-owner write-down block also notifies channel", as
     }`,
   );
 });
+
+Deno.test("A classified Signal group requires the contact to have matching clearance", async () => {
+  const chat = createTestSession();
+  const { adapter, sent } = createMockAdapter();
+  await chat.registerChannel("signal", {
+    adapter,
+    channelName: "Signal",
+    classification: "PUBLIC",
+    userClassifications: { alice: "INTERNAL", bob: "CONFIDENTIAL" },
+  });
+  const group = {
+    content: "Group hello",
+    sessionId: "signal-group-team",
+    isGroup: true,
+    groupId: "team",
+    groupClassification: "CONFIDENTIAL" as const,
+  };
+  await chat.handleChannelMessage({ ...group, senderId: "alice" }, "signal");
+  assertEquals(sent.length, 0);
+  await chat.handleChannelMessage({ ...group, senderId: "bob" }, "signal");
+  assert(sent.some((reply) => reply.sessionId === group.sessionId));
+});

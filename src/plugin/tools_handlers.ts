@@ -10,7 +10,9 @@
 import type { Result } from "../core/types/classification.ts";
 import { resolve } from "@std/path";
 import { isRealPathWithinJail } from "../core/security/path_jail.ts";
-import type { PluginRegistry } from "./registry.ts";
+import { pluginClassification, type PluginRegistry } from "./registry.ts";
+import { resolvePluginsRoot } from "./loader.ts";
+export { resolvePluginsRoot } from "./loader.ts";
 import type { PluginContext, PluginTrustLevel } from "./types.ts";
 import type { PluginToolsOptions } from "./tools.ts";
 import { namespaceToolDefinitions } from "./namespace.ts";
@@ -30,19 +32,13 @@ export function executePluginList(registry: PluginRegistry): string {
     return {
       name: m.name,
       version: m.version,
-      classification: m.classification,
+      classification: p.classification ?? m.classification,
       trust: m.trust,
       tools: p.namespacedTools.map((t) => t.name),
       source: p.loaded.sourcePath,
     };
   });
   return JSON.stringify(entries, null, 2);
-}
-
-/** Resolve the plugins root directory that plugin_install is jailed to. */
-export function resolvePluginsRoot(): string {
-  const homeDir = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "";
-  return `${homeDir}/.triggerfish/plugins`;
 }
 
 /** Resolve the plugin directory path from name and optional explicit path. */
@@ -202,14 +198,18 @@ export async function executePluginInstall(
       loaded.exports.toolDefinitions,
     );
 
+    const classification = pluginClassification(
+      loaded.exports.manifest.classification,
+      pluginCfg?.classification,
+    );
     opts.registry.registerPlugin({
+      classification,
       loaded,
       executor,
       namespacedTools,
       ...(dispose ? { dispose } : {}),
     });
 
-    const classification = loaded.exports.manifest.classification;
     const prefix = `plugin_${name}_`;
     opts.toolClassifications.set(prefix, classification);
     opts.integrationClassifications.set(prefix, classification);
@@ -273,7 +273,8 @@ export async function executePluginReload(
     }
     // Rollback: re-register the old version
     opts.registry.registerPlugin(existing);
-    const classification = existing.loaded.exports.manifest.classification;
+    const classification = existing.classification ??
+      existing.loaded.exports.manifest.classification;
     opts.toolClassifications.set(prefix, classification);
     opts.integrationClassifications.set(prefix, classification);
     return `Plugin "${name}" reload failed (old version restored): ${result}`;

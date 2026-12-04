@@ -1,3 +1,4 @@
+import { isGeneratedImage } from "../../core/image/generated_image.ts";
 /**
  * Triggerfish Gateway LLM provider implementation.
  *
@@ -139,6 +140,19 @@ export function createTriggerfishProvider(
     name: "triggerfish",
     supportsStreaming: true,
     contextWindow: 200_000,
+    async generateImage(prompt, sessionId, signal) {
+      const response = await fetch(gatewayUrl.replace(/\/$/, "") + "/v1/llm/images", {
+        method: "POST",
+        redirect: "error",
+        headers: buildHeaders(licenseKey, sessionId),
+        body: JSON.stringify({ prompt }),
+        signal,
+      });
+      if (!response.ok) throw await gatewayResponseError(response);
+      const image: unknown = await response.json();
+      if (!isGeneratedImage(image)) throw new Error("The image provider returned an invalid raster image.");
+      return image;
+    },
     checkConnection() {
       const now = Date.now();
       if (!licenseCheck || licenseCheck.expires <= now) {

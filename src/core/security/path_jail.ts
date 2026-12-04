@@ -112,6 +112,12 @@ function realPathDeepestExistingAncestor(
   }
 }
 
+/** Canonical location of an existing path or a new path beneath an existing directory. */
+export function canonicalPlannedPath(path: string): string | null {
+  const ancestor = realPathDeepestExistingAncestor(resolve(path));
+  return ancestor ? resolve(ancestor.realPath, ...ancestor.missingSuffix) : null;
+}
+
 /**
  * Check that targetPath stays within jailDir on the REAL filesystem.
  *

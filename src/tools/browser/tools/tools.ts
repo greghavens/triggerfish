@@ -13,6 +13,7 @@
  * @module
  */
 
+import { observeDecisionPage, actOnObservedControl } from "./decision_observation.ts";
 import { actOnDescribedControl } from "./system_one_control.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { needsBrowserProfileAuthority } from "../../../core/security/browser_preferences.ts";
@@ -388,6 +389,8 @@ export function createBrowserTools(config: BrowserToolsConfig): BrowserTools {
       return captureBrowserSnapshot(page, includeScreenshot);
     },
 
+    observeControls: () => observeDecisionPage(page),
+    actOnObservedControl: (id, action, current) => actOnObservedControl(page, id, action, current),
     actOnTarget: (action, target, ask, current) => actOnDescribedControl(page, action, target, ask, current),
 
     async click(

@@ -101,6 +101,7 @@ export const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set([
   // Tidepool canvas
   "tidepool_render_component",
   "tidepool_render_html",
+  "tidepool_output",
   "tidepool_render_file",
   "tidepool_update",
   "tidepool_clear",

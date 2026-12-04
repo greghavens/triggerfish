@@ -8,7 +8,7 @@
  */
 
 import type { ClassificationLevel } from "../core/types/classification.ts";
-import type { ImageContentBlock, MessageContent } from "../core/image/content.ts";
+import type { ChatFileSource, ImageContentBlock, MessageContent } from "../core/image/content.ts";
 import type { ChannelMessage } from "../channels/types.ts";
 import type { ChatEventSender } from "../core/types/chat_event.ts";
 import type { ChatHistoryWireEntry } from "../core/types/chat_event.ts";
@@ -55,6 +55,7 @@ export interface ChatSession {
     signal?: AbortSignal,
   ) => Promise<void>;
 
+  readonly knownChannelUsers?: (channel: string) => readonly string[];
   readonly readTidepoolToolCatalog?: () =>
     | readonly { name: string; description: string }[]
     | undefined;
@@ -110,6 +111,7 @@ export interface ChatSession {
     sendEvent: ChatEventSender,
     signal?: AbortSignal,
     onReplyChunk?: (text: string) => void,
+    readChatResults?: () => Promise<import("../core/conversation/chat_results.ts").ChatResults | undefined>,
   ): Promise<void>;
   /**
    * Register a channel for routing through handleChannelMessage.
@@ -151,7 +153,8 @@ export interface ChatSession {
   readonly workspacePath: string;
   /** Read the current owner session taint. */
   readonly sessionTaint: ClassificationLevel;
-  approveClipboardDraft?(): Promise<{level:ClassificationLevel;ticket?:string}>;
+  readonly ownerContextId?: () => string;
+  approveInputDraft?(files?: readonly ChatFileSource[]): Promise<{level:ClassificationLevel;ticket?:string}>;
   /**
    * Route a `secret_prompt_response` from the Tidepool browser client to the
    * waiting `secret_save` tool executor.
@@ -240,6 +243,7 @@ export interface ChatSession {
     source: string,
     accepted: boolean,
     sendEvent: ChatEventSender,
+    readChatResults?: () => Promise<import("../core/conversation/chat_results.ts").ChatResults | undefined>,
   ): Promise<void>;
   /**
    * Get the last known MCP server connection status for sending to new clients.

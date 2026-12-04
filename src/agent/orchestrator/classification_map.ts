@@ -8,12 +8,16 @@
  * @module
  */
 
-import type { ClassificationLevel } from "../../core/types/classification.ts";
+import {
+  type ClassificationLevel,
+  parseClassification,
+} from "../../core/types/classification.ts";
 
 /** Config shape for building integration/plugin/channel classification map. */
 export interface ClassificationMapConfig {
   /** Google Workspace classification. */
   readonly google?: { readonly classification?: string };
+  readonly caldav?: { readonly classification?: string };
   /** GitHub integration classification. */
   readonly github?: { readonly classification?: string };
   /** X (Twitter) integration classification. */
@@ -137,6 +141,14 @@ export function mapToolPrefixClassifications(
     (config.github?.classification ?? "PUBLIC") as ClassificationLevel;
   all.set("github_", githubClassification);
   integrations.set("github_", githubClassification);
+
+  if (config.caldav?.classification) {
+    const parsed = parseClassification(config.caldav.classification);
+    if (parsed.ok) {
+      all.set("caldav_", parsed.value);
+      integrations.set("caldav_", parsed.value);
+    }
+  }
 
   // X (Twitter) — x_posts, x_users, x_engage, x_lists, x_quota
   const xClassification =

@@ -105,6 +105,7 @@ export interface LoadedPlugin {
 
 /** A fully initialized plugin with executor and namespaced tools. */
 export interface RegisteredPlugin {
+  readonly classification?: ClassificationLevel;
   /** Original loaded plugin data. */
   readonly loaded: LoadedPlugin;
   /** Initialized executor for handling tool calls. */

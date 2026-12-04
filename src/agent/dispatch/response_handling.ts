@@ -186,7 +186,8 @@ export async function deliverFinalResponse(
     }
     state.emit({ type: "response_chunk", text: "", done: true });
   }
-  state.emit({ type: "response", text: responseText });
+  const image = persistResponse && !state.sourceBoundTurn?.active ? state.imageGeneration?.accepted : undefined;
+  if (!image) state.emit({ type: "response", text: responseText });
   history.push({
     role: "assistant",
     content: responseText.length > 0 ? responseText : completion.content,
@@ -212,7 +213,8 @@ export async function deliverFinalResponse(
   const sessionTaint = state.config.getSessionTaint?.() ?? session.taint;
 
   if (state.config.messageStore) {
-    await state.config.messageStore.append({
+    const record = await state.config.messageStore.append({
+      ...(image && { generatedImage: image }),
       session_id: sessionKey,
       role: "assistant",
       content: responseText,
@@ -222,6 +224,7 @@ export async function deliverFinalResponse(
       ...(completion.provider ? { provider: completion.provider } : {}),
       ...(completion.model ? { model: completion.model } : {}),
     });
+    if (image && !signal?.aborted) state.emit({type: "response", text: responseText, generatedImageId: record.message_id});
   }
 
   if (state.config.lineageStore) {

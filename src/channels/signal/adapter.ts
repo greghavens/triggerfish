@@ -12,7 +12,10 @@
  * @module
  */
 
-import type { ClassificationLevel } from "../../core/types/classification.ts";
+import {
+  type ClassificationLevel,
+  parseClassification,
+} from "../../core/types/classification.ts";
 import type {
   ChannelAdapter,
   ChannelMessage,
@@ -124,7 +127,20 @@ function dispatchSignalNotification(
       groupId: groupInfo.groupId,
       sender: senderPhone,
     });
+    const configured = config.groups?.[groupInfo.groupId]?.classification;
+    const classification = configured === undefined
+      ? undefined
+      : parseClassification(configured);
+    if (classification && !classification.ok) {
+      log.warn("Invalid Signal group classification", {
+        groupId: groupInfo.groupId,
+      });
+      return;
+    }
     handler({
+      ...(classification?.ok
+        ? { groupClassification: classification.value }
+        : {}),
       content: messageText,
       sessionId: `signal-group-${groupInfo.groupId}`,
       senderId: senderPhone,

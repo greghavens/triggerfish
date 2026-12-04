@@ -264,3 +264,23 @@ Deno.test("Gateway glob ranks workspace-relative matches and prevents path and p
     await Deno.remove(directory, { recursive: true });
   }
 });
+
+Deno.test("Only an external location requested by the user becomes a shell search target",async () => {
+  const {requestedSearchLocations,workspaceSearchError} = await import("../../src/agent/dispatch/workspace_search.ts");
+  const parent = await Deno.makeTempDir();
+  const root = join(parent,"work");
+  const sibling = join(parent,"other");
+  try {
+    await Deno.mkdir(root);
+    await Deno.mkdir(sibling);
+    const search = {name:"run_command",args:{command:"find "+sibling+" -name notes.txt"}};
+    const scope = (text: string) => requestedSearchLocations(text,root);
+    assert(workspaceSearchError(search,root,scope("Fix the grader")));
+    assert(workspaceSearchError(search,root,scope("I attached a file from "+sibling)));
+    assert(workspaceSearchError(search,root,scope("Do not search "+sibling)));
+    assertEquals(workspaceSearchError(search,root,scope("Search "+sibling+" for notes.txt")),undefined);
+    const wider = {name:"run_command",args:{command:"rg --files "+parent}};
+    assert(workspaceSearchError(wider,root,scope("Search "+sibling)));
+    assertEquals(workspaceSearchError({name:"glob_files",args:{path:"."}},root,[]),undefined);
+  } finally {await Deno.remove(parent,{recursive:true});}
+});

@@ -107,6 +107,12 @@ Deno.test({
         "Error:",
       );
       assert((await tools.navigate(first)).ok);
+      const projection = JSON.parse((await run("browser_snapshot",{url:first,controls:true}))!);
+      const regionControl = projection.controls.find((c: {label:string})=>c.label==="Region");
+      assert(regionControl && regionControl.options.includes("West"));
+      assertStringIncludes((await run("browser_select",{url:first,control:regionControl.id,value:"West"}))!, "Selected");
+      assertEquals(await page.$eval("#region", el => (el as HTMLSelectElement).value),"West");
+      assertStringIncludes((await run("browser_select",{url:first,control:regionControl.id,value:"East"}))!, "Error:");
       const choose = (label: string): NonNullable<import("../../../src/core/types/system_one.ts").AskSystemOne> =>
         async (state, questions) => {
           const target = questions.target;

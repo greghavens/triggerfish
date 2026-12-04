@@ -7,6 +7,7 @@
  * @module
  */
 
+import { scopedSessionState } from "../../tidepool_panel_session.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import type {
   ChannelId,
@@ -70,12 +71,11 @@ export async function initializeMainSessionState(opts?: {
   cliConfirmPrompt: ConfirmPromptCallback;
 }> {
   const session = await restoreOrCreateMainSession(opts);
-  const state: MainSessionState = {
-    session,
+  const state: MainSessionState = Object.assign(scopedSessionState(session), {
     activeSecretPrompt: createCliSecretPrompt(),
     activeCredentialPrompt: createCliCredentialPrompt(),
     activeConfirmPrompt: createCliConfirmPrompt(),
-  };
+  });
   return {
     state,
     cliSecretPrompt: state.activeSecretPrompt,

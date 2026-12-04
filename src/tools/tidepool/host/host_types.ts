@@ -18,6 +18,7 @@ import type { ChatEvent } from "../../../core/types/chat_event.ts";
 
 /** Server-side record of a canvas render for history restoration. */
 export interface CanvasRenderRecord {
+  readonly taint?: import("../../../core/types/classification.ts").ClassificationLevel;
   readonly id: string;
   readonly label: string;
   readonly message:
@@ -32,6 +33,7 @@ export interface CanvasRenderRecord {
 
 /** Options for creating an A2UI host. */
 export interface A2UIHostOptions {
+  readonly storage?: import("../../../core/storage/provider.ts").StorageProvider;
   /** Chat session for handling browser chat messages. */
   readonly chatSession?: import("../../../gateway/chat.ts").ChatSession;
   /** Session key validated via `Authorization: Bearer` header or `?key=` query param. */
@@ -41,6 +43,8 @@ export interface A2UIHostOptions {
 
 /** A2UI WebSocket host that broadcasts component trees and canvas messages to connected clients. */
 export interface A2UIHost {
+  manageCanvasOutput?(input: Record<string, unknown>): Promise<string>;
+  getCanvasTree?(): ComponentTree | null;
   /** Start the WebSocket server on the given port. */
   start(port: number): Promise<void>;
   /** The bound port after startup. */
@@ -100,6 +104,8 @@ export interface A2UIHostState {
   /** Last known MCP connected count; -1 means no status yet. */
   lastMcpConnected: number;
   lastMcpConfigured: number;
+  removeCanvasOutput?: (id: string) => Promise<string>;
+  readChatResults?: (selected?: string) => Promise<import("../../../core/conversation/chat_results.ts").ChatResults | undefined>;
   /** Topic handler registry for non-chat topics. */
   topicHandlers?: Record<string, TopicHandler>;
   /** Callbacks invoked when a socket disconnects, for subscriber cleanup. */

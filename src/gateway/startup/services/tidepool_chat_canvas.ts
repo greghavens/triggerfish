@@ -1,13 +1,19 @@
 import type { StorageProvider } from "../../../core/storage/provider.ts";
 import {
+  canFlowTo,
+  type ClassificationLevel,
+} from "../../../core/types/classification.ts";
+import {
+  applyCanvasMessage,
+  changeCanvasOutput,
+  loadCanvasWorkspace,
+} from "../../../tools/tidepool/canvas_workspace.ts";
+import {
   type CanvasMessage,
   createTidepoolToolExecutor,
   createTidePoolTools,
 } from "../../../tools/tidepool/mod.ts";
 
-type Render = Extract<CanvasMessage, { id: string }>;
-
-/** Keep named-chat renders on the same authenticated subscription as its messages. */
 export function namedChatCanvas(
   storage: StorageProvider,
   id: string,
@@ -15,62 +21,62 @@ export function namedChatCanvas(
   confirm: (renderId: string) => Promise<boolean>,
 ) {
   const key = "tidepool:canvas:" + id;
-  async function read(): Promise<Render[]> {
-    const saved = await storage.get(key);
-    return saved ? JSON.parse(saved) : [];
-  }
+  const load = async () => loadCanvasWorkspace(await storage.get(key));
   return {
-    read,
-    async execute(
+    read: (taint: ClassificationLevel) =>
+      navigator.locks.request(
+        key,
+        async () =>
+          (await load()).active.filter((item) =>
+            canFlowTo(item.taint ?? "PUBLIC", taint)
+          ).map((item) => item.message),
+      ),
+    execute(
       name: string,
       input: Record<string, unknown>,
       current: () => boolean,
+      taint: ClassificationLevel = "PUBLIC",
     ) {
-      const renders = await read();
-      if (!current()) return "Error: Chat closed.";
-      const lastTree = renders.findLast((event) =>
-        event.type === "canvas_render_component"
-      );
-      async function deliver(event: CanvasMessage): Promise<boolean> {
-        if (event.type === "canvas_clear") {
-          await storage.delete(key);
-        } else {
-          if (event.type === "canvas_update") {
-            if (lastTree) {
-              renders[renders.indexOf(lastTree)] = {
-                ...lastTree,
-                tree: event.tree,
-              };
-            }
-          } else if (event.type === "canvas_resize") {
-            const last = renders.at(-1);
-            if (last) {
-              renders[renders.length - 1] = {
-                ...last,
-                widthPercent: event.widthPercent,
-              };
-            }
-          } else renders.push(event);
-          await storage.set(key, JSON.stringify(renders.slice(-50)));
+      return navigator.locks.request(key, async () => {
+        const workspace = await load();
+        if (!current()) return "Error: Chat closed.";
+        async function deliver(event: CanvasMessage) {
+          await storage.set(key, JSON.stringify(workspace));
+          if (!current()) return false;
+          const displayed = "id" in event ? confirm(event.id) : false;
+          publish(event);
+          return displayed;
         }
-        if (!current()) return false;
-        const displayed = "id" in event ? confirm(event.id) : false;
-        publish(event);
-        return displayed;
-      }
-
-      let delivery: Promise<boolean> | undefined;
-      const tools = createTidePoolTools({
-        sendCanvas(event) {
-          delivery = deliver(event);
-        },
-        waitForCanvasDisplay: () => delivery ?? Promise.resolve(false),
-      }, lastTree?.tree);
-      const result = await createTidepoolToolExecutor(() => tools)(name, input);
-      await delivery;
-      return current()
-        ? result ?? "Error: Unknown Canvas tool."
-        : "Error: Chat closed.";
+        const component = workspace.active.findLast((item) =>
+          item.message.type === "canvas_render_component"
+        )?.message;
+        let delivery: Promise<boolean> | undefined;
+        const tools = createTidePoolTools(
+          {
+            sendCanvas(event) {
+              applyCanvasMessage(workspace, event, taint);
+              delivery = deliver(event);
+            },
+            async manageCanvasOutput(input) {
+              const { result, event } = changeCanvasOutput(
+                workspace,
+                input,
+                taint,
+              );
+              if (event) await deliver(event);
+              return result;
+            },
+            waitForCanvasDisplay: () => delivery ?? Promise.resolve(false),
+          },
+          component?.type === "canvas_render_component" ? component.tree : null,
+        );
+        const result = await createTidepoolToolExecutor(() => tools)(
+          name,
+          input,
+        );
+        await delivery;
+        return result ?? "Error: Unknown Canvas tool.";
+      });
     },
   };
 }

@@ -68,12 +68,18 @@ export interface CanvasClearMessage {
   readonly type: "canvas_clear";
 }
 
+export type CanvasOutput = CanvasRenderComponentMessage | CanvasRenderHtmlMessage | CanvasRenderFileMessage;
+export type CanvasOutputChange =
+  | { readonly type: "canvas_replace"; readonly output: CanvasOutput }
+  | { readonly type: "canvas_remove"; readonly outputId: string };
+
 /** Union of all canvas message types. */
 export type CanvasMessage =
   | { readonly type: "canvas_resize"; readonly widthPercent: number }
   | CanvasRenderComponentMessage
   | CanvasRenderHtmlMessage
   | CanvasRenderFileMessage
+  | CanvasOutputChange
   | CanvasUpdateMessage
   | CanvasClearMessage;
 

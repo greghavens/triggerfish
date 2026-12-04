@@ -195,7 +195,7 @@ async function runLlmProviderCall(
     ctx.discovery.offered ?? new Set(offer.map((tool) => tool.name)),
   );
   const systemPrompt = instructions ? ctx.systemPrompt + "\n\n" + instructions : ctx.systemPrompt;
-  const messages = buildLlmMessages(systemPrompt, ctx.history, provider, ctx.activeUser);
+  const messages = buildLlmMessages(systemPrompt, ctx.history, provider, ctx.activeUser, await ctx.state.config.readChatResults?.(), !!ctx.state.config.readChatResults);
   traceLog(
     ctx.state,
     `iter${iterations} sending`,

@@ -97,6 +97,11 @@ export interface ToolDispatchOutcome {
 
 /** Options for processing a single message. */
 export interface ProcessMessageOptions {
+  readonly triggerInput?: {
+    readonly source: string;
+    readonly onAccepted: (entry: import("./chat_event.ts").ChatHistoryWireEntry) => void;
+  };
+  readonly readChatResults?: () => Promise<import("../conversation/chat_results.ts").ChatResults | undefined>;
   readonly session: SessionState;
   readonly message: MessageContent;
   readonly targetClassification: ClassificationLevel;

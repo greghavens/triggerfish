@@ -113,7 +113,9 @@ export function buildWorkspacePrompt(
     "Your working directory is the current directory (`.`).",
     "All file operations are relative to your workspace.",
     "When you use `cd <dir>` via run_command, subsequent file operations resolve relative to that directory.",
-    "Stay within your workspace for all file reads and writes.",
+    "Keep file writes within the workspace.",
+    "Search for local files only in the current workspace. Widen a search to another location only when the user explicitly asks you to search there. An attachment path or an empty search result does not grant that scope.",
+    "This applies to shell commands and delegated searches too. For a saved Canvas item, use its chat output ID and source.",
   ].join("\n");
 }
 
