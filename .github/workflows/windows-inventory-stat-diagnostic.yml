@@ -1,0 +1,52 @@
+name: Windows directory stat diagnostic
+
+on:
+  push:
+    branches: [verify/windows-inventory-stat-only]
+    paths: [.github/workflows/windows-inventory-stat-diagnostic.yml]
+
+permissions: {}
+
+jobs:
+  directory-stat:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        with:
+          deno-version: v2.x
+      - name: Compare Deno file metadata with the directory ACL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmpRoot = deno eval 'console.log(await Deno.makeTempDir())'
+          if ($LASTEXITCODE -ne 0) { throw 'temporary directory creation failed' }
+          try {
+            $env:DIAG_DIRECTORY = Join-Path $tmpRoot 'data'
+            deno eval 'await Deno.mkdir(Deno.env.get("DIAG_DIRECTORY"), {mode: 0o700})'
+            if ($LASTEXITCODE -ne 0) { throw 'directory creation failed' }
+            function Show-Metadata {
+              deno eval 'const s = await Deno.lstat(Deno.env.get("DIAG_DIRECTORY")); console.log(JSON.stringify({arch: Deno.build.arch, directory: s.isDirectory, symlink: s.isSymlink, mode: s.mode?.toString(8), writeBits: s.mode === null ? null : (s.mode & 0o022).toString(8)}))'
+              if ($LASTEXITCODE -ne 0) { throw 'directory stat failed' }
+              $acl = Get-Acl -LiteralPath $env:DIAG_DIRECTORY
+              Write-Host "Owner: $($acl.Owner)"
+              Write-Host $acl.Sddl
+            }
+            Write-Host 'Inherited ACL'
+            Show-Metadata
+            $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+            $rule = [System.Security.AccessControl.FileSystemAccessRule]::new(
+              $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')
+            $privateAcl = [System.Security.AccessControl.DirectorySecurity]::new()
+            $privateAcl.SetOwner($sid)
+            $privateAcl.SetAccessRuleProtection($true, $false)
+            $privateAcl.SetAccessRule($rule)
+            Set-Acl -LiteralPath $env:DIAG_DIRECTORY -AclObject $privateAcl
+            Write-Host 'Protected ACL granting only this account access'
+            Show-Metadata
+          } finally {
+            Remove-Item -LiteralPath $tmpRoot -Recurse -Force
+          }
