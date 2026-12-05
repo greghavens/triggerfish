@@ -1,36 +1,24 @@
-name: Inspect native filesystem permissions
+name: Check native Windows local inventory providers
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
   inspect:
-    runs-on: windows-latest
+    runs-on: windows-11-arm
     steps:
       - uses: denoland/setup-deno@v2
-      - name: Read a temp directory from a scoped Deno worker
+      - name: Check Windows process names and TCP listeners
         shell: bash
         run: |
           cat > inspect.ts <<'TS'
-          const short = await Deno.makeTempDir();
-          const actual = await Deno.realPath(short);
-          console.log({short, actual});
-          await Deno.writeTextFile(short + "/test.ts","ok");
-          const code = `
-            onmessage = async ({data:path}) => {
-              try {
-                const real = await Deno.realPath(path);
-                const ls=await Array.fromAsync(Deno.readDir(real));
-                postMessage({path,real,ls});
-              } catch(e) {postMessage(e.stack)}
-            };`;
-          for(const root of [short, actual]) {
-            const worker = new Worker('data:text/javascript,' + encodeURIComponent(code),{
-              type:'module',deno:{permissions:{read:[root],env:false,run:false,net:false}}
-            });
-            const response = new Promise(r=> worker.onmessage=({data})=>r(data));
-            worker.postMessage(root);
-            console.log(await response);
-            worker.terminate();
+          const shell = Deno.env.get('SystemRoot') + '\\System32\\WindowsPowerShell\\v1.0\\powershell.exe';
+          for (const script of [
+            "Get-Process | ForEach-Object { '{0} {1}' -f $_.Id, $_.ProcessName }",
+            "[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port }",
+            "[System.Diagnostics.Process]::GetProcesses() | ForEach-Object { '{0} {1}' -f $_.Id, $_.ProcessName }",
+          ]) {
+            const result = await new Deno.Command(shell,{args:['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;"+script],stdin:'null',stdout:'piped',stderr:'piped',signal:AbortSignal.timeout(15000)}).output();
+            console.log(script, result.code, result.stdout.length, new TextDecoder().decode(result.stderr));
           }
           TS
-          deno run --unstable-worker-options -A inspect.ts
+          deno run -A inspect.ts
