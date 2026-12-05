@@ -23,19 +23,24 @@ INTEL_MAC = sys.platform == "darwin" and platform.machine() == "x86_64"
 
 
 def system_chromium_required():
-    if sys.platform != "linux" or platform.machine() != "aarch64":
+    if sys.platform != "linux":
         return False
     release = Path("/etc/os-release")
     if not release.exists():
         return False
     settings = release.read_text().replace('"', "").splitlines()
-    return "ID=ubuntu" in settings and "VERSION_ID=24.04" in settings
+    if "ID=ubuntu" not in settings or "VERSION_ID=24.04" not in settings:
+        return False
+    restriction = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+    return (platform.machine() == "aarch64"
+            or (restriction.exists() and restriction.read_text().strip() == "1"))
 
 
 def installed_browser_path(data, system_chromium):
     sources = json.loads(Path("src/core/runtime/chromium_sources.json").read_text())
     if system_chromium:
-        sources = {"arm": sources["aarch64-unknown-linux-gnu"]["ubuntuNoble"]}
+        native = sources[f"{platform.machine()}-unknown-linux-gnu"]
+        sources = {"native": native.get("ubuntuNoble", native)}
         root = Path("/usr/lib/triggerfish/chromium")
     else:
         root = data / "runtimes"

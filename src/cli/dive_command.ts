@@ -152,7 +152,7 @@ export async function launchDiveWizard(
 ): Promise<void> {
   if (
     flags["install-daemon"] === true && Deno.build.standalone &&
-    Deno.build.target === "aarch64-unknown-linux-gnu"
+    Deno.build.os === "linux"
   ) {
     const { provisionBundledChromium } = await import(
       "../core/runtime/chromium.ts"

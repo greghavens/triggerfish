@@ -17,13 +17,22 @@ interface UbuntuChromiumArchive extends ChromiumArchive {
   readonly version: string;
 }
 
-/** Ubuntu 24.04 supplies the shared libraries used by the Noble build. */
-export async function isUbuntuNoble(): Promise<boolean> {
-  if (Deno.build.target !== "aarch64-unknown-linux-gnu") return false;
+/** Determine whether the bundled browser needs Ubuntu's system package. */
+export async function needsUbuntuBrowserPackage(): Promise<boolean> {
+  if (Deno.build.os !== "linux") return false;
   try {
     const release = await Deno.readTextFile("/etc/os-release");
-    return /^ID="?ubuntu"?$/m.test(release) &&
-      /^VERSION_ID="?24\.04"?$/m.test(release);
+    if (
+      !/^ID="?ubuntu"?$/m.test(release) ||
+      !/^VERSION_ID="?24\.04"?$/m.test(release)
+    ) {
+      return false;
+    }
+    // ARM64 also needs the system-provided libraries of the Noble build.
+    return Deno.build.arch === "aarch64" ||
+      (await Deno.readTextFile(
+          "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+        )).trim() === "1";
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) return false;
     throw error;
@@ -33,7 +42,7 @@ export async function isUbuntuNoble(): Promise<boolean> {
 export async function installedSystemChromium(
   source: ChromiumArchive,
 ): Promise<string | undefined> {
-  if (Deno.build.target !== "aarch64-unknown-linux-gnu") return undefined;
+  if (Deno.build.os !== "linux") return undefined;
   const executable = join(
     SYSTEM_BROWSER_DIR,
     source.runtimeKey,
@@ -98,7 +107,7 @@ PYTHON
 cat > "$package/DEBIAN/control" <<EOF
 Package: triggerfish-chromium
 Version: $3
-Architecture: arm64
+Architecture: $5
 Maintainer: Triggerfish
 Description: Chromium bundled in the Triggerfish gateway
 Depends: $depends
@@ -129,7 +138,9 @@ apt-get install -y --reinstall --no-install-recommends "$deb"
 export async function installSystemChromium(
   source: UbuntuChromiumArchive,
 ): Promise<void> {
-  if (!await isUbuntuNoble() || await installedSystemChromium(source)) return;
+  if (
+    !await needsUbuntuBrowserPackage() || await installedSystemChromium(source)
+  ) return;
   const archive = await Deno.readFile(source.archive);
   const checksum = new Uint8Array(
     await crypto.subtle.digest("SHA-256", archive),
@@ -143,6 +154,7 @@ export async function installSystemChromium(
     source.runtimeKey,
     source.version,
     source.executable,
+    Deno.build.arch === "aarch64" ? "arm64" : "amd64",
   ];
   const command = Deno.uid() === 0
     ? helper

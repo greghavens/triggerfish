@@ -2,7 +2,7 @@ import sources from "./chromium_sources.json" with { type: "json" };
 import {
   installedSystemChromium,
   installSystemChromium,
-  isUbuntuNoble,
+  needsUbuntuBrowserPackage,
 } from "./chromium_linux.ts";
 import { installBundledRuntime } from "./install.ts";
 
@@ -14,6 +14,7 @@ interface ChromiumPart {
 interface ChromiumSource extends ChromiumPart {
   readonly executable: string;
   readonly version?: string;
+  readonly ubuntuDependencies?: readonly string[];
   readonly common?: ChromiumPart;
   readonly ubuntuNoble?: ChromiumSource;
 }
@@ -37,8 +38,10 @@ function distribution(source: ChromiumSource) {
 
 /** Resolve the pinned browser packages included in a gateway build. */
 export function chromiumDistribution(target: string) {
+  if (!Object.hasOwn(sources, target)) {
+    throw new Error("Unsupported Chromium target: " + target);
+  }
   const source = (sources as Readonly<Record<string, ChromiumSource>>)[target];
-  if (!source) throw new Error("Unsupported Chromium target: " + target);
   return {
     ...distribution(source),
     ubuntuNoble: source.ubuntuNoble && distribution(source.ubuntuNoble),
@@ -48,13 +51,16 @@ export function chromiumDistribution(target: string) {
 let installation: Promise<string> | undefined;
 export async function bundledChromium(systemBrowser?: string) {
   const distribution = chromiumDistribution(Deno.build.target);
-  const source = distribution.ubuntuNoble && await isUbuntuNoble()
-    ? distribution.ubuntuNoble
+  const ubuntuNoble = await needsUbuntuBrowserPackage();
+  const source = ubuntuNoble
+    ? distribution.ubuntuNoble ?? distribution
     : distribution;
-  const installedBrowser = await installedSystemChromium(source) ??
-    systemBrowser;
+  const managedBrowser = ubuntuNoble
+    ? await installedSystemChromium(source)
+    : undefined;
+  const installedBrowser = managedBrowser ?? systemBrowser;
   if (installedBrowser) return installedBrowser;
-  if (source === distribution.ubuntuNoble) {
+  if (ubuntuNoble) {
     throw new Error(
       "Bundled Chromium needs its Ubuntu sandbox setup. Run triggerfish dive --install-daemon.",
     );
@@ -71,10 +77,9 @@ export async function bundledChromium(systemBrowser?: string) {
 
 /** Prepare system-managed files before the gateway starts on a supported host. */
 export async function provisionBundledChromium(): Promise<void> {
-  if (
-    !Deno.build.standalone || Deno.build.target !== "aarch64-unknown-linux-gnu"
-  ) return;
-  const source = chromiumDistribution(Deno.build.target).ubuntuNoble;
+  if (!Deno.build.standalone || !await needsUbuntuBrowserPackage()) return;
+  const distribution = chromiumDistribution(Deno.build.target);
+  const source = distribution.ubuntuNoble ?? distribution;
   if (source?.version) {
     await installSystemChromium({ ...source, version: source.version });
   }

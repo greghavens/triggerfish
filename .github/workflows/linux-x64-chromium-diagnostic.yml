@@ -1,0 +1,83 @@
+name: Linux x64 bundled Chromium diagnostic
+
+on:
+  push:
+    branches: [verify/linux-bundled-chromium-x64]
+
+permissions:
+  contents: read
+
+jobs:
+  chromium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install desktop build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends squashfs-tools xvfb xauth libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
+          python -m pip install psutil websocket-client
+
+      - name: Build Tidepool UI
+        working-directory: tidepool-ui
+        run: npm install --legacy-peer-deps && npm run build
+
+      - name: Build the native gateway and desktop
+        shell: bash
+        run: |
+          deno task compile x86_64-unknown-linux-gnu triggerfish-linux-x64
+          cargo build --release --manifest-path tauri/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Exercise the installed gateway's browser tools with the Ubuntu sandbox enabled
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1
+          test -x /opt/google/chrome/chrome
+          python - "$RUNNER_TEMP/verify-browser.py" <<'PY'
+          import sys
+          from pathlib import Path
+
+          # Reuse the packaged gateway and desktop fixture, ending after the browser tool.
+          source = Path("scripts/build/verify_release.py").read_text()
+          start = source.index('            fixture.browser_probe = False\n')
+          end = source.index('        finally:\n            ws.close()', start)
+          source = source[:start] + source[end:]
+          start = source.index('        rules = data / "indicators.json"')
+          end = source.index('    except Exception:', start)
+          result = """        assert system_chromium, "Expected the stock Ubuntu sandbox restrictions"
+                  assert str(chromium).startswith("/usr/lib/triggerfish/chromium/")
+                  vendor = Path("/opt/google/chrome/chrome")
+                  assert vendor.is_file() and not vendor.samefile(chromium)
+                  assert (chromium.parent / "chrome_sandbox").stat().st_mode & 0o4000 == 0
+                  browser, = [child for child in psutil.Process(service.pid).children()
+                              if child.pid in launched]
+                  assert chromium.samefile(browser.exe())
+                  assert "--no-sandbox" not in browser.cmdline()
+                  profile = Path(f"/proc/{browser.pid}/attr/current").read_text()
+                  assert profile.startswith("triggerfish-chromium "), profile
+                  statuses = [Path(f"/proc/{pid}/status").read_text() for pid in launched]
+                  assert any("Seccomp:\t2" in status for status in statuses), statuses
+                  print("Gateway launched the exact bundled Chromium with its Ubuntu sandbox profile:", chromium, flush=True)
+          """
+          source = source[:start] + result + source[end:]
+          compile(source, sys.argv[1], "exec")
+          Path(sys.argv[1]).write_text(source)
+          PY
+          xvfb-run -a python "$RUNNER_TEMP/verify-browser.py" triggerfish-linux-x64 \
+            tauri/target/x86_64-unknown-linux-gnu/release/triggerfish-tidepool
+          test "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns)" = 1

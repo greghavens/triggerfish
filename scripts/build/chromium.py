@@ -1,11 +1,11 @@
 """Normalize a verified Chromium distribution to the ustar format used inside the gateway."""
+import argparse
 import gzip
 import io
 import os
 from pathlib import Path, PurePosixPath
 import stat
 import subprocess
-import sys
 import tarfile
 import tempfile
 import zipfile
@@ -52,6 +52,12 @@ def add_snap(tar, archive, root):
             tar.addfile(entry)
 
 
+def add_dependencies(tar, dependencies):
+    entry = tarfile.TarInfo("licenses/chromium-ubuntu-depends")
+    entry.size = len(dependencies)
+    tar.addfile(entry, io.BytesIO(dependencies))
+
+
 def add_debs(tar, packages, root):
     # Only runtime files and their upstream copyright notices belong in the
     # archive. The distro launcher and package scripts belong to apt installs.
@@ -65,9 +71,7 @@ def add_debs(tar, packages, root):
         ["dpkg-deb", "-f", str(packages[0]), "Depends"], text=True).strip().split(", ")
     dependencies = [name for name in dependencies if not name.startswith("chromium-common ")]
     depends = ", ".join([*dependencies, "apparmor", "fonts-liberation"]).encode()
-    entry = tarfile.TarInfo("licenses/chromium-ubuntu-depends")
-    entry.size = len(depends)
-    tar.addfile(entry, io.BytesIO(depends))
+    add_dependencies(tar, depends)
 
     browser = root / "usr/lib/chromium"
     notices = [root / "usr/share/doc" / name / "copyright"
@@ -92,7 +96,13 @@ def add_debs(tar, packages, root):
 
 
 def main():
-    archive, dest, *common = map(Path, sys.argv[1:])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("archive", type=Path)
+    parser.add_argument("dest", type=Path)
+    parser.add_argument("--common", type=Path)
+    parser.add_argument("--ubuntu-dependencies")
+    args = parser.parse_args()
+    archive, dest = args.archive, args.dest
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staged = Path(tmp) / "chromium.tar.gz"
         with staged.open("wb") as out, gzip.GzipFile(fileobj=out, filename="", mode="wb", mtime=0, compresslevel=4) as compressed:
@@ -104,8 +114,10 @@ def main():
                     tar.addfile(info, license_file)
                 if zipfile.is_zipfile(archive):
                     add_zip(tar, archive)
-                elif common:
-                    add_debs(tar, [archive, *common], Path(tmp) / "debs")
+                    if args.ubuntu_dependencies:
+                        add_dependencies(tar, args.ubuntu_dependencies.encode())
+                elif args.common:
+                    add_debs(tar, [archive, args.common], Path(tmp) / "debs")
                 else:
                     add_snap(tar, archive, Path(tmp) / "snap")
         os.replace(staged, dest)

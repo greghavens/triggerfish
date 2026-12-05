@@ -54,7 +54,12 @@ async function packageChromium(source: (typeof browsers)[number]) {
         "scripts/build/chromium.py",
         fromFileUrl(source.original),
         fromFileUrl(source.archive),
-        ...(source.common ? [fromFileUrl(source.common.original)] : []),
+        ...(source.common
+          ? ["--common", fromFileUrl(source.common.original)]
+          : []),
+        ...(source.ubuntuDependencies
+          ? ["--ubuntu-dependencies", source.ubuntuDependencies.join(", ")]
+          : []),
       ],
       stdout: "inherit",
       stderr: "inherit",
