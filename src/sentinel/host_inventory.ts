@@ -51,7 +51,7 @@ export async function* localProcesses(): AsyncGenerator<
   }
   const rows = Deno.build.os === "windows"
     ? await powershell(
-      "Get-Process | ForEach-Object { '{0} {1}' -f $_.Id, $_.ProcessName }",
+      "[System.Diagnostics.Process]::GetProcesses() | ForEach-Object { '{0} {1}' -f $_.Id, $_.ProcessName }",
     )
     : await inventory("/bin/ps", ["-A", "-o", "pid=,comm="]);
   for (const row of rows) {
