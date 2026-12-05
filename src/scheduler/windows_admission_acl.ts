@@ -12,6 +12,8 @@ function Assert-Private($path, $directory) {
   if (!$rules.Count) { throw 'Empty access control list' }
   foreach ($ace in $rules) {
     if ($ace.AccessControlType -ne 'Allow' -or $ace.IdentityReference.Value -in $trusted) { continue }
+    # OWNER RIGHTS refers to the owner already checked above, including on private temp directories.
+    if ($ace.IdentityReference.Value -eq 'S-1-3-4') { continue }
     $inheritOnly = $ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly
     $inheritedByFiles = $ace.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit
     $rights = [int]$ace.FileSystemRights
