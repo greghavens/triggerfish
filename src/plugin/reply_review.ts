@@ -65,7 +65,7 @@ export async function runReplyReviewer(
       clearEnv: true,
       stdin: "piped",
       stdout: "piped",
-      stderr: "null",
+      stderr: "inherit",
       signal: AbortSignal.any([signal, controller.signal]),
     },
   ).spawn();
@@ -176,7 +176,8 @@ export async function reviewReply(
       });
     }
     return feedback;
-  } catch {
+  } catch (error) {
+    console.error("Synthetic reviewer check failed", error);
     ctx.signal?.throwIfAborted();
     log.warn("The final reply could not be checked by jev-no-bullshit");
   }
