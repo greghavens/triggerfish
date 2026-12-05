@@ -28,7 +28,7 @@ function spawnWorker(workspacePath: string): {
       permissions: {
         read: [workspacePath],
         write: [workspacePath],
-        run: ["grep", "find"],
+        run: Deno.build.os === "windows" ? false : ["grep", "find"],
         net: false,
         env: false,
         ffi: false,

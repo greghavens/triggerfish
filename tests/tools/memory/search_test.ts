@@ -8,7 +8,7 @@
  */
 
 import { assertEquals } from "@std/assert";
-import { Database } from "@db/sqlite";
+import { DatabaseSync as Database } from "node:sqlite";
 import {
   createFts5SearchProvider,
   createInMemorySearchProvider,

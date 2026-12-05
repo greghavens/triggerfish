@@ -18,6 +18,7 @@ import {
   SEARCH_DIRECTORY_REQUIRES_AUTHORIZATION,
 } from "./search_options.ts";
 import { searchMultilineFile } from "./multiline_search.ts";
+import { searchNativeContent, searchNativeNames } from "./native_search.ts";
 import { enumerateLegacyNames } from "./legacy_name_search.ts";
 import {
   isSearchFileType,
@@ -121,6 +122,11 @@ async function handleSearch(
         "Filename search requires a canonical workspace path.",
       );
     }
+    if (Deno.build.os === "windows") {
+      return JSON.stringify(
+        await searchNativeNames(realWorkspace, searchPath, pattern),
+      );
+    }
     return await enumerateLegacyNames(realWorkspace, searchPath, pattern);
   }
   const readsDetails = isContentSearch &&
@@ -160,6 +166,19 @@ async function handleSearch(
       value: [searchPath, "-name", pattern, "-type", "f"],
     };
   if (!cmdArgs.ok) return formatError(cmdArgs.error);
+  if (Deno.build.os === "windows") {
+    if (isContentSearch) {
+      return await searchNativeContent(
+        realWorkspace,
+        searchPath,
+        args,
+        pattern,
+      );
+    }
+    return (await searchNativeNames(realWorkspace, searchPath, pattern)).join(
+      "\n",
+    ) || "No files found matching pattern.";
+  }
   const proc = new Deno.Command(cmd, {
     args: cmdArgs.value,
     stdout: "piped",

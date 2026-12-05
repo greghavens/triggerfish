@@ -72,8 +72,8 @@ export interface InitializeMemoryOptions {
 export async function initializeMemorySystem(
   opts: InitializeMemoryOptions,
 ) {
-  const { Database } = await import("@db/sqlite");
-  const memoryDb = new Database(join(opts.dataDir, "triggerfish.db"));
+  const { DatabaseSync } = await import("node:sqlite");
+  const memoryDb = new DatabaseSync(join(opts.dataDir, "triggerfish.db"));
   memoryDb.exec("PRAGMA journal_mode=WAL");
   const memorySearchProvider = createFts5SearchProvider(memoryDb);
   const memoryStore = createMemoryStore({

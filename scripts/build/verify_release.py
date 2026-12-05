@@ -77,7 +77,8 @@ def verify_graph_tools(gateway, data, env):
     assert len(invoke("report")["findings"]) == 1
     assert invoke("coverage")["summary"]["withoutControlLink"] == 1
     assert len(invoke("trace", "--node=app")["nodes"]) == 2
-    assert invoke("path", "--from=finding", "--to=app")["path"]["nodes"] == ["finding", "app"]
+    path = invoke("path", "--from=finding", "--to=app")["path"]
+    assert [node["id"] for node in path["nodes"]] == ["finding", "app"]
     assert invoke("compare", "--baseline=" + str(snapshot))["alerts"] == []
     print("Installed Sentinel passed report, coverage, trace, path, and compare.", flush=True)
 
@@ -161,6 +162,30 @@ def main():
         finally:
             ws.close()
         assert (data / "runtimes").is_dir()
+        rules = data / "indicators.json"
+        rules.write_text(json.dumps({"version": 1, "rules": [{
+            "id": "desktop-listener", "kind": "host", "field": "tcpListenPort",
+            "value": "18790", "asset": "release-runner", "source": "fixture", "severity": "low",
+        }]}), encoding="utf-8")
+        triage = json.loads(subprocess.check_output(
+            [str(gateway), "sentinel", "host-triage", "--asset=release-runner", "--rules=" + str(rules)],
+            env=env, timeout=60, encoding="utf-8",
+        ))
+        assert triage["inspected"] > 0
+        assert [alert["indicatorId"] for alert in triage["alerts"]] == ["desktop-listener"]
+        print("Installed host triage matched the desktop gateway listener.", flush=True)
+        suites = [
+            "tests/exec/sandbox/worker_test.ts", "tests/core/storage/storage_test.ts",
+            "tests/tools/memory", "tests/tools/todo_test.ts", "tests/tools/summarize_test.ts",
+            "tests/tools/llm_task_test.ts", "tests/tools/browser/annotation_test.ts",
+            "tests/tools/browser/cookie_preferences_test.ts", "tests/tools/web/domains_test.ts",
+            "tests/tools/web/tools_test.ts", "tests/tools/tidepool/chat_component_test.ts",
+            "tests/sentinel/indicators_test.ts", "tests/sentinel/coverage_test.ts",
+            "tests/sentinel/graph_test.ts", "tests/sentinel/host_triage_test.ts",
+            "tests/sentinel/spdx_test.ts", "tests/sentinel/cyclonedx_test.ts",
+            "tests/sentinel/misp_indicators_test.ts", "tests/sentinel/defense_coverage_test.ts",
+        ]
+        subprocess.run([shutil.which("deno") or "deno", "task", "test", *suites], check=True, env=env)
         print("Installed gateway and desktop connected. Packaged Jev redirected the chat. Sentinel opened.")
     except Exception:
         log.flush()

@@ -71,7 +71,7 @@ export function createFilesystemSandbox(
           net: false,
           env: false,
           ffi: false,
-          run: ["grep", "find"],
+          run: Deno.build.os === "windows" ? false : ["grep", "find"],
         },
       },
     });

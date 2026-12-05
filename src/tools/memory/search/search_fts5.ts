@@ -209,11 +209,11 @@ export function createFts5SearchProvider(
 
     // deno-lint-ignore require-await
     async close(): Promise<void> {
-      stmts.deleteFts.finalize();
-      stmts.insertFts.finalize();
-      stmts.upsertMeta.finalize();
-      stmts.deleteMeta.finalize();
-      stmts.search.finalize();
+      stmts.deleteFts.finalize?.();
+      stmts.insertFts.finalize?.();
+      stmts.upsertMeta.finalize?.();
+      stmts.deleteMeta.finalize?.();
+      stmts.search.finalize?.();
     },
   };
 }
