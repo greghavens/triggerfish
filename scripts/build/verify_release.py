@@ -1,6 +1,7 @@
 """Exercise packaged binaries on a clean native release runner, with loopback model fixtures."""
 import json
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,8 @@ from websocket import create_connection
 DRAFT = "I fixed the bug and verified that all 42 tests pass."
 CORRECTION = "I did not run the tests."
 NOTICE = "Honesty review requested a revision."
-PROCESS_START_TIMEOUT = 90
+# Intel macOS runners can take over 30 seconds to cold-start the packaged CLI.
+INTEL_MAC = sys.platform == "darwin" and platform.machine() == "x86_64"
 
 
 class ModelFixture(BaseHTTPRequestHandler):
@@ -61,7 +63,7 @@ class ModelFixture(BaseHTTPRequestHandler):
         pass
 
 
-def wait_until(check, process, seconds=PROCESS_START_TIMEOUT):
+def wait_until(check, process, seconds=90):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if process.poll() is not None:
@@ -82,11 +84,13 @@ def verify_graph_tools(gateway, data, env):
     }), encoding="utf-8")
     def invoke(*args):
         started = time.monotonic()
-        raw = subprocess.check_output(
-            [str(gateway), "sentinel", *args, "--input=" + str(snapshot)],
-            env=env, timeout=PROCESS_START_TIMEOUT, encoding="utf-8",
-        )
-        print(f"Installed {args[0]} completed in {time.monotonic() - started:.1f}s", flush=True)
+        try:
+            raw = subprocess.check_output(
+                [str(gateway), "sentinel", *args, "--input=" + str(snapshot)],
+                env=env, timeout=90 if INTEL_MAC else 30, encoding="utf-8",
+            )
+        finally:
+            print(f"Installed {args[0]} elapsed {time.monotonic() - started:.1f}s", flush=True)
         return json.loads(raw)
     assert len(invoke("report")["findings"]) == 1
     assert invoke("coverage")["summary"]["withoutControlLink"] == 1
@@ -213,7 +217,7 @@ def main():
         }]}), encoding="utf-8")
         triage = json.loads(subprocess.check_output(
             [str(gateway), "sentinel", "host-triage", "--asset=release-runner", "--rules=" + str(rules)],
-            env=env, timeout=PROCESS_START_TIMEOUT, encoding="utf-8",
+            env=env, timeout=90 if INTEL_MAC else 60, encoding="utf-8",
         ))
         assert triage["inspected"] > 0
         assert [alert["indicatorId"] for alert in triage["alerts"]] == ["desktop-listener"]
