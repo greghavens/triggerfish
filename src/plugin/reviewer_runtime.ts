@@ -1,5 +1,4 @@
-import { fromFileUrl, join } from "@std/path";
-import { extract } from "npm:tar@8.1.3";
+import { join } from "@std/path";
 import { resolveBaseDir } from "../cli/config/paths.ts";
 import { reviewerDistribution } from "./reviewer_distribution.ts";
 
@@ -22,11 +21,26 @@ async function installRuntime() {
   await Deno.mkdir(cache, { recursive: true, mode: 0o700 });
   const stage = await Deno.makeTempDir({ dir: cache, prefix: "reviewer-" });
   try {
-    await extract({
-      file: fromFileUrl(runtime.archive),
-      cwd: stage,
-      strict: true,
-    });
+    const archive = join(stage, "runtime.tar");
+    const input = await Deno.open(runtime.archive);
+    const output = await Deno.open(archive, { createNew: true, write: true });
+    await input.readable.pipeThrough(new DecompressionStream("gzip")).pipeTo(
+      output.writable,
+    );
+    const tar = Deno.build.os === "windows"
+      ? join(Deno.env.get("SystemRoot") ?? "C:\\Windows", "System32", "tar.exe")
+      : "/usr/bin/tar";
+    const extraction = await new Deno.Command(tar, {
+      args: ["-xf", archive, "-C", stage],
+      stderr: "piped",
+    }).output();
+    if (!extraction.success) {
+      throw new Error(
+        "Reviewer runtime extraction failed: " +
+          new TextDecoder().decode(extraction.stderr),
+      );
+    }
+    await Deno.remove(archive);
     if (!(await Deno.stat(join(stage, ...binary))).isFile) {
       throw new Error("Incomplete reviewer runtime");
     }

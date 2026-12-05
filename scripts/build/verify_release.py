@@ -60,6 +60,28 @@ def wait_until(check, process, seconds=90):
     raise RuntimeError(f"Timed out waiting for {check.__name__}")
 
 
+def verify_graph_tools(gateway, data, env):
+    snapshot = data / "fixture.json"
+    snapshot.write_text(json.dumps({
+        "version": 1,
+        "nodes": [{"id": "app", "kind": "asset", "label": "Application"},
+                  {"id": "finding", "kind": "finding", "label": "Missing update", "severity": "low"}],
+        "edges": [{"from": "finding", "to": "app", "relation": "affects"}],
+    }), encoding="utf-8")
+    def invoke(*args):
+        raw = subprocess.check_output(
+            [str(gateway), "sentinel", *args, "--input=" + str(snapshot)],
+            env=env, timeout=30, encoding="utf-8",
+        )
+        return json.loads(raw)
+    assert len(invoke("report")["findings"]) == 1
+    assert invoke("coverage")["summary"]["withoutControlLink"] == 1
+    assert len(invoke("trace", "--node=app")["nodes"]) == 2
+    assert invoke("path", "--from=finding", "--to=app")["path"]["nodes"] == ["finding", "app"]
+    assert invoke("compare", "--baseline=" + str(snapshot))["alerts"] == []
+    print("Installed Sentinel passed report, coverage, trace, path, and compare.", flush=True)
+
+
 def main():
     windows = os.name == "nt"
     bindir = Path(os.environ["LOCALAPPDATA"]) / "Triggerfish" if windows else Path.home() / ".local/bin"
@@ -67,6 +89,9 @@ def main():
     suffix = ".exe" if windows else ""
     gateway = bindir / ("triggerfish" + suffix)
     desktop = bindir / ("triggerfish-tidepool" + suffix)
+    for proc in psutil.process_iter(["exe"]):
+        if proc.info["exe"] and Path(proc.info["exe"]) in (gateway, desktop):
+            raise RuntimeError(f"Previous installed process still running: {proc.pid}")
     for source, dest in zip(sys.argv[1:], [gateway, desktop], strict=True):
         shutil.copyfile(source, dest)
         dest.chmod(0o755)
@@ -107,6 +132,7 @@ def main():
                        for connection in psutil.Process(service.pid).net_connections(kind="tcp"))
 
         wait_until(desktop_connected, app)
+        verify_graph_tools(gateway, data, env)
         key = (data / "tidepool-session-key").read_text().strip()
         ws = create_connection("ws://127.0.0.1:18790/?key=" + key, timeout=60)
         try:
