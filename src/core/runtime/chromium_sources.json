@@ -1,8 +1,8 @@
 {
   "x86_64-unknown-linux-gnu": {
-    "url": "https://api.snapcraft.io/api/v1/snaps/download/XKEcBqPM06H1Z7zGOdG5fbICuf8NWK5R_3610.snap",
-    "digest": "39287f87d906373cf33e20bef1380c8eb3e888d745cdff539679badd55c3ff66",
-    "executable": "usr/lib/chromium-browser/chrome"
+    "url": "https://storage.googleapis.com/chromium-browser-snapshots/Linux_x64/1763727/chrome-linux.zip",
+    "digest": "cf9ecf804b79de9d52cabb40ec2496a33c5a75729888d61600b0d90c48ecb101",
+    "executable": "chrome-linux/chrome"
   },
   "aarch64-unknown-linux-gnu": {
     "url": "https://api.snapcraft.io/api/v1/snaps/download/XKEcBqPM06H1Z7zGOdG5fbICuf8NWK5R_3611.snap",
