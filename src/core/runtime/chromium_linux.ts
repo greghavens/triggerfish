@@ -1,6 +1,9 @@
 import { dirname, join } from "@std/path";
+import { createLogger } from "../logger/mod.ts";
 
-const SYSTEM_BROWSER_DIR = "/opt/triggerfish/chromium";
+const log = createLogger("chromium-runtime");
+
+const SYSTEM_BROWSER_DIR = "/usr/lib/triggerfish/chromium";
 const APPARMOR_USERNS =
   "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
@@ -41,6 +44,12 @@ export async function installedSystemChromium(
     for (let path = executable; path !== "/"; path = dirname(path)) {
       const stat = await Deno.lstat(path);
       if (stat.uid !== 0 || stat.mode === null || (stat.mode & 0o022) !== 0) {
+        log.warn("Bundled Chromium path has unsafe ownership or mode", {
+          operation: "installedSystemChromium",
+          path,
+          uid: stat.uid,
+          mode: stat.mode,
+        });
         return undefined;
       }
     }
@@ -60,15 +69,32 @@ export PATH
 umask 022
 stage=$(mktemp -d /var/tmp/triggerfish-chromium-XXXXXX)
 trap 'rm -r -- "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
 archive="$stage/chromium.tar.gz"
 cat > "$archive"
 printf '%s  %s\n' "$1" "$archive" | sha256sum -c -
-install_dir="/opt/triggerfish/chromium/$2"
+install_dir="/usr/lib/triggerfish/chromium/$2"
 package="$stage/package"
 browser="$package$install_dir"
 mkdir -p "$browser" "$package/DEBIAN" "$package/etc/apparmor.d"
-tar -xzf "$archive" --no-same-owner --no-same-permissions -C "$browser"
-depends=$(cat "$browser/licenses/chromium-ubuntu-depends")
+depends=$(/usr/bin/python3 -I - "$archive" "$browser" <<'PYTHON'
+from pathlib import Path, PurePosixPath
+import re
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], "r:gz") as archive:
+    for member in archive.getmembers():
+        path = PurePosixPath(member.name)
+        if path.is_absolute() or ".." in path.parts or not (member.isfile() or member.isdir()):
+            raise SystemExit("Unsafe embedded Chromium archive member")
+    archive.extractall(sys.argv[2], filter="data")
+depends = (Path(sys.argv[2]) / "licenses/chromium-ubuntu-depends").read_text().strip()
+if not re.fullmatch(r"[a-zA-Z0-9.+,| :()=~<>-]+", depends):
+    raise SystemExit("Invalid embedded Chromium package dependencies")
+print(depends)
+PYTHON
+)
 cat > "$package/DEBIAN/control" <<EOF
 Package: triggerfish-chromium
 Version: $3
@@ -123,14 +149,25 @@ export async function installSystemChromium(
     : ["/usr/bin/sudo", "--", ...helper];
   const installer = new Deno.Command(command[0], {
     args: command.slice(1),
+    clearEnv: true,
+    env: { PATH: "/usr/sbin:/usr/bin:/sbin:/bin", LANG: "C.UTF-8" },
     stdin: "piped",
     stdout: "inherit",
     stderr: "inherit",
   }).spawn();
-  await new Blob([archive]).stream().pipeTo(installer.stdin);
+  const transfer = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(archive);
+      controller.close();
+    },
+  }).pipeTo(installer.stdin);
+  const [sent, result] = await Promise.allSettled([transfer, installer.status]);
   if (
-    !(await installer.status).success || !await installedSystemChromium(source)
+    sent.status !== "fulfilled" || result.status !== "fulfilled" ||
+    !result.value.success || !await installedSystemChromium(source)
   ) {
-    throw new Error("Ubuntu did not install the bundled Chromium");
+    throw new Error(
+      "Ubuntu did not install the bundled Chromium. Check the package setup output.",
+    );
   }
 }

@@ -36,7 +36,7 @@ def installed_browser_path(data, system_chromium):
     sources = json.loads(Path("src/core/runtime/chromium_sources.json").read_text())
     if system_chromium:
         sources = {"arm": sources["aarch64-unknown-linux-gnu"]["ubuntuNoble"]}
-        root = Path("/opt/triggerfish/chromium")
+        root = Path("/usr/lib/triggerfish/chromium")
     else:
         root = data / "runtimes"
     candidates = []

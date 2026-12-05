@@ -60,7 +60,7 @@ jobs:
           start = source.index('        rules = data / "indicators.json"')
           end = source.index('    except Exception:', start)
           result = """        assert system_chromium, "Expected the stock Ubuntu sandbox restrictions"
-                  assert str(chromium).startswith("/opt/triggerfish/chromium/")
+                  assert str(chromium).startswith("/usr/lib/triggerfish/chromium/")
                   assert not (chromium.parent / "chrome-sandbox").exists()
                   profiles = [Path(f"/proc/{pid}/attr/current").read_text() for pid in launched]
                   assert any("triggerfish-chromium" in profile for profile in profiles), profiles
