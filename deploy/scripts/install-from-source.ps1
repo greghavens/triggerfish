@@ -63,7 +63,7 @@ if (Test-Path (Join-Path $SrcDir ".git")) {
 
 Write-Host "Compiling (this may take a minute)..."
 Push-Location $SrcDir
-deno compile --allow-all --include config/ --include skills/ --include src/core/image/document_worker.ts --include src/core/image/assets/ --include src/core/image/fonts/ --include src/plugin/bundled/ --include src/plugin/worker_runtime.ts --include src/exec/sandbox/worker.ts --include src/tools/tidepool/tmpl_base.html --include src/tools/tidepool/tmpl_styles.html --include src/tools/tidepool/tmpl_chat.html --include src/tools/tidepool/tmpl_canvas.html --include src/tools/tidepool/tmpl_chat_script.html --include src/tools/tidepool/tmpl_canvas_script.html --output=triggerfish src/cli/main.ts
+deno task compile
 Pop-Location
 Write-Host "[ok] Compiled successfully" -ForegroundColor Green
 

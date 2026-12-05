@@ -1,13 +1,11 @@
 #!/bin/bash
 # Multi-platform binary build script for Triggerfish.
 #
-# Compiles for all 5 supported targets and generates SHA256 checksums.
+# Compiles for all supported targets and generates SHA256 checksums.
 # Output goes to dist/ directory.
 set -e
 
 DIST_DIR="dist"
-ENTRY="src/cli/main.ts"
-INCLUDE_FLAGS="--include config/ --include src/skills/ --include src/core/image/document_worker.ts --include src/core/image/assets/ --include src/core/image/fonts/ --include src/plugin/bundled/ --include src/plugin/worker_runtime.ts --include src/exec/sandbox/worker.ts --include src/tools/tidepool/dist/index.html"
 VERSION_TAG="${1:-dev}"
 
 TARGETS=(
@@ -16,6 +14,7 @@ TARGETS=(
   "x86_64-apple-darwin:triggerfish-macos-x64"
   "aarch64-apple-darwin:triggerfish-macos-arm64"
   "x86_64-pc-windows-msvc:triggerfish-windows-x64.exe"
+  "aarch64-pc-windows-msvc:triggerfish-windows-arm64.exe"
 )
 
 echo "Building Triggerfish binaries (version: ${VERSION_TAG})..."
@@ -33,11 +32,7 @@ mkdir -p "${DIST_DIR}"
 for target_entry in "${TARGETS[@]}"; do
   IFS=":" read -r target output <<< "${target_entry}"
   echo "  Compiling ${output} (${target})..."
-  deno compile --allow-all \
-    --target "${target}" \
-    ${INCLUDE_FLAGS} \
-    --output="${DIST_DIR}/${output}" \
-    "${ENTRY}"
+  deno task compile "$target" "$DIST_DIR/$output"
 done
 
 # Build Tauri native UI (local platform only)

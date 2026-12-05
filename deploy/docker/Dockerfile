@@ -8,6 +8,7 @@ WORKDIR /build
 # Copy dependency manifest first for caching
 COPY deno.json deno.lock* ./
 COPY src/ src/
+COPY scripts/build/ scripts/build/
 
 # Cache dependencies
 RUN deno cache src/cli/main.ts
@@ -16,18 +17,7 @@ RUN deno cache src/cli/main.ts
 COPY config/ config/
 
 # Compile with bundled config, skills, and templates
-RUN deno compile --allow-all \
-    --include config/ \
-    --include skills/ \
-    --include src/core/image/document_worker.ts --include src/core/image/assets/ --include src/core/image/fonts/ --include src/plugin/bundled/ --include src/plugin/worker_runtime.ts --include src/exec/sandbox/worker.ts \
-    --include src/tools/tidepool/tmpl_base.html \
-    --include src/tools/tidepool/tmpl_styles.html \
-    --include src/tools/tidepool/tmpl_chat.html \
-    --include src/tools/tidepool/tmpl_canvas.html \
-    --include src/tools/tidepool/tmpl_chat_script.html \
-    --include src/tools/tidepool/tmpl_canvas_script.html \
-    --output=/build/triggerfish \
-    src/cli/main.ts
+RUN deno task compile
 
 # ============================================================
 # Stage 2: Runtime — distroless for minimal attack surface

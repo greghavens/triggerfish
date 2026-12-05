@@ -1,6 +1,7 @@
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
 import { createThinkingFilter } from "../core/streaming/think_filter.ts";
 import { reviewedDraftText } from "../core/types/chat_event.ts";
+import { reviewerPython } from "./reviewer_runtime.ts";
 import { join } from "@std/path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
@@ -58,7 +59,7 @@ export async function runReplyReviewer(
     ];
   const controller = new AbortController();
   const child = new Deno.Command(
-    Deno.build.os === "windows" ? "python" : "python3",
+    await reviewerPython(),
     {
       args: ["-I", "-S", "-X", "utf8", ...args, "--triggerfish"],
       clearEnv: true,
