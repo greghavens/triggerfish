@@ -219,6 +219,7 @@ def main():
         print("Installed host triage matched the desktop gateway listener.", flush=True)
         print("Browser tools using installed Chromium:", chromium, flush=True)
         suites = [
+            "tests/gateway/tidepool_chat_results_test.ts",
             "tests/exec/sandbox/worker_test.ts", "tests/core/storage/storage_test.ts",
             "tests/tools/memory", "tests/tools/todo_test.ts", "tests/tools/summarize_test.ts",
             "tests/tools/llm_task_test.ts", "tests/tools/browser/annotation_test.ts",
