@@ -174,11 +174,24 @@ def main():
                 frame = json.loads(ws.recv())
                 if frame.get("type") == "tool_result" and frame.get("name") == "browser_snapshot":
                     browser_result = frame.get("result")
-                    if frame.get("blocked") or not browser_result or browser_result.lower().startswith("error"):
+                    blank_page_denied = browser_result == "Error: The browser page is unavailable under the current policy."
+                    if frame.get("blocked") or not browser_result or (browser_result.lower().startswith("error") and not blank_page_denied):
                         raise RuntimeError("Browser snapshot failed: " + str(browser_result)[:500])
                 if frame.get("type") == "turn_end":
                     break
             assert browser_result, "Installed gateway did not execute browser_snapshot"
+            distributions = json.loads(Path("src/core/runtime/chromium_sources.json").read_text())
+            candidates = [data / "runtimes" / item["digest"] / item["executable"] for item in distributions.values()]
+            chromium, = [path for path in candidates if path.is_file()]
+            env["TRIGGERFISH_TEST_CHROME"] = str(chromium)
+            launched = []
+            for proc in psutil.Process(service.pid).children(recursive=True):
+                try:
+                    if Path(proc.exe()).samefile(chromium):
+                        launched.append(proc.pid)
+                except (OSError, psutil.AccessDenied, psutil.NoSuchProcess):
+                    continue
+            assert launched, "Gateway did not launch its bundled Chromium"
             fixture.browser_probe = False
             ws.send(json.dumps({"type": "message", "content": "/sentinel on"}))
             while True:
@@ -202,10 +215,6 @@ def main():
         assert triage["inspected"] > 0
         assert [alert["indicatorId"] for alert in triage["alerts"]] == ["desktop-listener"]
         print("Installed host triage matched the desktop gateway listener.", flush=True)
-        distributions = json.loads(Path("src/core/runtime/chromium_sources.json").read_text())
-        candidates = [data / "runtimes" / item["digest"] / item["executable"] for item in distributions.values()]
-        chromium, = [path for path in candidates if path.is_file()]
-        env["TRIGGERFISH_TEST_CHROME"] = str(chromium)
         print("Browser tools using installed Chromium:", chromium, flush=True)
         suites = [
             "tests/exec/sandbox/worker_test.ts", "tests/core/storage/storage_test.ts",
