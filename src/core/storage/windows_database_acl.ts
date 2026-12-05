@@ -1,4 +1,4 @@
-/** Validate the Windows DACLs protecting the admission database. */
+/** Validate the Windows DACLs protecting private SQLite databases. */
 import { join } from "@std/path";
 
 const inspect = `
@@ -26,8 +26,8 @@ function Assert-Private($path, $directory) {
     }
   }
 }
-Assert-Private ([IO.Path]::GetDirectoryName($env:TF_ADMISSION_FILE)) $true
-if (![IO.File]::Exists($env:TF_ADMISSION_FILE)) {
+Assert-Private ([IO.Path]::GetDirectoryName($env:TF_PRIVATE_DATABASE)) $true
+if (![IO.File]::Exists($env:TF_PRIVATE_DATABASE)) {
   $security = New-Object Security.AccessControl.FileSecurity
   $security.SetAccessRuleProtection($true, $false)
   foreach ($id in $trusted) {
@@ -35,18 +35,18 @@ if (![IO.File]::Exists($env:TF_ADMISSION_FILE)) {
     $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
   }
   try {
-    $file = [IO.FileStream]::new($env:TF_ADMISSION_FILE, [IO.FileMode]::CreateNew,
+    $file = [IO.FileStream]::new($env:TF_PRIVATE_DATABASE, [IO.FileMode]::CreateNew,
       [Security.AccessControl.FileSystemRights]::FullControl, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $security)
     $file.Dispose()
   } catch [IO.IOException] {
-    if (![IO.File]::Exists($env:TF_ADMISSION_FILE)) { throw }
+    if (![IO.File]::Exists($env:TF_PRIVATE_DATABASE)) { throw }
   }
 }
-Assert-Private $env:TF_ADMISSION_FILE $false
+Assert-Private $env:TF_PRIVATE_DATABASE $false
 `;
 
 /** Require private file access and an operator-controlled parent directory. */
-export function verifyWindowsAdmissionAcl(path: string) {
+export function verifyWindowsDatabaseAcl(path: string) {
   const shell = join(
     Deno.env.get("SystemRoot") ?? "C:\\Windows",
     "System32",
@@ -56,14 +56,14 @@ export function verifyWindowsAdmissionAcl(path: string) {
   );
   const result = new Deno.Command(shell, {
     args: ["-NoProfile", "-NonInteractive", "-Command", inspect],
-    env: { TF_ADMISSION_FILE: path },
+    env: { TF_PRIVATE_DATABASE: path },
     stdin: "null",
     stdout: "null",
     stderr: "piped",
   }).outputSync();
   if (!result.success) {
     throw new Error(
-      "Invalid scheduler admission permissions: " +
+      "Invalid private database permissions: " +
         new TextDecoder().decode(result.stderr).slice(0, 256),
     );
   }
