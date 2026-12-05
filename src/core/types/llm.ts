@@ -105,6 +105,11 @@ export interface LlmProvider {
   forVariant?(variant: string): LlmProvider | undefined;
   /** Check the provider's credentials and endpoint without requesting inference. */
   checkConnection?(): Promise<ProviderConnectionHealth>;
+  /** Optional first-turn decision route for a Sentinel operator's case status request. */
+  selectOperatorStatusTool?(
+    offered: readonly import("./tool.ts").ToolDefinition[],
+    signal?: AbortSignal,
+  ): Promise<(LlmCompletionResult & { provider: string; model: string }) | undefined>;
   /** Send messages to the LLM and receive a completion response. */
   complete(
     messages: readonly LlmMessage[],

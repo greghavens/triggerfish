@@ -191,6 +191,12 @@ async function runLlmProviderCall(
   ctx.discovery.offered = offer === tools
     ? undefined
     : new Set(offer.map((tool) => tool.name));
+  if (iterations === 1 && interactiveOwner && !ctx.state.sourceBoundTurn?.active &&
+    provider.selectOperatorStatusTool) {
+    const completion = await provider.selectOperatorStatusTool(offer, ctx.signal);
+    ctx.signal?.throwIfAborted();
+    if (completion) return { completion, tools };
+  }
   const instructions = ctx.state.config.getOfferedToolPrompt?.(
     ctx.discovery.offered ?? new Set(offer.map((tool) => tool.name)),
   );

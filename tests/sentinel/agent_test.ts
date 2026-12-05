@@ -2971,3 +2971,83 @@ Deno.test("interactive review previews approved text only in a tool-free chat wi
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test("Sentinel operator status uses the enabled decision provider in place of the first model call", async () => {
+  const root = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(root);
+  const regularSawToolResult: boolean[] = [];
+  const choices: string[][] = [];
+  const regular = registryWith((messages) => {
+    regularSawToolResult.push(messages.some((message) => message.role === "tool"));
+    return Promise.resolve(complete("Case status reviewed."));
+  });
+  let choice = "sentinel_coverage";
+  let confidence = 1;
+  let policyAllowed = true;
+  regular.setSystemOne!({
+    name: "custom-decision-backend",
+    model: "operator-choice",
+    ask(_state, questions) {
+      if (questions.status.type !== "choice") throw new Error("Expected a choice");
+      choices.push(Object.keys(questions.status.criteria));
+      return Promise.resolve({
+        answers: {
+          status: { type: "choice", choice, confidence, probabilities: { [choice]: confidence } },
+        },
+      });
+    },
+  });
+  const hooks: HookRunner = {
+    ...allowHooks,
+    evaluateHook(name, ctx) {
+      if (name === "PRE_OUTPUT" && ctx.input.operation === "system_one" && !policyAllowed) {
+        return Promise.resolve({ action: "BLOCK", allowed: false, ruleId: "fixture", duration: 0 });
+      }
+      return allowHooks.evaluateHook(name, ctx);
+    },
+  };
+  async function ask(request = "Show case coverage") {
+    const agent = createSentinelAgent({
+      interactiveCaseId: "main", snapshotPath: path,
+      ...sentinelAssessmentModelRouting(regular).interactiveOptions(path),
+      hookRunner: hooks,
+    });
+    const events: ChatEvent[] = [];
+    try {
+      await agent.execute(request, (event) => events.push(event));
+      assertEquals(responses(events).at(-1)?.text, "Case status reviewed.");
+    } finally {
+      agent.clear();
+    }
+  }
+  try {
+    // An empty case offers no case-status reads.
+    await ask();
+    assertEquals(choices, []);
+    assertEquals(regularSawToolResult.splice(0), [false]);
+    await Deno.mkdir(dirname(path), { recursive: true });
+    await Deno.writeTextFile(path, JSON.stringify({ version: 1, nodes: [], edges: [] }));
+    await ask();
+    assertEquals(choices.length, 1);
+    assertEquals(choices[0].sort(), ["handoff", "sentinel_coverage", "sentinel_goal_state"]);
+    assertEquals(regularSawToolResult.splice(0), [true]);
+    choice = "handoff";
+    await ask();
+    choice = "not_offered";
+    await ask();
+    choice = "sentinel_coverage";
+    confidence = 0.3;
+    await ask();
+    assertEquals(choices.length, 4);
+    assertEquals(regularSawToolResult.splice(0), [false, false, false]);
+    policyAllowed = false;
+    await ask();
+    await ask("Discuss these notes.");
+    regular.setSystemOne!(undefined);
+    await ask();
+    assertEquals(choices.length, 4);
+    assertEquals(regularSawToolResult, [false, false, false]);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

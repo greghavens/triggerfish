@@ -313,6 +313,9 @@ import {
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
 import { parseNativeToolCalls } from "../agent/dispatch/tool_format.ts";
 import { FALLBACK_RESPONSE } from "../agent/dispatch/response_quality.ts";
+import { authorizedSystemOne } from "../agent/dispatch/system_one.ts";
+import { isSentinelStatusRequest, selectSentinelStatus, SENTINEL_ASSESSMENT_READ } from "./sentinel_status_selection.ts";
+export { SENTINEL_ASSESSMENT_READ } from "./sentinel_status_selection.ts";
 import { createProviderRegistry } from "../agent/llm.ts";
 import {
   extractText,
@@ -1059,7 +1062,6 @@ const sharedTopologySourceTool: ToolDefinition = {
   },
 };
 
-export const SENTINEL_ASSESSMENT_READ = "sentinel_assessment";
 const assessmentTool: ToolDefinition = {
   name: SENTINEL_ASSESSMENT_READ,
   description:
@@ -1770,6 +1772,7 @@ function rememberIncidentRecommendationPage(
 }
 
 interface ActiveTurn {
+  readonly statusRequest?: string;
   readonly noCaseEvidence?: boolean;
   readonly omitRunReader?: boolean;
   readonly previewChatReply?: boolean;
@@ -6176,6 +6179,23 @@ function createAgent(
       : undefined;
     if (provider) {
       registry.register({
+        ...(canDelegate && options.interactiveCaseId && {
+          async selectOperatorStatusTool(offered: readonly ToolDefinition[], callerSignal?: AbortSignal) {
+            const turn = active;
+            if (!turn?.statusRequest) return;
+            const signal = callerSignal ? AbortSignal.any([callerSignal, turn.signal]) : turn.signal;
+            const current = () => active === turn && !signal.aborted;
+            const decision = source.getSystemOne?.(session.taint);
+            if (!decision) return;
+            const ask = authorizedSystemOne({ ...baseConfig, providerRegistry: source }, session, signal, current);
+            if (!ask) return;
+            const result = await selectSentinelStatus(turn.statusRequest, offered, ask);
+            signal.throwIfAborted();
+            if (!result || !current()) return;
+            options.onUsage?.(result.usage);
+            return { ...result, provider: decision.name, model: decision.model };
+          },
+        }),
         get name() {
           return provider.name;
         },
@@ -11386,6 +11406,9 @@ function createAgent(
           await snapshotIsMissing(options.snapshotPath);
         const omitRunReader = noCaseEvidence && operatorRunReader?.canReadOtherCases?.() === false;
         active = {
+          ...(canDelegate && options.interactiveCaseId && !attached && !checkpointOptions &&
+            !options.goalsOnly && options.assessmentRevision === undefined &&
+            isSentinelStatusRequest(message) && { statusRequest: message }),
           previewChatReply: noCaseEvidence && (!operatorRunReader || omitRunReader) &&
             !checkpointOptions && !options.goalsOnly && options.assessmentRevision === undefined,
           emptyAssessment,
