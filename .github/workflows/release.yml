@@ -1,22 +1,45 @@
-name: Inspect native browser startup
+name: Inspect native Python startup
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  browser:
+  python:
     strategy:
       matrix:
-        host: [ubuntu-latest, ubuntu-24.04-arm]
+        include:
+          - host: windows-11-arm
+            arch: aarch64
+            digest: bd6bf7cf6b5f7761336a0ea42cd7c054fe305932a0b0d9a3395d71c08817b145
+          - host: windows-latest
+            arch: x86_64
+            digest: cf57a88854708ab4db73fbc025cad94bc690edf199302e64c6dcad5723417382
     runs-on: ${{ matrix.host }}
     steps:
-      - name: Open a blank page using the distro-installed browser
+      - uses: denoland/setup-deno@v2
+      - name: Exercise Deno and upstream CPython with a clean child environment
         shell: bash
         run: |
           set -euo pipefail
-          if ! [[ -x /opt/google/chrome/chrome ]]; then
-            curl --fail --retry 2 -Ls "https://dl.google.com/linux/direct/google-chrome-stable_current_$(dpkg --print-architecture).deb" -o "$RUNNER_TEMP/chrome.deb"
-            sudo apt-get install -y "$RUNNER_TEMP/chrome.deb"
-          fi
-          /opt/google/chrome/chrome --version
-          /opt/google/chrome/chrome --headless --dump-dom about:blank > "$RUNNER_TEMP/page"
-          grep -Fx '<html><head></head><body></body></html>' "$RUNNER_TEMP/page"
+          file='cpython-3.13.18+20261201-${{ matrix.arch }}-pc-windows-msvc-install_only_stripped.tar.gz'
+          curl --fail --retry 2 -Ls "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/$file" -o python.tar.gz
+          echo '${{ matrix.digest }}  python.tar.gz' | sha256sum -c -
+          tar -xzf python.tar.gz
+          cat > inspect.ts <<'TS'
+          const path = Deno.realPathSync("python/python.exe");
+          const code = "import sys,json,urllib.request,threading,socket; print(json.dumps({'input':json.loads(sys.stdin.readline())}),flush=True)";
+          for (const env of [{}, { SystemRoot: Deno.env.get("SystemRoot")! }]) {
+            const controller = new AbortController();
+            const child = new Deno.Command(path, {
+              args: ["-I", "-S", "-X", "utf8", "-c", code], clearEnv: true, env,
+              stdin: "piped", stdout: "piped", stderr: "piped", signal: controller.signal,
+            }).spawn();
+            const writer = child.stdin.getWriter();
+            await writer.write(new TextEncoder().encode('{"fixture":"ready"}\n'));
+            await writer.close();
+            const output = await child.output();
+            console.log(Object.keys(env), output.code, new TextDecoder().decode(output.stdout), new TextDecoder().decode(output.stderr));
+            controller.abort();
+            await child.status;
+          }
+          TS
+          deno run -A inspect.ts
