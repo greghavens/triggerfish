@@ -125,7 +125,7 @@ export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
   return [
     {
       name: "tidepool_output",
-      description: "Manage an exact saved Canvas output in this chat. For a revision, update the existing ID. List gives active and deleted IDs and restorable version numbers.",
+      description: "Manage an exact saved Canvas output in this chat. For a requested revision, update the existing ID and preserve everything outside the requested change. If the source already contains the change, report that to the user. List gives active and deleted IDs and restorable version numbers.",
       parameters: {
         action: { type: "string", enum: ["list","update","delete","restore"], description: "Operation", required: true },
         id: { type:"string", description:"Output ID for update, delete or restore" },
@@ -177,8 +177,8 @@ For image generation, call generate_image to return an image inline. If it is un
 - image: { src, alt? } | markdown: { content } | layout: { direction: "row"|"column" } + children
 
 ### Rules
-- Use tidepool_output with the existing ID to revise, remove or restore a saved item. For a targeted HTML fix use old_text and new_text.
-- To create a new item, call ONE render tool per request, then respond to the user. Never call render tools multiple times for the same content.
+- When the user asks to revise, remove or restore a saved item, use tidepool_output with its existing ID. For a targeted HTML fix use old_text and new_text.
+- Render a new item once. When the window confirms it loaded, answer the user unless the request includes more work, such as testing the result.
 - Raw HTML owns its full Canvas viewport. Set foreground and background together for readable contrast. Start at the available edge and use the available width unless the requested design calls for a narrower layout.
 - If Tidepool is not connected, fall back to text output.`;
 
