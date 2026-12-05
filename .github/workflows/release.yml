@@ -4,13 +4,23 @@ permissions:
   contents: read
 jobs:
   browser:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        host: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@v4
       - name: Inspect the browser on the native host
         shell: bash
         run: |
           set -euo pipefail
+          for helper in /opt/google/chrome/chrome-sandbox /usr/lib/chromium/chrome-sandbox /usr/lib/chromium-browser/chrome-sandbox; do
+            if [[ -f "$helper" ]]; then stat -c '%U %G %a %n' "$helper"; fi
+          done
+          if [[ $(uname -m) == aarch64 ]]; then
+            command -v chromium || command -v google-chrome || :
+            exit 0
+          fi
           src=src/core/runtime/chromium_sources.json
           target=x86_64-unknown-linux-gnu
           curl --fail --retry 2 -Ls "$(jq -r --arg t "$target" '.[$t].url' "$src")" -o "$RUNNER_TEMP/browser.zip"
@@ -20,4 +30,7 @@ jobs:
           "$browser" --version
           sysctl kernel.apparmor_restrict_unprivileged_userns || true
           unshare -Ur true || true
+          if [[ $(stat -c '%u %a' /opt/google/chrome/chrome-sandbox 2>/dev/null) == '0 4755' ]]; then
+            export CHROME_DEVEL_SANDBOX=/opt/google/chrome/chrome-sandbox
+          fi
           xvfb-run -a "$browser" --headless --disable-gpu --dump-dom about:blank
