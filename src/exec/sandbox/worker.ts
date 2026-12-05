@@ -181,6 +181,7 @@ async function handleSearch(
   }
   const proc = new Deno.Command(cmd, {
     args: cmdArgs.value,
+    env: { LD_LIBRARY_PATH: "", DYLD_LIBRARY_PATH: "" },
     stdout: "piped",
     stderr: "piped",
   });
