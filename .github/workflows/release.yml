@@ -21,18 +21,10 @@ jobs:
             output: triggerfish-linux-x64
             desktop: triggerfish-tidepool-linux-x64
             runner: ubuntu-latest
-          - target: x86_64-apple-darwin
-            output: triggerfish-macos-x64
-            desktop: triggerfish-tidepool-macos-x64
-            runner: macos-15-intel
-          - target: x86_64-pc-windows-msvc
-            output: triggerfish-windows-x64.exe
-            desktop: triggerfish-tidepool-windows-x64.exe
-            runner: windows-latest
-          - target: aarch64-pc-windows-msvc
-            output: triggerfish-windows-arm64.exe
-            desktop: triggerfish-tidepool-windows-arm64.exe
-            runner: windows-11-arm
+          - target: aarch64-unknown-linux-gnu
+            output: triggerfish-linux-arm64
+            desktop: triggerfish-tidepool-linux-arm64
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -93,6 +85,16 @@ jobs:
           else
             cp tauri/target/${{ matrix.target }}/release/triggerfish-tidepool dist/${{ matrix.desktop }}
           fi
+
+      - name: Install the signed system Chrome package on ARM
+        if: runner.arch == 'ARM64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | sudo gpg --dearmor -o /usr/share/keyrings/triggerfish-ci-google.gpg
+          echo 'deb [arch=arm64 signed-by=/usr/share/keyrings/triggerfish-ci-google.gpg] https://dl.google.com/linux/chrome/deb/ stable main' | sudo tee /etc/apt/sources.list.d/triggerfish-ci-google.list
+          sudo apt-get update
+          sudo apt-get install -y google-chrome-stable
 
       - name: Install native verification dependencies
         run: python -m pip install psutil websocket-client

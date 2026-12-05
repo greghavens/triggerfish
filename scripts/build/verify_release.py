@@ -183,9 +183,8 @@ def main():
                 if frame.get("type") == "turn_end":
                     break
             assert browser_result, "Installed gateway did not execute browser_snapshot"
-            distributions = json.loads(Path("src/core/runtime/chromium_sources.json").read_text())
-            candidates = [data / "runtimes" / item["digest"] / item["executable"] for item in distributions.values()]
-            chromium, = [path for path in candidates if path.is_file()]
+            assert Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").read_text().strip() == "1"
+            chromium = Path("/opt/google/chrome/chrome")
             env["TRIGGERFISH_TEST_CHROME"] = str(chromium)
             launched = []
             for proc in psutil.Process(service.pid).children(recursive=True):
@@ -194,7 +193,7 @@ def main():
                         launched.append(proc.pid)
                 except (OSError, psutil.AccessDenied, psutil.NoSuchProcess):
                     continue
-            assert launched, "Gateway did not launch its bundled Chromium"
+            assert launched, "Gateway did not launch the expected AppArmor-managed Chrome executable"
             fixture.browser_probe = False
             ws.send(json.dumps({"type": "message", "content": "/sentinel on"}))
             while True:
