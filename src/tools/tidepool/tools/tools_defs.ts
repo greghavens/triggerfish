@@ -125,7 +125,7 @@ export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
   return [
     {
       name: "tidepool_output",
-      description: "Manage an exact saved Canvas output in this chat. For a requested revision, update the existing ID and preserve everything outside the requested change. If the source already contains the change, report that to the user. List gives active and deleted IDs and restorable version numbers.",
+      description: "Manage an exact saved Canvas output in this chat. For a requested revision, update the existing ID and preserve everything outside the requested change. An updated-output receipt confirms the edit was saved. If the source already contains the change, report that to the user. List gives active and deleted IDs and restorable version numbers.",
       parameters: {
         action: { type: "string", enum: ["list","update","delete","restore"], description: "Operation", required: true },
         id: { type:"string", description:"Output ID for update, delete or restore" },
