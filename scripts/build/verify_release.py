@@ -174,11 +174,14 @@ def main():
         assert triage["inspected"] > 0
         assert [alert["indicatorId"] for alert in triage["alerts"]] == ["desktop-listener"]
         print("Installed host triage matched the desktop gateway listener.", flush=True)
+        chromium = env.get("TRIGGERFISH_TEST_CHROME")
+        if not chromium or not Path(chromium).is_file():
+            raise RuntimeError("Browser checks require the installed Chromium executable")
         suites = [
             "tests/exec/sandbox/worker_test.ts", "tests/core/storage/storage_test.ts",
             "tests/tools/memory", "tests/tools/todo_test.ts", "tests/tools/summarize_test.ts",
             "tests/tools/llm_task_test.ts", "tests/tools/browser/annotation_test.ts",
-            "tests/tools/browser/cookie_preferences_test.ts", "tests/tools/web/domains_test.ts",
+            "tests/tools/browser/cookie_preferences_test.ts", "tests/tools/browser/page_projections_test.ts", "tests/tools/web/domains_test.ts",
             "tests/tools/web/tools_test.ts", "tests/tools/tidepool/chat_component_test.ts",
             "tests/sentinel/indicators_test.ts", "tests/sentinel/coverage_test.ts",
             "tests/sentinel/graph_test.ts", "tests/sentinel/host_triage_test.ts",

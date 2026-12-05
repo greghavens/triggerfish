@@ -102,6 +102,14 @@ jobs:
       - name: Install native verification dependencies
         run: python -m pip install psutil websocket-client
 
+      - name: Install Chromium for browser tool checks
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm install --no-audit --no-fund --prefix browser-fixture playwright@1.65.2
+          node browser-fixture/node_modules/playwright/cli.js install chromium
+          node -e "console.log('TRIGGERFISH_TEST_CHROME=' + require('./browser-fixture/node_modules/playwright').chromium.executablePath())" >> "$GITHUB_ENV"
+
       - name: Exercise the installed gateway and desktop
         shell: bash
         run: |
