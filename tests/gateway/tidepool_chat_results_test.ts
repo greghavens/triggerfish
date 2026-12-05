@@ -26,7 +26,37 @@ Deno.test("The next request in the same chat contains the workbook previously re
     supportsStreaming: false,
     complete(messages, tools) {
       const usage = { inputTokens: 1, outputTokens: 1 };
-      if (messages.at(-1)?.role === "tool") {
+      const last = messages.at(-1);
+      if (last?.role === "tool") {
+        if (
+          typeof last.content === "string" &&
+          last.content.startsWith("Updated Canvas output ")
+        ) {
+          const id = last.content.slice("Updated Canvas output ".length);
+          const call = messages.at(-2);
+          assert(call && "tool_calls" in call && Array.isArray(call.tool_calls));
+          const edit = call.tool_calls[0];
+          assertEquals(JSON.parse(edit.function.arguments), {
+            action: "update",
+            id,
+            new_text: "() => Number(postvalue.value) === 0.8",
+          });
+          return Promise.resolve({
+            content: "",
+            usage,
+            toolCalls: [{
+              id: crypto.randomUUID(),
+              type: "function",
+              function: {
+                name: "read_canvas_output",
+                arguments: JSON.stringify({ id, offset: 0 }),
+              },
+            }],
+          });
+        }
+        if (calls.at(-1) === "Fix the grader") {
+          assertEquals(JSON.parse(String(last.content)).source, revised);
+        }
         return Promise.resolve({ content: "Done.", toolCalls: [], usage });
       }
       const request = messages.at(-1)?.content;
@@ -345,6 +375,9 @@ Deno.test("Deleting and restoring an exact output or an earlier version preserve
   const change = (action: string, args: Record<string, unknown> = {}) =>
     changeCanvasOutput(w, { id: "one", action, ...args }, "INTERNAL");
   change("update", { old_text: "original", new_text: "revised" });
+  const noop = change("update", { old_text: "revised", new_text: "revised" });
+  assertEquals(noop.event, undefined);
+  assertEquals(w.history.length, 1);
   change("delete");
   assertEquals(w.active.map((x) => x.message.id), ["two"]);
   assert(!change("list").result.includes("revised"));

@@ -15,39 +15,43 @@
   <StatusBar {chatId} />
   <div class="chat-layout">
     <div class="chat-main">
-      <MessageList {chatId} />
-      {#if !chatId && side.visible}
-        <section class="side-questions chat-column" aria-label="Side question history">
-          <header>
-            <strong>Side questions</strong>
-            {#if side.running}
-              <button onclick={() => sendMessage("/btw cancel")}>Cancel question</button>
-            {/if}
-            <button onclick={closeSideQuestions}>Close history</button>
-          </header>
-          <form onsubmit={(event) => {
-            event.preventDefault();
-            if (!question.trim() || side.running) return;
-            sendMessage("/btw " + question.trim());
-            question = "";
-          }}>
-            <label>Side question <input bind:value={question} required /></label>
-            <button type="submit" disabled={side.running || !question.trim()}>Ask</button>
-          </form>
-          {#if side.status}<p role="status">{side.status}</p>{/if}
-          {#each side.entries as entry}
-            <p><strong>{entry.question}</strong></p>
-            <p>{entry.answer}</p>
-          {/each}
-        </section>
-      {/if}
-      <ChatInput {chatId} />
+      <MessageList {chatId}>
+        {#snippet composer(reviewing: boolean)}
+          {#if !chatId && side.visible}
+            <section class="side-questions chat-column" aria-label="Side question history">
+              <header>
+                <strong>Side questions</strong>
+                {#if side.running}
+                  <button onclick={() => sendMessage("/btw cancel")}>Cancel question</button>
+                {/if}
+                <button onclick={closeSideQuestions}>Close history</button>
+              </header>
+              <form onsubmit={(event) => {
+                event.preventDefault();
+                if (!question.trim() || side.running) return;
+                sendMessage("/btw " + question.trim());
+                question = "";
+              }}>
+                <label>Side question <input bind:value={question} required /></label>
+                <button type="submit" disabled={side.running || !question.trim()}>Ask</button>
+              </form>
+              {#if side.status}<p role="status">{side.status}</p>{/if}
+              {#each side.entries as entry}
+                <p><strong>{entry.question}</strong></p>
+                <p>{entry.answer}</p>
+              {/each}
+            </section>
+          {/if}
+          <div class="composer-slot" hidden={reviewing}><ChatInput {chatId} /></div>
+        {/snippet}
+      </MessageList>
     </div>
     <SessionPanel chatId={chatId ?? OWNER_CHAT} />
   </div>
 </div>
 
 <style>
+  .composer-slot:not([hidden]) { display: contents; }
   .chat-screen {
     container: chat-region / inline-size;
     flex-direction: column;

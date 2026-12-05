@@ -8,6 +8,8 @@ import {
 export interface SavedOutput {
   readonly message: CanvasOutput;
   readonly taint?: ClassificationLevel;
+  readonly createdAt?: number;
+  readonly removedAt?: number;
 }
 
 export interface CanvasWorkspace {
@@ -32,6 +34,7 @@ export function changeCanvasOutput(
     canFlowTo(item.taint ?? "PUBLIC", taint);
   const { action, id, version } = input;
   const { active, history } = workspace;
+  const now = Date.now();
   if (action === "list") {
     const ids = new Set(
       [...active, ...history].filter(visible).map((item) => item.message.id),
@@ -76,7 +79,7 @@ export function changeCanvasOutput(
   } else {
     if (!current) throw Error("Canvas output unavailable.");
     if (action === "delete") {
-      history.push(current);
+      history.push({ ...current, removedAt: now });
       active.splice(index, 1);
       return {
         event: { type: "canvas_remove", outputId: id },
@@ -115,10 +118,16 @@ export function changeCanvasOutput(
         "Supply the updated component tree or base64 file data.",
       );}
   }
+  if (
+    action === "update" && current &&
+    JSON.stringify(next) === JSON.stringify(current.message)
+  ) {
+    return { result: "Canvas output " + id + " already contains this change." };
+  }
   if (current) {
-    history.push(current);
-    active[index] = { message: next, taint };
-  } else active.push({ message: next, taint });
+    history.push({ ...current, removedAt: now });
+    active[index] = { message: next, taint, createdAt: now };
+  } else active.push({ message: next, taint, createdAt: now });
   return {
     event: current ? { type: "canvas_replace", output: next } : next,
     result:
@@ -134,11 +143,14 @@ export function applyCanvasMessage(
   taint?: ClassificationLevel,
 ) {
   const { active, history } = workspace;
+  const now = Date.now();
   if ("id" in event) {
-    active.push({ message: event, taint });
-    if (active.length > 50) history.push(active.shift()!);
+    active.push({ message: event, taint, createdAt: now });
+    if (active.length > 50) {
+      history.push({ ...active.shift()!, removedAt: now });
+    }
   } else if (event.type === "canvas_clear") {
-    history.push(...active);
+    history.push(...active.map((item) => ({ ...item, removedAt: now })));
     active.length = 0;
   } else if (event.type === "canvas_resize") {
     const item = active.at(-1);
@@ -154,8 +166,9 @@ export function applyCanvasMessage(
     );
     const item = active[index];
     if (item?.message.type === "canvas_render_component") {
-      history.push(item);
+      history.push({ ...item, removedAt: now });
       active[index] = {
+        createdAt: now,
         message: { ...item.message, tree: event.tree },
         taint: maxClassification(taint ?? "PUBLIC", item.taint ?? "PUBLIC"),
       };

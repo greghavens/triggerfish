@@ -1,8 +1,8 @@
 import { chatAttachments, extractText, type ChatAttachment, type ChatAttachmentPreview, type MessageContent } from "../../../../src/core/image/content.ts";
 import { chatCanvas } from "./canvas.svelte.js";
 import type { ChatEvent, ChatMessage, ClassificationLevel, ToolCall } from "../types.js";
-import { isConnected, onTopic, send } from "./websocket.svelte.js";
-import { showChatAction } from "./chat.svelte.js";
+import { isConnected, offTopic, onTopic, send } from "./websocket.svelte.js";
+import { replaceOwnerTranscript, showChatAction } from "./chat.svelte.js";
 
 export const OWNER_CHAT = "owner";
 const storageKey = "triggerfish.tidepool.chatTabs";
@@ -10,6 +10,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 export interface ChatSummary {
   id: string;
+  parentChatId?: string;
   name: string;
   updatedAt: string;
   pinnedAt: string | null;
@@ -131,6 +132,42 @@ export function createChat() {
   request("create");
 }
 
+export async function editHistory(chatId: string, action: "resume" | "delete_response", messageId: string, headId: string): Promise<boolean> {
+  if (!isConnected()) return false;
+  const requestId = crypto.randomUUID();
+  problem = "";
+  return await new Promise(resolve => {
+    function finish(ok: boolean) {
+      offTopic("chats", receive);
+      offTopic("shell", disconnect);
+      resolve(ok);
+    }
+    function receive(event: Record<string, unknown>) {
+      if (event.requestId === requestId) finish(event.type === "history_edit_done");
+    }
+    function disconnect(event: Record<string, unknown>) {
+      if (event.type === "ws_disconnected") finish(false);
+    }
+    onTopic("chats", receive);
+    onTopic("shell", disconnect);
+    request(action, chatId, { messageId, headId, requestId });
+  });
+}
+
+export function branchChat(id: string, messageId: string) {
+  if (creating || !isConnected()) return;
+  creating = true;
+  problem = "";
+  request("branch", id, { messageId });
+}
+
+export function continueThreadMessage(id: string, messageId: string) {
+  const chat = thread(id);
+  if (!isConnected() || !chat.loaded || chat.running || chat.pending || chat.sentinel) return;
+  chat.pending = true;
+  request("continue_message", id, { messageId, selectedOutput: chatCanvas(id).activeId });
+}
+
 export function sendThreadMessage(id: string, content: MessageContent, selectedOutput = chatCanvas(id).activeId) {
   const chat = thread(id);
   if (!chat.loaded || !isConnected()) return;
@@ -154,10 +191,11 @@ export function changeThreadContext(id: string, action: "clear" | "compact") {
 export function stopThread(id: string) { request("cancel", id); }
 export function selectThreadModel(id: string, model: string) { request("model", id, { model }); }
 
-function replaceHistory(chat: Thread, entries: unknown) {
+function replaceHistory(chat: Thread, entries: unknown, edited = false) {
   if (!Array.isArray(entries)) return;
-  const errors = chat.messages.filter((message) => message.role === "error");
-  chat.messages = entries.map((entry) => ({ ...entry, id: `thread-${++nextMessageId}` }));
+  const prior = new Map(chat.messages.filter(m => m.messageId).map(m => [m.messageId, m]));
+  const errors = edited ? [] : chat.messages.filter((message) => message.role === "error");
+  chat.messages = entries.map((entry) => ({ ...entry, id: entry.messageId ?? `thread-${++nextMessageId}`, toolCalls: prior.get(entry.messageId)?.toolCalls }));
   if (errors.length) {
     chat.messages = [...chat.messages, ...errors].sort((a, b) => a.timestamp - b.timestamp);
   }
@@ -218,10 +256,18 @@ onTopic("chats", (message) => {
     return;
   }
   if (message.type === "record_error") {
+    creating = false;
     problem = String(message.message);
     return;
   }
   const id = message.chatId;
+  if (message.type === "history_edited" && Array.isArray(message.messages)) {
+    if (id === OWNER_CHAT) replaceOwnerTranscript(message.messages);
+    else if (typeof id === "string" && uuid.test(id)) {
+      replaceHistory(thread(id), message.messages, true);
+    }
+    return;
+  }
   if (typeof id !== "string" || !uuid.test(id)) {
     if (message.type === "error") {
       creating = false;
@@ -280,7 +326,7 @@ onTopic("chats", (message) => {
       chat.running = true;
       chat.partial = "";
       chat.tools = [];
-      chat.messages.push({ id: `thread-${++nextMessageId}`, role: "user", text: String(message.content), attachments: Array.isArray(message.attachments) ? message.attachments as ChatAttachmentPreview[] : undefined, timestamp: Number(message.timestamp), taint: chat.taint });
+      if (!message.savedUserMessageId) chat.messages.push({ id: `thread-${++nextMessageId}`, role: message.workerResult ? "assistant" : "user", text: String(message.content), attachments: Array.isArray(message.attachments) ? message.attachments as ChatAttachmentPreview[] : undefined, timestamp: Number(message.timestamp), taint: chat.taint });
       break;
     case "chunk":
       if (typeof message.text === "string") chat.partial += message.text;

@@ -1,0 +1,7 @@
+{
+  "identifier": "chat-clipboard",
+  "platforms": ["linux"],
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:18790/"] },
+  "permissions": ["allow-copy-chat-response"]
+}

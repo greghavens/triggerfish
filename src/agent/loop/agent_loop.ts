@@ -53,6 +53,10 @@ async function checkWorkerBoundary(
     if (ctx.signal?.aborted) return "stopped";
     const decision = await ctx.workerBoundary?.(phase);
     if (ctx.signal?.aborted || decision?.stop) return "stopped";
+    if (decision?.parentInstructions?.length) {
+      ctx.history.push({ role: "user", content: "Updated assignment from the parent chat orchestrator:\n" + decision.parentInstructions.join("\n") });
+      return "steered";
+    }
     if (!decision?.instructions?.length) return "proceed";
     ctx.history.push({
       role: "user",

@@ -43,7 +43,8 @@ export interface A2UIHostOptions {
 
 /** A2UI WebSocket host that broadcasts component trees and canvas messages to connected clients. */
 export interface A2UIHost {
-  manageCanvasOutput?(input: Record<string, unknown>): Promise<string>;
+  ownerCanvasSnapshot?(session: string): string | null;
+  manageCanvasOutput?(input: Record<string, unknown>, worker?: { sessionId: string; taint: import("../../../core/types/classification.ts").ClassificationLevel }): Promise<string>;
   getCanvasTree?(): ComponentTree | null;
   /** Start the WebSocket server on the given port. */
   start(port: number): Promise<void>;

@@ -1,3 +1,7 @@
+import { chatWorkerTools } from "../../../core/types/orchestrator.ts";
+import { recordedFileChange } from "../../../core/conversation/file_change.ts";
+import { backgroundAgent } from "../services/chat_workers.ts";
+import { readCanvasOutput } from "../../../core/conversation/chat_results.ts";
 import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
 import { pinSubagentModel } from "../../../agent/providers/subagent_model.ts";
 import { delegatedSubagentIdentity } from "./delegated_agent_recovery.ts";
@@ -166,6 +170,10 @@ export function createOrchestratorFactory(
 
       const isTrigger = options?.isTrigger ?? false;
       const ownerChat = options?.ownerChat;
+      const chatWorker = options?.chatWorker;
+      if (chatWorker && (!isValidSessionId(chatWorker.contextId) || ownerChat || isTrigger ||
+        options?.delegatedKind !== "subagent" || !options.ceiling || !options.recoverySessionId ||
+        options.ceiling !== options.recoverySessionTaint)) throw Error("Invalid chat worker scope.");
       const savedWorkflowClassification = options?.savedWorkflowClassification;
       if (
         savedWorkflowClassification &&
@@ -229,7 +237,7 @@ export function createOrchestratorFactory(
       const teamChecklistRunId = options?.delegatedKind === "team"
         ? options.executionChecklistRunId
         : undefined;
-      const agentId = ownerChat
+      const agentId = chatWorker ? (chatWorker.main ? OWNER_MEMORY_AGENT_ID : `owner-chat-${chatWorker.contextId}`) : ownerChat
         ? `owner-chat-${ownerChat.contextId ?? ownerChat.id}`
         : teamChecklistRunId
         ? `recovery-team-${teamChecklistRunId}`
@@ -449,7 +457,7 @@ export function createOrchestratorFactory(
         ? "triggerSession"
         : "cronJob";
       const toolProfile = filterProfileByAvailability(
-        ownerChat?.executeCanvas
+        chatWorker ? ["exec_file", "tidepool"] : ownerChat?.executeCanvas
           ? [...TOOL_PROFILES.ownerChat, "tidepool"]
           : TOOL_PROFILES[baseProfileName],
         cachedAvailability,
@@ -457,6 +465,8 @@ export function createOrchestratorFactory(
 
       const tools = [
         ...resolveToolsForProfile(toolProfile),
+        ...(ownerChat?.controlWorker ? [backgroundAgent] : []),
+        ...(chatWorker ? [readCanvasOutput] : []),
         ...(readObservation ? [scheduledObservationTool] : []),
         ...(canReportGoal || recoveredGoalRun ? [delegatedGoalReportTool] : []),
         ...(canReportGoal || configureScheduledGoal || recoveredGoalRun ||
@@ -467,6 +477,7 @@ export function createOrchestratorFactory(
           ? [scheduledGoalReportTool]
           : []),
       ].filter(({ name }) =>
+        (!chatWorker || chatWorkerTools.has(name)) &&
         (!eventRecipient ||
           (eventTools.has(name) && eventRecipient.tools.includes(name))) &&
         (!subagentTools || subagentTools.includes(name))
@@ -544,15 +555,28 @@ export function createOrchestratorFactory(
       const delegatedTools = delegated &&
         new Set(tools.map(({ name }) => name));
       const ownerTools = ownerChat && new Set(tools.map(({ name }) => name));
-      const scopedToolExecutor: typeof toolExecutor = (
+      const scopedToolExecutor: typeof toolExecutor = async (
         name,
         input,
         context,
       ) => {
+        if (chatWorker) {
+          if (!chatWorker.isCurrent() || (!delegatedTools || !delegatedTools.has(name))) return Promise.resolve("Worker tool unavailable.");
+          const result = name === "tidepool_output" || name === "read_canvas_output"
+            ? await chatWorker.executeCanvas(name, input)
+            : await toolExecutor(name, input, context);
+          const change = recordedFileChange(name, result);
+          if (change) await chatWorker.recordChange(change.operation + " " + change.path);
+          if (name === "tidepool_output" && /^(Updated|Deleted|Restored) Canvas output /.test(result)) {
+            await chatWorker.recordChange(result);
+          }
+          return result;
+        }
         if (ownerChat) {
           if (!ownerChat.isCurrent() || !ownerTools?.has(name)) {
             return Promise.resolve("Tool unavailable in this chat.");
           }
+          if (ownerChat.controlWorker && name === backgroundAgent.name) return ownerChat.controlWorker(input);
           if (ownerChat.executeCanvas && name.startsWith("tidepool_")) {
             return ownerChat.executeCanvas(name, input);
           }
@@ -689,7 +713,7 @@ export function createOrchestratorFactory(
           }
           : infra.hookRunner,
         replyReviewer: configuredReplyReviewer(config.plugins?.["jev-no-bullshit"]),
-        providerRegistry: ownerChat?.providerRegistry ?? subagentRegistry ??
+        providerRegistry: chatWorker?.providerRegistry ?? ownerChat?.providerRegistry ?? subagentRegistry ??
           (eventRecipient?.profile
             ? withReviewedAgentModel(
               infra.registry,
@@ -881,8 +905,8 @@ export function createOrchestratorFactory(
                 : output;
             },
           }
-          : ownerChat?.readProfile
-          ? withAgentProfileRuntime(orchestratorConfig, ownerChat.readProfile)
+          : (ownerChat?.readProfile ?? chatWorker?.readProfile)
+          ? withAgentProfileRuntime(orchestratorConfig, (ownerChat?.readProfile ?? chatWorker?.readProfile)!)
           : orchestratorConfig,
       );
 

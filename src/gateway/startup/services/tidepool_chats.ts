@@ -13,6 +13,7 @@ import type { ChatSessionConfig } from "../../chat_types.ts";
 import { checkpointOwnerCompaction } from "../../chat_compaction.ts";
 import {
   type ChannelId,
+  OWNER_MEMORY_AGENT_ID,
   restoreSession,
   type SessionState,
   updateTaint,
@@ -23,7 +24,13 @@ import { withReviewedAgentModel } from "../../../agent/providers/reviewed_agent_
 import { openAgentProfiles } from "../../../core/agent_profiles.ts";
 import type { StorageProvider } from "../../../core/storage/provider.ts";
 import {chatResults} from "../../../core/conversation/chat_results.ts";
+import { join } from "@std/path";
+import { loadCanvasWorkspace } from "../../../tools/tidepool/canvas_workspace.ts";
+import { branchCanvas } from "./branch_canvas.ts";
+import { branchFiles, writeBranchFiles } from "./branch_files.ts";
+import { acceptWorkerReport, createChatWorkers, workerReport, type ChatWorker } from "./chat_workers.ts";
 import { namedChatCanvas } from "./tidepool_chat_canvas.ts";
+import { branchConversation, branchTitle } from "../../../core/conversation/branch.ts";
 import type { MessageStore } from "../../../core/conversation/mod.ts";
 import {
   namedConversations,
@@ -44,7 +51,7 @@ import type { LlmProviderRegistry } from "../../../core/types/llm.ts";
 import type { OrchestratorFactory } from "../../../scheduler/service_types.ts";
 import type { A2UIHost } from "../../../tools/tidepool/host/mod.ts";
 import { trySendSocketPayload } from "../../../tools/tidepool/host/host_broadcast.ts";
-import { chatHistoryEntries, loadChatPreviewSource } from "../../chat_history.ts";
+import { chatHistoryEntries, editChatHistory, loadChatPreviewSource } from "../../chat_history.ts";
 import {
   saveActiveChatModel,
   canSelectChatModel,
@@ -54,6 +61,8 @@ import {
   withOwnerChatModel,
 } from "../../chat_models.ts";
 import {
+  acquireNamedConversationTurn,
+  namedConversationSessionId,
   readNamedConversationContext,
   resetNamedConversation,
   startNamedConversationTurn,
@@ -85,7 +94,7 @@ export function registerTidepoolChats(options: {
   storage: StorageProvider;
   registry: LlmProviderRegistry;
   hookRunner: ChatSessionConfig["hookRunner"];
-  ownerChat?: Pick<ChatSession, "loadChatPreviewSource" | "approveInputDraft">;
+  ownerChat?: Pick<ChatSession, "loadChatPreviewSource" | "approveInputDraft" | "ownerContextId" | "editHistory" | "workerSettings" | "bindWorkerControl" | "acceptWorkerResult">;
   sentinelChat?: Pick<
     ChatSession,
     | "sentinelSnapshotPath"
@@ -119,10 +128,22 @@ export function registerTidepoolChats(options: {
     }
   }
 
-  function publishRecord(record: NamedRecord) {
+  // Excerpts may contain classified conversation content. Only the authenticated
+  // Tidepool history receives them, separate from INTERNAL operator list metadata.
+  async function displayRecord(record: NamedRecord) {
+    const raw = await options.storage.get("tidepool:branch:" + record.id);
+    if (!raw) return record;
+    const branch = JSON.parse(raw) as { parentChatId: string; title: string };
+    return { ...record, parentChatId: branch.parentChatId,
+      name: record.name === "Branched chat" ? branch.title : record.name };
+  }
+
+  async function publishRecord(saved: NamedRecord) {
+    const record = await displayRecord(saved);
     for (const socket of clients.keys()) {
       send(socket, { type: "record", record });
     }
+    return record;
   }
 
   const canvasFor = (id: string, contextId: string) =>
@@ -181,7 +202,7 @@ export function registerTidepoolChats(options: {
       (level, entry) => maxClassification(level, entry.classification),
       context.taint,
     );
-    return { ...context, entries: chatHistoryEntries(saved), taint };
+    return { ...context, entries: chatHistoryEntries(saved), lastRecord: saved.at(-1), taint };
   }
 
   async function nameAfterReply(
@@ -223,7 +244,7 @@ export function registerTidepoolChats(options: {
       });
       if (!output.allowed || !current()) return;
       const updated = records.apply(crypto.randomUUID(), [{ id, expectedVersion: version, name: title }])?.[0];
-      if (updated) publishRecord(updated);
+      if (updated) await publishRecord(updated);
     } catch {
       if (!signal.aborted) chatLog.warn("Could not generate the conversation title");
     } finally {
@@ -231,9 +252,78 @@ export function registerTidepoolChats(options: {
     }
   }
 
-  async function run(record: NamedRecord, content: MessageContent, selectedOutput?: string) {
+  function workerRecord(job: ChatWorker) {
+    const record = records.read(job.chatId);
+    return record && !record.deleted && !record.archived &&
+      record.agentProfile?.id === job.profile?.id && record.agentProfile?.version === job.profile?.version ? record : undefined;
+  }
+
+  function workerRoute(job: ChatWorker) {
+    if (job.chatId === "owner") {
+      const scope = options.ownerChat?.workerSettings?.(job.contextId);
+      const profile = scope?.readProfile();
+      return scope && profile !== null && profile?.id === job.profile?.id &&
+        profile?.version === job.profile?.version ? scope : undefined;
+    }
+    const record = workerRecord(job);
+    return record && registryFor(record);
+  }
+
+  const workers = createChatWorkers(options.storage, async (job, signal, boundary, recordChange) => {
+    const route = workerRoute(job);
+    if (!route) throw Error("Chat unavailable.");
+    const current = () => !signal.aborted && !!workerRoute(job);
+    const { offered, readProfile } = route;
+    const canvas = canvasFor(job.chatId, job.contextId);
+    const runtime = await factory.create("chat-worker-" + job.id, {
+      delegatedKind: "subagent",
+      ceiling: job.classification,
+      recoverySessionId: job.id as SessionState["id"],
+      recoverySessionTaint: job.classification,
+      ...(job.chatId === "owner" && { subagentToolNames: options.ownerChat?.workerSettings?.(job.contextId)?.toolNames }),
+      chatWorker: {
+        recordChange,
+        main: job.chatId === "owner",
+        contextId: job.contextId, providerRegistry: offered, readProfile, isCurrent: current,
+        async executeCanvas(name, args) {
+          if (!current()) return "Worker stopped.";
+          if (job.chatId === "owner") {
+            if (name === "read_canvas_output") {
+              const active = loadCanvasWorkspace(host.ownerCanvasSnapshot?.(job.contextId) ?? null).active;
+              return chatResults(active.filter(row => canFlowTo(row.taint ?? "PUBLIC", job.classification)).map(row => row.message), [])?.read?.(args) ?? "Unknown output in this chat.";
+            }
+            return await host.manageCanvasOutput?.(args, { sessionId: job.contextId, taint: job.classification }) ?? "Canvas unavailable.";
+          }
+          if (name === "read_canvas_output") return chatResults(await canvas.read(job.classification), [])?.read?.(args) ?? "Unknown output in this chat.";
+          return canvas.execute(name, args, current, job.classification);
+        },
+      },
+      systemPromptSections: ["Work on the parent chat's assignment in its workspace. When editing an existing Canvas output, list it with tidepool_output, read its source with read_canvas_output, and update the same ID. Return the outcome to the parent."],
+    });
+    const result = await runtime.orchestrator.executeAgentTurn({
+      session: runtime.session, message: job.task, signal, targetClassification: job.classification,
+      workerBoundary: phase => current() ? boundary(phase) : { stop: true },
+    });
+    if (!result.ok || !canFlowTo(runtime.getSessionTaint(), job.classification)) throw Error("Worker failed.");
+    return result.value.response;
+  }, async job => {
+    if (job.chatId === "owner") {
+      await options.ownerChat?.acceptWorkerResult?.(job, event => host.broadcastChatEvent(event));
+    } else {
+      const record = workerRecord(job);
+      if (record) await run(record, { worker: job });
+    }
+  });
+  options.ownerChat?.bindWorkerControl?.(workers.control, workers.stopContext);
+
+  async function run(
+    record: NamedRecord,
+    input: { content: MessageContent } | { savedUserMessageId: string } | { worker: ChatWorker },
+    selectedOutput?: string,
+  ) {
     const id = record.id;
-    const reservation = startNamedConversationTurn(baseDir, id);
+    const completion = "worker" in input ? input.worker : undefined;
+    const reservation = completion ? await acquireNamedConversationTurn(baseDir, id) : startNamedConversationTurn(baseDir, id);
     if (!reservation) throw new Error("This chat already has a running turn.");
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, reservation.signal]);
@@ -241,20 +331,41 @@ export function registerTidepoolChats(options: {
     active.set(id, turn);
     const current = () => {
       const saved = records.read(id);
-      return !signal.aborted && !!saved && !saved.deleted &&
+      return !signal.aborted && !!saved && !saved.deleted && !saved.archived &&
         saved.agentProfile?.id === record.agentProfile?.id &&
         saved.agentProfile?.version === record.agentProfile?.version;
     };
     let nameOnFinish: (() => void) | undefined;
     let persistTaint: (() => Promise<void>) | undefined;
-    const text = extractText(content);
     try {
-      const { entries, taint: previous, floorKey, contextId } = await history(record);
-      const taint = await approveChatIntake(content,contextId,previous,"RESTRICTED",()=>false,signal,id);
+      const { entries, lastRecord, taint: previous, floorKey, contextId } = await history(record);
+      let savedUserMessageId = "savedUserMessageId" in input ? input.savedUserMessageId : undefined;
+      let content: MessageContent;
+      let taint = previous;
+      if ("worker" in input) {
+        const job = input.worker;
+        if (contextId !== job.contextId || !current()) return;
+        taint = maxClassification(taint, job.classification);
+        savedUserMessageId = await acceptWorkerReport(messages, namedConversationSessionId(contextId), job, taint);
+        if (!savedUserMessageId) return;
+        content = workerReport(job);
+      } else if ("savedUserMessageId" in input) {
+        if (lastRecord?.role !== "user" || lastRecord.message_id !== input.savedUserMessageId) {
+          publish(id, { type: "error", message: "The selected message is no longer the end of the chat." });
+          return;
+        }
+        content = lastRecord.multimodal_content ?? lastRecord.content;
+      } else {
+        content = input.content;
+        taint = await approveChatIntake(content, contextId, previous, "RESTRICTED", () => false, signal, id);
+      }
+      const text = extractText(content);
       if (!current()) return;
       if (taint!==previous) await options.storage.set(floorKey,taint);
       publish(id,{type:"model",...modelStatus(record,taint)});
-      publish(id,{type:"started",content:text,attachments:chatAttachments(content),timestamp:Date.now()});
+      publish(id, "savedUserMessageId" in input
+        ? { type: "started", savedUserMessageId: input.savedUserMessageId }
+        : { type: "started", ...(completion && { workerResult: true }), content: text, attachments: chatAttachments(content), timestamp: Date.now() });
       const titleSubject = entries.find((entry) => entry.role === "user")?.text ??
         chatMessageText(content);
       const { offered, readProfile } = registryFor(record);
@@ -267,10 +378,20 @@ export function registerTidepoolChats(options: {
           providerRegistry: offered,
           readProfile,
           isCurrent: current,
+          async controlWorker(args) {
+            const history = await messages.loadSession(runtime.session.id);
+            const anchor = history.findLast(row => row.role === "user" && !row.workerResultId);
+            if (!anchor || !current()) return "Error: Parent message unavailable.";
+            return workers.control({ chatId: id, contextId, anchor: anchor.message_id, classification: runtime.getSessionTaint(), profile: record.agentProfile }, args, current, new Set(history.map(row => row.message_id)));
+          },
           executeCanvas: (name, input) =>
             canvasFor(id, contextId).execute(name, input, current, runtime.getSessionTaint()),
           onEvent(event) {
             if (!current()) return;
+            if (event.type === "reviewed_draft") {
+              publish(id, { type: "notice", message: event.entry.text });
+              return;
+            }
             if (event.type === "llm_start" || event.type === "tool_call") {
               turn.preview = "";
             }
@@ -303,6 +424,8 @@ export function registerTidepoolChats(options: {
       if (!current()) return;
       const result = await runtime.orchestrator.executeAgentTurn({
         readChatResults,
+        ...(completion && { workerResultId: completion.id }),
+        savedUserMessageId,
         session: runtime.session,
         targetClassification: "RESTRICTED",
         message: content,
@@ -326,6 +449,7 @@ export function registerTidepoolChats(options: {
           message: error instanceof ProviderHttpError ? error.displayMessage : "The chat turn failed.",
         });
       }
+      if (completion) throw error;
     } finally {
       try {
         await persistTaint?.();
@@ -421,8 +545,98 @@ export function registerTidepoolChats(options: {
       if (action === "list") {
         respond({
           type: "list",
-          records: records.list(Number.MAX_SAFE_INTEGER, 0, true),
+          records: await Promise.all(records.list(Number.MAX_SAFE_INTEGER, 0, true).map(displayRecord)),
         });
+        return;
+      }
+      if (action === "resume" || action === "delete_response") {
+        const { messageId, headId } = request;
+        if (typeof messageId !== "string" || !isValidSessionId(messageId) ||
+          typeof headId !== "string" || !isValidSessionId(headId)) throw Error("Choose a saved message.");
+        const edit = { action, messageId, headId } as const;
+        if (id === "owner") {
+          if (!options.ownerChat?.editHistory) throw Error("Owner chat history is unavailable.");
+          const entries = await options.ownerChat.editHistory(edit, current);
+          for (const client of clients.keys()) send(client, { chatId: id, type: "history_edited", messages: entries });
+        } else {
+          const record = isValidSessionId(id) && records.read(id);
+          if (!record || record.deleted || record.archived || !subscriptions.has(id) || modes.get(socket)?.get(id)?.chat.active) {
+            throw Error("Open the source chat before editing its history.");
+          }
+          const reservation = startNamedConversationTurn(baseDir, id);
+          if (!reservation) throw Error("Wait for the active turn to finish.");
+          try {
+            const context = await history(record);
+            // This is still the same session, including its accumulated data access.
+            await options.storage.set(context.floorKey, context.taint);
+            const entries = await editChatHistory(messages, context.sessionId, edit, () => current() && !reservation.signal.aborted);
+            workers.stopContext(context.contextId, new Set((await messages.loadSession(context.sessionId)).map(row => row.message_id)));
+            titles.get(id)?.abort();
+            publish(id, { type: "history_edited", messages: entries });
+          } finally {
+            reservation.finish();
+          }
+        }
+        respond({ type: "history_edit_done", chatId: id });
+        return;
+      }
+      if (action === "branch") {
+        const messageId = request.messageId;
+        if (typeof messageId !== "string" || !isValidSessionId(messageId)) throw Error("Choose a saved message.");
+        const source = id !== "owner" && subscriptions.has(id) ? records.read(id) : undefined;
+        const available = () => {
+          if (!current()) return false;
+          if (id === "owner") return !!options.ownerChat?.ownerContextId;
+          const latest = source && records.read(source.id);
+          return latest && !latest.archived && !latest.deleted && latest.version === source?.version;
+        };
+        if (!available()) throw Error("Open the source chat before branching.");
+        const readSourceContext = async () => id === "owner" ? options.ownerChat?.ownerContextId?.()
+          : (await readNamedConversationContext(options.storage, id)).contextId;
+        const sourceContext = await readSourceContext();
+        if (!sourceContext) throw Error("Source chat unavailable.");
+        const session = id === "owner" ? sourceContext : namedConversationSessionId(sourceContext);
+        const prefix = await messages.loadActive(session);
+        const branchId = crypto.randomUUID();
+        const canvasKey = (id === "owner" ? "tidepool:owner-canvas:" : "tidepool:canvas:") + sourceContext;
+        const workspaces = join(baseDir, "workspaces");
+        const destination = join(workspaces, "owner-chat-" + branchId);
+        let stagedFiles = false;
+        const record = await branchConversation(options.storage, prefix, messageId,
+          namedConversationSessionId(branchId), "tidepool:context-floor:" + branchId, async () => {
+            if (!(await messages.loadActive(session)).some(row => row.message_id === messageId) || await readSourceContext() !== sourceContext || !available()) throw Error("The source chat changed. Try again.");
+            const created = records.apply(crypto.randomUUID(), [{
+              id: branchId, expectedVersion: 0, name: "Branched chat",
+              ...(source?.agentProfile && { agentProfile: source.agentProfile }),
+            }])?.[0];
+            if (!created) throw Error("Could not create the branch.");
+            return created;
+          }, async (boundary, stage) => {
+            await stage("tidepool:branch:" + branchId, JSON.stringify({
+              parentChatId: id,
+              title: branchTitle(boundary),
+            }));
+            const rows = await messages.loadActive(session, { excludeCompacted: false, resumeWindowDays: Infinity });
+            const saved = id === "owner" && host.ownerCanvasSnapshot ? host.ownerCanvasSnapshot(session) : await options.storage.get(canvasKey);
+            const canvas = branchCanvas(saved, rows, boundary);
+            const sourceRoot = join(workspaces, id === "owner" ? OWNER_MEMORY_AGENT_ID : "owner-chat-" + sourceContext);
+            const files = await branchFiles(rows, boundary, sourceRoot);
+            if (files.contents.size) {
+              await Deno.mkdir(workspaces, { recursive: true });
+              await Deno.mkdir(destination);
+              stagedFiles = true;
+              await writeBranchFiles(destination, files.contents);
+            }
+            if (canvas.active.length || canvas.history.length) {
+              await stage("tidepool:canvas:" + branchId, JSON.stringify(canvas));
+            }
+            return [...canvas.active, ...canvas.history].reduce((level, item) =>
+              maxClassification(level, item.taint ?? "PUBLIC"), files.floor);
+          }).catch(async error => {
+            if (stagedFiles) await Deno.remove(destination, { recursive: true });
+            throw error;
+          });
+        respond({ type: "created", record: await publishRecord(record) });
         return;
       }
       if (action === "create") {
@@ -435,8 +649,7 @@ export function registerTidepoolChats(options: {
           name: untitled,
         }])?.[0];
         if (!record) throw new Error("The chat could not be created.");
-        publishRecord(record);
-        respond({ type: "created", record });
+        respond({ type: "created", record: await publishRecord(record) });
         return;
       }
       const record = isValidSessionId(id) ? records.read(id) : undefined;
@@ -445,7 +658,7 @@ export function registerTidepoolChats(options: {
       }
       if (action === "delete" || action === "archive" || action === "restore") {
         if (request.version !== record.version) {
-          publishRecord(record);
+          await publishRecord(record);
           throw new Error("This chat has changed. Try the action again.");
         }
         const updated = records.apply(crypto.randomUUID(), [{
@@ -455,6 +668,7 @@ export function registerTidepoolChats(options: {
         }])?.[0];
         if (!updated) throw new Error("Could not update this chat. Try again.");
         if (updated.archived || updated.deleted) {
+          workers.stopContext((await readNamedConversationContext(options.storage, id)).contextId);
           stopNamedConversationTurns(baseDir, id);
           titles.get(id)?.abort();
           for (const [client, ids] of clients) {
@@ -466,7 +680,7 @@ export function registerTidepoolChats(options: {
             sessions?.delete(id);
           }
         }
-        publishRecord(updated);
+        await publishRecord(updated);
         return;
       }
       if (record.archived) throw new Error("Restore this chat to open it.");
@@ -538,7 +752,7 @@ export function registerTidepoolChats(options: {
       }
       if (
         mode?.chat.active &&
-        ["message", "compact", "clear"].includes(String(action))
+        ["message", "continue_message", "compact", "clear"].includes(String(action))
       ) {
         throw new Error("Exit Sentinel mode to use normal chat controls.");
       }
@@ -568,6 +782,11 @@ export function registerTidepoolChats(options: {
         if (result.startsWith("Error:")) throw Error(result);
       } else if (action === "cancel") {
         active.get(id)?.controller.abort();
+      } else if (action === "continue_message") {
+        if (!subscriptions.has(id) || typeof request.messageId !== "string" || !isValidSessionId(request.messageId)) {
+          throw Error("Choose a saved message in the open chat.");
+        }
+        await run(record, { savedUserMessageId: request.messageId }, typeof request.selectedOutput === "string" ? request.selectedOutput : undefined);
       } else if (action === "message") {
         if (!subscriptions.has(id)) throw new Error("Open the chat first.");
         const content = parseChatContent(request.content);
@@ -575,7 +794,7 @@ export function registerTidepoolChats(options: {
         if (chatCommandName(extractText(content))) {
           throw new Error("Open the command from the Tidepool composer.");
         }
-        await run(record, content, typeof request.selectedOutput === "string" ? request.selectedOutput : undefined);
+        await run(record, { content }, typeof request.selectedOutput === "string" ? request.selectedOutput : undefined);
       } else if (action === "clear" || action === "compact") {
         if (!subscriptions.has(id)) throw new Error("Open the chat first.");
         const reservation = startNamedConversationTurn(baseDir, id);
@@ -591,7 +810,9 @@ export function registerTidepoolChats(options: {
           ) return;
           if (action === "clear") {
             titles.get(id)?.abort();
-            clearIntakeChoices((await readNamedConversationContext(options.storage,id)).contextId);
+            const { contextId } = await readNamedConversationContext(options.storage,id);
+            workers.stopContext(contextId);
+            clearIntakeChoices(contextId);
             await resetNamedConversation(options.storage, id);
             publish(id, { type: "canvas", event: { type: "canvas_clear" } });
             publish(id, { type: "cleared", ...modelStatus(record, "PUBLIC") });
@@ -664,7 +885,7 @@ export function registerTidepoolChats(options: {
       }
     })().catch((error: unknown) => {
       respond({
-        type: action === "attach_files" ? "attachment_result" : action === "clipboard" ? "clipboard_result" : ["archive", "delete", "restore"].includes(String(action)) ? "record_error" : action === "sentinel" ? "sentinel_error" : "error",
+        type: action === "attach_files" ? "attachment_result" : action === "clipboard" ? "clipboard_result" : ["archive", "delete", "restore", "branch", "resume", "delete_response"].includes(String(action)) ? "record_error" : action === "sentinel" ? "sentinel_error" : "error",
         chatId: id,
         message: error instanceof Error
           ? error.message

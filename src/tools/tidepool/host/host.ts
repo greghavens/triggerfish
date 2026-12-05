@@ -125,12 +125,13 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
       JSON.stringify({ type: "canvas_clear" }),
     );
   }
-  async function manageCanvasOutput(input: Record<string, unknown>) {
+  async function manageCanvasOutput(input: Record<string, unknown>, worker?: Parameters<NonNullable<A2UIHost["manageCanvasOutput"]>>[1]) {
     syncCanvasOwner();
+    if (worker && worker.sessionId !== canvasOwner) return "Worker chat unavailable.";
     const { result, event } = changeCanvasOutput(
       workspace,
       input,
-      chatSession?.sessionTaint ?? "PUBLIC",
+      worker?.taint ?? chatSession?.sessionTaint ?? "PUBLIC",
     );
     if (event) {
       const saved = saveWorkspace();
@@ -161,6 +162,10 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
   };
   return {
     manageCanvasOutput,
+    ownerCanvasSnapshot(session) {
+      syncCanvasOwner();
+      return session === canvasOwner ? JSON.stringify(workspace) : null;
+    },
     getCanvasTree: () => state.currentTree,
     get port() {
       return state.resolvedPort;

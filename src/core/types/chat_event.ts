@@ -18,8 +18,18 @@ export interface SideQuestionEntry {
   readonly at: string;
 }
 
+export function reviewedDraftText(draft: string): string {
+  return `${draft}\n\n_Honesty review requested a revision._`;
+}
+
+export type ReviewedDraftEvent = {
+  readonly type: "reviewed_draft";
+  readonly entry: ChatHistoryWireEntry;
+};
+
 /** Events sent over the chat wire protocol. */
 export type ChatEvent =
+  | ReviewedDraftEvent
   | {type:"clipboard_result";requestId:string;level?:ClassificationLevel;ticket?:string;message?:string}
   | {type:"input_classification_closed";nonce:string}
   | {type:"input_classification"; nonce:string; source:string; current:string; level:string; chatId?:string}
@@ -52,6 +62,7 @@ export type ChatEvent =
     readonly provider: string;
     readonly model: string;
   }
+  | { readonly type: "chat_message_saved"; readonly role: "user" | "assistant"; readonly messageId: string }
   | {
     readonly type: "llm_start";
     readonly iteration: number;
@@ -75,6 +86,7 @@ export type ChatEvent =
   }
   | {
     readonly type: "response";
+    readonly messageId?: string;
     readonly generatedImageId?: string;
     readonly text: string;
     readonly taint?: ClassificationLevel;

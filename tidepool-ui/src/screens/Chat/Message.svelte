@@ -7,19 +7,62 @@
   import ToolCall from "./ToolCall.svelte";
   import WebToolCall from "./WebToolCall.svelte";
 
+  import ChatIconButton from "../../lib/components/ChatIconButton.svelte";
+  import { copyResponse } from "../../lib/copy_response.js";
+  import { branchChat, getCreatingChat } from "../../lib/stores/chats.svelte.js";
+  import { isConnected } from "../../lib/stores/websocket.svelte.js";
   interface Props {
+    rewind?: () => void;
+    remove?: () => void;
+    resume?: () => void;
+    canBranch?: boolean;
+    editDisabled?: boolean;
     message: ChatMessage;
     chatId?: string;
     streaming?: boolean;
   }
 
-  let { message, chatId = "owner", streaming = false }: Props = $props();
+  let { message, chatId = "owner", streaming = false, rewind, remove, resume, canBranch = false, editDisabled = false }: Props = $props();
 
+  let contentElement = $state<HTMLDivElement>();
+  let copyStatus = $state("");
+  let reset: ReturnType<typeof setTimeout>;
+  $effect(() => () => clearTimeout(reset));
+  async function copy() {
+    clearTimeout(reset);
+    try {
+      const image = contentElement?.querySelector<HTMLImageElement>("img[id^='generated-image-']");
+      if (message.generatedImageId && !image) throw Error("Image unavailable.");
+      await copyResponse(message.text, image ?? undefined);
+      copyStatus = "Copied";
+    } catch {
+      copyStatus = "Could not copy the response.";
+    }
+    reset = setTimeout(() => copyStatus = "", 2500);
+  }
   const html = $derived(
     message.role === "user" || streaming ? "" : renderMarkdown(message.text),
   );
 
 </script>
+
+{#snippet footer()}
+  <div class="message-footer">
+    <div class="message-actions">
+      {#if message.role === "assistant" && (message.text || message.generatedImageId)}
+        <ChatIconButton icon={copyStatus === "Copied" ? "check" : "copy"} label="Copy response" onclick={copy} />
+      {/if}
+      {#if rewind}<ChatIconButton icon="rewind" label="Rewind to this message" onclick={rewind} />{/if}
+      {#if resume}<ChatIconButton icon="play" label="Resume chat at this point" disabled={editDisabled} onclick={resume} />{/if}
+      {#if canBranch && message.messageId}
+        <ChatIconButton icon="branch" label="Branch chat from this message" disabled={!isConnected() || getCreatingChat()} onclick={() => branchChat(chatId, message.messageId!)} />
+      {/if}
+      {#if remove}<ChatIconButton icon="trash" label="Delete last response" disabled={editDisabled} onclick={remove} />{/if}
+      <span role="status" class:sr-only={copyStatus === "Copied"}>{copyStatus}</span>
+    </div>
+    <span class="message-time">{formatTimestamp(message.timestamp)}</span>
+  </div>
+{/snippet}
 
 <div id={"message-" + message.id} class="message-wrap" class:user-wrap={message.role === "user"} class:with-attachments={!!message.attachments?.length}>
   {#if message.toolCalls && message.toolCalls.length > 0}
@@ -47,19 +90,22 @@
       {#if message.role === "user" || streaming}
         {#if message.text}<div class="message-content plain-text">{message.text}</div>{/if}
       {:else}
-        <div class="message-content">
+        <div class="message-content" bind:this={contentElement}>
           {#if message.generatedImageId}<GeneratedImage {chatId} messageId={message.generatedImageId} />{/if}
           {@html html}
         </div>
       {/if}
-      {#if !streaming}<span class="message-time">{formatTimestamp(message.timestamp)}</span>{/if}
+      {#if !streaming}{@render footer()}{/if}
     </div>
   {:else if !streaming}
-    <span class="message-time">{formatTimestamp(message.timestamp)}</span>
+    {@render footer()}
   {/if}
 </div>
 
 <style>
+  .message-actions { display: flex; align-items: center; gap: var(--space-1); color: var(--fg2); font-size: var(--text-meta); }
+  .message-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-1); }
+  .message-time { white-space: nowrap; }
   .message-wrap {
     display: flex;
     flex-direction: column;
@@ -168,7 +214,6 @@
     display: block;
     font-size: var(--text-meta);
     color: var(--fg2);
-    margin-top: var(--space-1);
     text-align: right;
     font-variant-numeric: tabular-nums;
   }

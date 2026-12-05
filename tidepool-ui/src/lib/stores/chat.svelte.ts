@@ -138,6 +138,7 @@ interface OwnerTurn {
 }
 
 let turnInFlight = false;
+let activeUserId: string | undefined;
 let waitingForModel = $state(false);
 const queue: OwnerTurn[] = $state([]);
 export function getOwnerQueueLength() { return queue.length; }
@@ -149,7 +150,8 @@ function dispatchNextTurn(): void {
   if (!turn) return;
   turnInFlight = true;
   _thinking = true;
-  _messages.push({ id: genId(), role: "user", text: turn.text, attachments: chatAttachments(turn.content), timestamp: Date.now() });
+  activeUserId = genId();
+  _messages.push({ id: activeUserId, role: "user", text: turn.text, attachments: chatAttachments(turn.content), timestamp: Date.now() });
   send({ type: "message", content: turn.content, supportsOwnerQuestions: true, streamReplies: true, selectedOutput:turn.selectedOutput });
 }
 
@@ -268,6 +270,16 @@ function extractTodos(
   return [];
 }
 
+export function replaceOwnerTranscript(entries: readonly ChatHistoryWireEntry[]) {
+  if (_sentinelMode) return;
+  const prior = new Map(_messages.filter(m => m.messageId).map(m => [m.messageId, m]));
+  _messages = entries.map(entry => ({
+    ...entry, id: prior.get(entry.messageId)?.id ?? entry.messageId ?? genId(),
+    toolCalls: prior.get(entry.messageId)?.toolCalls,
+  }));
+  _todoItems = [];
+}
+
 /** Hydrate messages from server-sent chat history on reconnect. */
 function hydrateChatHistory(
   messages: readonly ChatHistoryWireEntry[],
@@ -280,6 +292,7 @@ function hydrateChatHistory(
     if (role !== "user" && role !== "assistant") continue;
     _messages.push({
       id: entry.messageId ?? genId(),
+      messageId: entry.messageId,
       triggerSource: entry.triggerSource,
       role,
       text: entry.text,
@@ -347,15 +360,21 @@ function handleMessage(msg: Record<string, unknown>): void {
       _sentinelMode = msg.active === true;
       break;
 
+    case "reviewed_draft": {
+      const entry = msg.entry as ChatHistoryWireEntry;
+      _messages.push({ ...entry, id: entry.messageId ?? genId() });
+      break;
+    }
     case "trigger_context_added": {
       const entry = msg.entry as ChatHistoryWireEntry;
       if (entry.triggerSource) hydrateChatHistory([entry]);
       break;
     }
     case "chat_history": {
-      const messages = msg.messages as ChatHistoryWireEntry[];
+      const messages = (msg.messages ?? msg.entries) as ChatHistoryWireEntry[];
       if (Array.isArray(messages)) {
-        hydrateChatHistory(messages);
+        if (!turnInFlight && _messages.some(message => message.messageId)) replaceOwnerTranscript(messages);
+        else hydrateChatHistory(messages);
       }
       break;
     }
@@ -373,6 +392,7 @@ function handleMessage(msg: Record<string, unknown>): void {
       if (msg.hasToolCalls === true) _partialText = "";
       break;
     case "turn_end":
+      activeUserId = undefined;
       turnInFlight = false;
       waitingForModel = false;
       _thinking = false;
@@ -416,6 +436,13 @@ function handleMessage(msg: Record<string, unknown>): void {
       break;
     }
 
+    case "chat_message_saved": {
+      const message = msg.role === "user" ? _messages.find(item => item.id === activeUserId) : _messages.at(-1);
+      if (message && message.role === msg.role && !message.messageId && typeof msg.messageId === "string") {
+        message.messageId = msg.messageId;
+      }
+      break;
+    }
     case "response": {
       const text = msg.text as string;
       _thinking = false;
@@ -425,6 +452,7 @@ function handleMessage(msg: Record<string, unknown>): void {
       _messages.push({
         id: genId(),
         role: "assistant",
+        messageId: typeof msg.messageId === "string" ? msg.messageId : undefined,
         text,
         taint: msg.taint as ClassificationLevel | undefined,
         timestamp: Date.now(),
@@ -499,6 +527,7 @@ onTopic("chat", handleMessage);
 /** Reset thinking and pending flags when the WebSocket disconnects. */
 function handleShellMessage(msg: Record<string, unknown>): void {
   if (msg.type === "ws_disconnected") {
+    activeUserId = undefined;
     turnInFlight = false;
     waitingForModel = false;
     const unsent = queue.splice(0);

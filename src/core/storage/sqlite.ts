@@ -28,6 +28,7 @@ interface SqliteStatements {
   readonly get: ReturnType<Database["prepare"]>;
   readonly setIfMissing: ReturnType<Database["prepare"]>;
   readonly setIfMatching: ReturnType<Database["prepare"]>;
+  readonly delRange: ReturnType<Database["prepare"]>;
   readonly del: ReturnType<Database["prepare"]>;
   readonly listAll: ReturnType<Database["prepare"]>;
   readonly listPrefix: ReturnType<Database["prepare"]>;
@@ -57,6 +58,7 @@ function prepareSqliteStatements(db: Database): SqliteStatements {
     setIfMatching: db.prepare(
       "UPDATE kv SET value = ? WHERE key = ? AND value = ?",
     ),
+    delRange: db.prepare("DELETE FROM kv WHERE key >= ? AND key < ?"),
     del: db.prepare("DELETE FROM kv WHERE key = ?"),
     listAll: db.prepare("SELECT key FROM kv"),
     // Range scan, NOT `LIKE prefix || '%'`: a `%` or `_` inside the prefix
@@ -98,6 +100,7 @@ function closeSqliteDatabase(db: Database, stmts: SqliteStatements): void {
   stmts.get.finalize();
   stmts.setIfMissing.finalize();
   stmts.setIfMatching.finalize();
+  stmts.delRange.finalize();
   stmts.del.finalize();
   stmts.listAll.finalize();
   stmts.listPrefix.finalize();
@@ -125,6 +128,10 @@ function buildSqliteProvider(
         ? stmts.setIfMissing.run(key, value)
         : stmts.setIfMatching.run(value, key, expected);
       return result === 1;
+    },
+    // deno-lint-ignore require-await
+    async deleteRange(start, end) {
+      stmts.delRange.run(start, end);
     },
     // deno-lint-ignore require-await
     async delete(key: string): Promise<void> {

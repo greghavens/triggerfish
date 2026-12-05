@@ -59,6 +59,7 @@ const commonChatTools = new Set([
   "tidepool_output",
   "read_canvas_output",
   "generate_image",
+  "background_agent",
 ]);
 
 /** Include the tools explicitly named in the request and common feature-specific operations. */

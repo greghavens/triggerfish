@@ -118,7 +118,6 @@ async function sendChatHistory(
   if (!chatSession) return;
   try {
     const entries = await chatSession.loadChatHistory();
-    if (entries.length === 0) return;
     trySendSocketPayload(
       socket,
       JSON.stringify({ type: "chat_history", messages: entries }),

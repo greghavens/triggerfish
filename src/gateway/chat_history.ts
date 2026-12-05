@@ -7,6 +7,7 @@
  * @module
  */
 
+import { reviewedDraftText } from "../core/types/chat_event.ts";
 import { recordedFileChange } from "../core/conversation/file_change.ts";
 import { maxClassification } from "../core/types/classification.ts";
 import { previewableDocument } from "../core/image/document_processing.ts";
@@ -33,10 +34,11 @@ function mapRecordToHistoryEntry(
   const triggerSource = record.role === "user" && (record.triggerSource ??
     /^\[Trigger output loaded into context\]\nSource: ([^\n]+)\nClassification: (?:PUBLIC|INTERNAL|CONFIDENTIAL|RESTRICTED)\nFired at: /.exec(record.content)?.[1]);
   return {
-    ...(triggerSource && { triggerSource, messageId: record.message_id }),
-    role: record.role,
+    messageId: record.message_id,
+    ...(triggerSource && { triggerSource }),
+    role: record.workerResultId ? "assistant" : record.role,
     ...(record.role === "assistant" && record.generatedImage && {generatedImageId: record.message_id}),
-    text: record.content,
+    text: record.reviewRedirected ? reviewedDraftText(record.content) : record.content,
     ...(attachments.length && { attachments }),
     taint: record.classification,
     timestamp: new Date(record.timestamp).getTime(),
@@ -78,6 +80,38 @@ export function chatHistoryEntries(records: readonly ConversationRecord[]): Chat
     }
   }
   return entries;
+}
+
+export interface ChatHistoryEdit {
+  action: "resume" | "delete_response";
+  messageId: string;
+  headId: string;
+}
+
+/** Under the turn lock, validate the displayed head before discarding newer turns and their tool records. */
+export async function editChatHistory(store: MessageStore, sessionId: string, edit: ChatHistoryEdit, current: () => boolean) {
+  const rows = (await store.loadActive(sessionId)).sort((a, b) => a.sequence - b.sequence);
+  const visible = rows.filter(row => row.role === "user" || row.role === "assistant" && !row.tool_calls?.length);
+  const head = visible.at(-1);
+  const index = visible.findIndex(row => row.message_id === edit.messageId);
+  if (!head || head.message_id !== edit.headId || index < 0 ||
+    (edit.action === "delete_response" && (head.role !== "assistant" || head.message_id !== edit.messageId))) {
+    throw new Error("Chat history changed. Choose the message again.");
+  }
+  if (!current() || !store.truncateAfter) throw new Error("Chat history is unavailable.");
+  let through = visible[index].sequence;
+  if (edit.action === "delete_response") {
+    through--;
+    // Only discard this reply's contiguous tool exchange. Earlier records can
+    // fall outside the resume window and must survive deleting the first visible reply.
+    for (const row of rows.toReversed()) {
+      if (row.sequence > through) continue;
+      if (row.sequence !== through || (row.role !== "tool_call" && !row.tool_calls?.length)) break;
+      through--;
+    }
+  }
+  await store.truncateAfter(sessionId, through);
+  return chatHistoryEntries(rows.filter(row => row.sequence <= through));
 }
 
 /** Load persisted chat history and map to wire-format entries for Tidepool clients. */

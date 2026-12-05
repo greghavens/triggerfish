@@ -1,3 +1,4 @@
+import { acceptWorkerReport, backgroundAgent, workerReport } from "./startup/services/chat_workers.ts";
 import { isolateTidepoolPanelOperations } from "./tidepool_panel_session.ts";
 import { chatCommandName } from "../core/chat_command.ts";
 import {
@@ -131,7 +132,7 @@ import {
   locateSentinelCase,
   resolveSentinelCasePath,
 } from "../sentinel/cases.ts";
-import { loadChatHistoryEntries, loadChatPreviewSource } from "./chat_history.ts";
+import { editChatHistory, loadChatHistoryEntries, loadChatPreviewSource } from "./chat_history.ts";
 import {
   createSideQuestionService,
   loadCommittedSideChatContext,
@@ -336,6 +337,8 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
       ceiling: ownerTargetClassification,
     })
     : undefined;
+  let controlWorker: Parameters<NonNullable<ChatSession["bindWorkerControl"]>>[0] | undefined;
+  let stopWorkers: Parameters<NonNullable<ChatSession["bindWorkerControl"]>>[1] | undefined;
   const ownerTools = [
     ...(terminals ? terminalBindings : []),
     ...(customTools ? [customToolManage] : []),
@@ -348,14 +351,15 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
     ? config.messageStore
     : undefined;
   const canCompact = compactionStore !== undefined;
-  const enabledConfig: ChatSessionConfig = ownerTools.length || canCompact
+  const enabledConfig: ChatSessionConfig = ownerTools.length || canCompact || config.messageStore
     ? {
       ...config,
       tools: [...config.tools ?? [], ...ownerTools],
-      ...(customTools || canCompact
+      ...(customTools || canCompact || config.messageStore
         ? {
           getExtraTools: () => {
-            const extra = config.getExtraTools?.() ?? [];
+            const extra = [...config.getExtraTools?.() ?? []];
+            if (controlWorker && state.activeSessionId === state.ownerSessionId && authenticatedChatEndpoint()) extra.push(backgroundAgent);
             const owner = state.activeSessionId === state.ownerSessionId;
             const tools = canCompact && state.ownerCompactionActive && owner
               ? [...extra, compactOwnerContext]
@@ -649,6 +653,21 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
       }),
       toolExecutor: (name, input, context) => {
         const owner = state.activeSessionId === state.ownerSessionId;
+        if (name === backgroundAgent.name) {
+          const id = state.ownerSessionId;
+          const binding = readOwnerAgentProfile();
+          const endpoint = captureOwnerSocket(session);
+          const current = () => owner && endpoint() && state.ownerSessionId === id && state.activeSessionId === id &&
+            !context?.signal?.aborted && readOwnerAgentProfile()?.id === binding?.id && readOwnerAgentProfile()?.version === binding?.version;
+          return (async () => {
+            if (!controlWorker || !config.messageStore || !authenticatedChatEndpoint() || !current() || binding === null) return "Worker unavailable.";
+            const history = await config.messageStore.loadSession(id);
+            const anchor = history.findLast(row => row.role === "user" && !row.workerResultId);
+            if (!anchor || !current()) return "Parent message unavailable.";
+            return controlWorker({ chatId: "owner", contextId: id, anchor: anchor.message_id,
+              classification: getSessionTaint(), profile: binding && { id: binding.id, version: binding.version } }, input, current, new Set(history.map(row => row.message_id)));
+          })();
+        }
         if (isTerminalTool(name) && terminals && ownsTerminal(name)) {
           return existingTool(name)
             ? Promise.resolve("Error: Conflicting terminal registration.")
@@ -3054,6 +3073,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         handleModelCommand,
       ),
     clear() {
+      stopWorkers?.(state.ownerSessionId);
       clearIntakeChoices(state.ownerSessionId);
       questionLifetime.abort();
       questionLifetime = new AbortController();
@@ -3184,6 +3204,30 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         return decision;
       } finally { release(); }
     },
+    bindWorkerControl(control, stop) { controlWorker = control; stopWorkers = stop; },
+    workerSettings(contextId) {
+      if (state.ownerSessionId !== contextId) return;
+      return { offered: runtimeConfig.providerRegistry, readProfile: readOwnerAgentProfile,
+        toolNames: [...(config.tools ?? []).map(t => t.name), "read_canvas_output"] };
+    },
+    async acceptWorkerResult(job, send) {
+      const store = config.messageStore;
+      if (!store) throw Error("Chat storage unavailable.");
+      await orchestrateOwnerAgentTurn(state, orchestrator, getSession, workerReport(job), ownerTargetClassification,
+        event => { if (event.type === "error") send(event); }, undefined, undefined, undefined, undefined, {
+          workerResultId: job.id,
+          async admit() {
+            const profile = readOwnerAgentProfile();
+            if (state.ownerSessionId !== job.contextId || profile === null || profile?.id !== job.profile?.id ||
+              profile?.version !== job.profile?.version || !canFlowTo(job.classification, ownerTargetClassification)) return false;
+            const messageId = await acceptWorkerReport(store, job.contextId, job, maxClassification(job.classification, getSessionTaint()));
+            if (!messageId) return false;
+            if (!canFlowTo(job.classification, getSessionTaint())) escalateTaint(job.classification, "Delegated worker result");
+            return messageId;
+          },
+        });
+      if (state.ownerSessionId === job.contextId) send({ type: "chat_history", entries: await loadChatHistoryEntries(store, job.contextId) });
+    },
     ownerContextId: () => state.ownerSessionId,
     get sessionTaint() {
       return getSessionTaint();
@@ -3194,6 +3238,21 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
     },
     get bumpersEnabled() {
       return config.getBumpersEnabled?.() ?? true;
+    },
+    async editHistory(edit, current) {
+      const id = getSession().id;
+      if (state.activeSend) throw Error("Wait for the active turn to finish.");
+      const release = await acquireTurnMutex(state);
+      try {
+        const available = () => current() && state.ownerSessionId === id && state.activeSessionId === id;
+        if (!config.messageStore || !available()) throw Error("The active chat changed.");
+        const entries = await editChatHistory(config.messageStore, id, edit, available);
+        stopWorkers?.(id, new Set((await config.messageStore.loadSession(id)).map(row => row.message_id)));
+        orchestrator.clearHistory(id);
+        return entries;
+      } finally {
+        release();
+      }
     },
     loadChatHistory(): Promise<readonly ChatHistoryEntry[]> {
       if (!config.messageStore) return Promise.resolve([]);

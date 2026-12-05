@@ -38,6 +38,10 @@ function buildMemoryStorageMethods(
       return true;
     },
     // deno-lint-ignore require-await
+    async deleteRange(start, end) {
+      for (const key of data.keys()) if (key >= start && key < end) data.delete(key);
+    },
+    // deno-lint-ignore require-await
     async delete(key: string): Promise<void> {
       data.delete(key);
     },

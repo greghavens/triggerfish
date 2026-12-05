@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-copy-chat-response"
+description = "Copy a displayed chat response to the desktop clipboard."
+commands.allow = ["copy_chat_response"]

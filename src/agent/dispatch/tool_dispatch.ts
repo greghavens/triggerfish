@@ -411,8 +411,13 @@ export async function orchestrateToolCallBatch(
     }
     if (workerBoundary) {
       try {
-        if ((await workerBoundary("before_tool")).stop || signal?.aborted) {
+        const decision = await workerBoundary("before_tool");
+        if (decision.stop || signal?.aborted) {
           return { ok: false, error: "The worker was stopped" };
+        }
+        if (decision.parentInstructions?.length) {
+          results.push({ toolName: call.name, toolCallId: call.id, content: "Skipped because the parent updated the assignment." });
+          continue;
         }
       } catch {
         return { ok: false, error: "The worker was stopped" };

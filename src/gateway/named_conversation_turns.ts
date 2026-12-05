@@ -3,6 +3,7 @@ import type { SessionId } from "../core/types/session.ts";
 import type { StorageProvider } from "../core/storage/provider.ts";
 import { parseClassification } from "../core/types/classification.ts";
 
+const idle = new Map<string, PromiseWithResolvers<void>>();
 const active = new Map<string, Set<AbortController>>();
 
 export function namedConversationSessionId(id: string): SessionId {
@@ -38,15 +39,32 @@ export function startNamedConversationTurn(baseDir: string, id: string) {
   const turns = active.get(key) ?? new Set<AbortController>();
   turns.add(controller);
   active.set(key, turns);
+  const done = Promise.withResolvers<void>();
+  idle.set(key, done);
   return {
     signal: controller.signal,
     finish() {
       turns.delete(controller);
-      if (turns.size === 0) active.delete(key);
+      if (active.get(key) === turns && turns.size === 0) {
+        active.delete(key);
+        idle.delete(key);
+        done.resolve();
+      }
     },
   };
 }
 
 export function stopNamedConversationTurns(baseDir: string, id: string) {
   for (const turn of active.get(resolve(baseDir, id)) ?? []) turn.abort();
+}
+
+
+/** Queue an automatic completion behind any chat turn or history edit. */
+export async function acquireNamedConversationTurn(baseDir: string, id: string) {
+  const key = resolve(baseDir, id);
+  for (;;) {
+    const reservation = startNamedConversationTurn(baseDir, id);
+    if (reservation) return reservation;
+    await idle.get(key)!.promise;
+  }
 }

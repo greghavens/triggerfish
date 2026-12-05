@@ -80,6 +80,7 @@ export const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "stage_skill_revision",
   // Subagent spawning
   "subagent",
+  "background_agent",
   "agents_list",
   // Session management (cross-session ops)
   "sessions_send",

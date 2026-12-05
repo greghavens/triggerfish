@@ -536,7 +536,7 @@ function sessionToolHandler(
   }
   if (name === "read_canvas_output" && state.config.readChatResults) {
     const load = state.config.readChatResults;
-    return async (_tool,args) => (await load())?.read?.(args) ?? "Output unavailable or already included in context.";
+    return async (_tool,args) => (await load())?.read?.(args) ?? "Unknown output in this chat.";
   }
   if(name==="read_attachment") {
     return async (_tool,args)=>{

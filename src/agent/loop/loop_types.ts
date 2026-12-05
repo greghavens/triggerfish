@@ -123,7 +123,7 @@ export function projectCanvasHistory(
         const call = raw as {
           id?: string;
           name?: string;
-          function?: { name?: string };
+          function?: { name?: string; arguments?: string };
           input?: unknown;
         };
         const name = call.function?.name ?? call.name ?? "";
@@ -132,9 +132,12 @@ export function projectCanvasHistory(
           !name.startsWith("tidepool_render_") && name !== "tidepool_output" &&
           name !== "tidepool_update"
         ) return raw;
+        const args = !previousTurn && name === "tidepool_output"
+          ? results?.currentUpdate?.(call.function?.arguments ?? call.input) ?? {}
+          : {};
         return call.function
-          ? { ...call, function: { ...call.function, arguments: "{}" } }
-          : { ...call, input: {} };
+          ? { ...call, function: { ...call.function, arguments: JSON.stringify(args) } }
+          : { ...call, input: args };
       }),
     };
   });

@@ -15,7 +15,7 @@ const MAX_BYTES: usize = 10 * 1024 * 1024;
 const MAX_FILES: usize = 16;
 static NEXT_DROP: AtomicU64 = AtomicU64::new(1);
 
-fn is_chat_page(webview: &Webview<Wry>) -> bool {
+pub(crate) fn is_chat_page(webview: &Webview<Wry>) -> bool {
     webview.label() == "main"
         && webview.url().is_ok_and(|url| {
             url.scheme() == "http"

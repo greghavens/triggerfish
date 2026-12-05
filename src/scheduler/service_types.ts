@@ -60,6 +60,7 @@ export interface OrchestratorCreateOptions {
       ]
     >;
     readonly isCurrent: () => boolean;
+    readonly controlWorker?: (args: Record<string, unknown>) => Promise<string>;
     readonly executeCanvas?: (
       name: string,
       input: Record<string, unknown>,
@@ -67,6 +68,15 @@ export interface OrchestratorCreateOptions {
     readonly readProfile?: () =>
       | import("../core/agent_profiles.ts").AgentProfileRevision
       | null;
+  };
+  readonly chatWorker?: {
+    readonly recordChange: (description: string) => Promise<void>;
+    readonly main?: boolean;
+    readonly contextId: string;
+    readonly providerRegistry: import("../core/types/llm.ts").LlmProviderRegistry;
+    readonly readProfile?: () => import("../core/agent_profiles.ts").AgentProfileRevision | null | undefined;
+    readonly executeCanvas: NonNullable<NonNullable<OrchestratorCreateOptions["ownerChat"]>["executeCanvas"]>;
+    readonly isCurrent: () => boolean;
   };
   readonly codingTurn?: {
     readonly repository: string;

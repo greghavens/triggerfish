@@ -6,7 +6,19 @@
   const preference = "triggerfish.tidepool.chatDeleteChoice";
   let pending = $state<ChatSummary>();
   let remember = $state(false);
-  const archived = $derived(getChatHistory(true));
+  function groupByParent(chats: ChatSummary[], includeOwner: boolean) {
+    const visible = new Set(chats.map(chat => chat.id));
+    if (includeOwner) visible.add(OWNER_CHAT);
+    const groups = new Map<string, ChatSummary[]>();
+    for (const chat of chats) {
+      const parent = chat.parentChatId && visible.has(chat.parentChatId) ? chat.parentChatId : "";
+      if (!groups.has(parent)) groups.set(parent, []);
+      groups.get(parent)!.push(chat);
+    }
+    return groups;
+  }
+  const active = $derived(groupByParent(getChatHistory(), true));
+  const archived = $derived(groupByParent(getChatHistory(true), false));
 
   function askToDelete(chat: ChatSummary) {
     let saved: string | null = null;
@@ -47,17 +59,31 @@
   </div>
 {/snippet}
 
-<button class="destination" title="Owner chat" aria-current={getSelectedChat() === OWNER_CHAT ? "page" : undefined}
-  onclick={() => openChat(OWNER_CHAT)}>Owner chat</button>
-{#each getChatHistory() as chat (chat.id)}
-  {@render row(chat)}
-{/each}
-{#if archived.length}
+{#snippet descendants(groups: Map<string, ChatSummary[]>, parent: string)}
+  {#if groups.has(parent)}
+    <ul class:branches={!!parent}>
+      {#each groups.get(parent) ?? [] as chat (chat.id)}
+        <li>
+          {@render row(chat)}
+          {@render descendants(groups, chat.id)}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+{/snippet}
+
+<ul>
+  <li>
+    <button class="destination" title="Owner chat" aria-current={getSelectedChat() === OWNER_CHAT ? "page" : undefined}
+      onclick={() => openChat(OWNER_CHAT)}>Owner chat</button>
+    {@render descendants(active, OWNER_CHAT)}
+  </li>
+</ul>
+{@render descendants(active, "")}
+{#if archived.size}
   <details>
     <summary>Archived chats</summary>
-    {#each archived as chat (chat.id)}
-      {@render row(chat)}
-    {/each}
+    {@render descendants(archived, "")}
   </details>
 {/if}
 {#if pending}
@@ -73,6 +99,8 @@
 {/if}
 
 <style>
+  ul { list-style: none; margin: 0; padding: 0; }
+  ul.branches { padding-inline-start: min(var(--space-3), 5%); }
   .chat-row { display:flex;align-items:center;min-width:0; }
   .chat-row .destination { flex:1;min-width:0; }
   .row-actions { display:flex; }

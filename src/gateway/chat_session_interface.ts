@@ -267,6 +267,17 @@ export interface ChatSession {
    * Returns active (non-compacted, within resume window) messages mapped
    * to the wire format consumed by Tidepool clients.
    */
+  bindWorkerControl?(control: (
+    scope: import("./startup/services/chat_workers.ts").WorkerScope,
+    args: Record<string, unknown>, current: () => boolean, retained?: ReadonlySet<string>,
+  ) => Promise<string>, stop: (id: string, retained?: ReadonlySet<string>) => void): void;
+  workerSettings?(contextId: string): {
+    offered: import("../core/types/llm.ts").LlmProviderRegistry;
+    readProfile: () => import("../core/agent_profiles.ts").AgentProfileRevision | null | undefined;
+    toolNames: readonly string[];
+  } | undefined;
+  acceptWorkerResult?(job: import("./startup/services/chat_workers.ts").ChatWorker, send: ChatEventSender): Promise<void>;
+  editHistory?(edit: import("./chat_history.ts").ChatHistoryEdit, current: () => boolean): Promise<readonly ChatHistoryEntry[]>;
   loadChatHistory(): Promise<readonly ChatHistoryEntry[]>;
   loadChatPreviewSource?(messageId: string, index: number): Promise<ImageContentBlock["source"] | undefined>;
 }

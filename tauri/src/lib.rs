@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod chat_clipboard;
 mod file_drop;
 mod health;
 #[cfg(target_os = "linux")]
@@ -47,6 +49,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             notifications::show_native_notification,
             file_drop::pick_chat_files,
+            #[cfg(target_os = "linux")]
+            chat_clipboard::copy_chat_response,
         ])
         .setup(|app| {
             let window = app.get_webview_window("main")

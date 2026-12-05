@@ -220,7 +220,8 @@ export async function orchestrateOwnerAgentTurn(
   refreshCommittedHistory?: ProcessMessageOptions["refreshCommittedHistory"],
   onReplyChunk?: ProcessMessageOptions["onReplyChunk"],
   input?: {
-    admit?: () => void | Promise<void>;
+    admit?: () => void | Promise<void | false | string>;
+    workerResultId?: string;
     readChatResults?: () => Promise<import("../core/conversation/chat_results.ts").ChatResults | undefined>;
     triggerInput?: ProcessMessageOptions["triggerInput"];
   },
@@ -232,13 +233,16 @@ export async function orchestrateOwnerAgentTurn(
   state.activeSend = recovery
     ? (event) => {
       if (event.type === "response") response = event;
-      else if (event.type !== "response_chunk") sendEvent(event);
+      else if (event.type === "chat_message_saved" && event.role === "assistant" && response?.type === "response") {
+        response = { ...response, messageId: event.messageId };
+      } else if (event.type !== "response_chunk") sendEvent(event);
     }
     : sendEvent;
   state.activeSessionId = state.ownerSessionId;
   let trace: ReturnType<typeof openExecutionTraces> | undefined;
   try {
-    await input?.admit?.();
+    const admitted = await input?.admit?.();
+    if (admitted === false) return;
     const owner = getSession();
     const scope: ExecutionTraceScope | undefined = recovery?.tracePath
       ? {
@@ -263,10 +267,11 @@ export async function orchestrateOwnerAgentTurn(
     }
     const options = {
       session: owner,
+      ...(typeof admitted === "string" && { savedUserMessageId: admitted }),
       message: content,
       targetClassification,
       signal,
-      ...(!recovery && { refreshCommittedHistory, onReplyChunk, readChatResults: input?.readChatResults, triggerInput: input?.triggerInput }),
+      ...(!recovery && { refreshCommittedHistory, onReplyChunk, readChatResults: input?.readChatResults, triggerInput: input?.triggerInput, workerResultId: input?.workerResultId }),
       ...(scope && trace && {
         onToolDispatchOutcome: (entry: ToolDispatchOutcome) =>
           trace?.appendNext(scope, entry, entry.approvedPayload),

@@ -1,3 +1,6 @@
+import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
+import { createThinkingFilter } from "../core/streaming/think_filter.ts";
+import { reviewedDraftText } from "../core/types/chat_event.ts";
 import { join } from "@std/path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
@@ -150,7 +153,7 @@ export async function reviewReply(
     ).slice(-64);
   try {
     ctx.nudge.reviewed = true;
-    return await runReplyReviewer(
+    const feedback = await runReplyReviewer(
       {
         host: "triggerfish",
         session_id: ctx.session.id,
@@ -165,8 +168,60 @@ export async function reviewReply(
       signal,
       ctx.state.config.replyReviewer === "installed",
     );
+    if (feedback) {
+      await showReviewedDraft(ctx, summary).catch(() => {
+        ctx.signal?.throwIfAborted();
+        log.warn("Could not display the reviewed draft");
+      });
+    }
+    return feedback;
   } catch {
     ctx.signal?.throwIfAborted();
     log.warn("The final reply could not be checked by jev-no-bullshit");
+  }
+}
+
+async function showReviewedDraft(ctx: AgentLoopContext, summary: string) {
+  if (
+    !ctx.onReplyChunk || ctx.toolPersistence ||
+    ctx.state.sourceBoundTurn?.active
+  ) return;
+  const { config } = ctx.state;
+  const draft = createThinkingFilter(false).filter(summary).visible;
+  const text = reviewedDraftText(draft);
+  const taint = config.getSessionTaint?.() ?? ctx.session.taint;
+  const current = () =>
+    !ctx.signal?.aborted &&
+    (config.isToolSessionCurrent?.(ctx.session.id) ?? true) &&
+    taint === (config.getSessionTaint?.() ?? ctx.session.taint);
+  if (
+    draft && current() &&
+    (await evaluatePreOutputHook(
+      config,
+      ctx.session,
+      text,
+      ctx.targetClassification,
+      true,
+    )).ok && current()
+  ) {
+    const record = await config.messageStore?.append({
+      session_id: ctx.session.id,
+      role: "assistant",
+      content: draft,
+      classification: taint,
+      reviewRedirected: true,
+    });
+    if (current()) {
+      ctx.state.emit({
+        type: "reviewed_draft",
+        entry: {
+          role: "assistant",
+          text,
+          taint,
+          messageId: record?.message_id,
+          timestamp: record ? Date.parse(record.timestamp) : Date.now(),
+        },
+      });
+    }
   }
 }

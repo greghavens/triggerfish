@@ -26,6 +26,9 @@ export interface StorageProvider {
     value: string,
   ): Promise<boolean>;
 
+  /** Atomically delete a lexicographic half-open key range. */
+  deleteRange?(start: string, end: string): Promise<void>;
+
   /** Delete a key. No-op when the key does not exist. */
   delete(key: string): Promise<void>;
 

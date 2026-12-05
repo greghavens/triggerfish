@@ -72,6 +72,12 @@ export interface RecoveryToolPersistence {
   ) => ExecutionTraceApprovedPayload | undefined;
 }
 
+/** Operations available inside a chat workspace delegated to a background worker. */
+export const chatWorkerTools: ReadonlySet<string> = new Set([
+  "read_file", "edit_file", "write_file", "list_directory", "search_files",
+  "tidepool_output", "read_canvas_output",
+]);
+
 /** Internal execution boundaries exposed to a trusted worker controller. */
 export type WorkerBoundaryPhase =
   | "before_model"
@@ -81,6 +87,8 @@ export type WorkerBoundaryPhase =
 export interface WorkerBoundaryDecision {
   readonly stop?: true;
   readonly instructions?: readonly string[];
+  /** Parent guidance is distinct from an operator authorization. At a tool boundary pending guidance defers that call. */
+  readonly parentInstructions?: readonly string[];
 }
 
 export type WorkerBoundary = (
@@ -97,6 +105,9 @@ export interface ToolDispatchOutcome {
 
 /** Options for processing a single message. */
 export interface ProcessMessageOptions {
+  /** Answer this already committed user message at the head of a named chat. */
+  readonly savedUserMessageId?: string;
+  readonly workerResultId?: string;
   readonly triggerInput?: {
     readonly source: string;
     readonly onAccepted: (entry: import("./chat_event.ts").ChatHistoryWireEntry) => void;

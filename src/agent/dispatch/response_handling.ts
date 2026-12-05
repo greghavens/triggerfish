@@ -225,6 +225,7 @@ export async function deliverFinalResponse(
       ...(completion.model ? { model: completion.model } : {}),
     });
     if (image && !signal?.aborted) state.emit({type: "response", text: responseText, generatedImageId: record.message_id});
+    if (!signal?.aborted && state.config.isOwnerSession?.()) state.emit({ type: "chat_message_saved", role: "assistant", messageId: record.message_id });
   }
 
   if (state.config.lineageStore) {

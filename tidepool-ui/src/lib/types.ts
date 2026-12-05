@@ -103,6 +103,7 @@ export interface ChatEvent {
 
 /** A chat message for display. */
 export interface ChatMessage {
+  messageId?: string;
   triggerSource?: string;
   fileChanges?: readonly import("../../../src/core/conversation/file_change.ts").ChatFileChange[];
   id: string;

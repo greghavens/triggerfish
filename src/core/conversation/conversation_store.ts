@@ -58,6 +58,8 @@ function buildRecord(
     role: input.role,
     ...(input.role === "assistant" && input.generatedImage && { generatedImage: input.generatedImage }),
     content: input.content,
+    ...(input.workerResultId && { workerResultId: input.workerResultId }),
+    ...(input.role === "assistant" && input.reviewRedirected && { reviewRedirected: true }),
     ...(input.role === "user" && input.triggerSource && { triggerSource: input.triggerSource }),
     ...(input.role === "user" && input.multimodal_content && {
       multimodal_content: input.multimodal_content,
@@ -158,6 +160,12 @@ export function createMessageStore(storage: StorageProvider): MessageStore {
         serialiseConvRecord(record),
       );
       return record;
+    },
+
+    async truncateAfter(sessionId, sequence) {
+      if (!storage.deleteRange) throw new Error("This store cannot edit chat history.");
+      if (!Number.isSafeInteger(sequence) || sequence < -1) throw new Error("Invalid chat history boundary.");
+      await storage.deleteRange(convRecordKey(sessionId, sequence + 1), `conv:${sessionId}:\u{10ffff}`);
     },
 
     async setVisionText(sessionId, sequence, text): Promise<void> {
