@@ -11,9 +11,9 @@ Browser automation is built on `puppeteer-core`, connecting to a managed
 Chromium instance via CDP. Every browser action passes through the
 policy layer before reaching the browser.
 
-Triggerfish auto-detects Chromium-based browsers including **Google Chrome**,
-**Chromium**, and **Brave**. Detection covers standard install paths on Linux,
-macOS, Windows, and Flatpak environments.
+The Linux, macOS, and Windows gateway downloads include Chromium. The gateway
+extracts its private copy on first browser use. When running Triggerfish from
+source, it looks for a locally installed Chromium-based browser.
 
 ::: info The `browser_navigate` tool requires `http://` or `https://` URLs.
 Browser-internal schemes (like `chrome://`, `brave://`, `about:`) are not

@@ -43,6 +43,7 @@ if (![IO.File]::Exists($env:TF_ADMISSION_FILE)) {
 Assert-Private $env:TF_ADMISSION_FILE $false
 `;
 
+/** Require private file access and an operator-controlled parent directory. */
 export function verifyWindowsAdmissionAcl(path: string) {
   const shell = join(
     Deno.env.get("SystemRoot") ?? "C:\\Windows",

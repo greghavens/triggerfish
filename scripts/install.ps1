@@ -64,7 +64,7 @@ if ($env:TRIGGERFISH_VERSION) {
 # --- Step 3: Download binary and checksum ---
 
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
-$TempDir = Join-Path $env:TEMP "triggerfish-install"
+$TempDir = Join-Path $env:TEMP ("triggerfish-install-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
 
 function Get-VerifiedBinary($Name, $Manifest) {
@@ -81,8 +81,13 @@ function Get-VerifiedBinary($Name, $Manifest) {
     return $file
 }
 
-$BinaryPath = Get-VerifiedBinary $BinaryName "SHA256SUMS.txt"
-$DesktopPath = Get-VerifiedBinary "triggerfish-tidepool-windows-${ArchSuffix}.exe" "SHA256SUMS-tauri.txt"
+try {
+    $BinaryPath = Get-VerifiedBinary $BinaryName "SHA256SUMS.txt"
+    $DesktopPath = Get-VerifiedBinary "triggerfish-tidepool-windows-${ArchSuffix}.exe" "SHA256SUMS-tauri.txt"
+} catch {
+    Remove-Item -Recurse -Force $TempDir
+    throw
+}
 
 # --- Step 5: Install binary ---
 

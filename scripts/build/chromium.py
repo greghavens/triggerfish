@@ -2,7 +2,6 @@
 import gzip
 import os
 from pathlib import Path, PurePosixPath
-import shutil
 import stat
 import subprocess
 import sys
@@ -58,6 +57,11 @@ def main():
         staged = Path(tmp) / "chromium.tar.gz"
         with staged.open("wb") as out, gzip.GzipFile(fileobj=out, filename="", mode="wb", mtime=0, compresslevel=4) as compressed:
             with tarfile.open(fileobj=compressed, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
+                license_path = Path(__file__).resolve().parents[2] / "src/core/runtime/CHROMIUM-LICENSE"
+                info = tarfile.TarInfo("licenses/CHROMIUM-LICENSE")
+                info.size = license_path.stat().st_size
+                with license_path.open("rb") as license_file:
+                    tar.addfile(info, license_file)
                 if zipfile.is_zipfile(archive):
                     add_zip(tar, archive)
                 else:
