@@ -293,6 +293,7 @@ function hydrateChatHistory(
     _messages.push({
       id: entry.messageId ?? genId(),
       messageId: entry.messageId,
+      feedbackId: entry.feedbackId,
       triggerSource: entry.triggerSource,
       role,
       text: entry.text,
@@ -440,6 +441,7 @@ function handleMessage(msg: Record<string, unknown>): void {
       const message = msg.role === "user" ? _messages.find(item => item.id === activeUserId) : _messages.at(-1);
       if (message && message.role === msg.role && !message.messageId && typeof msg.messageId === "string") {
         message.messageId = msg.messageId;
+        if (typeof msg.feedbackId === "string") message.feedbackId = msg.feedbackId;
       }
       break;
     }
@@ -453,6 +455,7 @@ function handleMessage(msg: Record<string, unknown>): void {
         id: genId(),
         role: "assistant",
         messageId: typeof msg.messageId === "string" ? msg.messageId : undefined,
+        feedbackId: typeof msg.feedbackId === "string" ? msg.feedbackId : undefined,
         text,
         taint: msg.taint as ClassificationLevel | undefined,
         timestamp: Date.now(),

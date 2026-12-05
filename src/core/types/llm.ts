@@ -28,10 +28,20 @@ export interface LlmUsage {
   readonly reportedCostUsd?: number;
 }
 
+/** The operator's rating of a gateway-backed assistant reply. */
+export type ResponseVote = "up" | "down";
+
+export interface ResponseFeedbackRef {
+  readonly id: string;
+  /** Fingerprint of the trusted endpoint which issued the response ID. */
+  readonly gateway: string;
+}
+
 /** Result of an LLM completion call. */
 export interface LlmCompletionResult {
   readonly content: string;
   readonly toolCalls: readonly unknown[];
+  readonly responseFeedback?: ResponseFeedbackRef;
   readonly usage: LlmUsage;
   /** Provider-reported stop reason (e.g. "stop", "length", "tool_calls"). */
   readonly finishReason?: string;
@@ -66,6 +76,8 @@ export interface LlmStreamChunk {
   readonly reasoning?: string;
   /** Whether this is the final chunk. */
   readonly done: boolean;
+  /** Gateway feedback capability attached to the terminal chunk. */
+  readonly responseFeedback?: ResponseFeedbackRef;
   /** Usage statistics, available on the final chunk. */
   readonly usage?: LlmUsage;
   /** Tool calls from the LLM, available on the done:true chunk. */
@@ -87,6 +99,7 @@ export interface LlmStreamChunk {
  * Implementations exist per provider (Anthropic, OpenAI, Google, Local, OpenRouter, ZenMux).
  */
 export interface LlmProvider {
+  submitResponseFeedback?(response: ResponseFeedbackRef, vote: ResponseVote): Promise<void>;
   generateImage?(prompt: string, sessionId: string, signal?: AbortSignal): Promise<import("../image/generated_image.ts").GeneratedImage>;
   /** Provider name identifier. */
   readonly name: string;

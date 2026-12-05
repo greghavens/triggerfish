@@ -234,7 +234,7 @@ export async function orchestrateOwnerAgentTurn(
     ? (event) => {
       if (event.type === "response") response = event;
       else if (event.type === "chat_message_saved" && event.role === "assistant" && response?.type === "response") {
-        response = { ...response, messageId: event.messageId };
+        response = { ...response, messageId: event.messageId, ...(event.feedbackId && { feedbackId: event.feedbackId }) };
       } else if (event.type !== "response_chunk") sendEvent(event);
     }
     : sendEvent;

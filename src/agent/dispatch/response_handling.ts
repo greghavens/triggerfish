@@ -108,6 +108,7 @@ export async function deliverFinalResponse(
     reasoning?: string;
     publishBufferedChunks?: boolean;
     provider?: string;
+    responseFeedback?: import("../../core/types/llm.ts").ResponseFeedbackRef;
     model?: string;
   },
   hasTools: boolean,
@@ -213,8 +214,12 @@ export async function deliverFinalResponse(
   const sessionTaint = state.config.getSessionTaint?.() ?? session.taint;
 
   if (state.config.messageStore) {
+    const feedback = !image && responseText && responseText !== FALLBACK_RESPONSE && deduped === null
+      ? completion.responseFeedback
+      : undefined;
     const record = await state.config.messageStore.append({
       ...(image && { generatedImage: image }),
+      ...(feedback && { responseFeedback: feedback }),
       session_id: sessionKey,
       role: "assistant",
       content: responseText,
@@ -225,7 +230,7 @@ export async function deliverFinalResponse(
       ...(completion.model ? { model: completion.model } : {}),
     });
     if (image && !signal?.aborted) state.emit({type: "response", text: responseText, generatedImageId: record.message_id});
-    if (!signal?.aborted && state.config.isOwnerSession?.()) state.emit({ type: "chat_message_saved", role: "assistant", messageId: record.message_id });
+    if (!signal?.aborted && state.config.isOwnerSession?.()) state.emit({ type: "chat_message_saved", role: "assistant", messageId: record.message_id, ...(feedback && { feedbackId: feedback.id }) });
   }
 
   if (state.config.lineageStore) {

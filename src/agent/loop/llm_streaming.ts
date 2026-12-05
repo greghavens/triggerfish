@@ -61,6 +61,7 @@ export async function consumeProviderStream(
   let reasoningBlocks: readonly unknown[] | undefined;
   let usage = { inputTokens: 0, outputTokens: 0 };
   let finishReason: string | undefined;
+  let feedback: LlmCompletionResult["responseFeedback"];
   let lastRepetitionCheckLen = 0;
   const signal = options?.signal;
 
@@ -96,6 +97,7 @@ export async function consumeProviderStream(
     if (chunk.text && options?.onText) await options.onText(chunk.text);
 
     if (chunk.done) {
+      if (chunk.responseFeedback) feedback = chunk.responseFeedback;
       if (chunk.usage) usage = chunk.usage;
       if (chunk.toolCalls) toolCalls = chunk.toolCalls;
       if (chunk.reasoningBlocks) reasoningBlocks = chunk.reasoningBlocks;
@@ -108,6 +110,7 @@ export async function consumeProviderStream(
     toolCalls,
     usage,
     ...(finishReason ? { finishReason } : {}),
+    ...(feedback ? { responseFeedback: feedback } : {}),
     ...(reasoning ? { reasoning } : {}),
     ...(reasoningBlocks ? { reasoningBlocks } : {}),
   };

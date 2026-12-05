@@ -7,6 +7,8 @@
   let { name, size = 20 }: Props = $props();
 
   const icons: Record<string, string> = {
+    "thumb-up": `<path d="M7 21h11a2 2 0 0 0 2-1.6l1.6-8A2 2 0 0 0 19.6 9H15l.5-4.4A2.3 2.3 0 0 0 13.2 2L7 9m0 12H3V9h4v12z"/>`,
+    "thumb-down": `<path d="M7 3h11a2 2 0 0 1 2 1.6l1.6 8a2 2 0 0 1-2 2.4H15l.5 4.4a2.3 2.3 0 0 1-2.3 2.6L7 15m0-12H3v12h4V3z"/>`,
     copy: `<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>`,
     branch: `<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="6" r="2"/><path d="M6 7v10m0-3c7 0 12-1 12-6"/>`,
     rewind: `<path d="m12 6-8 6 8 6V6Zm8 0-8 6 8 6V6Z"/>`,

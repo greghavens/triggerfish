@@ -62,7 +62,7 @@ export type ChatEvent =
     readonly provider: string;
     readonly model: string;
   }
-  | { readonly type: "chat_message_saved"; readonly role: "user" | "assistant"; readonly messageId: string }
+  | { readonly type: "chat_message_saved"; readonly role: "user" | "assistant"; readonly messageId: string; readonly feedbackId?: string }
   | {
     readonly type: "llm_start";
     readonly iteration: number;
@@ -87,6 +87,7 @@ export type ChatEvent =
   | {
     readonly type: "response";
     readonly messageId?: string;
+    readonly feedbackId?: string;
     readonly generatedImageId?: string;
     readonly text: string;
     readonly taint?: ClassificationLevel;
@@ -225,6 +226,7 @@ export type ChatEvent =
 
 /** Single entry in the chat_history wire event. */
 export interface ChatHistoryWireEntry {
+  readonly feedbackId?: string;
   readonly generatedImageId?: string;
   readonly triggerSource?: string;
   readonly messageId?: string;

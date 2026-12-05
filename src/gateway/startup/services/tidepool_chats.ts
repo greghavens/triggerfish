@@ -51,7 +51,7 @@ import type { LlmProviderRegistry } from "../../../core/types/llm.ts";
 import type { OrchestratorFactory } from "../../../scheduler/service_types.ts";
 import type { A2UIHost } from "../../../tools/tidepool/host/mod.ts";
 import { trySendSocketPayload } from "../../../tools/tidepool/host/host_broadcast.ts";
-import { chatHistoryEntries, editChatHistory, loadChatPreviewSource } from "../../chat_history.ts";
+import { chatHistoryEntries, editChatHistory, loadChatFeedbackRef, loadChatPreviewSource } from "../../chat_history.ts";
 import {
   saveActiveChatModel,
   canSelectChatModel,
@@ -94,7 +94,7 @@ export function registerTidepoolChats(options: {
   storage: StorageProvider;
   registry: LlmProviderRegistry;
   hookRunner: ChatSessionConfig["hookRunner"];
-  ownerChat?: Pick<ChatSession, "loadChatPreviewSource" | "approveInputDraft" | "ownerContextId" | "editHistory" | "workerSettings" | "bindWorkerControl" | "acceptWorkerResult">;
+  ownerChat?: Pick<ChatSession, "loadChatPreviewSource" | "loadChatFeedbackRef" | "approveInputDraft" | "ownerContextId" | "editHistory" | "workerSettings" | "bindWorkerControl" | "acceptWorkerResult">;
   sentinelChat?: Pick<
     ChatSession,
     | "sentinelSnapshotPath"
@@ -526,6 +526,29 @@ export function registerTidepoolChats(options: {
         }
         return;
       }
+      if (action === "response_feedback") {
+        const { messageId, vote } = request;
+        if (typeof messageId !== "string" || !isValidSessionId(messageId) ||
+            (vote !== "up" && vote !== "down")) throw Error("Choose a response to rate.");
+
+        let feedback;
+        if (id === "owner") {
+          feedback = await options.ownerChat?.loadChatFeedbackRef?.(messageId);
+        } else if (isValidSessionId(id) && subscriptions.has(id) && records.read(id)?.deleted === false) {
+          const context = await readNamedConversationContext(options.storage, id);
+          const cloudRef = await loadChatFeedbackRef(messages, context.sessionId, messageId);
+          const active = await readNamedConversationContext(options.storage, id);
+          if (records.read(id)?.deleted === false && active.sessionId === context.sessionId) feedback = cloudRef;
+        }
+        const provider = registry.get("triggerfish");
+        if (!feedback || !provider?.submitResponseFeedback || !current()) {
+          chatLog.debug("Response feedback unavailable", { savedResponse: !!feedback, configured: !!provider?.submitResponseFeedback });
+          throw Error("Feedback is unavailable for this response.");
+        }
+        await provider.submitResponseFeedback(feedback, vote);
+        respond({ type: "response_feedback_saved", feedbackId: feedback.id, vote });
+        return;
+      }
       if (action === "attachment_preview") {
         const { messageId, index } = request;
         if (typeof messageId !== "string" || !isValidSessionId(messageId) ||
@@ -885,7 +908,7 @@ export function registerTidepoolChats(options: {
       }
     })().catch((error: unknown) => {
       respond({
-        type: action === "attach_files" ? "attachment_result" : action === "clipboard" ? "clipboard_result" : ["archive", "delete", "restore", "branch", "resume", "delete_response"].includes(String(action)) ? "record_error" : action === "sentinel" ? "sentinel_error" : "error",
+        type: action === "response_feedback" ? "response_feedback_error" : action === "attach_files" ? "attachment_result" : action === "clipboard" ? "clipboard_result" : ["archive", "delete", "restore", "branch", "resume", "delete_response"].includes(String(action)) ? "record_error" : action === "sentinel" ? "sentinel_error" : "error",
         chatId: id,
         message: error instanceof Error
           ? error.message

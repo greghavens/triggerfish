@@ -105,6 +105,7 @@ function buildRecord(
     ...(input.tool_call_id !== undefined
       ? { tool_call_id: input.tool_call_id }
       : {}),
+    ...(input.role === "assistant" && input.responseFeedback && { responseFeedback: input.responseFeedback }),
     ...(input.provider !== undefined ? { provider: input.provider } : {}),
     ...(input.model !== undefined ? { model: input.model } : {}),
   };

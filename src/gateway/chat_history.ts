@@ -35,6 +35,7 @@ function mapRecordToHistoryEntry(
     /^\[Trigger output loaded into context\]\nSource: ([^\n]+)\nClassification: (?:PUBLIC|INTERNAL|CONFIDENTIAL|RESTRICTED)\nFired at: /.exec(record.content)?.[1]);
   return {
     messageId: record.message_id,
+    ...(record.role === "assistant" && record.responseFeedback && { feedbackId: record.responseFeedback.id }),
     ...(triggerSource && { triggerSource }),
     role: record.workerResultId ? "assistant" : record.role,
     ...(record.role === "assistant" && record.generatedImage && {generatedImageId: record.message_id}),
@@ -43,6 +44,20 @@ function mapRecordToHistoryEntry(
     taint: record.classification,
     timestamp: new Date(record.timestamp).getTime(),
   };
+}
+
+/** Only a saved assistant message in the active conversation may refer to a cloud response. */
+export async function loadChatFeedbackRef(
+  messageStore: MessageStore,
+  sessionId: string,
+  messageId: string,
+) {
+  const record = (await messageStore.loadActive(sessionId)).find(
+    (entry) => entry.message_id === messageId,
+  );
+  return record?.role === "assistant" && !record.tool_calls?.length
+    ? record.responseFeedback
+    : undefined;
 }
 
 /** Resolve the original bytes of a previewable attachment from the active conversation history. */

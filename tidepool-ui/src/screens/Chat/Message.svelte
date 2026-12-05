@@ -3,6 +3,7 @@
   import { renderMarkdown } from "../../lib/utils/markdown.js";
   import { formatTimestamp } from "../../lib/utils/formatTime.js";
   import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
+  import ResponseFeedback from "./ResponseFeedback.svelte";
   import GeneratedImage from "./GeneratedImage.svelte";
   import ToolCall from "./ToolCall.svelte";
   import WebToolCall from "./WebToolCall.svelte";
@@ -51,6 +52,9 @@
     <div class="message-actions">
       {#if message.role === "assistant" && (message.text || message.generatedImageId)}
         <ChatIconButton icon={copyStatus === "Copied" ? "check" : "copy"} label="Copy response" onclick={copy} />
+      {/if}
+      {#if message.role === "assistant" && message.feedbackId && message.messageId}
+        <ResponseFeedback {chatId} messageId={message.messageId} feedbackId={message.feedbackId} />
       {/if}
       {#if rewind}<ChatIconButton icon="rewind" label="Rewind to this message" onclick={rewind} />{/if}
       {#if resume}<ChatIconButton icon="play" label="Resume chat at this point" disabled={editDisabled} onclick={resume} />{/if}
@@ -103,7 +107,7 @@
 </div>
 
 <style>
-  .message-actions { display: flex; align-items: center; gap: var(--space-1); color: var(--fg2); font-size: var(--text-meta); }
+  .message-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); color: var(--fg2); font-size: var(--text-meta); }
   .message-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-1); }
   .message-time { white-space: nowrap; }
   .message-wrap {

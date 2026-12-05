@@ -132,7 +132,7 @@ import {
   locateSentinelCase,
   resolveSentinelCasePath,
 } from "../sentinel/cases.ts";
-import { editChatHistory, loadChatHistoryEntries, loadChatPreviewSource } from "./chat_history.ts";
+import { editChatHistory, loadChatFeedbackRef, loadChatHistoryEntries, loadChatPreviewSource } from "./chat_history.ts";
 import {
   createSideQuestionService,
   loadCommittedSideChatContext,
@@ -3257,6 +3257,12 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
     loadChatHistory(): Promise<readonly ChatHistoryEntry[]> {
       if (!config.messageStore) return Promise.resolve([]);
       return loadChatHistoryEntries(config.messageStore, state.ownerSessionId);
+    },
+    async loadChatFeedbackRef(messageId) {
+      if (!config.messageStore) return;
+      const sessionId = state.ownerSessionId;
+      const id = await loadChatFeedbackRef(config.messageStore, sessionId, messageId);
+      if (state.ownerSessionId === sessionId) return id;
     },
     async loadChatPreviewSource(messageId, index) {
       if (!config.messageStore) return;

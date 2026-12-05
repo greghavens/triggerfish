@@ -53,7 +53,7 @@ export interface ActiveSkillContext {
 /** Events emitted by the orchestrator during message processing. */
 export type OrchestratorEvent =
   | import("../../core/types/chat_event.ts").ReviewedDraftEvent
-  | { readonly type: "chat_message_saved"; readonly role: "user" | "assistant"; readonly messageId: string }
+  | { readonly type: "chat_message_saved"; readonly role: "user" | "assistant"; readonly messageId: string; readonly feedbackId?: string }
   | {
     readonly type: "llm_start";
     readonly iteration: number;

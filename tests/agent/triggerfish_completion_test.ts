@@ -1,4 +1,4 @@
-import { assertEquals, assertRejects } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { withRetry } from "../../src/agent/providers/retry.ts";
 import { createTriggerfishProvider } from "../../src/agent/providers/triggerfish.ts";
 
@@ -116,6 +116,59 @@ Deno.test("Gateway calls use the configured retry budget and respect ARC retry d
       for await (const _chunk of provider.stream!([], [], {})) { /* consume */ }
     }, Error, "Retry after 30 seconds");
     assertEquals(attempts, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test("Cloud feedback belongs to the completed stream and its original endpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  const gatewayUrl = "https://fixture.example.test";
+  const provider = withRetry(
+    createTriggerfishProvider({ gatewayUrl: gatewayUrl + "/", licenseKey: "fixture" }),
+  );
+  const moved = createTriggerfishProvider({
+    gatewayUrl: "https://new-fixture.example.test", licenseKey: "fixture",
+  });
+  const id = crypto.randomUUID();
+  let responseId = id;
+  let supported = true;
+  let posted = 0;
+  globalThis.fetch = (url, init) => {
+    if (String(url).endsWith("/feedback")) {
+      posted++;
+      assertEquals(String(url), gatewayUrl + "/v1/llm/responses/" + id + "/feedback");
+      assertEquals(new Headers(init?.headers).get("Authorization"), "Bearer fixture");
+      assertEquals(JSON.parse(String(init?.body)), { vote: "up" });
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    assertEquals(String(url), gatewayUrl + "/v1/llm/chat");
+    return Promise.resolve(new Response(
+      'data: {"choices":[{"delta":{"content":"Rated answer."}}]}\n\ndata: [DONE]\n\n',
+      { headers: {
+        "Content-Type": "text/event-stream",
+        "X-Response-Id": responseId,
+        ...(supported && { "X-Triggerfish-Feedback": "1" }),
+      } },
+    ));
+  };
+  try {
+    const chunks = await Array.fromAsync(provider.stream!([], [], {}));
+    assert(chunks.some((chunk) => chunk.text === "Rated answer."));
+    assert(chunks.slice(0, -1).every((chunk) => chunk.responseFeedback === undefined));
+    const feedback = chunks.at(-1)?.responseFeedback;
+    assert(feedback);
+    assertEquals(feedback.id, id);
+    await assertRejects(() => moved.submitResponseFeedback!(feedback, "up"), Error, "original gateway");
+    assertEquals(posted, 0);
+    await provider.submitResponseFeedback!(feedback, "up");
+    assertEquals(posted, 1);
+
+    supported = false;
+    assertEquals((await provider.complete([], [], {})).responseFeedback, undefined);
+    supported = true;
+    responseId = "../another-response";
+    assertEquals((await provider.complete([], [], {})).responseFeedback, undefined);
   } finally {
     globalThis.fetch = originalFetch;
   }

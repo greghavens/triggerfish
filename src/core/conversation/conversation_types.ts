@@ -30,6 +30,7 @@ export type ConversationRole =
  * enough to export a distillation dataset row.
  */
 interface ConversationFields {
+  readonly responseFeedback?: import("../types/llm.ts").ResponseFeedbackRef;
   readonly generatedImage?: import("../image/generated_image.ts").GeneratedImage;
   readonly session_id: string;
   readonly role: ConversationRole;
