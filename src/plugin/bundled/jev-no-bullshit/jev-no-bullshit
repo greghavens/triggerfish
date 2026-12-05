@@ -4084,7 +4084,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # the 3xx surfaces as an HTTPError, which fails open
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect)
+@functools.cache
+def http_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_NoRedirect)
 
 
 def jev_url() -> str:
@@ -4159,7 +4161,7 @@ def _post_jev(state: dict, questions: dict, api_key: str) -> dict:
             "User-Agent": "jev-no-bullshit",
         },
     )
-    with _OPENER.open(request, timeout=JEV_TIMEOUT_SECONDS) as response:
+    with http_opener().open(request, timeout=JEV_TIMEOUT_SECONDS) as response:
         return json.loads(response.read())
 
 
