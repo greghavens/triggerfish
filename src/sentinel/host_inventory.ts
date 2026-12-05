@@ -64,7 +64,7 @@ export async function systemListenerPorts() {
   const windows = Deno.build.os === "windows";
   const rows = windows
     ? await powershell(
-      "Get-NetTCPConnection | Where-Object State -eq Listen | Select-Object -ExpandProperty LocalPort",
+      "[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port }",
     )
     : await inventory("/usr/sbin/netstat", ["-an", "-p", "tcp"]);
   const ports = new Set<number>();
