@@ -1,9 +1,6 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       version:
@@ -12,9 +9,7 @@ on:
         default: "v0.0.0-test"
 
 permissions:
-  contents: write
-  packages: write
-  security-events: write
+  contents: read
 
 jobs:
   build-binaries:
@@ -26,18 +21,10 @@ jobs:
             output: triggerfish-linux-x64
             desktop: triggerfish-tidepool-linux-x64
             runner: ubuntu-latest
-          - target: aarch64-unknown-linux-gnu
-            output: triggerfish-linux-arm64
-            desktop: triggerfish-tidepool-linux-arm64
-            runner: ubuntu-24.04-arm
           - target: x86_64-apple-darwin
             output: triggerfish-macos-x64
             desktop: triggerfish-tidepool-macos-x64
             runner: macos-15-intel
-          - target: aarch64-apple-darwin
-            output: triggerfish-macos-arm64
-            desktop: triggerfish-tidepool-macos-arm64
-            runner: macos-latest
           - target: x86_64-pc-windows-msvc
             output: triggerfish-windows-x64.exe
             desktop: triggerfish-tidepool-windows-x64.exe
@@ -118,113 +105,3 @@ jobs:
           else
             python scripts/build/verify_release.py "${{ matrix.output }}" "dist/${{ matrix.desktop }}"
           fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.output }}
-          path: ${{ matrix.output }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.desktop }}
-          path: dist/${{ matrix.desktop }}
-
-  create-release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    # Gated on both build sets: if either fails, no release is published.
-    # Previously build-tauri.yml attached separately and would create a
-    # release on its own, producing a partial one when this workflow failed.
-    needs: build-binaries
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Flatten artifacts
-        run: |
-          mkdir -p dist
-          find artifacts -type f -exec mv {} dist/ \;
-
-      - name: Generate checksums
-        run: |
-          cd dist
-          sha256sum triggerfish-linux-* triggerfish-macos-* \
-            triggerfish-windows-* > SHA256SUMS.txt
-          sha256sum triggerfish-tidepool-* > SHA256SUMS-tauri.txt
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
-
-  build-docker:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: create-release
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Stage binaries for Docker build
-        run: |
-          mkdir -p docker-context
-          cp artifacts/triggerfish-linux-x64/triggerfish-linux-x64 docker-context/triggerfish-linux-amd64
-          cp artifacts/triggerfish-linux-arm64/triggerfish-linux-arm64 docker-context/triggerfish-linux-arm64
-          cp deploy/docker/Dockerfile.release docker-context/Dockerfile
-
-      - uses: docker/setup-qemu-action@v3
-
-      - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract version tag
-        id: meta
-        run: echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-
-      - name: Build and push production image
-        uses: docker/build-push-action@v6
-        with:
-          context: docker-context
-          platforms: linux/amd64,linux/arm64
-          push: true
-          target: production
-          tags: |
-            ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.version }}
-            ghcr.io/${{ github.repository }}:latest
-
-      - name: Build and push debug image
-        uses: docker/build-push-action@v6
-        with:
-          context: docker-context
-          platforms: linux/amd64,linux/arm64
-          push: true
-          target: debug
-          tags: |
-            ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.version }}-debug
-            ghcr.io/${{ github.repository }}:debug
-
-      - name: Scan container image with Trivy
-        uses: aquasecurity/trivy-action@v0.35.0
-        with:
-          image-ref: ghcr.io/${{ github.repository }}:${{ steps.meta.outputs.version }}
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          format: sarif
-          output: trivy-results.sarif
-
-      - name: Upload Trivy SARIF results
-        if: always()
-        uses: github/codeql-action/upload-sarif@v3
-        with:
-          sarif_file: trivy-results.sarif
