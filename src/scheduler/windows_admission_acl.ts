@@ -5,35 +5,42 @@ const inspect = `
 $ErrorActionPreference = 'Stop'
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $trusted = @($user, 'S-1-5-18', 'S-1-5-32-544')
-function Assert-Private($path, $mask) {
-  $acl = Get-Acl -LiteralPath $path
+function Assert-Private($path, $directory) {
+  $acl = if ($directory) { [IO.Directory]::GetAccessControl($path) } else { [IO.File]::GetAccessControl($path) }
   if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) { throw 'Untrusted owner' }
   $rules = $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
   if (!$rules.Count) { throw 'Empty access control list' }
   foreach ($ace in $rules) {
-    if ($ace.AccessControlType -eq 'Allow' -and
-        !($ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
-        $ace.IdentityReference.Value -notin $trusted -and
-        ([int]$ace.FileSystemRights -band $mask)) { throw 'Access granted to another principal' }
+    if ($ace.AccessControlType -ne 'Allow' -or $ace.IdentityReference.Value -in $trusted) { continue }
+    $inheritOnly = $ace.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly
+    $inheritedByFiles = $ace.InheritanceFlags -band [Security.AccessControl.InheritanceFlags]::ObjectInherit
+    $rights = [int]$ace.FileSystemRights
+    if ($inheritOnly -and $ace.IdentityReference.Value -eq 'S-1-3-0') { continue }
+    if ((!$directory -or $inheritedByFiles) -and ($rights -band 0xF01F01FF)) {
+      throw 'File access granted to another principal'
+    }
+    if ($directory -and !$inheritOnly -and ($rights -band 0x500D0156)) {
+      throw 'Directory write access granted to another principal'
+    }
   }
 }
-Assert-Private ([IO.Path]::GetDirectoryName($env:TF_ADMISSION_FILE)) 0xD0156
+Assert-Private ([IO.Path]::GetDirectoryName($env:TF_ADMISSION_FILE)) $true
 if (![IO.File]::Exists($env:TF_ADMISSION_FILE)) {
   $security = New-Object Security.AccessControl.FileSecurity
   $security.SetAccessRuleProtection($true, $false)
   foreach ($id in $trusted) {
-    $sid = New-Object Security.Principal.SecurityIdentifier($id)
-    $security.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'Allow')))
+    $sid = [Security.Principal.SecurityIdentifier]::new($id)
+    $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
   }
   try {
-    $file = New-Object IO.FileStream($env:TF_ADMISSION_FILE, [IO.FileMode]::CreateNew,
+    $file = [IO.FileStream]::new($env:TF_ADMISSION_FILE, [IO.FileMode]::CreateNew,
       [Security.AccessControl.FileSystemRights]::FullControl, [IO.FileShare]::None, 4096, [IO.FileOptions]::None, $security)
     $file.Dispose()
   } catch [IO.IOException] {
     if (![IO.File]::Exists($env:TF_ADMISSION_FILE)) { throw }
   }
 }
-Assert-Private $env:TF_ADMISSION_FILE 0x1F01FF
+Assert-Private $env:TF_ADMISSION_FILE $false
 `;
 
 export function verifyWindowsAdmissionAcl(path: string) {
