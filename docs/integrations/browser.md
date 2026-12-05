@@ -12,7 +12,7 @@ Chromium instance via CDP. Every browser action passes through the
 policy layer before reaching the browser.
 
 The Linux, macOS, and Windows gateway downloads include Chromium. The gateway
-extracts its private copy when you first use a browser tool. When running
+extracts its private copy on the first managed browser launch. When running
 Triggerfish from source, it looks for a locally installed Chromium-based browser.
 
 ::: info The `browser_navigate` tool requires `http://` or `https://` URLs.
