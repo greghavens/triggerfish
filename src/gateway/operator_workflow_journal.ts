@@ -2,12 +2,13 @@ import { validControlEvidenceId } from "../core/evidence_task_progression.ts";
 /** Private metadata-only journal for admitted ordinary operator workflows. */
 /// <reference path="../core/sqlite_types.d.ts" />
 
+import { openPrivateDatabase } from "../core/storage/private_database.ts";
 import { dirname, resolve } from "@std/path";
 import {
   restoreRunArchiveOnce,
   type RunArchiveRestoreKey,
 } from "../core/run_archive_actions.ts";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import {
   type ArchivedOperatorRunLink,
   type OperatorRunLinkInput,
@@ -222,26 +223,7 @@ function privateDatabase(path: string) {
   const absolute = resolve(path);
   const parent = dirname(absolute);
   Deno.mkdirSync(parent, { mode: 0o700, recursive: true });
-  const dir = Deno.lstatSync(parent);
-  if (!dir.isDirectory || dir.isSymlink || ((dir.mode ?? 0) & 0o022) !== 0) {
-    throw new Error("Operator workflow journal requires a trusted directory.");
-  }
-  try {
-    Deno.openSync(absolute, { createNew: true, write: true, mode: 0o600 })
-      .close();
-  } catch (error) {
-    if (!(error instanceof Deno.errors.AlreadyExists)) throw error;
-  }
-  const info = Deno.lstatSync(absolute);
-  if (
-    !info.isFile || info.isSymlink || (info.nlink ?? 1) !== 1 ||
-    ((info.mode ?? 0) & 0o077) !== 0
-  ) {
-    throw new Error(
-      "Operator workflow journal requires a private regular file.",
-    );
-  }
-  return new DatabaseSync(absolute);
+  return openPrivateDatabase(absolute);
 }
 
 export function createOperatorWorkflowJournal(path: string) {
