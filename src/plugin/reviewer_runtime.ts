@@ -1,4 +1,5 @@
-import { join } from "@std/path";
+import { dirname, join } from "@std/path";
+import { UntarStream } from "jsr:@std/tar@0.1.10/untar-stream";
 import { resolveBaseDir } from "../cli/config/paths.ts";
 import { reviewerDistribution } from "./reviewer_distribution.ts";
 
@@ -21,26 +22,30 @@ async function installRuntime() {
   await Deno.mkdir(cache, { recursive: true, mode: 0o700 });
   const stage = await Deno.makeTempDir({ dir: cache, prefix: "reviewer-" });
   try {
-    const archive = join(stage, "runtime.tar");
-    const input = await Deno.open(runtime.archive);
-    const output = await Deno.open(archive, { createNew: true, write: true });
-    await input.readable.pipeThrough(new DecompressionStream("gzip")).pipeTo(
-      output.writable,
-    );
-    const tar = Deno.build.os === "windows"
-      ? join(Deno.env.get("SystemRoot") ?? "C:\\Windows", "System32", "tar.exe")
-      : "/usr/bin/tar";
-    const extraction = await new Deno.Command(tar, {
-      args: ["-xf", archive, "-C", stage],
-      stderr: "piped",
-    }).output();
-    if (!extraction.success) {
-      throw new Error(
-        "Reviewer runtime extraction failed: " +
-          new TextDecoder().decode(extraction.stderr),
-      );
+    const archive = await Deno.open(runtime.archive);
+    const entries = archive.readable.pipeThrough(
+      new DecompressionStream("gzip"),
+    ).pipeThrough(new UntarStream());
+    for await (const entry of entries) {
+      const path = join(stage, entry.path);
+      await Deno.mkdir(dirname(path), { recursive: true });
+      if (entry.header.typeflag === "0" && entry.readable) {
+        const file = await Deno.open(path, {
+          createNew: true,
+          write: true,
+          mode: entry.header.mode,
+        });
+        await entry.readable.pipeTo(file.writable);
+      } else if (entry.header.typeflag === "2") {
+        await Deno.symlink(entry.header.linkname, path);
+      } else if (entry.header.typeflag === "5") {
+        await Deno.mkdir(path, { recursive: true });
+      } else {
+        throw new Error(
+          "Unsupported entry in pinned reviewer archive: " + entry.path,
+        );
+      }
     }
-    await Deno.remove(archive);
     if (!(await Deno.stat(join(stage, ...binary))).isFile) {
       throw new Error("Incomplete reviewer runtime");
     }

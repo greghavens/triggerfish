@@ -1,14 +1,14 @@
 # ============================================================
 # Stage 1: Build — compile Triggerfish binary
 # ============================================================
-FROM docker.io/denoland/deno:2.6.8 AS builder
+FROM docker.io/denoland/deno:2.9.5 AS builder
 
 WORKDIR /build
 
 # Copy dependency manifest first for caching
 COPY deno.json deno.lock* ./
 COPY src/ src/
-COPY scripts/build/ scripts/build/
+COPY scripts/build/gateway.ts scripts/build/gateway.ts
 
 # Cache dependencies
 RUN deno cache src/cli/main.ts

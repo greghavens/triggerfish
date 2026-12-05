@@ -165,7 +165,7 @@ def main():
         rules = data / "indicators.json"
         rules.write_text(json.dumps({"version": 1, "rules": [{
             "id": "desktop-listener", "kind": "host", "field": "tcpListenPort",
-            "value": "18790", "asset": "release-runner", "source": "fixture", "severity": "low",
+            "value": "18790", "asset": "release-runner", "source": "fixture", "severity": "medium",
         }]}), encoding="utf-8")
         triage = json.loads(subprocess.check_output(
             [str(gateway), "sentinel", "host-triage", "--asset=release-runner", "--rules=" + str(rules)],

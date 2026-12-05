@@ -6,8 +6,12 @@ build-logs
 .claude
 test-seeds
 deploy/
-scripts/
+scripts/*
+!scripts/build/
+scripts/build/*
+!scripts/build/gateway.ts
 *.md
 !README.md
+!src/skills/**/SKILL.md
 Makefile
 .gitignore
