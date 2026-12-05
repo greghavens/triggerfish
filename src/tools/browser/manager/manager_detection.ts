@@ -8,6 +8,7 @@
  * @module
  */
 
+import { createLogger } from "../../../core/logger/mod.ts";
 import type { Result } from "../../../core/types/classification.ts";
 
 // ─── Internal types ──────────────────────────────────────────────────────────
@@ -106,7 +107,12 @@ export async function findAppArmorSystemChrome(): Promise<string | undefined> {
       return chrome;
     }
   } catch (error) {
-    if (!(error instanceof Deno.errors.NotFound)) throw error;
+    if (!(error instanceof Deno.errors.NotFound)) {
+      createLogger("browser-detection").debug("System Chrome probe unavailable", {
+        operation: "findAppArmorSystemChrome",
+        err: error,
+      });
+    }
   }
   return undefined;
 }

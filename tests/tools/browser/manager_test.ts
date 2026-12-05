@@ -20,6 +20,7 @@ import {
   pollCdpReady,
   withTimeout,
 } from "../../../src/tools/browser/manager/manager.ts";
+import { findAppArmorSystemChrome } from "../../../src/tools/browser/manager/manager_detection.ts";
 import { createBrowserManager } from "../../../src/tools/browser/manager/manager.ts";
 import { createDomainPolicy } from "../../../src/tools/browser/domains.ts";
 import { createMemoryStorage } from "../../../src/core/storage/memory.ts";
@@ -27,6 +28,14 @@ import { createMemoryStorage } from "../../../src/core/storage/memory.ts";
 // ---------------------------------------------------------------------------
 // detectChrome
 // ---------------------------------------------------------------------------
+
+Deno.test({
+  name: "Restricted system browser probe preserves the packaged fallback",
+  permissions: { read: false },
+  async fn() {
+    assertEquals(await findAppArmorSystemChrome(), undefined);
+  },
+});
 
 Deno.test("detectChrome: returns a detection result on this system", async () => {
   const result = await detectChrome();
