@@ -1,45 +1,36 @@
-name: Inspect native Python startup
+name: Inspect native filesystem permissions
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  python:
-    strategy:
-      matrix:
-        include:
-          - host: windows-11-arm
-            arch: aarch64
-            digest: bd6bf7cf6b5f7761336a0ea42cd7c054fe305932a0b0d9a3395d71c08817b145
-          - host: windows-latest
-            arch: x86_64
-            digest: cf57a88854708ab4db73fbc025cad94bc690edf199302e64c6dcad5723417382
-    runs-on: ${{ matrix.host }}
+  inspect:
+    runs-on: windows-latest
     steps:
       - uses: denoland/setup-deno@v2
-      - name: Exercise Deno and upstream CPython with a clean child environment
+      - name: Read a temp directory from a scoped Deno worker
         shell: bash
         run: |
-          set -euo pipefail
-          file='cpython-3.13.18+20261201-${{ matrix.arch }}-pc-windows-msvc-install_only_stripped.tar.gz'
-          curl --fail --retry 2 -Ls "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/$file" -o python.tar.gz
-          echo '${{ matrix.digest }}  python.tar.gz' | sha256sum -c -
-          tar -xzf python.tar.gz
           cat > inspect.ts <<'TS'
-          const path = Deno.realPathSync("python/python.exe");
-          const code = "import sys,json,urllib.request,threading,socket; print(json.dumps({'input':json.loads(sys.stdin.readline())}),flush=True)";
-          for (const env of [{}, { SystemRoot: Deno.env.get("SystemRoot")! }]) {
-            const controller = new AbortController();
-            const child = new Deno.Command(path, {
-              args: ["-I", "-S", "-X", "utf8", "-c", code], clearEnv: true, env,
-              stdin: "piped", stdout: "piped", stderr: "piped", signal: controller.signal,
-            }).spawn();
-            const writer = child.stdin.getWriter();
-            await writer.write(new TextEncoder().encode('{"fixture":"ready"}\n'));
-            await writer.close();
-            const output = await child.output();
-            console.log(Object.keys(env), output.code, new TextDecoder().decode(output.stdout), new TextDecoder().decode(output.stderr));
-            controller.abort();
-            await child.status;
+          const short = await Deno.makeTempDir();
+          const actual = await Deno.realPath(short);
+          console.log({short, actual});
+          await Deno.writeTextFile(short + "/test.ts","ok");
+          const code = `
+            onmessage = async ({data:path}) => {
+              try {
+                const real = await Deno.realPath(path);
+                const ls=await Array.fromAsync(Deno.readDir(real));
+                postMessage({path,real,ls});
+              } catch(e) {postMessage(e.stack)}
+            };`;
+          for(const root of [short, actual]) {
+            const worker = new Worker('data:text/javascript,' + encodeURIComponent(code),{
+              type:'module',deno:{permissions:{read:[root],env:false,run:false,net:false}}
+            });
+            const response = new Promise(r=> worker.onmessage=({data})=>r(data));
+            worker.postMessage(root);
+            console.log(await response);
+            worker.terminate();
           }
           TS
-          deno run -A inspect.ts
+          deno run --unstable-worker-options -A inspect.ts
