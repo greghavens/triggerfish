@@ -94,6 +94,23 @@ export async function findFlatpakBin(): Promise<string | undefined> {
   return undefined;
 }
 
+/** Ubuntu grants the system Chrome binary the namespaces its sandbox needs. */
+export async function findAppArmorSystemChrome(): Promise<string | undefined> {
+  if (Deno.build.os !== "linux") return undefined;
+  const chrome = "/opt/google/chrome/chrome";
+  try {
+    const restricted = await Deno.readTextFile(
+      "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+    );
+    if (restricted.trim() === "1" && (await Deno.stat(chrome)).isFile) {
+      return chrome;
+    }
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+  return undefined;
+}
+
 /** Well-known Chromium-family binary paths for Linux. */
 const LINUX_BROWSER_PATHS = [
   "/usr/bin/chromium-browser",
