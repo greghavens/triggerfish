@@ -30,10 +30,21 @@ class ModelFixture(BaseHTTPRequestHandler):
             self.respond({"model": "fixture", "answers": answers})
         else:
             revised = "[jev-no-bullshit]" in json.dumps(body.get("messages", [])[-1:])
+            message = {"role": "assistant", "content": CORRECTION if revised else DRAFT}
+            reason = "stop"
+            if getattr(self.server, "browser_probe", False):
+                message["content"] = "Browser check complete."
+                steps = self.server.browser_steps
+                if steps:
+                    name, arguments = steps.pop(0)
+                    message.update({"content": "", "tool_calls": [{
+                        "id": "check-" + name, "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(arguments)},
+                    }]})
+                    reason = "tool_calls"
             self.respond({
                 "id": "fixture", "object": "chat.completion", "model": "release-fixture",
-                "created": 1, "choices": [{"index": 0, "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": CORRECTION if revised else DRAFT}}],
+                "created": 1, "choices": [{"index": 0, "finish_reason": reason, "message": message}],
                 "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
             })
 
@@ -129,6 +140,8 @@ def main():
 
         def desktop_connected():
             # The fresh runner has only the launched webview connecting to this port.
+            if service.poll() is not None:
+                raise RuntimeError("Gateway exited while Tidepool was connecting")
             return any(connection.laddr.port == 18790 and connection.status == psutil.CONN_ESTABLISHED
                        for connection in psutil.Process(service.pid).net_connections(kind="tcp"))
 
@@ -152,6 +165,21 @@ def main():
                 if frame.get("type") == "turn_end":
                     break
             assert correction, "Packaged gateway did not deliver the reviewer redirect and correction"
+            fixture.browser_probe = True
+            fixture.browser_steps = [("search_tools", {"query": "select:browser_snapshot"}), ("browser_snapshot", {})]
+            ws.settimeout(120)
+            ws.send(json.dumps({"type": "message", "content": "Take a browser snapshot of the current tab."}))
+            browser_result = None
+            while True:
+                frame = json.loads(ws.recv())
+                if frame.get("type") == "tool_result" and frame.get("name") == "browser_snapshot":
+                    browser_result = frame.get("result")
+                    if frame.get("blocked") or not browser_result or browser_result.lower().startswith("error"):
+                        raise RuntimeError("Browser snapshot failed: " + str(browser_result)[:500])
+                if frame.get("type") == "turn_end":
+                    break
+            assert browser_result, "Installed gateway did not execute browser_snapshot"
+            fixture.browser_probe = False
             ws.send(json.dumps({"type": "message", "content": "/sentinel on"}))
             while True:
                 frame = json.loads(ws.recv())
@@ -174,9 +202,11 @@ def main():
         assert triage["inspected"] > 0
         assert [alert["indicatorId"] for alert in triage["alerts"]] == ["desktop-listener"]
         print("Installed host triage matched the desktop gateway listener.", flush=True)
-        chromium = env.get("TRIGGERFISH_TEST_CHROME")
-        if not chromium or not Path(chromium).is_file():
-            raise RuntimeError("Browser checks require the installed Chromium executable")
+        distributions = json.loads(Path("src/core/runtime/chromium_sources.json").read_text())
+        candidates = [data / "runtimes" / item["digest"] / item["executable"] for item in distributions.values()]
+        chromium, = [path for path in candidates if path.is_file()]
+        env["TRIGGERFISH_TEST_CHROME"] = str(chromium)
+        print("Browser tools using installed Chromium:", chromium, flush=True)
         suites = [
             "tests/exec/sandbox/worker_test.ts", "tests/core/storage/storage_test.ts",
             "tests/tools/memory", "tests/tools/todo_test.ts", "tests/tools/summarize_test.ts",

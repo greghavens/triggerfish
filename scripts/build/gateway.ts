@@ -1,40 +1,56 @@
 import { fromFileUrl } from "@std/path";
+import { chromiumDistribution } from "../../src/core/runtime/chromium.ts";
 import { reviewerDistribution } from "../../src/plugin/reviewer_distribution.ts";
 
 const [target = Deno.build.target, output = "triggerfish", ...options] =
   Deno.args;
 const runtime = reviewerDistribution(target);
-await Deno.mkdir(new URL(".", runtime.archive), { recursive: true });
-
-async function verify(bytes: Uint8Array<ArrayBuffer>) {
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
-  return new Uint8Array(hash).toHex() === runtime.digest;
-}
-
-let cached = false;
-try {
-  cached = await verify(await Deno.readFile(runtime.archive));
-} catch (error) {
-  if (!(error instanceof Deno.errors.NotFound)) throw error;
-}
-if (!cached) {
-  const response = await fetch(runtime.url);
+async function fetchVerified(url: string, archive: URL, digest: string) {
+  await Deno.mkdir(new URL(".", archive), { recursive: true });
+  async function matches(bytes: Uint8Array<ArrayBuffer>) {
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    return new Uint8Array(hash).toHex() === digest;
+  }
+  try {
+    if (await matches(await Deno.readFile(archive))) return;
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+  const response = await fetch(url);
   if (!response.ok) {
-    throw new Error("Reviewer runtime download failed: " + response.status);
+    throw new Error("Download failed: " + response.status + " " + url);
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (!await verify(bytes)) {
-    throw new Error("Reviewer runtime checksum mismatch for " + target);
-  }
-  const staged = new URL(crypto.randomUUID(), new URL(".", runtime.archive));
+  if (!await matches(bytes)) throw new Error("Checksum mismatch: " + url);
+  const staged = new URL(crypto.randomUUID(), new URL(".", archive));
   try {
     await Deno.writeFile(staged, bytes);
-    await Deno.rename(staged, runtime.archive);
+    await Deno.rename(staged, archive);
   } finally {
     await Deno.remove(staged).catch((error) => {
       if (!(error instanceof Deno.errors.NotFound)) throw error;
     });
   }
+}
+const browser = chromiumDistribution(target);
+await Promise.all([
+  fetchVerified(runtime.url, runtime.archive, runtime.digest),
+  fetchVerified(browser.url, browser.original, browser.digest),
+]);
+const repack = await new Deno.Command(
+  Deno.build.os === "windows" ? "python" : "python3",
+  {
+    args: [
+      "scripts/build/chromium.py",
+      fromFileUrl(browser.original),
+      fromFileUrl(browser.archive),
+    ],
+    stdout: "inherit",
+    stderr: "inherit",
+  },
+).spawn().status;
+if (!repack.success) {
+  throw new Error("Failed to package Chromium for " + target);
 }
 const assets = [
   "config/",
@@ -47,6 +63,7 @@ const assets = [
   "src/plugin/worker_runtime.ts",
   "src/tools/tidepool/dist/index.html",
   fromFileUrl(runtime.archive),
+  fromFileUrl(browser.archive),
 ];
 const command = new Deno.Command(Deno.execPath(), {
   args: [

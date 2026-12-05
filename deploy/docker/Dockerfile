@@ -8,7 +8,8 @@ WORKDIR /build
 # Copy dependency manifest first for caching
 COPY deno.json deno.lock* ./
 COPY src/ src/
-COPY scripts/build/gateway.ts scripts/build/gateway.ts
+COPY scripts/build/gateway.ts scripts/build/chromium.py scripts/build/
+RUN apt-get update && apt-get install -y --no-install-recommends python3 squashfs-tools && rm -rf /var/lib/apt/lists/*
 
 # Cache dependencies
 RUN deno cache src/cli/main.ts

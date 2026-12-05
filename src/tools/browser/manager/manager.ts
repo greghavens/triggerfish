@@ -181,6 +181,10 @@ async function resolveChromeDetection(
   if (config.chromiumPath && config.launchStrategy !== "flatpak") {
     return { kind: "direct", target: config.chromiumPath };
   }
+  if (Deno.build.standalone && config.launchStrategy !== "flatpak") {
+    const { bundledChromium } = await import("../../../core/runtime/chromium.ts");
+    return { kind: "direct", target: await bundledChromium() };
+  }
   let detection = await detectChrome();
   if (
     detection && config.launchStrategy === "flatpak" &&

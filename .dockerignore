@@ -10,8 +10,11 @@ scripts/*
 !scripts/build/
 scripts/build/*
 !scripts/build/gateway.ts
+!scripts/build/chromium.py
 *.md
 !README.md
 !src/skills/**/SKILL.md
 Makefile
 .gitignore
+
+.build/
