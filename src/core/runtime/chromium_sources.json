@@ -7,7 +7,17 @@
   "aarch64-unknown-linux-gnu": {
     "url": "https://api.snapcraft.io/api/v1/snaps/download/XKEcBqPM06H1Z7zGOdG5fbICuf8NWK5R_3611.snap",
     "digest": "319caf90ebeaa7f6b811ff612a39b4ccf24f8dffe327d9731fbf86d9fc101e2f",
-    "executable": "usr/lib/chromium-browser/chrome"
+    "executable": "usr/lib/chromium-browser/chrome",
+    "ubuntuNoble": {
+      "url": "https://launchpadlibrarian.net/887792050/chromium_156.0.8078.129-1xtradeb1.2404.1_arm64.deb",
+      "digest": "afc0ba78e23ce86567d65e7000bd961a88fc853a6abe34a076cb59dbe43ca892",
+      "executable": "usr/lib/chromium/chromium",
+      "version": "156.0.8078.129-1xtradeb1.2404.1",
+      "common": {
+        "url": "https://launchpadlibrarian.net/887792040/chromium-common_156.0.8078.129-1xtradeb1.2404.1_arm64.deb",
+        "digest": "eb663f48ea6125f30b4b677b85591540c31f96645e1341540a4bb7bb478f5eed"
+      }
+    }
   },
   "x86_64-apple-darwin": {
     "url": "https://storage.googleapis.com/chromium-browser-snapshots/Mac/1763728/chrome-mac.zip",

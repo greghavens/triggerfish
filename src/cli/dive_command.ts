@@ -150,6 +150,15 @@ function showConfigExistsMessage(configPath: string): void {
 export async function launchDiveWizard(
   flags: Readonly<Record<string, boolean | string>>,
 ): Promise<void> {
+  if (
+    flags["install-daemon"] === true && Deno.build.standalone &&
+    Deno.build.target === "aarch64-unknown-linux-gnu"
+  ) {
+    const { provisionBundledChromium } = await import(
+      "../core/runtime/chromium.ts"
+    );
+    await provisionBundledChromium();
+  }
   const baseDir = resolveBaseDir();
   const configPath = resolveConfigPath(baseDir);
 

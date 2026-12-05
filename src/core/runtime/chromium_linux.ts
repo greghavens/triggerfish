@@ -1,0 +1,136 @@
+import { dirname, join } from "@std/path";
+
+const SYSTEM_BROWSER_DIR = "/opt/triggerfish/chromium";
+const APPARMOR_USERNS =
+  "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+
+interface ChromiumArchive {
+  readonly runtimeKey: string;
+  readonly archive: URL;
+  readonly executable: string;
+}
+
+interface UbuntuChromiumArchive extends ChromiumArchive {
+  readonly version: string;
+}
+
+/** Ubuntu 24.04 supplies the shared libraries used by the Noble build. */
+export async function isUbuntuNoble(): Promise<boolean> {
+  if (Deno.build.target !== "aarch64-unknown-linux-gnu") return false;
+  try {
+    const release = await Deno.readTextFile("/etc/os-release");
+    return /^ID="?ubuntu"?$/m.test(release) &&
+      /^VERSION_ID="?24\.04"?$/m.test(release);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return false;
+    throw error;
+  }
+}
+
+export async function installedSystemChromium(
+  source: ChromiumArchive,
+): Promise<string | undefined> {
+  if (Deno.build.target !== "aarch64-unknown-linux-gnu") return undefined;
+  const executable = join(
+    SYSTEM_BROWSER_DIR,
+    source.runtimeKey,
+    source.executable,
+  );
+  try {
+    if (!(await Deno.lstat(executable)).isFile) return undefined;
+    for (let path = executable; path !== "/"; path = dirname(path)) {
+      const stat = await Deno.lstat(path);
+      if (stat.uid !== 0 || stat.mode === null || (stat.mode & 0o022) !== 0) {
+        return undefined;
+      }
+    }
+    return executable;
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return undefined;
+    throw error;
+  }
+}
+
+// The helper is passed as a fixed script, and reads the gateway's embedded
+// archive on stdin. Only the root-owned copy is hashed, extracted and passed
+// to apt. No user-writable archive is opened by dpkg or run as a package.
+const INSTALL_SCRIPT = `
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+umask 022
+stage=$(mktemp -d /var/tmp/triggerfish-chromium-XXXXXX)
+trap 'rm -r -- "$stage"' EXIT
+archive="$stage/chromium.tar.gz"
+cat > "$archive"
+printf '%s  %s\n' "$1" "$archive" | sha256sum -c -
+install_dir="/opt/triggerfish/chromium/$2"
+package="$stage/package"
+browser="$package$install_dir"
+mkdir -p "$browser" "$package/DEBIAN" "$package/etc/apparmor.d"
+tar -xzf "$archive" --no-same-owner --no-same-permissions -C "$browser"
+depends=$(cat "$browser/licenses/chromium-ubuntu-depends")
+cat > "$package/DEBIAN/control" <<EOF
+Package: triggerfish-chromium
+Version: $3
+Architecture: arm64
+Maintainer: Triggerfish
+Description: Chromium bundled in the Triggerfish gateway
+Depends: $depends
+EOF
+cat > "$package/etc/apparmor.d/triggerfish-chromium" <<EOF
+abi <abi/4.0>,
+include <tunables/global>
+profile triggerfish-chromium $install_dir/$4 flags=(unconfined) {
+  userns,
+}
+EOF
+cat > "$package/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if [ -e /sys/module/apparmor/parameters/enabled ] &&
+   [ "$(cat /sys/module/apparmor/parameters/enabled)" = Y ]; then
+    /usr/sbin/apparmor_parser -r /etc/apparmor.d/triggerfish-chromium
+fi
+EOF
+chmod 755 "$package/DEBIAN/postinst"
+deb="$stage/triggerfish-chromium.deb"
+dpkg-deb --root-owner-group -Zgzip -z3 --build "$package" "$deb"
+chmod 755 "$stage"
+apt-get install -y --reinstall --no-install-recommends "$deb"
+`;
+
+/** Install the exact embedded Ubuntu browser and its OS-managed sandbox profile. */
+export async function installSystemChromium(
+  source: UbuntuChromiumArchive,
+): Promise<void> {
+  if (!await isUbuntuNoble() || await installedSystemChromium(source)) return;
+  const archive = await Deno.readFile(source.archive);
+  const checksum = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", archive),
+  ).toHex();
+  const helper = [
+    "/bin/sh",
+    "-ec",
+    INSTALL_SCRIPT,
+    "install-triggerfish-chromium",
+    checksum,
+    source.runtimeKey,
+    source.version,
+    source.executable,
+  ];
+  const command = Deno.uid() === 0
+    ? helper
+    : ["/usr/bin/sudo", "--", ...helper];
+  const installer = new Deno.Command(command[0], {
+    args: command.slice(1),
+    stdin: "piped",
+    stdout: "inherit",
+    stderr: "inherit",
+  }).spawn();
+  await new Blob([archive]).stream().pipeTo(installer.stdin);
+  if (
+    !(await installer.status).success || !await installedSystemChromium(source)
+  ) {
+    throw new Error("Ubuntu did not install the bundled Chromium");
+  }
+}

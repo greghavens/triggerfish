@@ -184,9 +184,10 @@ async function resolveChromeDetection(
   }
   if (Deno.build.standalone && config.launchStrategy !== "flatpak") {
     const systemChrome = await findAppArmorSystemChrome();
-    if (systemChrome) return { kind: "direct", target: systemChrome };
-    const { bundledChromium } = await import("../../../core/runtime/chromium.ts");
-    return { kind: "direct", target: await bundledChromium() };
+    const { bundledChromium } = await import(
+      "../../../core/runtime/chromium.ts"
+    );
+    return { kind: "direct", target: await bundledChromium(systemChrome) };
   }
   let detection = await detectChrome();
   if (

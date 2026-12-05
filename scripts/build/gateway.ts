@@ -33,25 +33,43 @@ async function fetchVerified(url: string, archive: URL, digest: string) {
   }
 }
 const browser = chromiumDistribution(target);
+const browsers = browser.ubuntuNoble
+  ? [browser, browser.ubuntuNoble]
+  : [browser];
+
+async function packageChromium(source: (typeof browsers)[number]) {
+  await Promise.all([
+    fetchVerified(source.url, source.original, source.digest),
+    source.common &&
+    fetchVerified(
+      source.common.url,
+      source.common.original,
+      source.common.digest,
+    ),
+  ]);
+  const repack = await new Deno.Command(
+    Deno.build.os === "windows" ? "python" : "python3",
+    {
+      args: [
+        "scripts/build/chromium.py",
+        fromFileUrl(source.original),
+        fromFileUrl(source.archive),
+        ...(source.common ? [fromFileUrl(source.common.original)] : []),
+      ],
+      stdout: "inherit",
+      stderr: "inherit",
+    },
+  ).spawn().status;
+  if (!repack.success) {
+    throw new Error("Failed to package Chromium for " + target);
+  }
+}
+
 await Promise.all([
   fetchVerified(runtime.url, runtime.archive, runtime.digest),
-  fetchVerified(browser.url, browser.original, browser.digest),
+  ...browsers.map(packageChromium),
 ]);
-const repack = await new Deno.Command(
-  Deno.build.os === "windows" ? "python" : "python3",
-  {
-    args: [
-      "scripts/build/chromium.py",
-      fromFileUrl(browser.original),
-      fromFileUrl(browser.archive),
-    ],
-    stdout: "inherit",
-    stderr: "inherit",
-  },
-).spawn().status;
-if (!repack.success) {
-  throw new Error("Failed to package Chromium for " + target);
-}
+
 const assets = [
   "config/",
   "src/skills/",
@@ -63,7 +81,7 @@ const assets = [
   "src/plugin/worker_runtime.ts",
   "src/tools/tidepool/dist/index.html",
   fromFileUrl(runtime.archive),
-  fromFileUrl(browser.archive),
+  ...browsers.map((source) => fromFileUrl(source.archive)),
 ];
 const command = new Deno.Command(Deno.execPath(), {
   args: [

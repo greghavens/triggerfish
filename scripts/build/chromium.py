@@ -1,5 +1,6 @@
 """Normalize a verified Chromium distribution to the ustar format used inside the gateway."""
 import gzip
+import io
 import os
 from pathlib import Path, PurePosixPath
 import stat
@@ -51,8 +52,47 @@ def add_snap(tar, archive, root):
             tar.addfile(entry)
 
 
+def add_debs(tar, packages, root):
+    # Only runtime files and their upstream copyright notices belong in the
+    # archive. The distro launcher and package scripts belong to apt installs.
+    for package in packages:
+        subprocess.run(["dpkg-deb", "-x", str(package), str(root)], check=True)
+    versions = [subprocess.check_output(["dpkg-deb", "-f", str(path), "Version"], text=True).strip()
+                for path in packages]
+    if len(versions) != 2 or versions[0] != versions[1]:
+        raise ValueError("Debian Chromium packages must use the same version")
+    dependencies = subprocess.check_output(
+        ["dpkg-deb", "-f", str(packages[0]), "Depends"], text=True).strip().split(", ")
+    dependencies = [name for name in dependencies if not name.startswith("chromium-common ")]
+    depends = ", ".join([*dependencies, "apparmor", "fonts-liberation"]).encode()
+    entry = tarfile.TarInfo("licenses/chromium-ubuntu-depends")
+    entry.size = len(depends)
+    tar.addfile(entry, io.BytesIO(depends))
+
+    browser = root / "usr/lib/chromium"
+    notices = [root / "usr/share/doc" / name / "copyright"
+               for name in ("chromium", "chromium-common")]
+    paths = sorted(browser.rglob("*"))
+    for path in paths:
+        if path.is_symlink():
+            raise ValueError(f"Unexpected Debian Chromium symlink: {path}")
+    paths = [path for path in paths if not path.is_dir()]
+    for path in [*paths, *notices]:
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f"Unexpected Debian Chromium file: {path}")
+        name = path.relative_to(root).as_posix()
+        entry = tar.gettarinfo(str(path), arcname=name)
+        if not entry.isreg():
+            raise ValueError(f"Unexpected Debian Chromium hard link: {path}")
+        entry.uid = entry.gid = entry.mtime = 0
+        entry.uname = entry.gname = ""
+        entry.mode = 0o755 if entry.mode & 0o111 else 0o644
+        with path.open("rb") as content:
+            tar.addfile(entry, content)
+
+
 def main():
-    archive, dest = map(Path, sys.argv[1:])
+    archive, dest, *common = map(Path, sys.argv[1:])
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         staged = Path(tmp) / "chromium.tar.gz"
         with staged.open("wb") as out, gzip.GzipFile(fileobj=out, filename="", mode="wb", mtime=0, compresslevel=4) as compressed:
@@ -64,6 +104,8 @@ def main():
                     tar.addfile(info, license_file)
                 if zipfile.is_zipfile(archive):
                     add_zip(tar, archive)
+                elif common:
+                    add_debs(tar, [archive, *common], Path(tmp) / "debs")
                 else:
                     add_snap(tar, archive, Path(tmp) / "snap")
         os.replace(staged, dest)

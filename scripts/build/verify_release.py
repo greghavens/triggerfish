@@ -22,6 +22,33 @@ NOTICE = "Honesty review requested a revision."
 INTEL_MAC = sys.platform == "darwin" and platform.machine() == "x86_64"
 
 
+def system_chromium_required():
+    if sys.platform != "linux" or platform.machine() != "aarch64":
+        return False
+    release = Path("/etc/os-release")
+    if not release.exists():
+        return False
+    settings = release.read_text().replace('"', "").splitlines()
+    return "ID=ubuntu" in settings and "VERSION_ID=24.04" in settings
+
+
+def installed_browser_path(data, system_chromium):
+    sources = json.loads(Path("src/core/runtime/chromium_sources.json").read_text())
+    if system_chromium:
+        sources = {"arm": sources["aarch64-unknown-linux-gnu"]["ubuntuNoble"]}
+        root = Path("/opt/triggerfish/chromium")
+    else:
+        root = data / "runtimes"
+    candidates = []
+    for item in sources.values():
+        key = item["digest"]
+        if "common" in item:
+            key += "-" + item["common"]["digest"]
+        candidates.append(root / key / item["executable"])
+    chromium, = [path for path in candidates if path.is_file()]
+    return chromium
+
+
 class ModelFixture(BaseHTTPRequestHandler):
     def do_GET(self):
         self.respond({"data": [{"id": "release-fixture", "object": "model"}]})
@@ -126,6 +153,9 @@ def main():
     (data / "triggerfish.yaml").write_text(json.dumps(config), encoding="utf-8")
     (data / "SPINE.md").write_text("Answer the operator's question.", encoding="utf-8")
     env = {**os.environ, "TRIGGERFISH_DATA_DIR": str(data)}
+    system_chromium = system_chromium_required()
+    if system_chromium:
+        subprocess.run([str(gateway), "dive", "--install-daemon"], check=True, env=env, timeout=180)
     # Run the installed gateway by absolute path, with no Python interpreter on its search path.
     log = open(data / "gateway.log", "w", encoding="utf-8")
     service = subprocess.Popen([str(gateway), "run"], env={**env, "PATH": str(bindir)}, stdout=log, stderr=log)
@@ -187,9 +217,7 @@ def main():
                 if frame.get("type") == "turn_end":
                     break
             assert browser_result, "Installed gateway did not execute browser_snapshot"
-            distributions = json.loads(Path("src/core/runtime/chromium_sources.json").read_text())
-            candidates = [data / "runtimes" / item["digest"] / item["executable"] for item in distributions.values()]
-            chromium, = [path for path in candidates if path.is_file()]
+            chromium = installed_browser_path(data, system_chromium)
             env["TRIGGERFISH_TEST_CHROME"] = str(chromium)
             launched = []
             for proc in psutil.Process(service.pid).children(recursive=True):
