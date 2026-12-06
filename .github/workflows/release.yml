@@ -19,23 +19,33 @@ permissions:
 jobs:
   build-binaries:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
             output: triggerfish-linux-x64
+            desktop: triggerfish-tidepool-linux-x64
             runner: ubuntu-latest
           - target: aarch64-unknown-linux-gnu
             output: triggerfish-linux-arm64
-            runner: ubuntu-latest
+            desktop: triggerfish-tidepool-linux-arm64
+            runner: ubuntu-24.04-arm
           - target: x86_64-apple-darwin
             output: triggerfish-macos-x64
-            runner: macos-latest
+            desktop: triggerfish-tidepool-macos-x64
+            runner: macos-15-intel
           - target: aarch64-apple-darwin
             output: triggerfish-macos-arm64
+            desktop: triggerfish-tidepool-macos-arm64
             runner: macos-latest
           - target: x86_64-pc-windows-msvc
             output: triggerfish-windows-x64.exe
+            desktop: triggerfish-tidepool-windows-x64.exe
             runner: windows-latest
+          - target: aarch64-pc-windows-msvc
+            output: triggerfish-windows-arm64.exe
+            desktop: triggerfish-tidepool-windows-arm64.exe
+            runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -60,42 +70,17 @@ jobs:
           VERSION="${{ github.event.inputs.version || github.ref_name }}"
           echo "export const VERSION: string = \"${VERSION}\";" > src/cli/version.ts
 
+      - name: Install Linux browser packaging dependency
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y squashfs-tools
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
       - name: Compile binary
         run: >
-          deno compile --allow-all
-          --target ${{ matrix.target }}
-          --include config/
-          --include src/skills/
-          --include src/core/image/document_worker.ts --include src/core/image/assets/ --include src/core/image/fonts/ --include src/plugin/bundled/ --include src/plugin/worker_runtime.ts --include src/exec/sandbox/worker.ts
-          --include src/tools/tidepool/dist/index.html
-          --output=${{ matrix.output }}
-          src/cli/main.ts
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.output }}
-          path: ${{ matrix.output }}
-
-  build-tauri:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-latest
-            target: aarch64-apple-darwin
-            output: triggerfish-tidepool-macos-arm64
-          - runner: macos-latest
-            target: x86_64-apple-darwin
-            output: triggerfish-tidepool-macos-x64
-          - runner: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            output: triggerfish-tidepool-linux-x64
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            output: triggerfish-tidepool-windows-x64.exe
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
+          deno task compile ${{ matrix.target }} ${{ matrix.output }}
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -106,7 +91,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
+          sudo apt-get install -y xvfb xauth libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf
 
       - name: Build Tauri binary
         working-directory: tauri
@@ -117,22 +102,39 @@ jobs:
         run: |
           mkdir -p dist
           if [[ "${{ matrix.target }}" == *"windows"* ]]; then
-            cp tauri/target/${{ matrix.target }}/release/triggerfish-tidepool.exe dist/${{ matrix.output }}
+            cp tauri/target/${{ matrix.target }}/release/triggerfish-tidepool.exe dist/${{ matrix.desktop }}
           else
-            cp tauri/target/${{ matrix.target }}/release/triggerfish-tidepool dist/${{ matrix.output }}
+            cp tauri/target/${{ matrix.target }}/release/triggerfish-tidepool dist/${{ matrix.desktop }}
+          fi
+
+      - name: Install native verification dependencies
+        run: python -m pip install psutil websocket-client
+
+      - name: Exercise the installed gateway and desktop
+        shell: bash
+        run: |
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            xvfb-run -a python scripts/build/verify_release.py "${{ matrix.output }}" "dist/${{ matrix.desktop }}"
+          else
+            python scripts/build/verify_release.py "${{ matrix.output }}" "dist/${{ matrix.desktop }}"
           fi
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.output }}
-          path: dist/${{ matrix.output }}
+          path: ${{ matrix.output }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.desktop }}
+          path: dist/${{ matrix.desktop }}
 
   create-release:
     if: startsWith(github.ref, 'refs/tags/v')
     # Gated on both build sets: if either fails, no release is published.
     # Previously build-tauri.yml attached separately and would create a
     # release on its own, producing a partial one when this workflow failed.
-    needs: [build-binaries, build-tauri]
+    needs: build-binaries
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

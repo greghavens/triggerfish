@@ -43,3 +43,8 @@ tidepool-ui/node_modules/
 # Tauri build artifacts
 tauri/target/
 tauri/gen/
+
+# Pinned reviewer distributions downloaded at build time
+/.build/reviewer/
+
+/.build/browser/

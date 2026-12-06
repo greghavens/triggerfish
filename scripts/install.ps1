@@ -64,39 +64,30 @@ if ($env:TRIGGERFISH_VERSION) {
 # --- Step 3: Download binary and checksum ---
 
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
-$TempDir = Join-Path $env:TEMP "triggerfish-install"
+$TempDir = Join-Path $env:TEMP ("triggerfish-install-" + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $TempDir -Force | Out-Null
 
-$BinaryPath = Join-Path $TempDir $BinaryName
-$ChecksumPath = Join-Path $TempDir "SHA256SUMS.txt"
-
-Write-Host "Downloading $BinaryName..."
-Invoke-WebRequest -Uri "$BaseUrl/$BinaryName" -OutFile $BinaryPath
-
-Write-Host "Downloading checksums..."
-Invoke-WebRequest -Uri "$BaseUrl/SHA256SUMS.txt" -OutFile $ChecksumPath
-
-# --- Step 4: Verify checksum ---
-
-Write-Host "Verifying checksum..."
-$Expected = (Get-Content $ChecksumPath | Where-Object { $_ -match $BinaryName } | ForEach-Object { ($_ -split '\s+')[0] })
-
-if (-not $Expected) {
-    Write-Host "[error] Binary '$BinaryName' not found in SHA256SUMS.txt" -ForegroundColor Red
-    Remove-Item -Recurse -Force $TempDir
-    exit 1
+function Get-VerifiedBinary($Name, $Manifest) {
+    $file = Join-Path $TempDir $Name
+    $sums = Join-Path $TempDir $Manifest
+    Invoke-WebRequest -Uri "$BaseUrl/$Name" -OutFile $file
+    Invoke-WebRequest -Uri "$BaseUrl/$Manifest" -OutFile $sums
+    $hashes = @(Get-Content $sums | ForEach-Object {
+        if ($_ -match ('^([a-fA-F0-9]{64})\s+\*?' + [regex]::Escape($Name) + '$')) { $Matches[1] }
+    })
+    if ($hashes.Count -ne 1 -or (Get-FileHash $file -Algorithm SHA256).Hash -ne $hashes[0]) {
+        throw "Checksum verification failed for $Name"
+    }
+    return $file
 }
 
-$Actual = (Get-FileHash -Path $BinaryPath -Algorithm SHA256).Hash.ToLower()
-
-if ($Actual -ne $Expected) {
-    Write-Host "[error] Checksum mismatch!" -ForegroundColor Red
-    Write-Host "  Expected: $Expected"
-    Write-Host "  Got:      $Actual"
+try {
+    $BinaryPath = Get-VerifiedBinary $BinaryName "SHA256SUMS.txt"
+    $DesktopPath = Get-VerifiedBinary "triggerfish-tidepool-windows-${ArchSuffix}.exe" "SHA256SUMS-tauri.txt"
+} catch {
     Remove-Item -Recurse -Force $TempDir
-    exit 1
+    throw
 }
-Write-Host "[ok] Checksum verified" -ForegroundColor Green
 
 # --- Step 5: Install binary ---
 
@@ -136,6 +127,7 @@ try {
 
 $InstallPath = Join-Path $InstallDir "${InstallName}.exe"
 Copy-Item -Path $BinaryPath -Destination $InstallPath -Force
+Copy-Item $DesktopPath (Join-Path $InstallDir "triggerfish-tidepool.exe") -Force
 Remove-Item -Recurse -Force $TempDir
 
 Write-Host "[ok] Installed to $InstallPath" -ForegroundColor Green

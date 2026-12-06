@@ -56,7 +56,9 @@ jobs:
         run: cd tidepool-ui && npm install --legacy-peer-deps && npm run build
 
       - name: Compile binary
-        run: deno task compile
+        run: |
+          sudo apt-get update && sudo apt-get install -y squashfs-tools
+          deno task compile
 
   serviceability:
     needs: [lint, build]

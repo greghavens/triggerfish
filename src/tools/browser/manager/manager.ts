@@ -30,6 +30,7 @@ import {
   DEFAULT_LAUNCH_TIMEOUT_MS,
   DEFAULT_VIEWPORT,
   detectChrome,
+  findAppArmorSystemChrome,
   findFlatpakBin,
 } from "./manager_detection.ts";
 import type { ChromeDetection } from "./manager_detection.ts";
@@ -180,6 +181,13 @@ async function resolveChromeDetection(
 ): Promise<ChromeDetection | undefined> {
   if (config.chromiumPath && config.launchStrategy !== "flatpak") {
     return { kind: "direct", target: config.chromiumPath };
+  }
+  if (Deno.build.standalone && config.launchStrategy !== "flatpak") {
+    const systemChrome = await findAppArmorSystemChrome();
+    const { bundledChromium } = await import(
+      "../../../core/runtime/chromium.ts"
+    );
+    return { kind: "direct", target: await bundledChromium(systemChrome) };
   }
   let detection = await detectChrome();
   if (

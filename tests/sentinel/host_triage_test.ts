@@ -37,8 +37,7 @@ Deno.test("TCP listener indicators require canonical decimal ports", () => {
 
 Deno.test({
   name:
-    "Linux host triage matches a listener and ignores established client sockets",
-  ignore: Deno.build.os !== "linux",
+    "Local host triage matches a listener and ignores established client sockets",
   async fn() {
     using listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
     using client = await Deno.connect({
@@ -70,7 +69,6 @@ Deno.test({
 Deno.test({
   name:
     "Host triage reads schema metadata from a standalone snapshot and PostgreSQL export",
-  ignore: Deno.build.os !== "linux",
   async fn() {
     const folder = await Deno.makeTempDir();
     const path = join(folder, "snapshot #1.sqlite");

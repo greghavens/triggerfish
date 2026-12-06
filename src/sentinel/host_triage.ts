@@ -1,6 +1,7 @@
 /// <reference path="../core/sqlite_types.d.ts" />
 
-/** Read Linux process and TCP listener metadata for exact indicator matching. */
+/** Read local process and TCP listener metadata for exact indicator matching. */
+import { localProcesses, systemListenerPorts } from "./host_inventory.ts";
 import { isAbsolute, resolve, toFileUrl } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
@@ -21,6 +22,7 @@ function hasControlCharacters(text: string): boolean {
 const MAX_SOCKET_TABLE_BYTES = 512 * 1024;
 
 async function readLocalTcpListeners() {
+  if (Deno.build.os !== "linux") return await systemListenerPorts();
   const ports = new Set<number>();
   const unavailable: string[] = [];
   let truncated = false;
@@ -215,9 +217,6 @@ export async function triageLocalSentinelHost(
     truncated: boolean;
   };
 }> {
-  if (Deno.build.os !== "linux") {
-    throw new Error("Sentinel local process triage requires Linux /proc");
-  }
   if (
     !asset.trim() || asset.length > 256 || hasControlCharacters(asset)
   ) {
@@ -322,8 +321,7 @@ export async function triageLocalSentinelHost(
     : {};
   let inspected = 0;
   let inaccessible = 0;
-  for await (const entry of Deno.readDir("/proc")) {
-    if (!entry.isDirectory || !/^\d+$/.test(entry.name)) continue;
+  for await (const { pid, name: processName } of localProcesses()) {
     if (inspected + inaccessible >= 4096) {
       return {
         inspected,
@@ -334,27 +332,13 @@ export async function triageLocalSentinelHost(
         ...schemaStatus,
       };
     }
-    let processName: string;
-    try {
-      processName = (await Deno.readTextFile(`/proc/${entry.name}/comm`))
-        .trimEnd();
-      if (
-        !processName || hasControlCharacters(processName)
-      ) {
-        inaccessible++;
-        continue;
-      }
-      inspected++;
-    } catch (error) {
-      if (
-        !(error instanceof Deno.errors.NotFound) &&
-        !(error instanceof Deno.errors.PermissionDenied)
-      ) throw error;
+    if (!processName || hasControlCharacters(processName)) {
       inaccessible++;
       continue;
     }
+    inspected++;
     const id = createHash("sha256").update(
-      JSON.stringify([asset, entry.name, processName, now]),
+      JSON.stringify([asset, pid, processName, now]),
     ).digest("hex");
     alerts.push(...detector.ingest({
       version: 1,

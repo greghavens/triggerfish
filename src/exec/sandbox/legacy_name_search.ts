@@ -11,6 +11,7 @@ export async function enumerateLegacyNames(
 ): Promise<string> {
   const child = new Deno.Command("find", {
     args: [canonicalPath, "-name", pattern, "-type", "f", "-print0"],
+    env: { LD_LIBRARY_PATH: "", DYLD_LIBRARY_PATH: "" },
     stdout: "piped",
     stderr: "null",
     signal: AbortSignal.timeout(5000),

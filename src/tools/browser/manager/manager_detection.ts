@@ -8,6 +8,7 @@
  * @module
  */
 
+import { createLogger } from "../../../core/logger/mod.ts";
 import type { Result } from "../../../core/types/classification.ts";
 
 // ─── Internal types ──────────────────────────────────────────────────────────
@@ -89,6 +90,28 @@ export async function findFlatpakBin(): Promise<string | undefined> {
       if (stat.isFile) return p;
     } catch {
       // not found
+    }
+  }
+  return undefined;
+}
+
+/** Ubuntu grants the system Chrome binary the namespaces its sandbox needs. */
+export async function findAppArmorSystemChrome(): Promise<string | undefined> {
+  if (Deno.build.os !== "linux") return undefined;
+  const chrome = "/opt/google/chrome/chrome";
+  try {
+    const restricted = await Deno.readTextFile(
+      "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+    );
+    if (restricted.trim() === "1" && (await Deno.stat(chrome)).isFile) {
+      return chrome;
+    }
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) {
+      createLogger("browser-detection").debug("System Chrome probe unavailable", {
+        operation: "findAppArmorSystemChrome",
+        err: error,
+      });
     }
   }
   return undefined;

@@ -10,6 +10,11 @@ import type {
   SandboxResponse,
 } from "../../../src/exec/sandbox/protocol.ts";
 
+/** Grant the same canonical workspace spelling as the production worker client. */
+async function createTestWorkspace(): Promise<string> {
+  return await Deno.realPath(await Deno.makeTempDir({ prefix: "sandbox-test-" }));
+}
+
 /** Spawn a Worker restricted to the given workspace. */
 function spawnWorker(workspacePath: string): {
   worker: Worker;
@@ -28,7 +33,7 @@ function spawnWorker(workspacePath: string): {
       permissions: {
         read: [workspacePath],
         write: [workspacePath],
-        run: ["grep", "find"],
+        run: Deno.build.os === "windows" ? false : ["grep", "find"],
         net: false,
         env: false,
         ffi: false,
@@ -82,7 +87,7 @@ function spawnWorker(workspacePath: string): {
 }
 
 Deno.test("worker: read file within workspace", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   const testFile = join(tmpDir, "hello.txt");
   await Deno.writeTextFile(testFile, "hello world");
 
@@ -100,7 +105,7 @@ Deno.test("worker: read file within workspace", async () => {
 });
 
 Deno.test("worker: write file within workspace", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   const testFile = join(tmpDir, "output.txt");
 
   const w = spawnWorker(tmpDir);
@@ -124,7 +129,7 @@ Deno.test("worker: write file within workspace", async () => {
 });
 
 Deno.test("worker: write creates parent directories", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   const nestedFile = join(tmpDir, "a", "b", "deep.txt");
 
   const w = spawnWorker(tmpDir);
@@ -146,7 +151,7 @@ Deno.test("worker: write creates parent directories", async () => {
 });
 
 Deno.test("worker: list directory within workspace", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   await Deno.writeTextFile(join(tmpDir, "a.txt"), "a");
   await Deno.mkdir(join(tmpDir, "subdir"));
 
@@ -164,7 +169,7 @@ Deno.test("worker: list directory within workspace", async () => {
 });
 
 Deno.test("worker: edit file with unique replacement", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   const testFile = join(tmpDir, "edit.txt");
   await Deno.writeTextFile(testFile, "foo bar baz");
 
@@ -188,7 +193,7 @@ Deno.test("worker: edit file with unique replacement", async () => {
 });
 
 Deno.test("worker: edit fails when old_text not found", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   const testFile = join(tmpDir, "edit2.txt");
   await Deno.writeTextFile(testFile, "foo bar baz");
 
@@ -209,7 +214,7 @@ Deno.test("worker: edit fails when old_text not found", async () => {
 });
 
 Deno.test("worker: edit fails when old_text is not unique", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   const testFile = join(tmpDir, "edit3.txt");
   await Deno.writeTextFile(testFile, "aaaa");
 
@@ -231,7 +236,7 @@ Deno.test("worker: edit fails when old_text is not unique", async () => {
 });
 
 Deno.test("worker: read nonexistent file returns error", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
 
   const w = spawnWorker(tmpDir);
   try {
@@ -249,7 +254,7 @@ Deno.test("worker: read nonexistent file returns error", async () => {
 });
 
 Deno.test("worker: path traversal blocked by app validation", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
 
   const w = spawnWorker(tmpDir);
   try {
@@ -272,7 +277,7 @@ Deno.test("worker: path traversal blocked by app validation", async () => {
 });
 
 Deno.test("worker: search files (name search)", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   await Deno.writeTextFile(join(tmpDir, "test.ts"), "code");
   await Deno.writeTextFile(join(tmpDir, "README.md"), "readme");
 
@@ -293,7 +298,7 @@ Deno.test("worker: search files (name search)", async () => {
 });
 
 Deno.test("worker: search files (content search)", async () => {
-  const tmpDir = await Deno.makeTempDir({ prefix: "sandbox-test-" });
+  const tmpDir = await createTestWorkspace();
   await Deno.writeTextFile(join(tmpDir, "data.txt"), "findme -needle");
 
   const w = spawnWorker(tmpDir);

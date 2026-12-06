@@ -1,5 +1,6 @@
 /** Bounded, symlink-free enumeration for filesystem metadata reads. */
 
+import { join } from "node:path";
 import { resolveSafePath, toRelativePath } from "./worker_paths.ts";
 import { RE2JS } from "re2js";
 
@@ -40,6 +41,12 @@ const literal = (value: string) => `\\x{${value.codePointAt(0)!.toString(16)}}`;
 /** Compile a single glob segment into a bounded, anchored RE2 matcher. */
 function compileSegment(segment: string): PathSegment {
   if (segment === "**") return segment;
+  const matches = filenameMatcher(segment);
+  return (name) =>
+    (!name.startsWith(".") || segment.startsWith(".")) && matches(name);
+}
+
+export function filenameMatcher(segment: string): (name: string) => boolean {
   const points = Array.from(segment);
   let expression = "";
   for (let i = 0; i < points.length; i++) {
@@ -65,9 +72,7 @@ function compileSegment(segment: string): PathSegment {
   }
   try {
     const matcher = RE2JS.compile(expression, RE2JS.DOTALL);
-    return (name) =>
-      (!name.startsWith(".") || segment.startsWith(".")) &&
-      matcher.matches(name);
+    return (name) => matcher.matches(name);
   } catch {
     throw new WorkspaceGlobError("Invalid glob character class.");
   }
@@ -114,7 +119,7 @@ export async function enumerateWorkspaceFiles(
   const relativeRoot = toRelativePath(requested.path, workspaceRoot);
   const expectedRoot = relativeRoot === "."
     ? realWorkspace
-    : `${realWorkspace}/${relativeRoot}`;
+    : join(realWorkspace, relativeRoot);
   if (
     await Deno.realPath(requested.path) !== expectedRoot ||
     !(await Deno.lstat(expectedRoot)).isDirectory
@@ -140,7 +145,7 @@ export async function enumerateWorkspaceFiles(
       if (entry.isSymlink) continue;
       const next = advance(segments, states, entry.name);
       if (!next.size) continue;
-      const path = `${directory}/${entry.name}`;
+      const path = join(directory, entry.name);
       if (
         entry.isDirectory && [...next].some((state) => state < segments.length)
       ) {

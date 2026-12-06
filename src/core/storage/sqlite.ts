@@ -1,7 +1,8 @@
+/// <reference path="../sqlite_types.d.ts" />
 /**
  * SQLite-backed StorageProvider implementation.
  *
- * Uses `@db/sqlite` for native SQLite access via FFI. Data persists across
+ * Uses the SQLite engine embedded in Deno. Data persists across
  * process restarts. WAL mode is enabled for concurrent read performance.
  *
  * Default location: `~/.triggerfish/data/triggerfish.db`
@@ -9,34 +10,24 @@
  * @module
  */
 
-import { Database } from "@db/sqlite";
+import { DatabaseSync } from "node:sqlite";
 import type { StorageProvider } from "./provider.ts";
-
-/** Row shape returned by SELECT value queries. */
-interface ValueRow {
-  readonly value: string;
-}
-
-/** Row shape returned by SELECT key queries. */
-interface KeyRow {
-  readonly key: string;
-}
 
 /** Prepared statements for the key-value table. */
 interface SqliteStatements {
-  readonly set: ReturnType<Database["prepare"]>;
-  readonly get: ReturnType<Database["prepare"]>;
-  readonly setIfMissing: ReturnType<Database["prepare"]>;
-  readonly setIfMatching: ReturnType<Database["prepare"]>;
-  readonly delRange: ReturnType<Database["prepare"]>;
-  readonly del: ReturnType<Database["prepare"]>;
-  readonly listAll: ReturnType<Database["prepare"]>;
-  readonly listPrefix: ReturnType<Database["prepare"]>;
+  readonly set: ReturnType<DatabaseSync["prepare"]>;
+  readonly get: ReturnType<DatabaseSync["prepare"]>;
+  readonly setIfMissing: ReturnType<DatabaseSync["prepare"]>;
+  readonly setIfMatching: ReturnType<DatabaseSync["prepare"]>;
+  readonly delRange: ReturnType<DatabaseSync["prepare"]>;
+  readonly del: ReturnType<DatabaseSync["prepare"]>;
+  readonly listAll: ReturnType<DatabaseSync["prepare"]>;
+  readonly listPrefix: ReturnType<DatabaseSync["prepare"]>;
 }
 
 /** Open the database, enable WAL mode, and ensure the kv schema exists. */
-function initSqliteDatabase(dbPath: string): Database {
-  const db = new Database(dbPath);
+function initSqliteDatabase(dbPath: string): DatabaseSync {
+  const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA journal_mode=WAL");
   db.exec(`
     CREATE TABLE IF NOT EXISTS kv (
@@ -48,7 +39,7 @@ function initSqliteDatabase(dbPath: string): Database {
 }
 
 /** Prepare all reusable SQL statements for the kv table. */
-function prepareSqliteStatements(db: Database): SqliteStatements {
+function prepareSqliteStatements(db: DatabaseSync): SqliteStatements {
   return {
     set: db.prepare("INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)"),
     get: db.prepare("SELECT value FROM kv WHERE key = ?"),
@@ -87,29 +78,16 @@ function listSqliteKeys(
   prefix?: string,
 ): string[] {
   if (prefix === undefined) {
-    return stmts.listAll.all<KeyRow>().map((r) => r.key);
+    return stmts.listAll.all().map((r) => String(r.key));
   }
   return stmts.listPrefix
-    .all<KeyRow>(prefix, prefixUpperBound(prefix))
-    .map((r) => r.key);
-}
-
-/** Finalize all prepared statements and close the database. */
-function closeSqliteDatabase(db: Database, stmts: SqliteStatements): void {
-  stmts.set.finalize();
-  stmts.get.finalize();
-  stmts.setIfMissing.finalize();
-  stmts.setIfMatching.finalize();
-  stmts.delRange.finalize();
-  stmts.del.finalize();
-  stmts.listAll.finalize();
-  stmts.listPrefix.finalize();
-  db.close();
+    .all(prefix, prefixUpperBound(prefix))
+    .map((r) => String(r.key));
 }
 
 /** Build the StorageProvider method set backed by SQLite statements. */
 function buildSqliteProvider(
-  db: Database,
+  db: DatabaseSync,
   stmts: SqliteStatements,
 ): StorageProvider {
   return {
@@ -119,15 +97,15 @@ function buildSqliteProvider(
     },
     // deno-lint-ignore require-await
     async get(key: string): Promise<string | null> {
-      const row = stmts.get.get<ValueRow>(key);
-      return row ? row.value : null;
+      const row = stmts.get.get(key);
+      return row ? String(row.value) : null;
     },
     // deno-lint-ignore require-await
     async compareAndSet(key, expected, value) {
       const result = expected === null
         ? stmts.setIfMissing.run(key, value)
         : stmts.setIfMatching.run(value, key, expected);
-      return result === 1;
+      return Number(result.changes) === 1;
     },
     // deno-lint-ignore require-await
     async deleteRange(start, end) {
@@ -143,7 +121,7 @@ function buildSqliteProvider(
     },
     // deno-lint-ignore require-await
     async close(): Promise<void> {
-      closeSqliteDatabase(db, stmts);
+      db.close();
     },
   };
 }

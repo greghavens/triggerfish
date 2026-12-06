@@ -7,7 +7,7 @@
     "check": "deno check src/mod.ts src/cli/main.ts",
     "dev": "deno run --allow-all src/cli/main.ts run",
     "build:tidepool": "cd tidepool-ui && npm run build",
-    "compile": "deno compile --no-check --allow-all --include config/ --include src/skills/ --include src/core/image/document_worker.ts --include src/core/image/assets/ --include src/core/image/fonts/ --include src/exec/sandbox/worker.ts --include src/plugin/bundled/ --include src/plugin/worker_runtime.ts --include src/tools/tidepool/dist/index.html --output=triggerfish src/cli/main.ts"
+    "compile": "deno run -A scripts/build/gateway.ts"
   },
   "unstable": [
     "worker-options"
