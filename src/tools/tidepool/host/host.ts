@@ -24,7 +24,11 @@ import type { ComponentTree } from "../components.ts";
 import type {
   CanvasMessage,
   CanvasRenderComponentMessage,
+  CanvasSnapshotMessage,
 } from "../canvas_protocol.ts";
+import { CanvasPresentation } from "../canvas_turn.ts";
+import { currentCanvasTurn } from "../../../core/canvas_turn.ts";
+import type { SavedOutput } from "../canvas_workspace.ts";
 import { buildTidepoolHtml } from "../ui.ts";
 import type {
   A2UIHost,
@@ -89,10 +93,11 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
   };
 
   let workspace = loadCanvasWorkspace(null);
+  let presentation = new CanvasPresentation();
   let writes = Promise.resolve();
   let canvasOwner = chatSession?.ownerContextId?.();
   function projectWorkspace() {
-    state.canvasRenders = workspace.active.map((item) => ({
+    state.canvasRenders = presentation.visible(workspace.active).map((item) => ({
       ...item,
       id: item.message.id,
       label: item.message.label,
@@ -119,25 +124,42 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     if (id === canvasOwner) return;
     canvasOwner = id;
     workspace = loadCanvasWorkspace(null);
+    presentation = new CanvasPresentation();
     projectWorkspace();
     broadcastJsonToClients(
       state.clients,
       JSON.stringify({ type: "canvas_clear" }),
     );
   }
+  function deliverCanvas(event: CanvasMessage, before: readonly SavedOutput[]) {
+    const view = presentation;
+    const deferred = view.defer(before, async () => {
+      await writes;
+      if (view !== presentation || view.pending) return;
+      projectWorkspace();
+      const snapshot: CanvasSnapshotMessage = {
+        type: "canvas_snapshot",
+        outputs: state.canvasRenders.map(({ message }) => message),
+      };
+      broadcastJsonToClients(state.clients, JSON.stringify(snapshot));
+    });
+    if (!deferred && event.type === "canvas_remove") view.remove(event.outputId);
+    const saved = saveWorkspace();
+    if (!view.pending || (!deferred && event.type === "canvas_remove")) {
+      broadcastJsonToClients(state.clients, JSON.stringify(event));
+    }
+    return saved;
+  }
   async function manageCanvasOutput(input: Record<string, unknown>, worker?: Parameters<NonNullable<A2UIHost["manageCanvasOutput"]>>[1]) {
     syncCanvasOwner();
     if (worker && worker.sessionId !== canvasOwner) return "Worker chat unavailable.";
+    const before = workspace.active.slice();
     const { result, event } = changeCanvasOutput(
       workspace,
       input,
       worker?.taint ?? chatSession?.sessionTaint ?? "PUBLIC",
     );
-    if (event) {
-      const saved = saveWorkspace();
-      broadcastJsonToClients(state.clients, JSON.stringify(event));
-      await saved;
-    }
+    if (event) await deliverCanvas(event, before);
     return result;
   }
   state.removeCanvasOutput = (id) =>
@@ -151,7 +173,7 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
       return;
     }
     return chatResults(
-      state.canvasRenders.filter((render) =>
+      workspace.active.filter((render) =>
         canFlowTo(render.taint ?? "PUBLIC", chatSession.sessionTaint)
       ).map((render) => render.message),
       entries.filter((entry) =>
@@ -216,6 +238,7 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     },
 
     waitForCanvasDisplay(id, chatId) {
+      if (currentCanvasTurn()) return writes.then(() => false);
       const endpoint = authenticatedChatEndpoint();
       if (
         !state.sessionKey || !state.clients.size ||
@@ -234,15 +257,16 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
 
     sendCanvas(message: CanvasMessage): void {
       syncCanvasOwner();
+      const before = workspace.active.slice();
       applyCanvasMessage(workspace, message, chatSession?.sessionTaint);
-      void saveWorkspace().catch((error) =>
+      void deliverCanvas(message, before).catch((error) =>
         console.error("Saving owner Canvas failed", error)
       );
-      broadcastJsonToClients(state.clients, JSON.stringify(message));
     },
 
     broadcast(tree: ComponentTree): void {
       syncCanvasOwner();
+      const before = workspace.active.slice();
       const msg: CanvasRenderComponentMessage = {
         type: "canvas_render_component",
         id: crypto.randomUUID(),
@@ -250,10 +274,9 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
         tree,
       };
       applyCanvasMessage(workspace, msg, chatSession?.sessionTaint);
-      void saveWorkspace().catch((error) =>
+      void deliverCanvas(msg, before).catch((error) =>
         console.error("Saving owner Canvas failed", error)
       );
-      broadcastJsonToClients(state.clients, JSON.stringify(msg));
     },
 
     broadcastMcpStatus(connected: number, configured: number): void {
