@@ -676,11 +676,6 @@ sign-in using a browser on the gateway machine. Account discovery shows
 models available to the signed-in plan. Manage app access and billing in
 [ChatGPT usage settings](https://chatgpt.com/settings/usage).
 
-Set `account: copilot` for GitHub Copilot. Use a registered GitHub device
-application or a Copilot token, and have a current Copilot CLI executable
-available on the gateway host. Set `settings.cliPath` to its absolute path
-when it is outside `PATH`. This connection supports text completions.
-
 Compatible providers can use an operator-registered device application with
 `oauth.deviceUrl`, `oauth.tokenUrl`, `oauth.clientId`, and `oauth.audience`.
 Set the audience to the HTTPS API origin. Use `modelsURL` for an explicit

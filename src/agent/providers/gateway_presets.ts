@@ -1,7 +1,7 @@
 /** Defaults for the gateways and compatible runtimes offered by Dive. */
 export interface GatewayPreset {
   readonly package: string;
-  readonly account?: "chatgpt" | "copilot";
+  readonly account?: "chatgpt";
   readonly baseURL?: string;
   readonly env?: readonly string[];
 }
@@ -14,11 +14,6 @@ export const gatewayPresets = new Map<string, GatewayPreset>([
   }],
   ["amazon-bedrock", { package: "amazon-bedrock" }],
   ["chatgpt", { package: "openai/responses", account: "chatgpt" }],
-  ["github-copilot", {
-    package: "github-copilot",
-    account: "copilot",
-    env: ["COPILOT_GITHUB_TOKEN"],
-  }],
   ["azure", { package: "azure" }],
   ["cloudflare-ai-gateway", { package: "cloudflare-ai-gateway" }],
   ["cloudflare-workers-ai", { package: "cloudflare-workers-ai" }],

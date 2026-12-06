@@ -38,7 +38,6 @@ import {
 } from "../../../agent/providers/chatgpt_account.ts";
 import { validModelId } from "../../../core/model_connection_config.ts";
 import { openAgentProfiles } from "../../../core/agent_profiles.ts";
-import { discoverCopilotModels } from "../../../agent/providers/copilot_account.ts";
 import { createModelConnectionSetup } from "./model_connection_setup.ts";
 import { checkChatModelAvailability } from "./chat_model_availability.ts";
 import { chatModelName } from "../../chat_models.ts";
@@ -153,8 +152,7 @@ export function createModelManagement(
       accountSignIn: connection?.account === "chatgpt"
         ? "chatgpt"
         : !!connection?.oauth,
-      discovery: connection?.account === "copilot" ||
-        !!discoveryEndpoint(provider.name, connection),
+      discovery: !!discoveryEndpoint(provider.name, connection),
       lastCall: lastCall(provider),
       usage,
     };
@@ -479,21 +477,6 @@ export function createModelManagement(
               await forgetProviderOAuth(name, connection.oauth, secrets);
               send({ type: "sign_out_result" });
             } else {
-              if (connection.account === "copilot") {
-                const models = await discoverCopilotModels(
-                  name,
-                  connection,
-                  AbortSignal.any([task.signal, AbortSignal.timeout(30_000)]),
-                  secrets,
-                );
-                send({
-                  type: "discover_result",
-                  models: models.filter(({ id, label }) =>
-                    validModelId(id) && validModelId(label)
-                  ).slice(0, 200),
-                });
-                return;
-              }
               const url = discoveryEndpoint(name, connection);
               if (!url) {
                 throw new Error("Configure a model inventory URL first.");

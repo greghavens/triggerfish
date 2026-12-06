@@ -29,7 +29,7 @@ export interface ProviderConnectionConfig {
   readonly endpoint?: string;
   readonly gatewayUrl?: string;
   readonly oauth?: ProviderOAuthConfig;
-  readonly account?: "chatgpt" | "copilot";
+  readonly account?: "chatgpt";
   readonly modelsURL?: string;
   readonly licenseKey?: string;
   readonly package?: string;

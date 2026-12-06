@@ -57,8 +57,7 @@
     "gitlab-ai-provider": "npm:gitlab-ai-provider@6.25.1",
     "watsonx-ai-provider": "npm:watsonx-ai-provider@2.1.0",
     "@jerome-benoit/sap-ai-provider": "npm:@jerome-benoit/sap-ai-provider@5.1.2",
-    "ai": "npm:ai@6.0.341",
-    "@github/copilot-sdk": "npm:@github/copilot-sdk@1.0.34"
+    "ai": "npm:ai@6.0.341"
   },
   "exclude": [
     "test-seeds/",

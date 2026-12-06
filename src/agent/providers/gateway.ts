@@ -1,6 +1,5 @@
 import { providerOAuthAccess } from "./gateway_oauth.ts";
 import { chatGptAccess, chatGptAPI } from "./chatgpt_account.ts";
-import { createCopilotProvider } from "./copilot_account.ts";
 import {
   APICallError,
   type LanguageModelV3,
@@ -159,9 +158,6 @@ export function createGatewayProvider(
   config: ProviderConnectionConfig,
   variant?: string,
 ): LlmProvider {
-  if (config.account === "copilot") {
-    return createCopilotProvider(name, model, config, variant);
-  }
   const entry = Object.hasOwn(config.models ?? {}, model)
     ? config.models?.[model]
     : undefined;

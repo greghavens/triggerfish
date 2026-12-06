@@ -141,21 +141,7 @@ export async function promptGatewayConnection(
   }
   await promptDeploymentSettings(presetId, settings);
   let oauth = previous?.oauth;
-  if (preset?.account === "copilot") {
-    const clientId = await Input.prompt({
-      message:
-        "GitHub OAuth app client ID (Enter for a Copilot token or configured sign-in)",
-      default: oauth?.clientId,
-    });
-    if (clientId) {
-      oauth = {
-        deviceUrl: "https://github.com/login/device/code",
-        tokenUrl: "https://github.com/login/oauth/access_token",
-        audience: "https://api.github.com",
-        clientId,
-      };
-    }
-  } else if (
+  if (
     !preset?.account && typeof settings.baseURL === "string" &&
     URL.parse(settings.baseURL)?.protocol === "https:" && await Confirm.prompt({
       message: "Configure a registered OAuth device application?",

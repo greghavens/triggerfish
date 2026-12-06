@@ -348,23 +348,11 @@ function validateModelConnections(providers: unknown): string | undefined {
     if (entry.oauth !== undefined && !isProviderOAuthConfig(entry.oauth)) {
       return `${path}.oauth must describe a registered HTTPS device application`;
     }
-    if (
-      entry.account !== undefined &&
-      !["chatgpt", "copilot"].includes(String(entry.account))
-    ) {
+    if (entry.account !== undefined && entry.account !== "chatgpt") {
       return `${path}.account must select a supported account connection`;
     }
     if (entry.account === "chatgpt" && entry.oauth !== undefined) {
       return `${path}.account uses the built-in ChatGPT authorization flow`;
-    }
-    if (
-      entry.account === "copilot" && isProviderOAuthConfig(entry.oauth) &&
-      (entry.oauth.deviceUrl !== "https://github.com/login/device/code" ||
-        entry.oauth.tokenUrl !==
-          "https://github.com/login/oauth/access_token" ||
-        entry.oauth.audience !== "https://api.github.com")
-    ) {
-      return `${path}.oauth must point to GitHub's authorization endpoints`;
     }
     if (entry.modelsURL !== undefined && !modelInventoryURL(entry.modelsURL)) {
       return `${path}.modelsURL must be an HTTPS or loopback HTTP URL`;
