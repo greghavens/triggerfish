@@ -510,7 +510,9 @@ export async function executeSentinelInventoryTool(
     return output.length <= 6000
       ? output
       : "Error: Reduce the inventory page size or use an exact asset filter.";
-  } catch {
-    return "Error: The inventory query, cursor, or source scope is unavailable.";
+  } catch (error) {
+    return error instanceof Deno.errors.NotFound
+      ? "Error: No Sentinel snapshot is published for this case."
+      : "Error: The inventory query, cursor, or source scope is unavailable.";
   }
 }

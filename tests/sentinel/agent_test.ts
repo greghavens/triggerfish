@@ -2883,10 +2883,69 @@ Deno.test("interactive review distinguishes an empty case from a saved assessmen
     assertStringIncludes(prompts[0], "no recorded assessment run");
     assertStringIncludes(prompts[1], "no recorded assessment run");
     assert(!prompts[3].includes("no recorded assessment run"));
-    assert(!schemas[0].includes("sentinel_report"));
+    assertStringIncludes(schemas[0], "sentinel_report");
+    assertStringIncludes(schemas[0], "sentinel_case_hints");
+    assert(!schemas[0].includes("sentinel_assessment"));
+    assert(!schemas[0].includes("sentinel_pentest_probe"));
     assert(!schemas[0].includes("operator_runs"));
     assertStringIncludes(schemas[1], "operator_runs");
     assertStringIncludes(schemas[2], "sentinel_report");
+    agent.clear();
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("interactive review dispatches read-only case checks before an assessment exists", async () => {
+  const root = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(root);
+  try {
+    await Deno.mkdir(dirname(path), { recursive: true });
+    let calls = 0;
+    let offered = "";
+    let snapshotFailure = "";
+    const agent = createSentinelAgent({
+      interactiveCaseId: "main",
+      snapshotPath: path,
+      allowModelAccess: true,
+      hookRunner: allowHooks,
+      providerRegistry: registryWith((messages, tools) => {
+        if (++calls === 1) {
+          offered = JSON.stringify(tools);
+          return Promise.resolve(complete("", [
+            toolCall("report", "sentinel_report", {}),
+            toolCall("hints", "sentinel_case_hints", {}),
+          ]));
+        }
+        const replies = messages.filter(({ role }) => role === "tool").map(
+          ({ content }) => String(content),
+        );
+        snapshotFailure = replies[0];
+        assertStringIncludes(replies[1], '"hints":[]');
+        return Promise.resolve(complete("No snapshot is published yet."));
+      }),
+    });
+    const events: ChatEvent[] = [];
+    const steps: unknown[] = [];
+    await agent.execute(
+      "Review the current case.",
+      (event) => events.push(event),
+      undefined,
+      (step) => steps.push(step),
+    );
+    assertStringIncludes(offered, '"sentinel_report"');
+    assertStringIncludes(offered, '"sentinel_case_hints"');
+    assert(!offered.includes("sentinel_assessment"));
+    assert(!offered.includes("sentinel_pentest_probe"));
+    assertStringIncludes(
+      snapshotFailure,
+      "No Sentinel snapshot is published for this case.",
+    );
+    assertEquals(steps, [
+      { tool: "sentinel_report", outcome: "error" },
+      { tool: "sentinel_case_hints", outcome: "returned" },
+    ]);
+    assertEquals(responses(events).at(-1)?.text, "No snapshot is published yet.");
     agent.clear();
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -3021,16 +3080,20 @@ Deno.test("Sentinel operator status uses the enabled decision provider in place 
     }
   }
   try {
-    // An empty case offers no case-status reads.
+    // A fresh case still offers read-only case-status checks.
     await ask();
-    assertEquals(choices, []);
-    assertEquals(regularSawToolResult.splice(0), [false]);
+    assertEquals(choices.length, 1);
+    assertEquals(
+      choices[0].sort(),
+      ["handoff", "sentinel_coverage", "sentinel_goal_state"],
+    );
+    assertEquals(regularSawToolResult, [true]);
     await Deno.mkdir(dirname(path), { recursive: true });
     await Deno.writeTextFile(path, JSON.stringify({ version: 1, nodes: [], edges: [] }));
     await ask();
-    assertEquals(choices.length, 1);
-    assertEquals(choices[0].sort(), ["handoff", "sentinel_coverage", "sentinel_goal_state"]);
-    assertEquals(regularSawToolResult.splice(0), [true]);
+    assertEquals(choices.length, 2);
+    assertEquals(choices[1].sort(), ["handoff", "sentinel_coverage", "sentinel_goal_state"]);
+    assertEquals(regularSawToolResult.splice(0), [true, true]);
     choice = "handoff";
     await ask();
     choice = "not_offered";
@@ -3038,14 +3101,14 @@ Deno.test("Sentinel operator status uses the enabled decision provider in place 
     choice = "sentinel_coverage";
     confidence = 0.3;
     await ask();
-    assertEquals(choices.length, 4);
+    assertEquals(choices.length, 5);
     assertEquals(regularSawToolResult.splice(0), [false, false, false]);
     policyAllowed = false;
     await ask();
     await ask("Discuss these notes.");
     regular.setSystemOne!(undefined);
     await ask();
-    assertEquals(choices.length, 4);
+    assertEquals(choices.length, 5);
     assertEquals(regularSawToolResult, [false, false, false]);
   } finally {
     await Deno.remove(root, { recursive: true });

@@ -7483,9 +7483,11 @@ function createAgent(
     filterTools: (tools) =>
       tools.flatMap((tool) => {
         if (!toolNames.has(tool.name)) return [];
+        // Keep snapshot-backed read-only checks available in a fresh case.
+        // Omit only the saved-run reader when no other case can supply a revision.
         if (
-          active?.noCaseEvidence &&
-          (active.omitRunReader || tool.name !== operatorRunReader?.definition.name)
+          active?.noCaseEvidence && active.omitRunReader &&
+          tool.name === operatorRunReader?.definition.name
         ) return [];
         if (
           active?.emptyAssessment &&
@@ -9348,7 +9350,9 @@ function createAgent(
       try {
         graph = await readInventoryGraph();
       } catch {
-        return "Error: The operator-managed Sentinel snapshot is unavailable or invalid.";
+        return await snapshotIsMissing(options.snapshotPath)
+          ? "Error: No Sentinel snapshot is published for this case."
+          : "Error: The operator-managed Sentinel snapshot is unavailable or invalid.";
       }
       if (turn.signal.aborted) return "Error: Sentinel analysis cancelled.";
       let evaluatedAt: string | undefined;
