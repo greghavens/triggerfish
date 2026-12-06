@@ -579,7 +579,7 @@ Deno.test("executor: dispatches render_component correctly", async () => {
   });
   assertStringIncludes(result!, 'Submitted component tree "Test Render"');
   assertStringIncludes(result!, "chars) to Canvas.");
-  assertStringIncludes(result!, "Display is unconfirmed.");
+  assertStringIncludes(result!, "Iframe load is unconfirmed.");
   assertEquals(mockHost.canvasMessages.length, 1);
 });
 
@@ -594,7 +594,8 @@ Deno.test("executor: dispatches render_html correctly", async () => {
   });
   assertStringIncludes(result!, 'Submitted HTML "HTML Test"');
   assertStringIncludes(result!, "(14 chars) to Canvas.");
-  assertStringIncludes(result!, "Display is unconfirmed.");
+  assertStringIncludes(result!, "Iframe load is unconfirmed.");
+  assertStringIncludes(result!, "Script execution and interactions are unverified.");
 });
 
 Deno.test("executor: dispatches render_file correctly", async () => {
@@ -611,7 +612,7 @@ Deno.test("executor: dispatches render_file correctly", async () => {
   assertStringIncludes(result!, 'Submitted file "test.png"');
   assertStringIncludes(result!, "(image/png)");
   assertStringIncludes(result!, 'as "File Test"');
-  assertStringIncludes(result!, "Display is unconfirmed.");
+  assertStringIncludes(result!, "Iframe load is unconfirmed.");
 });
 
 Deno.test("executor: lazy getter works after wiring", async () => {
@@ -876,7 +877,7 @@ Deno.test("Tidepool distinguishes a loaded Canvas from an undelivered render and
       const input = { label: "Board", html: "<button>X</button>" };
       assertStringIncludes(
         (await execute("tidepool_render_html", input))!,
-        "Display is unconfirmed",
+        "Iframe load is unconfirmed",
       );
       chatId = "owner";
       assertStringIncludes(

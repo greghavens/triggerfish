@@ -19,12 +19,13 @@ import type { ComponentTree } from "../components.ts";
 async function renderStatus(
   tools: TidePoolTools,
   id: string,
-  description: string,
+  { description, scripted }: { description: string; scripted?: boolean },
 ) {
   const receipt = await tools.confirmDisplay?.(id)
-    ? `The Tidepool window loaded ${description} in the chat Canvas. Display confirmed.`
-    : `Submitted ${description} to Canvas. Display is unconfirmed.`;
-  return receipt + " Output ID " + id + ".";
+    ? `The Tidepool window loaded ${description} in the chat Canvas. Iframe load acknowledged.`
+    : `Submitted ${description} to Canvas. Iframe load is unconfirmed.`;
+  const runtimeStatus = scripted ? " Script execution and interactions are unverified." : "";
+  return receipt + runtimeStatus + " Output ID " + id + ".";
 }
 
 function executeTidepoolRenderComponent(
@@ -42,11 +43,9 @@ function executeTidepoolRenderComponent(
   const result = tools.renderComponent(label, tree as ComponentTree);
   if (!result.ok) return `Render error: ${result.error}`;
   const treeJson = JSON.stringify(tree);
-  return renderStatus(
-    tools,
-    result.value,
-    `component tree "${label}" (${treeJson.length} chars)`,
-  );
+  return renderStatus(tools, result.value, {
+    description: `component tree "${label}" (${treeJson.length} chars)`,
+  });
 }
 
 function executeTidepoolRenderHtml(
@@ -63,11 +62,10 @@ function executeTidepoolRenderHtml(
   }
   const result = tools.renderHtml(label, html);
   if (!result.ok) return `Render error: ${result.error}`;
-  return renderStatus(
-    tools,
-    result.value,
-    `HTML "${label}" (${html.length} chars)`,
-  );
+  return renderStatus(tools, result.value, {
+    description: `HTML "${label}" (${html.length} chars)`,
+    scripted: true,
+  });
 }
 
 function executeTidepoolRenderFile(
@@ -103,11 +101,9 @@ function executeTidepoolRenderFile(
   }
   const result = tools.renderFile(label, { filename, mime, data });
   if (!result.ok) return `Render error: ${result.error}`;
-  return renderStatus(
-    tools,
-    result.value,
-    `file "${filename}" (${mime}) as "${label}"`,
-  );
+  return renderStatus(tools, result.value, {
+    description: `file "${filename}" (${mime}) as "${label}"`,
+  });
 }
 
 function executeTidepoolUpdate(

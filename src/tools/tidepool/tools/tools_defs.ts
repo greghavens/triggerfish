@@ -13,6 +13,9 @@
 
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 
+const canvasHtmlEnvironment =
+  "Canvas HTML runs in a sandboxed iframe with an opaque origin. Use inline JavaScript and keep interaction state in memory for the lifetime of the page. The frame cannot use sessionStorage, localStorage, IndexedDB, cookies, or the parent page's DOM. Update the DOM in place to start a new round or reset an app.";
+
 function buildRenderComponentDef(): ToolDefinition {
   return {
     name: "tidepool_render_component",
@@ -39,7 +42,8 @@ function buildRenderHtmlDef(): ToolDefinition {
   return {
     name: "tidepool_render_html",
     description: "Create a new saved HTML or SVG output in the Tidepool Canvas when the user requests a new deliverable. " +
-      "Use tidepool_output to revise an existing item. The sandbox displays your document as authored.",
+      "Use tidepool_output to revise an existing item. " + canvasHtmlEnvironment +
+      " A frame-load receipt confirms only the iframe load event. It does not verify scripts or interactions.",
     parameters: {
       label: {
         type: "string",
@@ -125,7 +129,8 @@ export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
   return [
     {
       name: "tidepool_output",
-      description: "Update, delete, or restore an exact saved Canvas output when the current request calls for that action. Use the ID and source already supplied in Saved results. Preserve everything outside a requested edit. An update receipt confirms the edit is saved. Use list for version history or to find a deleted output.",
+      description: "Update, delete, or restore an exact saved Canvas output when the current request calls for that action. Use the ID and source already supplied in Saved results. Preserve everything outside a requested edit. An update receipt confirms the edit is saved. Use list for version history or to find a deleted output. " +
+        "For HTML edits, keep interaction state in memory because Canvas uses an opaque-origin sandbox.",
       parameters: {
         action: { type: "string", enum: ["list","update","delete","restore"], description: "Operation", required: true },
         id: { type:"string", description:"Output ID for update, delete or restore" },
@@ -163,6 +168,8 @@ export const TIDEPOOL_SYSTEM_PROMPT = `## Tidepool Canvas
 
 For image generation, call generate_image to return an image inline. If it is unavailable or fails, say so. Use SVG or HTML illustrations only when the user asks for that format.\n\nUse the Canvas for playable games, interactive apps, and simulations the owner asks to see or use here. Render a working self-contained HTML app with inline JavaScript for interactions. Use the render result to report whether the chat window loaded it.
 
+${canvasHtmlEnvironment}
+
 ### Tools
 - **tidepool_render_component** — Structured UI (cards, tables, charts, forms, images, markdown, layouts)
 - **tidepool_render_html** — Raw HTML/SVG
@@ -180,7 +187,7 @@ For image generation, call generate_image to return an image inline. If it is un
 - Treat Saved results as the existing Canvas contents, including the source. Answer questions about what an output says, why it contains something, or which sources were used directly in chat. A question or criticism is a request for an explanation. Preserve the output the question refers to.
 - Use a Canvas write tool when the current request calls for creating, changing, removing, or restoring an output. For revisions, use tidepool_output with the existing ID. For a targeted HTML fix use old_text and new_text. Use a render tool for a separate deliverable the user requested.
 - Call an offered Canvas function directly. If the needed function is missing, use search_tools and then call the returned function. Use the current source and IDs already in Saved results. Read a saved page only when the needed source is missing from context, and use list for versions or deleted outputs.
-- A confirmed render means the window loaded the output. If display is unconfirmed, say so. Once the requested work is complete, answer in chat. Carry out requested testing or revisions against the existing output.
+- A load acknowledgment confirms the iframe load event. Say when the frame load is unconfirmed. Report scripts or interactions as verified only when you have observed them working. Once the requested work is complete, answer in chat. Carry out requested testing or revisions against the existing output.
 - Raw HTML owns its full Canvas viewport. Set foreground and background together for readable contrast. Start at the available edge and use the available width unless the requested design calls for a narrower layout.
 - If Tidepool is not connected, fall back to text output.`;
 

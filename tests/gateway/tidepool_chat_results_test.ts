@@ -42,7 +42,8 @@ Deno.test("The next request in the same chat contains the workbook previously re
           assertEquals(outputs[0].id, selected);
           assert(String(last.content).includes(selected));
           assert(String(last.content).includes("loaded HTML"));
-          assert(String(last.content).includes("Display confirmed."));
+          assert(String(last.content).includes("Iframe load acknowledged."));
+          assert(String(last.content).includes("Script execution and interactions are unverified."));
           const render = messages.at(-2);
           assert(render && "tool_calls" in render && Array.isArray(render.tool_calls));
           assertEquals(JSON.parse(render.tool_calls[0].function.arguments), {
@@ -159,6 +160,11 @@ Deno.test("The next request in the same chat contains the workbook previously re
       assert(
         JSON.stringify(tools).includes('"name":"tidepool_render_html"'),
       );
+      const render = (tools as { function: { name: string; description: string } }[])
+        .find(({ function: fn }) => fn.name === "tidepool_render_html");
+      assert(render?.function.description.includes("opaque origin"));
+      assert(render.function.description.includes("keep interaction state in memory"));
+      assert(render.function.description.includes("sessionStorage"));
       return Promise.resolve({
         content: "",
         usage,
