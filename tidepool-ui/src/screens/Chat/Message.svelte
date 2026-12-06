@@ -5,8 +5,7 @@
   import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
   import ResponseFeedback from "./ResponseFeedback.svelte";
   import GeneratedImage from "./GeneratedImage.svelte";
-  import ToolCall from "./ToolCall.svelte";
-  import WebToolCall from "./WebToolCall.svelte";
+  import ToolCalls from "./ToolCalls.svelte";
 
   import ChatIconButton from "../../lib/components/ChatIconButton.svelte";
   import { copyResponse } from "../../lib/copy_response.js";
@@ -71,13 +70,7 @@
 <div id={"message-" + message.id} class="message-wrap" class:user-wrap={message.role === "user"} class:with-attachments={!!message.attachments?.length}>
   {#if message.toolCalls && message.toolCalls.length > 0}
     <div class="tool-section">
-      {#each message.toolCalls as tool (tool.id)}
-        {#if tool.isWeb}
-          <WebToolCall {tool} />
-        {:else}
-          <ToolCall {tool} />
-        {/if}
-      {/each}
+      <ToolCalls tools={message.toolCalls} />
     </div>
   {/if}
   {#if message.attachments?.length}

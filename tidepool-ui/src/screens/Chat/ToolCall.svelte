@@ -1,40 +1,54 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import type { ToolCall as ToolCallType } from "../../lib/types.js";
   import Icon from "../../lib/components/Icon.svelte";
 
   interface Props {
     tool: ToolCallType;
+    details?: Snippet;
   }
 
-  let { tool }: Props = $props();
+  let { tool, details }: Props = $props();
 
-  const shortArgs = $derived(
-    tool.args.length > 80 ? tool.args.slice(0, 80) + "..." : tool.args,
-  );
+  const args = $derived(tool.isWeb
+    ? tool.args.match(/"(?:url|query)"\s*:\s*"([^"]+)"/)?.[1] ?? tool.args
+    : tool.args);
+  const preview = $derived(args.length > 80 ? args.slice(0, 80) + "…" : args);
 
   let expanded = $state(false);
 </script>
 
 <div class="tool-call" class:done={tool.state === "done"} class:error={tool.state === "error"}>
-  <button type="button" class="tool-header" aria-expanded={expanded} onclick={() => (expanded = !expanded)}>
+  <button type="button" class="tool-header" aria-expanded={expanded}
+    aria-label={details ? `${expanded ? "Collapse" : "Expand"} tool calls. ${tool.name} ${preview}` : undefined}
+    onclick={() => (expanded = !expanded)}>
     <span class="tool-left">
       {#if tool.state === "running"}
-        <span class="spinner"></span>
+        <span class="spinner" aria-hidden="true"></span>
+      {:else if tool.isWeb && tool.state === "done"}
+        <span class="globe" aria-hidden="true">&#127760;</span>
       {:else if tool.state === "done"}
         <span class="check">&#10003;</span>
       {:else}
         <span class="error-icon">&#10007;</span>
       {/if}
       <span class="tool-name">{tool.name}</span>
-      <span class="tool-args">{shortArgs}</span>
+      <span class="tool-args">{preview}</span>
     </span>
     <Icon name={expanded ? "collapse" : "expand"} size={14} />
   </button>
 
-  {#if expanded && tool.result}
-    <div class="tool-result">
-      <pre>{tool.result}</pre>
-    </div>
+  {#if expanded}
+    {#if details}
+      <div class="tool-details">
+        {@render details()}
+      </div>
+    {:else}
+      <div class="tool-result">
+        <pre aria-label="Arguments">{tool.args}</pre>
+        {#if tool.result}<pre aria-label="Result">{tool.result}</pre>{/if}
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -49,6 +63,7 @@
   }
 
   .tool-header {
+    min-height: var(--target-min);
     width: 100%;
     text-align: start;
     display: flex;
@@ -61,6 +76,14 @@
 
   .tool-header:hover {
     background: var(--bg4);
+  }
+
+  .tool-header:focus-visible {
+    outline-offset: -2px;
+  }
+
+  @media (pointer: coarse) {
+    .tool-header { min-height: var(--control-height); }
   }
 
   .tool-left {
@@ -79,6 +102,10 @@
     border-top-color: var(--accent);
     border-radius: 50%;
     animation: spin 0.6s linear infinite;
+    flex-shrink: 0;
+  }
+
+  .globe {
     flex-shrink: 0;
   }
 
@@ -115,6 +142,16 @@
     padding: var(--space-2) var(--space-2);
     max-height: 200px;
     overflow-y: auto;
+  }
+
+  .tool-details {
+    min-width: 0;
+    border-top: 1px solid var(--border);
+    padding: var(--space-1) var(--space-2);
+  }
+
+  .tool-result pre + pre {
+    margin-top: var(--space-2);
   }
 
   .tool-result pre {

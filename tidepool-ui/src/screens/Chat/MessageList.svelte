@@ -1,7 +1,6 @@
 <script lang="ts">
   import Message from "./Message.svelte";
-  import ToolCall from "./ToolCall.svelte";
-  import WebToolCall from "./WebToolCall.svelte";
+  import ToolCalls from "./ToolCalls.svelte";
   import TodoList from "./TodoList.svelte";
   import ThinkingIndicator from "./ThinkingIndicator.svelte";
   import { getOwnerQueueLength, getWaitingForModel, getMessages, getToolCalls, getThinking, getPartialText, getTodoItems } from "../../lib/stores/chat.svelte.js";
@@ -87,13 +86,7 @@
       {#if !historical}
       {#if tools.length > 0}
         <div class="tool-section" id="active-chat-tools">
-          {#each tools as tool (tool.id)}
-            {#if tool.isWeb}
-              <WebToolCall {tool} />
-            {:else}
-              <ToolCall {tool} />
-            {/if}
-          {/each}
+          <ToolCalls {tools} />
         </div>
       {/if}
 
