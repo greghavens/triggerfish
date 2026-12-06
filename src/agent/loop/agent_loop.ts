@@ -9,7 +9,6 @@
  */
 
 import { tryBrowserDecisionTurn } from "./browser_decision_turn.ts";
-import { withCanvasTurn } from "../../core/canvas_turn.ts";
 import { reviewReply } from "../../plugin/reply_review.ts";
 import type {
   ClassificationLevel,
@@ -381,13 +380,7 @@ async function forceTextOnlyResponse(
 }
 
 /** The main agent loop: call LLM, parse tool calls, execute, repeat. */
-export function orchestrateAgentLoop(
-  opts: AgentLoopOptions,
-): Promise<Result<ProcessMessageResult, string>> {
-  return withCanvasTurn(() => executeLoop(opts));
-}
-
-async function executeLoop(
+export async function orchestrateAgentLoop(
   opts: AgentLoopOptions,
 ): Promise<Result<ProcessMessageResult, string>> {
   const ctx = buildAgentLoopContext(opts);

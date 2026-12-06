@@ -11,7 +11,6 @@ import {safeMember} from "../../../core/image/structured_attachment.ts";
 
 import type { TidePoolTools } from "./tools_canvas.ts";
 import type { ComponentTree } from "../components.ts";
-import { currentCanvasTurn } from "../../../core/canvas_turn.ts";
 
 // ---------------------------------------------------------------------------
 // Individual tool executors
@@ -22,10 +21,7 @@ async function renderStatus(
   id: string,
   { description, scripted }: { description: string; scripted?: boolean },
 ) {
-  const displayed = await tools.confirmDisplay?.(id);
-  const receipt = currentCanvasTurn()
-    ? `Saved ${description} in Canvas for display after the turn. Iframe load is unconfirmed.`
-    : displayed
+  const receipt = await tools.confirmDisplay?.(id)
     ? `The Tidepool window loaded ${description} in the chat Canvas. Iframe load acknowledged.`
     : `Submitted ${description} to Canvas. Iframe load is unconfirmed.`;
   const runtimeStatus = scripted ? " Script execution and interactions are unverified." : "";

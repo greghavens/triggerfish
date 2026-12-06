@@ -1,5 +1,4 @@
 import type { CanvasRender, ChatEvent } from "../types.js";
-import type { CanvasSnapshotMessage } from "../../../../src/tools/tidepool/canvas_protocol.ts";
 import { onTopic, send } from "./websocket.svelte.js";
 
 export class ChatCanvas {
@@ -20,9 +19,6 @@ export class ChatCanvas {
 
   receive(event: ChatEvent) {
     switch (event.type) {
-      case "canvas_snapshot":
-        this.restore(event.outputs as CanvasSnapshotMessage["outputs"]);
-        break;
       case "canvas_render_component":
       case "canvas_render_html":
       case "canvas_render_file": {
@@ -64,7 +60,7 @@ export class ChatCanvas {
     }
   }
 
-  restore(events: readonly ChatEvent[]) {
+  restore(events: ChatEvent[]) {
     const previous = this.current;
     const latest = this.renders.at(-1)?.id;
     const visible = this.visible;

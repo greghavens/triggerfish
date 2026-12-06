@@ -30,7 +30,6 @@ import { branchCanvas } from "./branch_canvas.ts";
 import { branchFiles, writeBranchFiles } from "./branch_files.ts";
 import { acceptWorkerReport, createChatWorkers, workerReport, type ChatWorker } from "./chat_workers.ts";
 import { namedChatCanvas } from "./tidepool_chat_canvas.ts";
-import { CanvasPresentation } from "../../../tools/tidepool/canvas_turn.ts";
 import { branchConversation, branchTitle } from "../../../core/conversation/branch.ts";
 import type { MessageStore } from "../../../core/conversation/mod.ts";
 import {
@@ -114,7 +113,6 @@ export function registerTidepoolChats(options: {
   const profiles = openAgentProfiles(baseDir);
   const clients = new Map<WebSocket, Set<string>>();
   const active = new Map<string, ChatTurn>();
-  const canvasPresentations = new Map<string, CanvasPresentation>();
   const titles = new Map<string, AbortController>();
 
   function send(socket: WebSocket, message: object) {
@@ -148,32 +146,14 @@ export function registerTidepoolChats(options: {
     return record;
   }
 
-  function canvasFor(id: string, contextId: string) {
-    let presentation = canvasPresentations.get(contextId);
-    if (!presentation) {
-      presentation = new CanvasPresentation();
-      canvasPresentations.set(contextId, presentation);
-    }
-    const view = presentation;
-    const canvas: ReturnType<typeof namedChatCanvas> = namedChatCanvas(options.storage, contextId, {
-      presentation: view,
-      publish: (event) => publish(id, { type: "canvas", event }),
-      confirm: (renderId) =>
+  const canvasFor = (id: string, contextId: string) =>
+    namedChatCanvas(
+      options.storage,
+      contextId,
+      (event) => publish(id, { type: "canvas", event }),
+      (renderId) =>
         host.waitForCanvasDisplay?.(renderId, id) ?? Promise.resolve(false),
-      async reveal() {
-        const record = records.read(id);
-        if (!record || record.deleted || record.archived) return;
-        const current = await history(record);
-        if (current.contextId !== contextId || view.pending) return;
-        await canvas.publishSnapshot(current.taint, async () => {
-          const context = await readNamedConversationContext(options.storage, id);
-          const latest = records.read(id);
-          return context.contextId === contextId && !!latest && !latest.deleted && !latest.archived;
-        });
-      },
-    });
-    return canvas;
-  }
+    );
 
   function registryFor(record: NamedRecord) {
     const binding = record.agentProfile;
@@ -800,7 +780,7 @@ export function registerTidepoolChats(options: {
         if (current()) respond({ type: "model", chatId: id, ...modelStatus(record, taint) });
       } else if (action === "open") {
         const { entries, taint, contextId } = await history(record);
-        const canvas = await canvasFor(id, contextId).read(taint, { presented: true });
+        const canvas = await canvasFor(id, contextId).read(taint);
         const latest = records.read(id);
         if (!current() || !latest || latest.deleted || latest.archived) return;
         subscriptions.add(id);
