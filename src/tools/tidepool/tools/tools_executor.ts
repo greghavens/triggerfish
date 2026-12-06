@@ -22,8 +22,8 @@ async function renderStatus(
   description: string,
 ) {
   const receipt = await tools.confirmDisplay?.(id)
-    ? `The Tidepool window loaded ${description} in the chat Canvas.`
-    : `Submitted ${description} to Canvas. Display is unconfirmed. Tell the user the window has not confirmed loading it.`;
+    ? `The Tidepool window loaded ${description} in the chat Canvas. Display confirmed.`
+    : `Submitted ${description} to Canvas. Display is unconfirmed.`;
   return receipt + " Output ID " + id + ".";
 }
 

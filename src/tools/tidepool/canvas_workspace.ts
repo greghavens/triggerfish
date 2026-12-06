@@ -89,10 +89,10 @@ export function changeCanvasOutput(
     if (action !== "update") throw Error("Unknown Canvas action.");
     const output = current.message;
     if (output.type === "canvas_render_html") {
-      if (typeof input.old_text === "string") {
+      if (typeof input.old_text === "string" && input.old_text.length) {
         const old = input.old_text;
         if (
-          !old || typeof input.new_text !== "string" ||
+          typeof input.new_text !== "string" ||
           !output.html.includes(old) ||
           output.html.indexOf(old) !== output.html.lastIndexOf(old)
         ) throw Error("Expected exactly one matching passage in this output.");

@@ -89,6 +89,19 @@ export function projectCanvasHistory(
   results?: import("../../core/conversation/chat_results.ts").ChatResults,
 ): HistoryEntry[] {
   const pagedReads = new Set<string>();
+  const renders = new Map<string, string>();
+  const updates = new Map<string, string>();
+  const start = activeUser ? history.indexOf(activeUser) : -1;
+  if ((results?.currentRender || results?.currentUpdate) && start >= 0) {
+    for (const entry of history.slice(start + 1)) {
+      if (entry.role !== "tool" || !entry.tool_call_id ||
+          typeof entry.content !== "string") continue;
+      const id = /(?:^|\. )Output ID ([\w-]+)\.$/.exec(entry.content)?.[1];
+      if (id) renders.set(entry.tool_call_id, id);
+      const updated = /^(?:Updated Canvas output ([\w-]+)|Canvas output ([\w-]+) already contains this change\.)$/.exec(entry.content);
+      if (updated) updates.set(entry.tool_call_id, updated[1] ?? updated[2]);
+    }
+  }
   let previousTurn = true;
   const hasPage = (page: string) =>
     !previousTurn && results?.matchesPage?.(page) === true;
@@ -132,8 +145,14 @@ export function projectCanvasHistory(
           !name.startsWith("tidepool_render_") && name !== "tidepool_output" &&
           name !== "tidepool_update"
         ) return raw;
+        const rendered = !previousTurn && call.id ? renders.get(call.id) : undefined;
         const args = !previousTurn && name === "tidepool_output"
-          ? results?.currentUpdate?.(call.function?.arguments ?? call.input) ?? {}
+          ? results?.currentUpdate?.(
+            call.function?.arguments ?? call.input,
+            call.id ? updates.get(call.id) : undefined,
+          ) ?? {}
+          : rendered && name.startsWith("tidepool_render_")
+          ? results?.currentRender?.(rendered, name, call.function?.arguments ?? call.input) ?? {}
           : {};
         return call.function
           ? { ...call, function: { ...call.function, arguments: JSON.stringify(args) } }

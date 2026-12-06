@@ -38,8 +38,8 @@ function buildRenderComponentDef(): ToolDefinition {
 function buildRenderHtmlDef(): ToolDefinition {
   return {
     name: "tidepool_render_html",
-    description: "Render raw HTML or SVG in the Tidepool canvas. " +
-      "The sandbox displays your document as authored. Set a readable foreground and background together, and use the available width by default.",
+    description: "Create a new saved HTML or SVG output in the Tidepool Canvas when the user requests a new deliverable. " +
+      "Use tidepool_output to revise an existing item. The sandbox displays your document as authored.",
     parameters: {
       label: {
         type: "string",
@@ -125,7 +125,7 @@ export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
   return [
     {
       name: "tidepool_output",
-      description: "Manage an exact saved Canvas output in this chat. For a requested revision, update the existing ID and preserve everything outside the requested change. An updated-output receipt confirms the edit was saved. If the source already contains the change, report that to the user. List gives active and deleted IDs and restorable version numbers.",
+      description: "Update, delete, or restore an exact saved Canvas output when the current request calls for that action. Use the ID and source already supplied in Saved results. Preserve everything outside a requested edit. An update receipt confirms the edit is saved. Use list for version history or to find a deleted output.",
       parameters: {
         action: { type: "string", enum: ["list","update","delete","restore"], description: "Operation", required: true },
         id: { type:"string", description:"Output ID for update, delete or restore" },
@@ -177,8 +177,10 @@ For image generation, call generate_image to return an image inline. If it is un
 - image: { src, alt? } | markdown: { content } | layout: { direction: "row"|"column" } + children
 
 ### Rules
-- When the user asks to revise, remove or restore a saved item, use tidepool_output with its existing ID. For a targeted HTML fix use old_text and new_text.
-- Render a new item once. When the window confirms it loaded, answer the user unless the request includes more work, such as testing the result.
+- Treat Saved results as the existing Canvas contents, including the source. Answer questions about what an output says, why it contains something, or which sources were used directly in chat. A question or criticism is a request for an explanation. Preserve the output the question refers to.
+- Use a Canvas write tool when the current request calls for creating, changing, removing, or restoring an output. For revisions, use tidepool_output with the existing ID. For a targeted HTML fix use old_text and new_text. Use a render tool for a separate deliverable the user requested.
+- Call an offered Canvas function directly. If the needed function is missing, use search_tools and then call the returned function. Use the current source and IDs already in Saved results. Read a saved page only when the needed source is missing from context, and use list for versions or deleted outputs.
+- A confirmed render means the window loaded the output. If display is unconfirmed, say so. Once the requested work is complete, answer in chat. Carry out requested testing or revisions against the existing output.
 - Raw HTML owns its full Canvas viewport. Set foreground and background together for readable contrast. Start at the available edge and use the available width unless the requested design calls for a narrower layout.
 - If Tidepool is not connected, fall back to text output.`;
 
