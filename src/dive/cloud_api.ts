@@ -106,13 +106,15 @@ export async function sendMagicLink(
   flowId: string,
   port: number,
   fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<Result<{ readonly sent: boolean }, string>> {
   try {
+    const timeout = AbortSignal.timeout(15_000);
     const resp = await fetcher(`${gatewayUrl}/v1/setup/magic-link`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, flow_id: flowId, port }),
-      signal: AbortSignal.timeout(15_000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
 
     if (!resp.ok) {

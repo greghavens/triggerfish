@@ -14,6 +14,7 @@
   let step = $state<"provider" | "credentials" | "model">("provider");
   let provider = $state("");
   let connectionName = $state("");
+  let email = $state("");
   let endpoint = $state("");
   let credential = $state("");
   let choices = $state<Preset[]>([]);
@@ -25,6 +26,7 @@
   let busy = $state("");
   let problem = $state("");
   let authLink = $state("");
+  let waitingForEmail = $state(false);
   let requestId = "";
   let initialized = false;
   const selected = $derived(choices.find((item) => item.id === provider));
@@ -39,12 +41,14 @@
     busy = action;
     problem = "";
     authLink = "";
+    waitingForEmail = false;
     send({ topic: "models", action, requestId, ...args });
   }
   function enterCredentials() {
     if (!provider) return;
     model = existing.find((item) => item.provider === provider)?.model ?? "";
     credential = "";
+    email = "";
     endpoint = selected?.endpoint ?? "";
     connectionName = "";
     step = "credentials";
@@ -70,8 +74,13 @@
       authLink = String(event.url);
       return;
     }
+    if (event.type === "setup_magic_link_sent") {
+      waitingForEmail = true;
+      return;
+    }
     busy = "";
     authLink = "";
+    waitingForEmail = false;
     if (event.type === "setup_catalog") {
       choices = [...(event.presets as Preset[]), { id: "custom", label: "Custom OpenAI-compatible endpoint" }];
       existing = event.configured as Configured[];
@@ -98,7 +107,7 @@
     const handleSocket = (event: Record<string, unknown>) => {
       if (event.type === "ws_connected") request("setup_catalog");
       if (event.type === "ws_disconnected") {
-        busy = ""; authLink = ""; credential = ""; models = [];
+        busy = ""; authLink = ""; waitingForEmail = false; credential = ""; models = [];
         if (provider === "openrouter") step = "credentials";
         problem = "The gateway disconnected during setup.";
       }
@@ -138,7 +147,34 @@
     {/if}
   {:else if step === "credentials"}
     <h3>{selected?.label ?? provider}</h3>
-    {#if provider === "openrouter"}
+    {#if provider === "triggerfish"}
+      <form onsubmit={(event) => {
+        event.preventDefault();
+        request("setup_triggerfish_account", { method: "magic_link", email: email.trim() });
+      }}>
+        <label>Triggerfish account email
+          <input type="email" bind:value={email} autocomplete="email" maxlength="254" required />
+        </label>
+        <button class="primary" type="submit" disabled={!!busy}>Send sign-in link</button>
+      </form>
+      {#if authLink}
+        <a href={authLink} target="_blank" rel="noopener noreferrer">Continue to Triggerfish signup</a>
+      {:else}
+        <button type="button" disabled={!!busy} onclick={() => request("setup_triggerfish_account", { method: "signup" })}>Create a Triggerfish account</button>
+      {/if}
+      {#if savedLicense}
+        <button type="button" disabled={!!busy} onclick={() => request("setup_save", { provider })}>Use saved license</button>
+      {/if}
+      <details>
+        <summary>Enter a license key</summary>
+        <form onsubmit={(event) => { event.preventDefault(); save(); }}>
+          <label>Triggerfish Gateway license
+            <input type="password" bind:value={credential} maxlength="4096" autocomplete="off" required />
+          </label>
+          <button type="submit" disabled={!!busy}>Verify and use in chat</button>
+        </form>
+      </details>
+    {:else if provider === "openrouter"}
       <button type="button" disabled={!!busy} onclick={() => request("setup_openrouter", { browser: true })}>Sign in with OpenRouter</button>
       <form onsubmit={(event) => {
         event.preventDefault();
@@ -153,24 +189,22 @@
     {:else}
       <form onsubmit={(event) => {
         event.preventDefault();
-        if (provider === "triggerfish") save();
-        else step = "model";
+        step = "model";
       }}>
         {#if provider === "custom"}
           <label>Connection name <input bind:value={connectionName} pattern={"[a-z0-9][a-z0-9_.\\-]{0,63}"} required /></label>
         {/if}
-        {#if provider !== "triggerfish" && !selected?.account}
+        {#if !selected?.account}
           <label>API base URL <input type="url" bind:value={endpoint} placeholder="Provider default" required={provider === "custom"} /></label>
         {/if}
         {#if selected?.account !== "chatgpt"}
           <label>
-            {provider === "triggerfish" ? "Triggerfish Gateway license" : "API key"}
+            API key
             <input type="password" bind:value={credential} maxlength="4096" autocomplete="off"
-              placeholder={provider === "triggerfish" && savedLicense ? "Use saved license" : provider !== "triggerfish" ? "Use configured credentials or leave blank" : ""}
-              required={provider === "triggerfish" && !savedLicense} />
+              placeholder="Use configured credentials or leave blank" />
           </label>
         {/if}
-        <button class="primary" type="submit" disabled={!!busy}>{provider === "triggerfish" ? "Verify and use in chat" : "Continue to model selection"}</button>
+        <button class="primary" type="submit" disabled={!!busy}>Continue to model selection</button>
       </form>
     {/if}
     <button type="button" disabled={!!busy} onclick={back}>Back</button>
@@ -198,7 +232,15 @@
     </form>
     <button type="button" disabled={!!busy} onclick={back}>Back</button>
   {/if}
-  {#if busy}<p role="status">{authLink ? "Waiting for OpenRouter authorization…" : "Working…"}</p>{/if}
+  {#if busy}
+    <p role="status">
+      {#if waitingForEmail}Check your email for the Triggerfish sign-in link.
+      {:else if authLink && provider === "triggerfish"}Finish signing up in your browser.
+      {:else if authLink}Waiting for OpenRouter authorization…
+      {:else}Working…
+      {/if}
+    </p>
+  {/if}
   {#if problem}<p role="alert">{problem}</p>{/if}
 </section>
 

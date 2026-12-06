@@ -12,8 +12,10 @@ import { Input, Select } from "@cliffy/prompt";
 import { createKeychain } from "../../core/secrets/keychain/keychain.ts";
 import {
   openInBrowser,
+  PRODUCTION_GATEWAY_URL,
   resolveGatewayUrl,
   startCallbackServer,
+  triggerfishCheckoutUrl,
   verifyLicenseKey,
 } from "../cloud.ts";
 
@@ -81,18 +83,13 @@ async function promptTriggerfishKeyViaCheckout(): Promise<{
   gatewayUrl: string;
 }> {
   const gatewayUrl = Deno.env.get("TRIGGERFISH_GATEWAY_URL") ??
-    "https://api.trigger.fish";
-  const siteUrl = Deno.env.get("TRIGGERFISH_SITE_URL") ??
-    "https://trigger.fish";
+    PRODUCTION_GATEWAY_URL;
   const ac = new AbortController();
   const flowId = crypto.randomUUID();
   const server = startCallbackServer(ac.signal, flowId);
 
   try {
-    const checkoutUrl =
-      `${siteUrl}/setup/checkout?flow_id=${flowId}&port=${server.port}&gateway=${
-        encodeURIComponent(gatewayUrl)
-      }`;
+    const checkoutUrl = triggerfishCheckoutUrl(gatewayUrl, flowId, server.port);
 
     console.log("");
     console.log("  Opening the plan picker in your browser...");
@@ -124,7 +121,7 @@ async function promptTriggerfishKeyViaMagicLink(): Promise<{
   gatewayUrl: string;
 }> {
   const gatewayUrl = Deno.env.get("TRIGGERFISH_GATEWAY_URL") ??
-    "https://api.trigger.fish";
+    PRODUCTION_GATEWAY_URL;
   const email = await Input.prompt({
     message: "Email address on your Triggerfish account",
   });

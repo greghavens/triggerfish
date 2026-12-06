@@ -9,6 +9,12 @@ import { isModelProfileName } from "../../../core/model_profile_selection.ts";
 import { validModelId } from "../../../core/model_connection_config.ts";
 import type { SecretStore } from "../../../core/secrets/keychain/keychain.ts";
 import type { LlmProviderRegistry, LlmUsage } from "../../../core/types/llm.ts";
+import {
+  PRODUCTION_GATEWAY_URL,
+  sendMagicLink,
+  startCallbackServer,
+  triggerfishCheckoutUrl,
+} from "../../../dive/cloud.ts";
 import { chatModelRef } from "../../chat_models.ts";
 import { connectChatProvider } from "../../chat_connections.ts";
 
@@ -23,10 +29,63 @@ const local = new Set(["lmstudio", "ollama", "llama.cpp", "vllm", "qvac"]);
 const methods = new Set([
   "setup_catalog",
   "setup_openrouter",
+  "setup_triggerfish_account",
   "setup_save",
   "setup_cancel",
 ]);
 type Send = (message: Record<string, unknown>) => void;
+const CLOUD_ACCOUNT_SETUP_TIMEOUT_MS = 10 * 60_000;
+
+async function authorizeTriggerfishAccount(
+  method: unknown,
+  emailInput: unknown,
+  send: Send,
+  signal: AbortSignal,
+): Promise<string> {
+  const email = typeof emailInput === "string" ? emailInput.trim() : "";
+  if (
+    method !== "signup" &&
+    (method !== "magic_link" || email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+$/.test(email))
+  ) throw new Error("Invalid Triggerfish account setup request.");
+
+  const deadline = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(CLOUD_ACCOUNT_SETUP_TIMEOUT_MS),
+  ]);
+  deadline.throwIfAborted();
+  const gatewayUrl = Deno.env.get("TRIGGERFISH_GATEWAY_URL") ??
+    PRODUCTION_GATEWAY_URL;
+  const flowId = crypto.randomUUID();
+  const callback = startCallbackServer(deadline, flowId);
+  try {
+    if (method === "signup") {
+      send({
+        type: "setup_login",
+        url: triggerfishCheckoutUrl(gatewayUrl, flowId, callback.port),
+      });
+    } else {
+      const result = await sendMagicLink(
+        gatewayUrl,
+        email,
+        flowId,
+        callback.port,
+        fetch,
+        deadline,
+      );
+      deadline.throwIfAborted();
+      if (!result.ok || !result.value.sent) {
+        throw new Error("Could not send the Triggerfish sign-in link.");
+      }
+      send({ type: "setup_magic_link_sent" });
+    }
+    const key = await callback.keyPromise;
+    deadline.throwIfAborted();
+    return key;
+  } finally {
+    await callback.close();
+  }
+}
 
 export function createModelConnectionSetup(
   path: string,
@@ -44,7 +103,9 @@ export function createModelConnectionSetup(
   const drafts = new WeakMap<object, { key: string; expires: number }>();
 
   function close(socket: object) {
-    tasks.get(socket)?.abort();
+    const task = tasks.get(socket);
+    tasks.delete(socket);
+    task?.abort();
     drafts.delete(socket);
   }
 
@@ -118,7 +179,8 @@ export function createModelConnectionSetup(
         send({ type: "setup_models", models });
         return true;
       }
-      const name = request.provider;
+      const cloudAccount = action === "setup_triggerfish_account";
+      const name = cloudAccount ? "triggerfish" : request.provider;
       if (
         !isModelProfileName(name) ||
         (name !== "triggerfish" && !validModelId(request.model)) ||
@@ -127,7 +189,7 @@ export function createModelConnectionSetup(
           !highlighted.some((item) => item.id === name))
       ) throw new Error("Invalid provider.");
       const selected = drafts.get(socket);
-      const key = name === "openrouter"
+      let key = name === "openrouter"
         ? selected && selected.expires >= Date.now() ? selected.key : undefined
         : typeof request.apiKey === "string"
         ? request.apiKey.trim() || undefined
@@ -135,6 +197,20 @@ export function createModelConnectionSetup(
       if (name === "openrouter" && !key) {
         error = "Verify your OpenRouter credential again to continue.";
         throw new Error("Credential expired.");
+      }
+      if (cloudAccount) {
+        error = "Triggerfish sign-in could not be completed. Try again.";
+        key = await authorizeTriggerfishAccount(
+          request.method,
+          request.email,
+          (message) => {
+            if (allowed()) send(message);
+          },
+          task.signal,
+        );
+        if (!allowed()) return true;
+        error =
+          "The Triggerfish Cloud connection could not be verified or saved.";
       }
       await connectChatProvider(
         path,
@@ -157,6 +233,7 @@ export function createModelConnectionSetup(
       );
       if (!allowed()) return true;
       await reload(allowed);
+      if (!allowed()) return true;
       drafts.delete(socket);
       send({
         type: "setup_connected",

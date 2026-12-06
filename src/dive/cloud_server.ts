@@ -15,6 +15,23 @@ export const PRODUCTION_GATEWAY_URL = "https://api.trigger.fish";
 /** Sandbox gateway URL (for tf_test_ keys). */
 export const SANDBOX_GATEWAY_URL = "https://api-sandbox.trigger.fish";
 
+/** Build the browser entry point for a new Triggerfish Cloud account. */
+export function triggerfishCheckoutUrl(
+  gatewayUrl: string,
+  flowId: string,
+  port: number,
+): string {
+  const siteUrl = Deno.env.get("TRIGGERFISH_SITE_URL") ??
+    "https://trigger.fish";
+  const url = new URL("/setup/checkout", siteUrl);
+  url.search = new URLSearchParams({
+    flow_id: flowId,
+    port: String(port),
+    gateway: gatewayUrl,
+  }).toString();
+  return url.href;
+}
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /** Result of a callback server awaiting a license key. */
@@ -72,7 +89,7 @@ export function startCallbackServer(
             : "Triggerfish setup complete!";
           const message = isExisting
             ? "You already have an active subscription. Your account has been connected to this device. The duplicate charge has been cancelled."
-            : "You can close this tab and return to the terminal.";
+            : "You can close this tab and return to Triggerfish.";
           const html = `<html><body><h2>${heading}</h2>` +
             `<p>${message}</p>` +
             "</body></html>";
