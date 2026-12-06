@@ -363,7 +363,12 @@ function handleMessage(msg: Record<string, unknown>): void {
 
     case "reviewed_draft": {
       const entry = msg.entry as ChatHistoryWireEntry;
-      _messages.push({ ...entry, id: entry.messageId ?? genId() });
+      _messages.push({
+        ...entry,
+        id: entry.messageId ?? genId(),
+        toolCalls: _toolCalls,
+      });
+      _toolCalls = [];
       break;
     }
     case "trigger_context_added": {

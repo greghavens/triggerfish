@@ -388,15 +388,11 @@ export function registerTidepoolChats(options: {
             canvasFor(id, contextId).execute(name, input, current, runtime.getSessionTaint()),
           onEvent(event) {
             if (!current()) return;
-            if (event.type === "reviewed_draft") {
-              publish(id, { type: "notice", message: event.entry.text });
-              return;
-            }
             if (event.type === "llm_start" || event.type === "tool_call") {
               turn.preview = "";
             }
             if (
-              ["llm_start", "llm_complete", "tool_call", "tool_result"]
+              ["llm_start", "llm_complete", "tool_call", "tool_result", "reviewed_draft"]
                 .includes(event.type)
             ) {
               publish(id, { type: "event", event });

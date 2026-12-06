@@ -1,4 +1,5 @@
 import { chatAttachments, extractText, type ChatAttachment, type ChatAttachmentPreview, type MessageContent } from "../../../../src/core/image/content.ts";
+import type { ChatHistoryWireEntry } from "../../../../src/core/types/chat_event.ts";
 import { chatCanvas } from "./canvas.svelte.js";
 import type { ChatEvent, ChatMessage, ClassificationLevel, ToolCall } from "../types.js";
 import { isConnected, offTopic, onTopic, send } from "./websocket.svelte.js";
@@ -24,6 +25,7 @@ interface Thread {
   sentinelMessages: ChatMessage[];
   messages: ChatMessage[];
   tools: ToolCall[];
+  reviewedDraftId?: string;
   partial: string;
   running: boolean;
   pending: boolean;
@@ -208,6 +210,18 @@ function applyModel(chat: Thread, message: Record<string, unknown>) {
 }
 
 function applyEvent(chat: Thread, event: Record<string, unknown>) {
+  if (event.type === "reviewed_draft") {
+    const entry = event.entry as ChatHistoryWireEntry;
+    const id = entry.messageId ?? `thread-${++nextMessageId}`;
+    chat.messages.push({
+      ...entry,
+      id,
+      toolCalls: chat.tools,
+    });
+    chat.reviewedDraftId = id;
+    chat.tools = [];
+    return;
+  }
   if (event.type === "llm_start") chat.waitingForModel = true;
   if (event.type === "llm_complete") chat.waitingForModel = false;
   if (event.type === "llm_start" || (event.type === "llm_complete" && event.hasToolCalls)) chat.partial = "";
@@ -326,6 +340,7 @@ onTopic("chats", (message) => {
       chat.running = true;
       chat.partial = "";
       chat.tools = [];
+      chat.reviewedDraftId = undefined;
       if (!message.savedUserMessageId) chat.messages.push({ id: `thread-${++nextMessageId}`, role: message.workerResult ? "assistant" : "user", text: String(message.content), attachments: Array.isArray(message.attachments) ? message.attachments as ChatAttachmentPreview[] : undefined, timestamp: Number(message.timestamp), taint: chat.taint });
       break;
     case "chunk":
@@ -337,7 +352,21 @@ onTopic("chats", (message) => {
     case "finished": {
       replaceHistory(chat, message.messages);
       const last = chat.messages.at(-1);
-      if (last?.role === "assistant" && chat.tools.length) last.toolCalls = [...chat.tools];
+      if (chat.tools.length) {
+        if (last?.role === "error" ||
+            (last?.role === "assistant" && last.id !== chat.reviewedDraftId && Array.isArray(message.messages))) {
+          last.toolCalls = chat.tools;
+        } else if (message.cancelled && chat.reviewedDraftId) {
+          chat.messages.push({
+            id: `thread-${++nextMessageId}`,
+            role: "assistant",
+            text: "Generation cancelled.",
+            timestamp: Date.now(),
+            toolCalls: chat.tools,
+          });
+        }
+      }
+      chat.reviewedDraftId = undefined;
       chat.running = false;
       chat.pending = false;
       chat.partial = "";
