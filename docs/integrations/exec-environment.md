@@ -190,3 +190,18 @@ the corresponding provider at each classification allowed to send assignments
 to it. For example, `{ INTERNAL: [anthropic, openai] }` enables both choices for
 INTERNAL assignments. The named model runs through Triggerfish using the provider
 API. It requires provider credentials and access to the configured model.
+
+For an installed coding CLI, choose `agent: claude-code`, `agent: codex-cli`,
+or `agent: opencode`. Triggerfish sends the assignment and any supplied code
+context to the app. The app uses its own sign-in and configured model by default.
+Use `model` and `reasoning` to override them for one assignment. Codex and
+OpenCode also accept a configured `backend`. For OpenCode, either specify a
+`provider/model` reference or supply the backend and model separately. Its
+reasoning override selects a variant of that model.
+These workers return their analysis to the parent, which uses its normal tools
+to apply and verify workspace changes. Sharing a classified assignment with a
+CLI uses Triggerfish's existing owner approval.
+
+The OpenCode integration requires OpenCode 2.2.3 or later in the 2.x series.
+Codex custom backends can use their configured static credentials or standard
+provider key variables. Command-backed credentials are unavailable in this mode.

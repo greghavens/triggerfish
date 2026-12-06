@@ -8,6 +8,8 @@ import { withExactToolApprovalRun } from "../../../core/tool_approval_service.ts
  */
 
 import type { SubagentModelSelection } from "../../../agent/providers/subagent_model.ts";
+import { runCodingCliWorker } from "../../../exec/coding_cli_worker.ts";
+import type { CodingCliSelection } from "../../../core/coding_cli_selection.ts";
 import type { Workspace } from "../../../exec/workspace_types.ts";
 import {
   bindLiveExecution,
@@ -52,6 +54,7 @@ export interface SubagentSpawnOptions {
   readonly recovery?: DelegatedSubagentRecovery;
   readonly signal?: AbortSignal;
   readonly model?: SubagentModelSelection;
+  readonly codingCli?: CodingCliSelection;
 }
 
 /**
@@ -79,6 +82,12 @@ export function buildSubagentFactory(
     const maxIterations = spawnOpts?.maxIterations ?? opts?.maxIterations;
     const recovery = spawnOpts?.recovery;
     const model = spawnOpts?.model;
+    if (spawnOpts?.codingCli) {
+      if (recovery || model || tools !== undefined) {
+        return "Error: Invalid coding CLI assignment.";
+      }
+      return await runCodingCliWorker(spawnOpts.codingCli, task, spawnOpts.signal);
+    }
     const toolNames = tools === undefined ? undefined : [
       ...new Set(tools.split(",").map((name) => name.trim()).filter(Boolean)),
     ];

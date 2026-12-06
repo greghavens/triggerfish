@@ -11,6 +11,7 @@ import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import { createTodoToolExecutor } from "../../../tools/mod.ts";
 import { createWebToolExecutor } from "../../../tools/web/mod.ts";
 import type { LlmProviderRegistry } from "../../../core/types/llm.ts";
+import { isCodingCliAgent, parseCodingCliSelection } from "../../../core/coding_cli_selection.ts";
 
 import type {
   SubsystemExecutor,
@@ -120,9 +121,13 @@ export async function dispatchSubagentTask(
   if (typeof task !== "string" || task.length === 0) {
     return "Error: subagent requires a non-empty 'task' argument (string).";
   }
-  const { agent, task_name: taskName, context: taskContext, tools } = input;
+  const { agent, backend, model, reasoning, task_name: taskName, context: taskContext, tools } = input;
+  const cli = isCodingCliAgent(agent);
+  const cliOptions = cli ? parseCodingCliSelection(agent, { backend, model, reasoning }) : undefined;
   if (
-    (agent !== undefined && agent !== "claude" && agent !== "codex") ||
+    (agent !== undefined && agent !== "claude" && agent !== "codex" && !cli) ||
+    (cli && (!cliOptions || tools !== undefined)) ||
+    (!cli && (backend !== undefined || model !== undefined || reasoning !== undefined)) ||
     (taskName !== undefined &&
       (typeof taskName !== "string" ||
         !/^[a-z][a-z0-9_]{0,63}$/.test(taskName))) ||
@@ -134,6 +139,12 @@ export async function dispatchSubagentTask(
   if (agent && !authority?.isCurrent()) {
     return "Error: Selecting a subagent model requires the authorized owner session.";
   }
+  if (cli && authority?.classification !== "PUBLIC") {
+    if (!context?.toolApprovalRequestId || !await context.reauthorizeOwnerApproval?.() ||
+      !authority?.isCurrent()) {
+      return "Error: The owner must approve sharing this assignment with the coding CLI.";
+    }
+  }
   const requestedTools = typeof tools === "string" ? tools : undefined;
   const message = taskName === undefined && taskContext === undefined
     ? task
@@ -141,7 +152,9 @@ export async function dispatchSubagentTask(
   try {
     return await factory(message, requestedTools, {
       signal: context?.signal,
-      ...(agent && authority && { model: { ...authority, agent } }),
+      ...(authority && (agent === "claude" || agent === "codex") &&
+        { model: { ...authority, agent } }),
+      ...(authority && cliOptions && { codingCli: { ...cliOptions, isCurrent: authority.isCurrent } }),
     });
   } catch (err) {
     if (agent) {

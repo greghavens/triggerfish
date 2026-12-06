@@ -50,6 +50,7 @@ import type { SecurityContext } from "./security_context.ts";
 import { escalateToolPrefixTaint } from "./access_control.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 import { parseNativeToolCalls } from "./tool_format.ts";
+import { isCodingCliAgent } from "../../core/coding_cli_selection.ts";
 
 const log = createLogger("tool-dispatch");
 
@@ -376,6 +377,8 @@ async function dispatchApprovedToolCall(
     call.name === sentinelScopeRuleToolName ||
     call.name === sentinelIncidentRecommendationToolName) &&
     ownerApproval?.toolApprovalRequestId !== undefined) ||
+    (call.name === "subagent" && isCodingCliAgent(call.args.agent) &&
+      ownerApproval?.toolApprovalRequestId !== undefined) ||
     call.exactOwnerGrant || call.name === customToolManageName ||
     isTerminalTool(call.name) ||
     (isCustomToolName(call.name) &&
@@ -531,7 +534,7 @@ export async function dispatchSecurityEnforcedToolCall(
         call.name === "background_goal_state"
       ? {}
       : undefined);
-  const { result: preToolResult, currentTaint } = await evaluatePreToolCallHook(
+  const { result: policyResult, currentTaint } = await evaluatePreToolCallHook(
     config,
     session,
     secInput,
@@ -550,6 +553,13 @@ export async function dispatchSecurityEnforcedToolCall(
 
   const refusal = refused ?? checkPreflight();
   if (refusal) return refusal;
+  const codingCliApproval = call.name === "subagent" &&
+    isCodingCliAgent(call.args.agent) &&
+    currentTaint !== "PUBLIC";
+  const preToolResult = codingCliApproval && policyResult.action === "ALLOW" &&
+      policyResult.allowed
+    ? { ...policyResult, action: "REQUIRE_APPROVAL" as const, ruleId: "coding-cli-context" }
+    : policyResult;
   let currentContext = secCtx;
   let approval: {
     requestId: string;
@@ -575,7 +585,7 @@ export async function dispatchSecurityEnforcedToolCall(
     };
   }
   if (preToolResult.action === "REQUIRE_APPROVAL" && inbox) {
-    const ownerSocket = call.exactOwnerGrant || isTerminalTool(call.name)
+    const ownerSocket = call.exactOwnerGrant || isTerminalTool(call.name) || codingCliApproval
       ? captureOwnerSocket()
       : undefined;
     const ownerRouteChanged = () =>
@@ -585,6 +595,17 @@ export async function dispatchSecurityEnforcedToolCall(
       resultText: "Tool approval was denied, expired, or no longer applies.",
       blocked: true,
     };
+    if (codingCliApproval && !ownerSocket?.()) {
+      log.warn("Coding CLI assignment requires a connected owner", {
+        operation: "dispatchSecurityEnforcedToolCall",
+        agent: call.args.agent,
+        classification: currentTaint,
+      });
+      return {
+        resultText: "Approve classified coding CLI assignments from an owner chat in Tidepool.",
+        blocked: true,
+      };
+    }
     const owner = config.toolApprovalContext;
     const scope = owner?.scopeForCall?.(call.name, call.args);
     approvalScope = scope;
@@ -599,7 +620,7 @@ export async function dispatchSecurityEnforcedToolCall(
     ) {
       return blocked;
     }
-    retainedReadBinding = preToolResult.ruleId
+    retainedReadBinding = preToolResult.ruleId && !codingCliApproval
       ? owner?.retainedReadBinding?.(call.name, call.args, preToolResult.ruleId)
       : undefined;
     if (ownerRouteChanged()) return blocked;
@@ -669,6 +690,7 @@ export async function dispatchSecurityEnforcedToolCall(
           check.result.ruleId === preToolResult.ruleId);
       if (
         !permits || activity.aborted ||
+        (codingCliApproval && check.currentTaint !== currentTaint) ||
         assessBumpersForToolCall(currentContext, config, call) !== null ||
         config.planManager?.isToolBlocked(sessionKey, call.name, call.args) ||
         (owner?.scopeForCall && !isDeepStrictEqual(
@@ -821,7 +843,7 @@ export async function dispatchSecurityEnforcedToolCall(
           call.name === "create_skill" ||
           (call.name === "mcp_manage" &&
             call.args.action === "refresh_tools") ||
-          (approval && (chatGoalMutation(call.name, call.args) === "confirm" ||
+          (approval && (codingCliApproval || chatGoalMutation(call.name, call.args) === "confirm" ||
             call.name === sentinelPlannerFindingToolName ||
             call.name === sentinelScopeRuleToolName ||
             call.name === sentinelIncidentRecommendationToolName)))
@@ -843,6 +865,8 @@ export async function dispatchSecurityEnforcedToolCall(
               (approval && result.action === "REQUIRE_APPROVAL" &&
                 result.ruleId === preToolResult.ruleId);
             return !!allowed && !signal?.aborted &&
+              (!codingCliApproval ||
+                (config.getSessionTaint?.() ?? session.taint) === currentTaint) &&
               !assessBumpersForToolCall(fresh.ctx, config, call) &&
               !config.planManager?.isToolBlocked(
                 sessionKey,

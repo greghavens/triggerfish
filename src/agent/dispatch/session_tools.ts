@@ -7,6 +7,7 @@ import { captureOwnerSocket } from "../../core/owner_socket.ts";
 import { needsBrowserProfileAuthority } from "../../core/security/browser_preferences.ts";
 import { prepareWorkspaceBrowserFiles } from "./browser_file_transfer.ts";
 import { allowsSourceBoundCall } from "./source_bound_turn.ts";
+import { isCodingCliAgent } from "../../core/coding_cli_selection.ts";
 import type {
   McpToolTarget,
   SentinelWebCaptureMetadata,
@@ -237,6 +238,7 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
                   ...context,
                   signal,
                   preserveExactArguments: !!digest || isTerminalTool(tool) ||
+                    (tool === "subagent" && isCodingCliAgent(input.agent)) ||
                     needsBrowserProfileAuthority(tool) ||
                     tool === "browser_upload" ||
                     (tool === "browser_drop" &&
