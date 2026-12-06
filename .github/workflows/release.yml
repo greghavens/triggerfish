@@ -25,7 +25,7 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             output: triggerfish-linux-x64
             desktop: triggerfish-tidepool-linux-x64
-            runner: ubuntu-latest
+            runner: ubuntu-24.04
           - target: aarch64-unknown-linux-gnu
             output: triggerfish-linux-arm64
             desktop: triggerfish-tidepool-linux-arm64
