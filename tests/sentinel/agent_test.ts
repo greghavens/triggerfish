@@ -35,6 +35,7 @@ import {
   startSentinelAssessment,
   updateSentinelAssessmentGoal,
 } from "../../src/sentinel/assessment_store.ts";
+import { openSentinelPentestStore } from "../../src/sentinel/pentest.ts";
 
 import { sentinelAlertsPath } from "../../src/sentinel/paths.ts";
 import {
@@ -2946,6 +2947,129 @@ Deno.test("interactive review dispatches read-only case checks before an assessm
       { tool: "sentinel_case_hints", outcome: "returned" },
     ]);
     assertEquals(responses(events).at(-1)?.text, "No snapshot is published yet.");
+    agent.clear();
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("interactive review starts an assessment and queues a pentest", async () => {
+  const root = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(root);
+  try {
+    await Deno.mkdir(dirname(path), { recursive: true });
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({
+        version: 1,
+        nodes: [{
+          id: "gateway",
+          kind: "asset",
+          label: "Triggerfish Gateway",
+        }],
+        edges: [],
+      }),
+    );
+    let calls = 0;
+    let offered = "";
+    let receipt = "";
+    const agent = createSentinelAgent({
+      interactiveCaseId: "main",
+      snapshotPath: path,
+      allowModelAccess: true,
+      hookRunner: allowHooks,
+      providerRegistry: registryWith((messages, tools) => {
+        if (++calls === 1) {
+          offered = JSON.stringify(tools);
+          return Promise.resolve(complete("", [
+            toolCall("pentest", "sentinel_start_pentest", {
+              goal: "Assess the Triggerfish cloud gateway",
+              objective: "Probe the gateway for exposed HTTP services",
+              targetId: "gateway",
+            }),
+          ]));
+        }
+        receipt = String(
+          messages.filter(({ role }) => role === "tool").at(-1)?.content ?? "",
+        );
+        return Promise.resolve(
+          complete("Started the assessment and queued the pentest."),
+        );
+      }),
+    });
+    const events: ChatEvent[] = [];
+    await agent.execute(
+      "Execute a live pentest against the Triggerfish cloud gateway.",
+      (event) => events.push(event),
+    );
+    assertStringIncludes(offered, '"sentinel_start_pentest"');
+    const payload = JSON.parse(receipt);
+    assertEquals(payload.started, true);
+    assertEquals(payload.assessment.caseId, "main");
+    assert(typeof payload.assessment.runId === "string");
+    assert(payload.assessment.revision >= 1);
+    assertEquals(payload.intent.targetId, "gateway");
+    assertEquals(payload.intent.text, "Probe the gateway for exposed HTTP services");
+    assertEquals(payload.intent.status, "open");
+    const state = readSentinelAssessment(path);
+    assertEquals(state?.active, true);
+    assertEquals(state?.plan.runId, payload.assessment.runId);
+    const store = openSentinelPentestStore(path);
+    const intents = store.listIntents("main", payload.assessment.runId);
+    assertEquals(intents.length, 1);
+    assertEquals(intents[0].id, payload.intent.id);
+    assertEquals(
+      responses(events).at(-1)?.text,
+      "Started the assessment and queued the pentest.",
+    );
+    agent.clear();
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("interactive review queues a pentest before a snapshot exists", async () => {
+  const root = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(root);
+  try {
+    let calls = 0;
+    let receipt = "";
+    const agent = createSentinelAgent({
+      interactiveCaseId: "main",
+      snapshotPath: path,
+      allowModelAccess: true,
+      hookRunner: allowHooks,
+      providerRegistry: registryWith((messages) => {
+        if (++calls === 1) {
+          return Promise.resolve(complete("", [
+            toolCall("pentest", "sentinel_start_pentest", {
+              goal: "Assess the Triggerfish cloud gateway",
+              objective: "Probe the gateway for exposed HTTP services",
+              targetId: "gateway",
+            }),
+          ]));
+        }
+        receipt = String(
+          messages.filter(({ role }) => role === "tool").at(-1)?.content ?? "",
+        );
+        return Promise.resolve(complete("Assessment started."));
+      }),
+    });
+    await agent.execute(
+      "Execute a live pentest against the Triggerfish cloud gateway.",
+      () => {},
+    );
+    const payload = JSON.parse(receipt);
+    assertEquals(payload.started, true);
+    assertEquals(payload.assessment.caseId, "main");
+    assertEquals(payload.intent.targetId, "gateway");
+    assertStringIncludes(
+      payload.warning,
+      "not in the published case snapshot",
+    );
+    const state = readSentinelAssessment(path);
+    assertEquals(state?.active, true);
+    assertEquals(state?.plan.runId, payload.assessment.runId);
     agent.clear();
   } finally {
     await Deno.remove(root, { recursive: true });
