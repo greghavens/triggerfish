@@ -9,8 +9,25 @@
     getActiveSection,
     getSectionData,
     getLoading,
+    getHonestyReviewError,
+    getHonestyReviewPending,
     requestSection,
+    setHonestyReview,
   } from "../../lib/stores/settings.svelte.js";
+  import { isConnected } from "../../lib/stores/websocket.svelte.js";
+
+  const reviewSetting = $derived(
+    getActiveSection() === "general" ? getSectionData()?.honestyReviewEnabled : undefined,
+  );
+  const reviewUnavailable = $derived(getHonestyReviewPending() || !isConnected());
+
+  function changeHonestyReview(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const enabled = input.checked;
+    input.checked = reviewSetting === true;
+    if (!reviewUnavailable) setHonestyReview(enabled);
+  }
+
   onMount(() => {
     requestSection(getActiveSection());
   });
@@ -21,7 +38,9 @@
   <div class="settings-main">
     <div class="settings-header">
       <h1>{settingsLabels[getActiveSection()]}</h1>
-      {#if getActiveSection()!=="classification"}<span class="readonly-badge">Read Only</span>{/if}
+      {#if getActiveSection()!=="classification" && typeof reviewSetting !== "boolean"}
+        <span class="readonly-badge">Read Only</span>
+      {/if}
     </div>
     <div class="settings-body">
       {#if getLoading()}
@@ -31,7 +50,19 @@
       {:else if getSectionData()}
         {#if getActiveSection()==="classification" && getSectionData()?.editor}
           <ClassificationSources editor={getSectionData()!.editor as ClassificationEditor}/>
-        {:else}<SectionContent section={getActiveSection()} data={getSectionData()!} />{/if}
+        {:else}
+          {#if typeof reviewSetting === "boolean"}
+            <div class="review-setting" aria-busy={getHonestyReviewPending()}>
+              <label>
+                <input type="checkbox" role="switch" checked={reviewSetting}
+                  aria-disabled={reviewUnavailable} onchange={changeHonestyReview} />
+                Honesty review
+              </label>
+              {#if getHonestyReviewError()}<p role="alert">{getHonestyReviewError()}</p>{/if}
+            </div>
+          {/if}
+          <SectionContent section={getActiveSection()} data={getSectionData()!} />
+        {/if}
       {/if}
     </div>
   </div>
@@ -72,6 +103,31 @@
   .settings-body {
     flex: 1;
     overflow-y: auto;
+  }
+
+  .review-setting {
+    margin-inline: var(--space-4);
+    padding-block: var(--space-2);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .review-setting label {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-block-size: var(--control-height);
+    font-size: var(--text-control);
+  }
+
+  .review-setting input {
+    inline-size: var(--target-min);
+    block-size: var(--target-min);
+    accent-color: var(--accent);
+  }
+
+  .review-setting p {
+    color: var(--status-red);
+    font-size: var(--text-meta);
   }
 
   .loading {

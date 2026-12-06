@@ -9,6 +9,7 @@
   }
 
   let { section, data }: Props = $props();
+  const fields = $derived(Object.entries(data).filter(([key]) => key !== "honestyReviewEnabled"));
 
   const SAFE_FIELDS = new Set([
     "classification", "owner", "port", "webhook", "endpoint", "account",
@@ -56,7 +57,7 @@
   {#if section === "advanced"}
     <pre class="yaml-view">{toYaml(data)}</pre>
   {:else}
-    {#each Object.entries(data) as [key, value]}
+    {#each fields as [key, value]}
       <div class="field-group">
         <div class="field-label">{key}</div>
         <div class="field-value">
@@ -83,7 +84,7 @@
         </div>
       </div>
     {/each}
-    {#if Object.keys(data).length === 0}
+    {#if fields.length === 0 && typeof data.honestyReviewEnabled !== "boolean"}
       <div class="empty">No configuration data</div>
     {/if}
   {/if}

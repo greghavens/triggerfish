@@ -23,6 +23,7 @@ const SECTION_KEYS: Record<SettingsSection, string | string[]> = {
 export interface ConfigValidationResult {
   readonly valid: boolean;
   readonly errors: readonly ConfigFieldError[];
+  readonly honestyReviewEnabled?: boolean;
 }
 
 /** Per-field validation error. */

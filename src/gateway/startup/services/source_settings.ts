@@ -15,6 +15,9 @@ import type { TriggerFishConfig } from "../../../core/config_types.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import type { TidepoolConfigHandler } from "../../../tools/tidepool/host/host_config.ts";
 import { isDeepStrictEqual } from "node:util";
+import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
+
+const reviewPlugin = "jev-no-bullshit";
 
 export function editableSourceSettings(
   handler: TidepoolConfigHandler,
@@ -29,9 +32,51 @@ export function editableSourceSettings(
     if (!parsed.ok) throw Error(parsed.error);
     return parsed.value;
   }
+  async function updateHonestyReview(values: Record<string, unknown>) {
+    const enabled = values.honestyReviewEnabled;
+    if (!authenticatedChatEndpoint() || typeof enabled !== "boolean" || Object.keys(values).length !== 1) {
+      return {
+        valid: false,
+        errors: [{ field: "honestyReviewEnabled", message: "Could not save honesty review." }],
+      };
+    }
+    const raw = Deno.readTextFileSync(file);
+    const stored = read();
+    const plugins = stored.plugins as TriggerFishConfig["plugins"];
+    const next = {
+      ...plugins,
+      [reviewPlugin]: { ...plugins?.[reviewPlugin], enabled },
+    };
+    const saved = await writeConfigYaml(
+      file,
+      { ...stored, plugins: next },
+      () => !!authenticatedChatEndpoint() && Deno.readTextFileSync(file) === raw,
+    );
+    if (!saved.ok) {
+      return {
+        valid: false,
+        errors: [{ field: "honestyReviewEnabled", message: saved.error }],
+      };
+    }
+    // Active orchestrators read this shared setting at the start of a turn.
+    Object.assign(config, {
+      plugins: {
+        ...config.plugins,
+        [reviewPlugin]: { ...config.plugins?.[reviewPlugin], enabled },
+      },
+    });
+    return { valid: true, errors: [], honestyReviewEnabled: enabled };
+  }
+
   return {
     ...handler,
     async getSection(section) {
+      if (section === "general") {
+        const data = await handler.getSection(section);
+        return authenticatedChatEndpoint()
+          ? { ...data, honestyReviewEnabled: configuredReplyReviewer(config.plugins?.[reviewPlugin]) !== false }
+          : data;
+      }
       if (section !== "classification") return handler.getSection(section);
       if (!authenticatedChatEndpoint()) {
         throw Error("Owner connection required.");
@@ -47,6 +92,9 @@ export function editableSourceSettings(
       };
     },
     async updateSection(section, values) {
+      if (section === "general" && values && "honestyReviewEnabled" in values) {
+        return await updateHonestyReview(values);
+      }
       if (
         section !== "classification" || !authenticatedChatEndpoint()
       ) return handler.updateSection(section, values);

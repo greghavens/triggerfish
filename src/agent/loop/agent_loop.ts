@@ -100,10 +100,14 @@ export interface AgentLoopOptions {
 /** Build the agent loop context from options. */
 function buildAgentLoopContext(opts: AgentLoopOptions): AgentLoopContext {
   const resume = opts.resume;
+  const config = opts.state.config;
   return {
     ...opts,
     state: {
       ...opts.state,
+      config: typeof config.replyReviewer === "function"
+        ? { ...config, replyReviewer: config.replyReviewer() }
+        : config,
       sourceBoundTurn: new SourceBoundTurn(
         !!(opts.toolPersistence ||
           opts.beforeToolBatch || opts.onToolDispatchOutcome),
@@ -299,7 +303,7 @@ async function forceTextOnlyResponse(
       }
     }
     if (!deadline && !signal?.aborted) {
-      const feedback = await reviewReply(ctx, completion.content);
+      const feedback = await reviewReply(ctx, completion.content, completion);
       if (feedback) {
         addModelUsage(ctx.tokens, completion.usage);
         ctx.history.push({ role: "assistant", content: completion.content }, {

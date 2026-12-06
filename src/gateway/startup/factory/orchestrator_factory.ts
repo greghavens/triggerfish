@@ -712,7 +712,7 @@ export function createOrchestratorFactory(
             },
           }
           : infra.hookRunner,
-        replyReviewer: configuredReplyReviewer(config.plugins?.["jev-no-bullshit"]),
+        replyReviewer: () => configuredReplyReviewer(config.plugins?.["jev-no-bullshit"]),
         providerRegistry: chatWorker?.providerRegistry ?? ownerChat?.providerRegistry ?? subagentRegistry ??
           (eventRecipient?.profile
             ? withReviewedAgentModel(

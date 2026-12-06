@@ -138,7 +138,7 @@ export function buildChatSessionDynamicOptions(
       deps.triggersPrompt,
       ...(unconfiguredPrompt ? [unconfiguredPrompt] : []),
     ],
-    replyReviewer: configuredReplyReviewer(deps.config.plugins?.["jev-no-bullshit"]),
+    replyReviewer: () => configuredReplyReviewer(deps.config.plugins?.["jev-no-bullshit"]),
     ...(deps.streamingPref !== undefined
       ? { enableStreaming: deps.streamingPref === true }
       : {}),

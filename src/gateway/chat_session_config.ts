@@ -21,7 +21,7 @@ import type { PathClassifier } from "../core/security/path_classification.ts";
 import type { DomainClassifier } from "../core/types/domain.ts";
 import type { ToolFloorRegistry } from "../core/security/tool_floors.ts";
 import type { CompactorConfig } from "../agent/compactor/compactor.ts";
-import type { ActiveSkillContext } from "../agent/orchestrator/orchestrator_types.ts";
+import type { ActiveSkillContext, OrchestratorConfig } from "../agent/orchestrator/orchestrator_types.ts";
 import type { ChannelAdapter } from "../channels/types.ts";
 import type { PairingService } from "../channels/pairing.ts";
 import type { ToolDefinition, ToolExecutor } from "../core/types/tool.ts";
@@ -141,8 +141,9 @@ export interface ChatSessionConfig {
   readonly targetClassification?: ClassificationLevel;
   /** Plan manager for plan mode state tracking. */
   readonly planManager?: PlanManager;
+  /** Honesty reviewer selection for each new turn. */
+  readonly replyReviewer?: OrchestratorConfig["replyReviewer"];
   /** Enable streaming responses from the LLM provider. Default: true. */
-  readonly replyReviewer?: false | "bundled" | "installed";
   readonly enableStreaming?: boolean;
   /** Enable verbose logging of LLM responses to stderr. */
   readonly debug?: boolean;

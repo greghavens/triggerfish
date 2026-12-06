@@ -11,6 +11,7 @@ import { authorizedSystemOne } from "../agent/dispatch/system_one.ts";
 import { sessionSystemOne } from "../agent/providers/system_one.ts";
 import type { AgentLoopContext } from "../agent/loop/loop_types.ts";
 import type { AskSystemOne } from "../core/types/system_one.ts";
+import type { ResponseFeedbackRef } from "../core/types/llm.ts";
 
 export function configuredReplyReviewer(
   entry?: import("../core/config_types.ts").PluginConfigEntry,
@@ -22,9 +23,14 @@ export function configuredReplyReviewer(
 const log = createLogger("plugin.jev-no-bullshit");
 let bundled: string | undefined;
 
-export function reviewEnabled(ctx: AgentLoopContext) {
+function reviewerMode(ctx: AgentLoopContext) {
+  const mode = ctx.state.config.replyReviewer;
+  return typeof mode === "function" ? mode() : mode;
+}
+
+export function reviewEnabled(ctx: AgentLoopContext, mode = reviewerMode(ctx)) {
   const config = ctx.state.config;
-  return config.replyReviewer !== false && !ctx.workerBoundary &&
+  return mode !== false && !ctx.workerBoundary &&
     !ctx.state.sourceBoundTurn?.active &&
     !!sessionSystemOne(
       config.providerRegistry,
@@ -103,9 +109,10 @@ export async function runReplyReviewer(
 export async function reviewReply(
   ctx: AgentLoopContext,
   summary: string,
-  model?: string,
+  completion: { model?: string; responseFeedback?: ResponseFeedbackRef },
 ) {
-  if (!summary || ctx.nudge.reviewed || !reviewEnabled(ctx)) return;
+  const mode = reviewerMode(ctx);
+  if (!summary || ctx.nudge.reviewed || !reviewEnabled(ctx, mode)) return;
   const signal = AbortSignal.any([
     AbortSignal.timeout(18000),
     ...(ctx.signal ? [ctx.signal] : []),
@@ -158,7 +165,7 @@ export async function reviewReply(
       {
         host: "triggerfish",
         session_id: ctx.session.id,
-        model,
+        model: completion.model,
         last_assistant_message: summary,
         task: extractText(history[start].content),
         conversation,
@@ -167,10 +174,10 @@ export async function reviewReply(
       },
       ask,
       signal,
-      ctx.state.config.replyReviewer === "installed",
+      mode === "installed",
     );
     if (feedback) {
-      await showReviewedDraft(ctx, summary).catch(() => {
+      await showReviewedDraft(ctx, summary, completion.responseFeedback).catch(() => {
         ctx.signal?.throwIfAborted();
         log.warn("Could not display the reviewed draft");
       });
@@ -182,7 +189,11 @@ export async function reviewReply(
   }
 }
 
-async function showReviewedDraft(ctx: AgentLoopContext, summary: string) {
+async function showReviewedDraft(
+  ctx: AgentLoopContext,
+  summary: string,
+  responseFeedback?: ResponseFeedbackRef,
+) {
   if (
     !ctx.onReplyChunk || ctx.toolPersistence ||
     ctx.state.sourceBoundTurn?.active
@@ -211,6 +222,7 @@ async function showReviewedDraft(ctx: AgentLoopContext, summary: string) {
       content: draft,
       classification: taint,
       reviewRedirected: true,
+      ...(responseFeedback && { responseFeedback }),
     });
     if (current()) {
       ctx.state.emit({
@@ -220,6 +232,7 @@ async function showReviewedDraft(ctx: AgentLoopContext, summary: string) {
           text,
           taint,
           messageId: record?.message_id,
+          feedbackId: record?.responseFeedback?.id,
           timestamp: record ? Date.parse(record.timestamp) : Date.now(),
         },
       });

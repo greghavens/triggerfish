@@ -56,6 +56,7 @@ interface IterationData {
     publishBufferedChunks?: boolean;
     provider?: string;
     model?: string;
+    responseFeedback?: import("../../core/types/llm.ts").ResponseFeedbackRef;
   };
   readonly tools: readonly ToolDefinition[];
   readonly iteration: number;
@@ -223,7 +224,7 @@ async function handleNoToolCallsIteration(
     }
   }
 
-  const feedback = await reviewReply(ctx, finalText, iter.completion.model);
+  const feedback = await reviewReply(ctx, finalText, iter.completion);
   if (feedback) {
     ctx.history.push({ role: "assistant", content: finalText }, {
       role: "user",

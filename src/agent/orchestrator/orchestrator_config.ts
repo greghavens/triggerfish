@@ -37,9 +37,12 @@ export const MAX_TOOL_ITERATIONS = 25;
 /** Iteration at which the LLM is warned to wrap up. */
 export const SOFT_LIMIT_ITERATIONS = 20;
 
+type ReplyReviewerMode = false | "bundled" | "installed";
+
 /** Configuration for creating an orchestrator. */
 export interface OrchestratorConfig {
-  readonly replyReviewer?: false | "bundled" | "installed";
+  /** Honesty reviewer mode or live setting to resolve at the start of each turn. */
+  readonly replyReviewer?: ReplyReviewerMode | (() => ReplyReviewerMode);
   readonly hookRunner: HookRunner;
   readonly toolApprovalContext?: ToolApprovalContext;
   readonly providerRegistry: LlmProviderRegistry;
