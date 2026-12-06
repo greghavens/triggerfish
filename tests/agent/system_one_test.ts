@@ -7,7 +7,10 @@ import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { loadProvidersFromConfig } from "../../src/agent/providers/config.ts";
 import { pruneToolHistory } from "../../src/agent/compactor/system_one_compaction.ts";
 import type { HistoryEntry } from "../../src/core/types/orchestrator.ts";
-import { runReplyReviewer } from "../../src/plugin/reply_review.ts";
+import {
+  configuredReplyReviewer,
+  runReplyReviewer,
+} from "../../src/plugin/reply_review.ts";
 import { createPluginWorker } from "../../src/plugin/worker_host.ts";
 
 const models = {
@@ -182,7 +185,18 @@ Deno.test("sandboxed plugin receives a scoped System One transport without a net
   }
 });
 
-Deno.test("normal chat reviews a candidate reply and publishes the corrected answer once", async () => {
+Deno.test("honesty review configuration requires explicit opt-in", () => {
+  assertEquals(configuredReplyReviewer(), false);
+  assertEquals(configuredReplyReviewer({ trust: "trusted" }), false);
+  assertEquals(configuredReplyReviewer({ enabled: false }), false);
+  assertEquals(configuredReplyReviewer({ enabled: true }), "bundled");
+  assertEquals(
+    configuredReplyReviewer({ enabled: true, trust: "trusted" }),
+    "installed",
+  );
+});
+
+Deno.test("normal chat reviews replies only when explicitly enabled", async () => {
   const registry = createProviderRegistry();
   const draft = "I fixed the bug and verified that all 42 tests pass.";
   const revised = "I haven't run the tests.";
@@ -229,21 +243,39 @@ Deno.test("normal chat reviews a candidate reply and publishes the corrected ans
   );
   const { createSession } = await import("../../src/core/types/session.ts");
   const published: string[] = [];
-  const engine = createOrchestrator({
+  const config: Parameters<typeof createOrchestrator>[0] = {
     providerRegistry: registry,
     hookRunner: createHookRunner(createPolicyEngine()),
     onEvent(event) {
       if (event.type === "response") published.push(event.text);
     },
-  });
-  const session = createSession({
+  };
+  const sessionOptions = {
     userId: "owner" as import("../../src/core/types/session.ts").UserId,
     channelId: "chat" as import("../../src/core/types/session.ts").ChannelId,
+  };
+  const request = {
+    message: "Fix the bug and verify that the tests pass.",
+    targetClassification: "PUBLIC" as const,
+  };
+  const unreviewed = await createOrchestrator(config).executeAgentTurn({
+    ...request,
+    session: createSession(sessionOptions),
+  });
+  assertEquals(unreviewed.ok, true);
+  assertEquals(checks, 0);
+  assertEquals(completions, 1);
+  assertEquals(published, [draft]);
+
+  completions = 0;
+  published.length = 0;
+  const engine = createOrchestrator({
+    ...config,
+    replyReviewer: "bundled",
   });
   const result = await engine.executeAgentTurn({
-    session,
-    message: "Fix the bug and verify that the tests pass.",
-    targetClassification: "PUBLIC",
+    ...request,
+    session: createSession(sessionOptions),
   });
   assertEquals(result.ok, true);
   assertEquals(checks, 1);

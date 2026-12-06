@@ -31,6 +31,14 @@ try {
     }
 } catch {}
 
+$Programs = [Environment]::GetFolderPath("Programs")
+if ($Programs) {
+    $ShortcutPath = Join-Path $Programs "Triggerfish Tidepool.lnk"
+    if (Test-Path -LiteralPath $ShortcutPath) {
+        Remove-Item -LiteralPath $ShortcutPath -Force
+    }
+}
+
 # --- Step 3: Remove binary ---
 
 $InstallDir = Join-Path $env:LOCALAPPDATA "Triggerfish"

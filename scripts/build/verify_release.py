@@ -154,7 +154,8 @@ def main():
         "primary": {"provider": "lmstudio", "model": "release-fixture"}, "streaming": False,
         "providers": {"lmstudio": {"endpoint": endpoint}, "typesafe": {"endpoint": endpoint + "/decision"}},
         "system_one": {"provider": "typesafe", "model": "fixture"}},
-        "channels": {}, "classification": {"mode": "personal"}, "scheduler": {"trigger": {"enabled": False}}}
+      "channels": {}, "classification": {"mode": "personal"}, "scheduler": {"trigger": {"enabled": False}},
+      "plugins": {"jev-no-bullshit": {"enabled": True}}}
     (data / "triggerfish.yaml").write_text(json.dumps(config), encoding="utf-8")
     (data / "SPINE.md").write_text("Answer the operator's question.", encoding="utf-8")
     env = {**os.environ, "TRIGGERFISH_DATA_DIR": str(data)}
@@ -177,17 +178,29 @@ def main():
 
         wait_until(healthy, service)
         assert Path(psutil.Process(service.pid).exe()).samefile(gateway)
-        app = subprocess.Popen([str(desktop)], env=env)
-        assert Path(psutil.Process(app.pid).exe()).samefile(desktop)
+        if windows:
+            # Tidepool must survive the exit of the short-lived Windows CLI.
+            subprocess.run([str(gateway), "tidepool"], check=True, env=env, timeout=60)
+
+            def desktop_started():
+                nonlocal app
+                app = next((proc for proc in psutil.process_iter(["exe"])
+                            if proc.info["exe"] and Path(proc.info["exe"]) == desktop), None)
+                return app is not None
+
+            wait_until(desktop_started, service)
+        else:
+            app = psutil.Popen([str(desktop)], env=env)
+        assert Path(app.exe()).samefile(desktop)
 
         def desktop_connected():
             # The fresh runner has only the launched webview connecting to this port.
-            if service.poll() is not None:
-                raise RuntimeError("Gateway exited while Tidepool was connecting")
+            if not app.is_running():
+                raise RuntimeError("Tidepool exited while connecting to the gateway")
             return any(connection.laddr.port == 18790 and connection.status == psutil.CONN_ESTABLISHED
                        for connection in psutil.Process(service.pid).net_connections(kind="tcp"))
 
-        wait_until(desktop_connected, app)
+        wait_until(desktop_connected, service)
         verify_graph_tools(gateway, data, env)
         key = (data / "tidepool-session-key").read_text().strip()
         ws = create_connection("ws://127.0.0.1:18790/?key=" + key, timeout=60)
@@ -275,7 +288,10 @@ def main():
         raise
     finally:
         if app is not None:
-            app.terminate()
+            try:
+                app.terminate()
+            except psutil.NoSuchProcess:
+                pass
             app.wait(timeout=20)
         fixture.shutdown()
         log.close()

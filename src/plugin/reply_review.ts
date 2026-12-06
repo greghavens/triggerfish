@@ -16,8 +16,8 @@ import type { ResponseFeedbackRef } from "../core/types/llm.ts";
 export function configuredReplyReviewer(
   entry?: import("../core/config_types.ts").PluginConfigEntry,
 ): false | "bundled" | "installed" {
-  if (entry?.enabled === false) return false;
-  return entry?.enabled && entry.trust === "trusted" ? "installed" : "bundled";
+  if (entry?.enabled !== true) return false;
+  return entry.trust === "trusted" ? "installed" : "bundled";
 }
 
 const log = createLogger("plugin.jev-no-bullshit");
@@ -30,7 +30,7 @@ function reviewerMode(ctx: AgentLoopContext) {
 
 export function reviewEnabled(ctx: AgentLoopContext, mode = reviewerMode(ctx)) {
   const config = ctx.state.config;
-  return mode !== false && !ctx.workerBoundary &&
+  return !!mode && !ctx.workerBoundary &&
     !ctx.state.sourceBoundTurn?.active &&
     !!sessionSystemOne(
       config.providerRegistry,

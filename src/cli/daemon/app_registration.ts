@@ -315,7 +315,7 @@ function buildWindowsShortcutScript(binaryPath: string): string {
   const escapedPath = binaryPath.replace(/'/g, "''");
   return [
     `$ws = New-Object -ComObject WScript.Shell`,
-    `$startMenu = [System.IO.Path]::Combine($env:APPDATA, 'Microsoft\\Windows\\Start Menu\\Programs')`,
+    `$startMenu = [Environment]::GetFolderPath('Programs', 'Create')`,
     `$shortcut = $ws.CreateShortcut("$startMenu\\Triggerfish Tidepool.lnk")`,
     `$shortcut.TargetPath = '${escapedPath}'`,
     `$shortcut.Description = 'Triggerfish AI Agent - Tidepool UI'`,
@@ -326,8 +326,8 @@ function buildWindowsShortcutScript(binaryPath: string): string {
 /** Remove the Windows Start Menu shortcut. */
 async function unregisterWindowsApp(): Promise<AppRegistrationResult> {
   const script = [
-    `$startMenu = [System.IO.Path]::Combine($env:APPDATA, 'Microsoft\\Windows\\Start Menu\\Programs')`,
-    `Remove-Item "$startMenu\\Triggerfish Tidepool.lnk" -Force -ErrorAction SilentlyContinue`,
+    `$startMenu = [Environment]::GetFolderPath('Programs')`,
+    `if ($startMenu) { Remove-Item -LiteralPath "$startMenu\\Triggerfish Tidepool.lnk" -Force -ErrorAction SilentlyContinue }`,
   ].join("; ");
 
   await runCommand("powershell", [

@@ -126,11 +126,22 @@ try {
 }
 
 $InstallPath = Join-Path $InstallDir "${InstallName}.exe"
+$DesktopInstallPath = Join-Path $InstallDir "triggerfish-tidepool.exe"
 Copy-Item -Path $BinaryPath -Destination $InstallPath -Force
-Copy-Item $DesktopPath (Join-Path $InstallDir "triggerfish-tidepool.exe") -Force
+Copy-Item -Path $DesktopPath -Destination $DesktopInstallPath -Force
 Remove-Item -Recurse -Force $TempDir
 
 Write-Host "[ok] Installed to $InstallPath" -ForegroundColor Green
+
+try {
+    $Programs = [Environment]::GetFolderPath("Programs", "Create")
+    $Shell = New-Object -ComObject WScript.Shell
+    $Shortcut = $Shell.CreateShortcut((Join-Path $Programs "Triggerfish Tidepool.lnk"))
+    $Shortcut.TargetPath = (Get-Item -LiteralPath $DesktopInstallPath).FullName
+    $Shortcut.Save()
+} catch {
+    Write-Warning "Could not create the Triggerfish Tidepool Start Menu shortcut: $_"
+}
 
 # Add to PATH if not already present
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")

@@ -122,6 +122,8 @@ function spawnNativeTidepool(binaryPath: string): void {
   }
 
   const command = new Deno.Command(binaryPath, {
+    // Windows kills non-detached children when the CLI's job closes.
+    detached: Deno.build.os === "windows",
     stdin: "null",
     stdout: "null",
     stderr: "null",

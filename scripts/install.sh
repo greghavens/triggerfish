@@ -120,6 +120,30 @@ echo "[ok] Installed to ${INSTALL_DIR}/${INSTALL_NAME}"
 TAURI_BINARY_NAME="triggerfish-tidepool-${PLATFORM}-${ARCH_SUFFIX}"
 TAURI_INSTALLED=""
 
+install_macos_tidepool_app() {
+  local app="${HOME}/Applications/Triggerfish Tidepool.app"
+  mkdir -p "${app}/Contents/MacOS" || return 1
+  cat > "${app}/Contents/Info.plist" <<'PLIST' || return 1
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Triggerfish Tidepool</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.triggerfish.tidepool</string>
+  <key>CFBundleExecutable</key>
+  <string>triggerfish-tidepool</string>
+  <key>CFBundleVersion</key>
+  <string>0.1.0</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+</dict>
+</plist>
+PLIST
+  ln -sfn "${INSTALL_DIR}/triggerfish-tidepool" "${app}/Contents/MacOS/triggerfish-tidepool"
+}
+
 install_tauri_binary() {
   echo ""
   echo "Installing Tidepool native UI..."
@@ -194,6 +218,12 @@ install_linux_webkit_deps() {
 }
 
 install_tauri_binary
+
+if [ "${PLATFORM}" = "macos" ] && [ "${TAURI_INSTALLED}" = "true" ]; then
+  if ! install_macos_tidepool_app; then
+    echo "[warn] Could not create the Triggerfish Tidepool app in ~/Applications"
+  fi
+fi
 
 # Save original PATH before modifying, so persistent PATH check is accurate
 ORIGINAL_PATH="${PATH}"

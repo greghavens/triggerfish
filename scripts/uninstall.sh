@@ -40,6 +40,13 @@ if [ -f "${LAUNCHD_PLIST}" ]; then
   echo "[ok] Launchd service removed"
 fi
 
+if [ "$(uname -s)" = "Darwin" ]; then
+  TIDEPOOL_APP="${HOME}/Applications/Triggerfish Tidepool.app"
+  if [ -L "${TIDEPOOL_APP}/Contents/MacOS/triggerfish-tidepool" ]; then
+    rm -rf "${TIDEPOOL_APP}"
+  fi
+fi
+
 # --- Step 4: Remove binary ---
 
 for BIN_DIR in /usr/local/bin "${HOME}/.local/bin"; do
