@@ -1,10 +1,15 @@
 /** Serialize archive publication and audit across gateway processes. */
 import { dirname, join } from "@std/path";
+import {
+  isTrustedWindowsDirectory,
+  isTrustedWindowsFile,
+} from "./windows_acl.ts";
 
 export function assertOperatorSourceDirectoryInfo(info: Deno.FileInfo): void {
   if (
     !info.isDirectory || info.isSymlink ||
-    (info.mode !== null && (info.mode & 0o022) !== 0)
+    (Deno.build.os !== "windows" && info.mode !== null &&
+      (info.mode & 0o022) !== 0)
   ) {
     throw new Error(
       "Sentinel source archive must be an operator-controlled directory",
@@ -17,6 +22,9 @@ export async function operatorSourceDirectoryExists(
 ): Promise<boolean> {
   try {
     assertOperatorSourceDirectoryInfo(await Deno.lstat(path));
+    if (Deno.build.os === "windows" && !isTrustedWindowsDirectory(path)) {
+      return false;
+    }
     return true;
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) return false;
@@ -27,7 +35,8 @@ export async function operatorSourceDirectoryExists(
 export function assertOperatorSourceSnapshotInfo(info: Deno.FileInfo): void {
   if (
     !info.isFile || info.isSymlink || (info.nlink ?? 1) !== 1 ||
-    (info.mode !== null && (info.mode & 0o022) !== 0)
+    (Deno.build.os !== "windows" && info.mode !== null &&
+      (info.mode & 0o022) !== 0)
   ) {
     throw new Error(
       "Sentinel source snapshot must be an operator-controlled regular file",
@@ -39,6 +48,11 @@ export async function assertOperatorSourceSnapshot(
   path: string,
 ): Promise<void> {
   assertOperatorSourceSnapshotInfo(await Deno.lstat(path));
+  if (Deno.build.os === "windows" && !isTrustedWindowsFile(path)) {
+    throw new Error(
+      "Sentinel source snapshot must be an operator-controlled regular file",
+    );
+  }
 }
 
 export async function withSentinelSourceSnapshotLock<T>(

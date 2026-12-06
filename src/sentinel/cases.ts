@@ -1,6 +1,7 @@
 /** Resolve named Sentinel data paths under an operator-owned directory. */
 
 import { basename, dirname, join, resolve } from "@std/path";
+import { isTrustedWindowsDirectory } from "./windows_acl.ts";
 import { sentinelSnapshotPath } from "./paths.ts";
 
 const MAX_DIRECTORY_ENTRIES = 1024;
@@ -22,15 +23,16 @@ function statIfPresent(path: string): Deno.FileInfo | undefined {
   }
 }
 
-function isOperatorDirectory(info: Deno.FileInfo): boolean {
-  return info.isDirectory && !info.isSymlink &&
-    (info.mode === null || (info.mode & 0o022) === 0);
+function isOperatorDirectory(path: string, info: Deno.FileInfo): boolean {
+  if (!info.isDirectory || info.isSymlink) return false;
+  if (Deno.build.os === "windows") return isTrustedWindowsDirectory(path);
+  return info.mode === null || (info.mode & 0o022) === 0;
 }
 
 function assertOperatorDirectory(path: string): boolean {
   const info = statIfPresent(path);
   if (!info) return false;
-  if (!isOperatorDirectory(info)) {
+  if (!isOperatorDirectory(path, info)) {
     throw new Error(
       "Sentinel named case requires an operator-controlled directory",
     );
@@ -104,7 +106,11 @@ export function listSentinelCaseIds(baseDir: string): string[] {
         continue;
       }
       const directory = statIfPresent(join(root, entry.name));
-      if (!directory || !isOperatorDirectory(directory)) continue;
+      if (
+        !directory || !isOperatorDirectory(join(root, entry.name), directory)
+      ) {
+        continue;
+      }
       if (found.length >= MAX_SENTINEL_NAMED_CASES) {
         throw new Error("Sentinel named case limit exceeded");
       }
