@@ -1780,6 +1780,7 @@ digest-addressed evidence record, and spends from a case-run request budget.
 | `sentinel_cloud_check` | Read one AWS, GCP, or Azure metadata endpoint from the gateway host. |
 | `sentinel_identity_check` | Query LDAP root DSE, an LDAP bind, an SMB null session, or a Kerberos KDC. |
 | `sentinel_email_posture` | Read SPF, DKIM, DMARC, SMTP banner, relay, and VRFY behavior. |
+| `sentinel_plugin_call` | Run one enabled framework plugin tool under the exact assignment. |
 
 Each tool has a capability tier: `observe`, `active-safe`, `state-changing`,
 `credential`, or `destructive`. New case runs allow `observe` and
@@ -1797,6 +1798,16 @@ with at most four concurrent active operations. Adjust these constants in
 Run one active tool directly with `operator_runs` `action: "attack_tool"`, the
 exact tool name, a published target asset ID, the tool arguments, and a request
 UUID. It still checks the case-run tier grant and budget.
+
+`sentinel_plugin_call` bridges enabled framework plugins into an assessment. It
+accepts the exact namespaced plugin tool name and its arguments. The adapter
+checks the plugin's classification, declared endpoints against the assigned
+host, the case-run tier grant, the request budget, and the abort signal, then
+stores the exact result as a `plugin` attack evidence record. The plugin still
+runs through its normal trusted or sandboxed executor. Operator approval for the
+`state-changing` tier is required because a plugin may change state. See
+[Sentinel attack plugins](/sentinel-attack-plugins) for the core-versus-plugin
+boundary and the current engine plugins.
 
 Attack evidence is stored in `sentinel-attack-evidence.json` with exact bodies
 under `sentinel-attack-blobs/`. List or read it with `operator_runs` `action:

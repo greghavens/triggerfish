@@ -293,6 +293,7 @@ export function buildMainChatSession(
           toolInfra.state.activeConfirmPrompt)(request),
       webContainmentConfigured:
         bootstrap.config.web?.domains?.sentinel_containment === true,
+      pluginRegistry: toolInfra.pluginRegistry,
       liveModelRoutes: liveRouteAllowlist
         ? liveProviderRouteSettings(
           toolInfra.registry,
@@ -771,6 +772,7 @@ export async function startServicesAndChannels(
             ),
           }),
         hookRunner: toolInfra.hookRunner,
+        pluginRegistry: toolInfra.pluginRegistry,
         snapshotPath: casePath,
         sharedInventoryBaseDir: bootstrap.baseDir,
         authorizeExecutionTracePayload: authorizeSentinelExecutionEvidence,

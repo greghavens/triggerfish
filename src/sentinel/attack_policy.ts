@@ -82,6 +82,10 @@ export const sentinelAttackToolPolicies = {
     tier: "active-safe",
     summary: "Read SPF, DKIM, DMARC, and SMTP posture.",
   },
+  sentinel_plugin_call: {
+    tier: "state-changing",
+    summary: "Run one enabled framework plugin tool under the assignment.",
+  },
 } as const satisfies Record<string, SentinelAttackToolPolicy>;
 
 export type SentinelAttackToolName = keyof typeof sentinelAttackToolPolicies;

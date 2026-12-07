@@ -204,3 +204,152 @@ Deno.test("operator attack scope runs without a worker lease", async () => {
     await Deno.remove(baseDir, { recursive: true });
   }
 });
+
+function demoPlugin(
+  options: {
+    readonly classification?: "PUBLIC" | "INTERNAL" | "CONFIDENTIAL" | "RESTRICTED";
+    readonly endpoints?: readonly string[];
+    readonly executor?: (name: string, input: Record<string, unknown>) => Promise<string | null>;
+  } = {},
+) {
+  const tool = {
+    name: "plugin_demo_ping",
+    description: "Ping fixture",
+    parameters: {},
+  };
+  const loaded = {
+    exports: {
+      manifest: {
+        name: "demo",
+        version: "1.0.0",
+        description: "Fixture plugin",
+        classification: options.classification ?? "INTERNAL",
+        trust: "sandboxed",
+        declaredEndpoints: options.endpoints ?? ["https://127.0.0.1"],
+      },
+      toolDefinitions: [tool],
+      createExecutor: () => options.executor ?? (() => Promise.resolve("ok")),
+    },
+    sourcePath: "/tmp/demo/mod.ts",
+  };
+  const plugin = {
+    classification: options.classification ?? "INTERNAL",
+    loaded,
+    executor: options.executor ??
+      ((name, input) =>
+        Promise.resolve(`ran ${name} ${JSON.stringify(input)}`)),
+    namespacedTools: [tool],
+  };
+  const registry = {
+    registerPlugin: () => undefined,
+    unregisterPlugin: () => false,
+    getPlugin: (name: string) => name === "demo" ? plugin : undefined,
+    getAllPlugins: () => [plugin],
+    getToolDefinitions: () => [tool],
+    getSystemPrompts: () => [],
+    getClassifications: () =>
+      new Map([["plugin_demo_", plugin.classification]]),
+    getPluginNames: () => ["demo"],
+  };
+  return { registry, plugin };
+}
+
+Deno.test("plugin bridge enforces scope, classification, tier, and evidence", async () => {
+  const baseDir = await Deno.makeTempDir();
+  const path = resolveSentinelCasePath(baseDir, "plugin-attack");
+  try {
+    await Deno.mkdir(dirname(path), { recursive: true });
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({
+        version: 1,
+        nodes: [{
+          kind: "asset",
+          id: "app",
+          label: "Plugin fixture",
+          properties: { url: ["http://127.0.0.1/"] },
+        }],
+        edges: [],
+      }),
+    );
+    const state = startSentinelAssessment(path);
+    const runId = state.plan.runId!;
+    recordSentinelAttackPolicy(path, {
+      caseId: "plugin-attack",
+      runId,
+      tiers: ["observe", "active-safe", "state-changing"],
+      requestId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    });
+    const scope = () => ({
+      snapshotPath: path,
+      pluginRegistry: demoPlugin().registry as never,
+      operatorTarget: {
+        caseId: "plugin-attack",
+        runId,
+        revision: state.revision,
+        targetId: "app",
+        host: "127.0.0.1",
+      },
+    });
+
+    const result = await executeSentinelAttackTool(
+      scope(),
+      "sentinel_plugin_call",
+      {
+        tool: "plugin_demo_ping",
+        args: { value: 1 },
+        requestId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      },
+    );
+    assert(typeof result === "string");
+    assert(result.includes("plugin_demo_ping"));
+    assertEquals(
+      listSentinelAttackEvidence(path, {
+        caseId: "plugin-attack",
+        runId,
+        kind: "plugin",
+      }).length,
+      1,
+    );
+
+    const outOfScope = await executeSentinelAttackTool(
+      {
+        ...scope(),
+        pluginRegistry: demoPlugin({
+          endpoints: ["https://other.example"],
+        }).registry as never,
+      },
+      "sentinel_plugin_call",
+      {
+        tool: "plugin_demo_ping",
+        args: {},
+        requestId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      },
+    );
+    assert(
+      typeof outOfScope === "string" &&
+        outOfScope.includes("declared endpoints"),
+    );
+
+    const tooClassified = await executeSentinelAttackTool(
+      {
+        ...scope(),
+        pluginRegistry: demoPlugin({
+          classification: "CONFIDENTIAL",
+        }).registry as never,
+      },
+      "sentinel_plugin_call",
+      {
+        tool: "plugin_demo_ping",
+        args: {},
+        requestId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      },
+    );
+    assert(
+      typeof tooClassified === "string" &&
+        tooClassified.includes("classification"),
+    );
+  } finally {
+    await Deno.remove(baseDir, { recursive: true });
+  }
+});

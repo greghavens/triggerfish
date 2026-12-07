@@ -327,6 +327,7 @@ import {
 } from "../core/image/content.ts";
 import type { SentinelOutputLanguage } from "../core/config_types.ts";
 import type { HookRunner } from "../core/policy/hooks/hooks.ts";
+import type { PluginRegistry } from "../plugin/registry.ts";
 import type { LlmProvider, LlmProviderRegistry, LlmUsage } from "../core/types/llm.ts";
 import type { HistoryEntry } from "../core/types/orchestrator.ts";
 import type {
@@ -482,6 +483,7 @@ export interface SentinelAgentOptions {
     prior: "PUBLIC" | "INTERNAL",
   ) => Promise<boolean>;
   readonly providerRegistry: LlmProviderRegistry;
+  readonly pluginRegistry?: PluginRegistry;
   readonly hookRunner: HookRunner;
   readonly snapshotPath: string;
   readonly snapshotOverride?: unknown;

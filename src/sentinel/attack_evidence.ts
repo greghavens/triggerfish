@@ -18,6 +18,7 @@ export const sentinelAttackEvidenceKinds = [
   "identity",
   "email",
   "oast",
+  "plugin",
   "comparison",
 ] as const;
 export type SentinelAttackEvidenceKind =

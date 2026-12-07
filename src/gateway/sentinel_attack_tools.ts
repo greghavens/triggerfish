@@ -2,6 +2,10 @@
 import { dirname } from "node:path";
 import type { ToolDefinition } from "../core/types/tool.ts";
 import { readSentinelAssessment } from "../sentinel/assessment_store.ts";
+import { canFlowTo } from "../core/types/classification.ts";
+import { decodePluginToolName } from "../plugin/namespace.ts";
+import type { PluginRegistry } from "../plugin/registry.ts";
+import { redactCredentialText } from "../core/logger/redactor.ts";
 import {
   attackTierGranted,
   isSentinelAttackTool,
@@ -462,6 +466,25 @@ export const sentinelAttackTools: readonly ToolDefinition[] = [
     },
   },
   {
+    name: "sentinel_plugin_call",
+    description:
+      "Run one enabled framework plugin tool under this exact assignment. The adapter checks the plugin classification, declared endpoints, tier grant, budget, and records the result as attack evidence. Requires the state-changing tier.",
+    parameters: {
+      tool: {
+        type: "string",
+        description:
+          "Exact namespaced plugin tool, such as plugin_masscan_scan",
+        required: true,
+      },
+      args: {
+        type: "object",
+        description: "Plugin tool arguments",
+      },
+      timeoutMs,
+      requestId,
+    },
+  },
+  {
     name: "sentinel_email_posture",
     description:
       "Read SPF, DKIM, DMARC, SMTP banner, relay, or VRFY behavior for the assigned domain or host.",
@@ -498,6 +521,25 @@ export const sentinelAttackTools: readonly ToolDefinition[] = [
 
 export function isSentinelAttackDefinition(name: string) {
   return sentinelAttackTools.some((tool) => tool.name === name);
+}
+
+function pluginEndpointAllows(
+  endpoints: readonly string[],
+  host: string,
+) {
+  if (!endpoints.length) return true;
+  return endpoints.some((endpoint) => {
+    try {
+      const parsed = new URL(
+        endpoint.includes("://") ? endpoint : `https://${endpoint}`,
+      );
+      return parsed.hostname === "*" ||
+        allowedHost(host, parsed.hostname) ||
+        allowedHost(parsed.hostname, host);
+    } catch {
+      return false;
+    }
+  });
 }
 
 const commandAllowlist = new Set([
@@ -542,6 +584,7 @@ export interface SentinelAttackTarget {
 
 export interface SentinelAttackScope extends Scope {
   readonly operatorTarget?: SentinelAttackTarget;
+  readonly pluginRegistry?: PluginRegistry;
 }
 
 interface AttackContext {
@@ -903,6 +946,42 @@ async function runCommand(
       SENTINEL_REVISION: String(context.revision),
     },
   });
+}
+
+async function runPluginExecutor(
+  executor: (name: string, input: Record<string, unknown>) => Promise<
+    string | null
+  >,
+  tool: string,
+  args: Record<string, unknown>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let abortHandler: (() => void) | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("plugin timeout")),
+        timeoutMs,
+      );
+    });
+    const aborted = signal
+      ? new Promise<never>((_, reject) => {
+        abortHandler = () => reject(signal.reason ?? new Error("aborted"));
+        if (signal.aborted) abortHandler();
+        else signal.addEventListener("abort", abortHandler, { once: true });
+      })
+      : undefined;
+    return await Promise.race([
+      executor(tool, args),
+      timeout,
+      ...(aborted ? [aborted] : []),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (abortHandler) signal?.removeEventListener("abort", abortHandler);
+  }
 }
 
 function commandBody(
@@ -1851,6 +1930,99 @@ export async function executeSentinelAttackTool(
         metadata: { check: selected as string },
       });
       return project(evidence, { check: selected, result });
+    }
+
+    if (name === "sentinel_plugin_call") {
+      const context = attackContext(scope, name, args, "state-changing");
+      if (typeof context === "string") return context;
+      const registry = scope.pluginRegistry;
+      if (!registry) {
+        return "Error: The framework plugin registry is unavailable.";
+      }
+      if (!text(args.tool, 256) || !text(args.requestId, 128)) {
+        return "Error: Supply the exact plugin tool and a request ID.";
+      }
+      const tool = args.tool;
+      const decoded = decodePluginToolName(tool, registry.getPluginNames());
+      const plugin = decoded && registry.getPlugin(decoded.pluginName);
+      if (
+        !decoded || !plugin ||
+        !plugin.namespacedTools.some((definition) => definition.name === tool)
+      ) {
+        return "Error: The exact plugin tool is not enabled.";
+      }
+      const classification = plugin.classification ?? "INTERNAL";
+      if (!canFlowTo(classification, "INTERNAL")) {
+        return "Error: The plugin classification cannot flow to this Sentinel session.";
+      }
+      const endpoints = plugin.loaded.exports.manifest.declaredEndpoints;
+      if (!pluginEndpointAllows(endpoints, context.host)) {
+        return "Error: The plugin's declared endpoints do not include the assigned asset.";
+      }
+      const pluginArgs = args.args === undefined
+        ? {}
+        : args.args && typeof args.args === "object" &&
+            !Array.isArray(args.args)
+        ? args.args as Record<string, unknown>
+        : undefined;
+      if (!pluginArgs) return "Error: The plugin arguments are invalid.";
+      const timeout = boundedInteger(args.timeoutMs, 100, 120_000, 30_000);
+      if (timeout === undefined) return;
+      const budget = spend(scope, context, name, 1);
+      if (budget) return budget;
+      let result: string | null;
+      try {
+        result = await withSentinelAttackConcurrency(
+          `${context.caseId}\n${context.runId}`,
+          signal,
+          () =>
+            runPluginExecutor(
+              plugin.executor,
+              decoded.toolName,
+              pluginArgs,
+              timeout,
+              signal,
+            ),
+        );
+      } catch {
+        return "Error: The plugin call failed or timed out.";
+      }
+      if (result === null) {
+        return "Error: The plugin did not handle the tool call.";
+      }
+      const safeResult = boundedBody(
+        redactCredentialText(result),
+        64 * 1024,
+      );
+      const evidence = saveEvidence(scope, context, {
+        kind: "plugin",
+        title: tool,
+        summary: `Plugin ${decoded.pluginName} ran ${decoded.toolName}.`,
+        body: JSON.stringify(
+          {
+            tool,
+            plugin: decoded.pluginName,
+            pluginTool: decoded.toolName,
+            classification,
+            declaredEndpoints: endpoints,
+            args: pluginArgs,
+            result: safeResult,
+          },
+          null,
+          2,
+        ),
+        requestId: args.requestId.toLowerCase(),
+        metadata: {
+          plugin: decoded.pluginName,
+          tool: decoded.toolName,
+          classification,
+        },
+      });
+      return project(evidence, {
+        plugin: decoded.pluginName,
+        tool: decoded.toolName,
+        result: boundedBody(safeResult, 8 * 1024),
+      });
     }
 
     if (name === "sentinel_email_posture") {

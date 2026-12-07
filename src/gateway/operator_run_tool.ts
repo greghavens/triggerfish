@@ -190,6 +190,7 @@ import {
   validSentinelAdmissionLimit,
 } from "./sentinel_admission_settings.ts";
 import type { SessionId } from "../core/types/session.ts";
+import type { PluginRegistry } from "../plugin/registry.ts";
 import { assignmentRecoveryKey } from "../core/durable_assignment.ts";
 import {
   AgentRecoveryStore,
@@ -3375,6 +3376,7 @@ export function createOperatorRunToolExecutor(options: {
   ) => Promise<boolean>;
 
   readonly webContainmentConfigured?: boolean;
+  readonly pluginRegistry?: PluginRegistry;
   readonly sentinelModelAccess?: boolean;
   readonly sentinelGatewayWorkerLimit?: number;
   readonly sentinelAdmission?: {
@@ -6133,6 +6135,7 @@ ${
         const result = await executeSentinelAttackTool(
           {
             snapshotPath: path,
+            pluginRegistry: options.pluginRegistry,
             operatorTarget: {
               caseId: ref.id,
               runId: state.plan.runId,
