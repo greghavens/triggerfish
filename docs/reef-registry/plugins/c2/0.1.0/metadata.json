@@ -1,0 +1,15 @@
+{
+  "name": "c2",
+  "version": "0.1.0",
+  "description": "HTTP beacon listener with queued tasking and result collection.",
+  "author": "triggerfish",
+  "classification": "INTERNAL",
+  "trust": "trusted",
+  "tags": [
+    "sentinel",
+    "c2",
+    "red-team"
+  ],
+  "declaredEndpoints": [],
+  "checksum": "18358c74fee8dbe23d4ae92ab1b7bcb59dc82fa814b4f2f3958b01de3889e891"
+}

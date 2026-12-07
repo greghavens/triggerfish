@@ -1,0 +1,17 @@
+{
+  "name": "masscan",
+  "version": "0.1.0",
+  "description": "Internet-scale TCP discovery through masscan or nmap.",
+  "author": "triggerfish",
+  "classification": "INTERNAL",
+  "trust": "trusted",
+  "tags": [
+    "sentinel",
+    "recon",
+    "scanning"
+  ],
+  "declaredEndpoints": [
+    "*"
+  ],
+  "checksum": "e70ab914993fd28464b9f2fddf1d54b511fe2f3f9f93f2dd58c127fa1da45a25"
+}

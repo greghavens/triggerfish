@@ -1,0 +1,15 @@
+{
+  "name": "persistence",
+  "version": "0.1.0",
+  "description": "Install and remove cron, systemd, launchd, or schtasks persistence.",
+  "author": "triggerfish",
+  "classification": "INTERNAL",
+  "trust": "trusted",
+  "tags": [
+    "sentinel",
+    "persistence",
+    "red-team"
+  ],
+  "declaredEndpoints": [],
+  "checksum": "ff72049e0e708ed839eb85616f797c00959b866768a6f7d7b1533d2ae60606ef"
+}

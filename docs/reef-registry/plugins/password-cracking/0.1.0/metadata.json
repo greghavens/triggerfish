@@ -1,0 +1,15 @@
+{
+  "name": "password-cracking",
+  "version": "0.1.0",
+  "description": "Hash identification plus hashcat and john cracking engines.",
+  "author": "triggerfish",
+  "classification": "INTERNAL",
+  "trust": "trusted",
+  "tags": [
+    "sentinel",
+    "credentials",
+    "cracking"
+  ],
+  "declaredEndpoints": [],
+  "checksum": "932051f87f0874a7c7c76caa7632baa1d5b6162e07f261da2f3da6d8cbb7d5b8"
+}
