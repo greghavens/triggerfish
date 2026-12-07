@@ -127,6 +127,7 @@ export interface ChatSessionDeps {
   readonly getWorkspacePath: () => string | null;
   /** Which external services are configured and have credentials. */
   readonly serviceAvailability: ServiceAvailability;
+  readonly pluginRegistry?: import("../../../plugin/mod.ts").PluginRegistry;
   /** Persona auto-recall options (memory store + agent ID). */
   readonly personaOptions?: PersonaRecallOptions;
   /** Mutable ref toggled by non-owner turn wrappers. */

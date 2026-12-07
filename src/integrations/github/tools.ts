@@ -9,6 +9,7 @@
  */
 
 import { join } from "@std/path";
+import type { ToolExecutionContext } from "../../core/types/tool.ts";
 import type { Result } from "../../core/types/classification.ts";
 import { isRealPathWithinJail } from "../../core/security/path_jail.ts";
 import { createLogger } from "../../core/logger/mod.ts";
@@ -194,16 +195,29 @@ function resolveLocalPathInput(
  * Returns a graceful error message if ctx is undefined (GitHub not configured).
  */
 export function createGitHubToolExecutor(
-  ctx: GitHubToolContext | undefined,
-): (name: string, input: Record<string, unknown>) => Promise<string | null> {
-  // deno-lint-ignore require-await
+  context:
+    | GitHubToolContext
+    | (() => Promise<GitHubToolContext | undefined>)
+    | undefined,
+): (
+  name: string,
+  input: Record<string, unknown>,
+  execution?: ToolExecutionContext,
+) => Promise<string | null> {
   return async (
     name: string,
     input: Record<string, unknown>,
+    execution?: ToolExecutionContext,
   ): Promise<string | null> => {
+    if (!Object.hasOwn(TOOL_ACTION_MAPS, name)) return null;
     const actionMap = TOOL_ACTION_MAPS[name];
-    if (!actionMap) return null;
 
+    const ctx = typeof context === "function" ? await context() : context;
+    if (
+      execution?.signal?.aborted || execution?.isDispatchCurrent?.() === false
+    ) {
+      return "GitHub tool authority changed before execution.";
+    }
     if (!ctx) {
       return "GitHub is not configured. Set up a GitHub token to use GitHub tools.";
     }

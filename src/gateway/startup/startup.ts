@@ -13,6 +13,7 @@ import { initializeCoreInfrastructure } from "./infra/core_infra.ts";
 import { initializeToolInfrastructure } from "./tools/tool_infra.ts";
 import { startServicesAndChannels } from "./service_startup.ts";
 import { registerShutdownHandlers } from "./shutdown.ts";
+import { startGatewayConfigReload } from "./services/config_reload.ts";
 
 /**
  * Start the gateway server with scheduler and persistent cron storage.
@@ -27,7 +28,10 @@ export async function startGatewayServer(): Promise<void> {
     coreInfra,
     toolInfra,
   );
-  registerShutdownHandlers(shutdownDeps);
+  registerShutdownHandlers({
+    ...shutdownDeps,
+    stopConfigReload: startGatewayConfigReload(bootstrap, toolInfra),
+  });
   // Keep running until interrupted
   await new Promise(() => {}); // Never resolves — signal handler calls Deno.exit()
 }

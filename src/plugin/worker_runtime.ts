@@ -94,6 +94,9 @@ async function handleInit(
     config,
   };
   executor = await pluginModule.createExecutor(context);
+  if (typeof executor !== "function") {
+    throw new Error("Plugin did not create an executor");
+  }
   return null;
 }
 

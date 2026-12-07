@@ -431,6 +431,7 @@ export function buildMainChatSession(
         },
       ),
     serviceAvailability: toolInfra.serviceAvailability,
+    pluginRegistry: toolInfra.pluginRegistry,
     personaOptions: {
       memoryStore: toolInfra.memoryStore,
       agentId: OWNER_MEMORY_AGENT_ID,

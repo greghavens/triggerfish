@@ -16,6 +16,7 @@ export interface ShutdownDeps {
     handle: { child: { kill(signo?: number | Deno.Signal): void } } | null;
   };
   schedulerService: { stop(): void };
+  stopConfigReload?(): void;
   sentinelAssessment?: { stop(): void; releaseAdmission?(): void };
   server: { stop(): Promise<void> };
   tidepoolHost: { stop(): Promise<void> };
@@ -35,6 +36,7 @@ export function stopSignalDaemon(deps: ShutdownDeps): void {
 
 /** Stop all services and close resources in order. */
 export async function stopAllServices(deps: ShutdownDeps): Promise<void> {
+  deps.stopConfigReload?.();
   deps.sentinelAssessment?.stop();
   try {
     deps.schedulerService.stop();

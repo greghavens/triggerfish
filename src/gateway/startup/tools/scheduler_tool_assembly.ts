@@ -32,11 +32,8 @@ import {
   createPlanManager,
   createPlanToolExecutor,
 } from "../../../agent/plan/plan.ts";
-import {
-  createGitHubClient,
-  createGitHubToolExecutor,
-  resolveGitHubToken,
-} from "../../../integrations/github/mod.ts";
+import type { createGitHubToolExecutor } from "../../../integrations/github/mod.ts";
+import { buildGitHubExecutor } from "../services/browser_init.ts";
 import type { createKeychain } from "../../../core/secrets/keychain/keychain.ts";
 import { createSessionToolExecutor } from "../../tools/session/session_tools.ts";
 import type { EnhancedSessionManager } from "../../sessions.ts";
@@ -110,37 +107,18 @@ function buildSchedulerMemoryExecutor(opts: {
  * here triggers secret-classification taint escalation during factory
  * setup, breaking the trigger session before the agent even runs.
  */
-export async function buildSchedulerGitHubExecutor(opts: {
+export function buildSchedulerGitHubExecutor(opts: {
   readonly keychain: ReturnType<typeof createKeychain>;
   readonly config: TriggerFishConfig;
   readonly sessionTaint: ClassificationLevel;
   readonly sourceSessionId: SessionId;
   readonly workspacePath?: string;
 }) {
-  const tokenResult = await resolveGitHubToken({
-    secretStore: opts.keychain,
-  });
-  return createGitHubToolExecutor(
-    tokenResult.ok
-      ? {
-        client: createGitHubClient({
-          token: tokenResult.value,
-          baseUrl: opts.config.github?.base_url,
-          classificationConfig: opts.config.github?.classification_overrides
-            ? {
-              overrides: opts.config.github
-                .classification_overrides as Readonly<
-                  Record<string, ClassificationLevel>
-                >,
-            }
-            : undefined,
-        }),
-        sessionTaint: opts.sessionTaint,
-        sourceSessionId: opts.sourceSessionId,
-        workspacePath: opts.workspacePath,
-      }
-      : undefined,
-  );
+  return buildGitHubExecutor(
+    opts.config,
+    () => ({ id: opts.sourceSessionId, taint: opts.sessionTaint }),
+    { keychain: opts.keychain, workspacePath: opts.workspacePath },
+  ).executor;
 }
 
 /** Build skill loader for scheduler agents. */

@@ -19,6 +19,26 @@ import { createLogger } from "../core/logger/logger.ts";
 import { fenceExternalMetadata } from "../core/security/mod.ts";
 
 const log = createLogger("plugin-registry");
+const pendingChanges = new WeakMap<PluginRegistry, Promise<void>>();
+
+/** Serialize config reloads and explicit plugin lifecycle operations. */
+export async function withPluginRegistryChange<T>(
+  registry: PluginRegistry,
+  change: () => Promise<T>,
+): Promise<T> {
+  const previous = pendingChanges.get(registry);
+  const done = Promise.withResolvers<void>();
+  pendingChanges.set(registry, done.promise);
+  try {
+    await previous;
+    return await change();
+  } finally {
+    done.resolve();
+    if (pendingChanges.get(registry) === done.promise) {
+      pendingChanges.delete(registry);
+    }
+  }
+}
 
 /** A configured plugin floor can raise the classification declared by its manifest. */
 export function pluginClassification(

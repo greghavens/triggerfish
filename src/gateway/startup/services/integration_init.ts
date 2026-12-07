@@ -91,9 +91,9 @@ export async function buildExternalServiceExecutors(
   lineageStore: LineageStore,
   opts?: { readonly workspacePath?: string },
 ) {
-  const { executor: githubExecutor, keychain } = await buildGitHubExecutor(
+  const { executor: githubExecutor, keychain } = buildGitHubExecutor(
     config,
-    state.session,
+    () => state.session,
     { workspacePath: opts?.workspacePath },
   );
   const caldavExecutor = await buildCalDavExecutor(

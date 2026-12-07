@@ -1,196 +1,174 @@
 /**
- * Configuration hot-reload via filesystem watching.
- *
- * Watches a config file (e.g. triggerfish.yaml) for changes and
- * invokes registered callbacks when the file is modified.
- * Uses Deno.watchFs() for efficient filesystem event monitoring.
- *
- * When a SecretStore is provided, all `secret:<key>` references in
- * the config are resolved on every reload before callbacks are invoked.
+ * Debounced, serialized configuration reloads. Watch the parent directory
+ * so an editor or config command can replace the YAML with a rename.
  *
  * @module
  */
 
+import { dirname, resolve } from "@std/path";
 import { parse as parseYaml } from "@std/yaml";
 import type { SecretStore } from "../../../core/secrets/keychain/keychain.ts";
 import { resolveConfigSecrets } from "../../../core/secrets/resolver.ts";
 
-/** Callback invoked when configuration changes. */
 export type ConfigChangeCallback = (config: Record<string, unknown>) => void;
 
-/** Configuration watcher interface. */
 export interface ConfigWatcher {
-  /** Start watching the config file. */
   start(): void;
-  /** Stop watching. */
   stop(): void;
-  /** Register a callback for config changes. Returns unsubscribe function. */
   onChange(callback: ConfigChangeCallback): () => void;
-  /** Get the last loaded config, or undefined if not yet loaded. */
   getConfig(): Record<string, unknown> | undefined;
 }
 
-/** Options for creating a config watcher. */
-export interface ConfigWatcherOptions {
-  /** Debounce interval in ms. Default: 500 */
-  readonly debounceMs?: number;
-  /**
-   * Optional secret store for resolving `secret:<key>` references.
-   * When provided, all secret references are resolved on every reload
-   * before callbacks are invoked.
-   */
-  readonly secretStore?: SecretStore;
+interface ConfigCandidate {
+  readonly source: string;
+  readonly isCurrent: () => boolean;
 }
 
-/**
- * Create a config file watcher.
- *
- * Watches the specified file path and re-parses it as YAML on modify events.
- * Registered callbacks are invoked with the parsed config object.
- * Includes a debounce to avoid rapid successive reloads.
- *
- * If `options.secretStore` is provided, all `secret:<key>` references in
- * the config are resolved from the keychain before callbacks are invoked.
- * Configs with unresolvable secret references are silently skipped.
- *
- * @param filePath - Path to the YAML config file
- * @param debounceMs - Debounce interval in ms (deprecated, prefer options). Default: 500
- * @param options - Additional options including optional secret store
- * @returns A ConfigWatcher instance
- */
+export interface ConfigWatcherOptions {
+  readonly debounceMs?: number;
+  readonly secretStore?: SecretStore;
+  readonly read?: () => string;
+  /** Publish only while the supplied snapshot is still current. */
+  readonly apply?: (
+    config: Record<string, unknown>,
+    isCurrent: () => boolean,
+    source: string,
+  ) => Promise<boolean>;
+  /** Failure messages deliberately omit raw config and exception text. */
+  readonly onError?: (
+    phase: "watch" | "load" | "apply",
+    candidate?: ConfigCandidate,
+  ) => void;
+}
+
 export function createConfigWatcher(
   filePath: string,
   debounceMs?: number | ConfigWatcherOptions,
   options?: ConfigWatcherOptions,
 ): ConfigWatcher {
-  // Handle overloaded second parameter (backwards-compatible)
-  let resolvedDebounceMs = 500;
-  let resolvedOptions: ConfigWatcherOptions = {};
-
-  if (typeof debounceMs === "number") {
-    resolvedDebounceMs = debounceMs;
-    resolvedOptions = options ?? {};
-  } else if (typeof debounceMs === "object" && debounceMs !== null) {
-    resolvedOptions = debounceMs;
-    resolvedDebounceMs = resolvedOptions.debounceMs ?? 500;
-  }
-
+  const settings = typeof debounceMs === "number"
+    ? { ...options, debounceMs }
+    : debounceMs ?? {};
+  const path = resolve(filePath);
+  const read = settings.read ?? (() => Deno.readTextFileSync(path));
   const callbacks = new Set<ConfigChangeCallback>();
-  let watcher: Deno.FsWatcher | undefined;
   let currentConfig: Record<string, unknown> | undefined;
-  let debounceTimer: ReturnType<typeof setTimeout> | undefined;
-  let aborted = false;
+  let watcher: Deno.FsWatcher | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let revision = 0;
+  let pending = Promise.resolve();
 
-  async function resolveSecretReferences(
-    config: Record<string, unknown>,
-  ): Promise<Record<string, unknown> | undefined> {
-    if (!resolvedOptions.secretStore) return config;
-    const resolved = await resolveConfigSecrets(
-      config,
-      resolvedOptions.secretStore,
-    );
-    if (!resolved.ok) return undefined;
-    return resolved.value as Record<string, unknown>;
-  }
-
-  async function loadConfig(): Promise<Record<string, unknown> | undefined> {
+  async function load(notify: boolean, version: number): Promise<void> {
+    const active = () => watcher !== undefined && revision === version;
+    if (!active()) return;
+    let content: string;
     try {
-      const content = await Deno.readTextFile(filePath);
+      content = read();
+    } catch {
+      if (active()) settings.onError?.("load");
+      return;
+    }
+
+    // An atomic rename can land before its filesystem event is delivered.
+    const candidate: ConfigCandidate = {
+      source: content,
+      isCurrent() {
+        try {
+          return active() && read() === content;
+        } catch {
+          return false;
+        }
+      },
+    };
+
+    let config: Record<string, unknown>;
+    try {
       const parsed = parseYaml(content);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return undefined;
+        throw new Error("Expected a configuration mapping");
       }
-      return await resolveSecretReferences(
-        parsed as Record<string, unknown>,
-      );
+      const resolved = settings.secretStore
+        ? await resolveConfigSecrets(parsed, settings.secretStore)
+        : { ok: true, value: parsed };
+      if (!resolved.ok) throw new Error("Could not resolve configuration");
+      config = resolved.value as Record<string, unknown>;
     } catch {
-      return undefined;
+      if (candidate.isCurrent()) settings.onError?.("load", candidate);
+      return;
     }
-  }
 
-  function notifyCallbacks(config: Record<string, unknown>): void {
-    for (const cb of callbacks) {
-      try {
-        cb(config);
-      } catch {
-        // Callback errors should not break the watcher
-      }
-    }
-  }
-
-  async function handleChange(): Promise<void> {
-    const config = await loadConfig();
-    if (config) {
-      currentConfig = config;
-      notifyCallbacks(config);
-    }
-  }
-
-  async function watchLoop(): Promise<void> {
-    if (!watcher) return;
     try {
-      for await (const event of watcher) {
-        if (aborted) break;
-        if (event.kind === "modify") {
-          // Debounce rapid modifications (editors may do multiple writes)
-          if (debounceTimer !== undefined) {
-            clearTimeout(debounceTimer);
-          }
-          debounceTimer = setTimeout(() => {
-            handleChange();
-          }, resolvedDebounceMs);
+      if (!candidate.isCurrent()) return;
+      if (
+        settings.apply &&
+        !await settings.apply(config, candidate.isCurrent, content)
+      ) return;
+      if (!active()) return;
+      currentConfig = config;
+    } catch {
+      if (candidate.isCurrent()) settings.onError?.("apply", candidate);
+      return;
+    }
+    if (notify) {
+      for (const callback of callbacks) {
+        try {
+          callback(config);
+        } catch {
+          // Ignore observer failures after a successful application.
         }
       }
+    }
+  }
+
+  function schedule(notify: boolean, delay: number) {
+    const version = ++revision;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = undefined;
+      pending = pending.then(() => load(notify, version));
+    }, delay);
+  }
+
+  async function watch(source: Deno.FsWatcher) {
+    try {
+      for await (const event of source) {
+        if (watcher !== source) return;
+        if (
+          event.kind !== "access" && (
+            event.flag === "rescan" ||
+            event.paths.some((p) => resolve(p) === path)
+          )
+        ) schedule(true, settings.debounceMs ?? 500);
+      }
     } catch {
-      // Watcher closed or error — stop gracefully
+      if (watcher === source) settings.onError?.("watch");
+    } finally {
+      if (watcher === source) watcher = undefined;
     }
   }
 
   return {
-    start(): void {
+    start() {
       if (watcher) return;
-      aborted = false;
-
-      // Load initial config synchronously before starting watch
-      loadConfig().then((config) => {
-        if (config) {
-          currentConfig = config;
-        }
-      });
-
       try {
-        watcher = Deno.watchFs(filePath);
-        watchLoop();
+        watcher = Deno.watchFs(dirname(path), { recursive: false });
+        void watch(watcher);
+        schedule(false, 0);
       } catch {
-        // File may not exist yet — that's OK
+        settings.onError?.("watch");
       }
     },
-
-    stop(): void {
-      aborted = true;
-      if (debounceTimer !== undefined) {
-        clearTimeout(debounceTimer);
-        debounceTimer = undefined;
-      }
-      if (watcher) {
-        try {
-          watcher.close();
-        } catch {
-          // already closed
-        }
-        watcher = undefined;
-      }
+    stop() {
+      const source = watcher;
+      watcher = undefined;
+      ++revision;
+      clearTimeout(timer);
+      source?.close();
     },
-
-    onChange(callback: ConfigChangeCallback): () => void {
+    onChange(callback) {
       callbacks.add(callback);
-      return () => {
-        callbacks.delete(callback);
-      };
+      return () => callbacks.delete(callback);
     },
-
-    getConfig(): Record<string, unknown> | undefined {
-      return currentConfig;
-    },
+    getConfig: () => currentConfig,
   };
 }

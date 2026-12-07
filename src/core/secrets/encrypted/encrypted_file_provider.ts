@@ -30,7 +30,6 @@ import { createLogger } from "../../logger/logger.ts";
 import type {
   EncryptedFileSecretStoreOptions,
   EncryptedSecretsFile,
-  SecretsFileCache,
 } from "./encrypted_file_types.ts";
 import {
   decryptSecretEntry,
@@ -58,17 +57,14 @@ async function resolveEncryptionKey(
   return result;
 }
 
-/** Load and cache the encrypted secrets file from disk. */
+/** Read a fresh snapshot so changes from another process are visible. */
 async function loadSecretsFile(
   secretsPath: string,
   getKey: () => Promise<Result<CryptoKey, string>>,
-  cache: SecretsFileCache,
 ): Promise<Result<EncryptedSecretsFile, string>> {
-  if (cache.file !== null) return { ok: true, value: cache.file };
   const rawResult = await readSecretsFileRaw(secretsPath);
   if (!rawResult.ok) {
-    cache.file = rawResult.error;
-    return { ok: true, value: cache.file };
+    return { ok: true, value: rawResult.error };
   }
   const jsonResult = parseSecretsJson(rawResult.value, secretsPath);
   if (!jsonResult.ok) return jsonResult;
@@ -76,7 +72,6 @@ async function loadSecretsFile(
     jsonResult.value,
     getKey,
     secretsPath,
-    cache,
   );
 }
 
@@ -93,10 +88,9 @@ export function createEncryptedFileSecretStore(
 ): SecretStore {
   const { secretsPath, keyPath } = options;
   const keyCache: { key: CryptoKey | null } = { key: null };
-  const fileCache: SecretsFileCache = { file: null };
 
   const getKey = () => resolveEncryptionKey(keyPath, keyCache);
-  const loadFile = () => loadSecretsFile(secretsPath, getKey, fileCache);
+  const loadFile = () => loadSecretsFile(secretsPath, getKey);
 
   return {
     async getSecret(name: string): Promise<Result<string, string>> {
@@ -105,7 +99,7 @@ export function createEncryptedFileSecretStore(
       if (!fileResult.ok) return { ok: false, error: fileResult.error };
       const entry = fileResult.value.entries[name];
       if (entry === undefined) {
-        log.warn("Secret not found", { name, store: secretsPath });
+        log.debug("Secret not found", { name, store: secretsPath });
         return {
           ok: false,
           error: `Secret '${name}' not found in ${secretsPath}`,
@@ -131,7 +125,7 @@ export function createEncryptedFileSecretStore(
         v: 1,
         entries: { ...fileResult.value.entries, [name]: encResult.value },
       };
-      return writeUpdatedSecretsFile(secretsPath, updated, fileCache);
+      return writeUpdatedSecretsFile(secretsPath, updated);
     },
 
     async deleteSecret(name: string): Promise<Result<true, string>> {
@@ -149,7 +143,6 @@ export function createEncryptedFileSecretStore(
       return writeUpdatedSecretsFile(
         secretsPath,
         { v: 1, entries: newEntries },
-        fileCache,
       );
     },
 

@@ -322,7 +322,7 @@ export function createOrchestratorFactory(
       // ── IMPORTANT: infra.keychain for all integration executors ─────────
       // Integration executors access secrets as infrastructure plumbing.
       // NEVER create a gated/classified keychain here.
-      const githubExecutor = await buildSchedulerGitHubExecutor({
+      const githubExecutor = buildSchedulerGitHubExecutor({
         keychain: infra.keychain,
         config,
         sessionTaint: session.taint,

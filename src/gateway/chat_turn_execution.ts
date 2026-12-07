@@ -111,6 +111,7 @@ export function assembleOrchestratorConfig(
     spinePath: config.spinePath,
     tools: config.tools,
     getExtraTools: config.getExtraTools,
+    configureToolCall: config.configureToolCall,
     getExtraSystemPromptSections: config.getExtraSystemPromptSections,
     toolExecutor: config.toolExecutor,
     onEvent: (event) => {

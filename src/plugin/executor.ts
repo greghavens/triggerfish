@@ -37,6 +37,9 @@ export function createPluginExecutor(
     const decoded = decodePluginToolName(name, registry.getPluginNames());
     if (!decoded) return null;
 
+    if (context?.signal?.aborted || context?.isDispatchCurrent?.() === false) {
+      return "Plugin tool authority changed before execution.";
+    }
     const plugin = registry.getPlugin(decoded.pluginName);
     if (!plugin) {
       log.warn("Plugin executor: plugin not found after decode", {

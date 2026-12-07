@@ -107,25 +107,26 @@ export function buildGitHubClientConfig(
 }
 
 /** Resolve GitHub token and create the executor. */
-export async function buildGitHubExecutor(
+export function buildGitHubExecutor(
   config: TriggerFishConfig,
-  session: ReturnType<typeof createSession>,
-  opts?: { readonly workspacePath?: string },
+  getSession: () => Pick<ReturnType<typeof createSession>, "id" | "taint">,
+  opts?: {
+    readonly workspacePath?: string;
+    readonly keychain?: ReturnType<typeof createKeychain>;
+  },
 ) {
-  const keychain = createKeychain();
-  const tokenResult = await resolveGitHubToken({ secretStore: keychain });
-  const executor = createGitHubToolExecutor(
-    tokenResult.ok
-      ? {
-        client: createGitHubClient(
-          buildGitHubClientConfig(config, tokenResult.value),
-        ),
-        sessionTaint: session.taint,
-        sourceSessionId: session.id,
-        workspacePath: opts?.workspacePath,
-      }
-      : undefined,
-  );
+  const keychain = opts?.keychain ?? createKeychain();
+  const executor = createGitHubToolExecutor(async () => {
+    const token = await resolveGitHubToken({ secretStore: keychain });
+    if (!token.ok) return;
+    const session = getSession();
+    return {
+      client: createGitHubClient(buildGitHubClientConfig(config, token.value)),
+      sessionTaint: session.taint,
+      sourceSessionId: session.id,
+      workspacePath: opts?.workspacePath,
+    };
+  });
   return { executor, keychain };
 }
 

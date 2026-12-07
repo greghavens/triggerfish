@@ -60,6 +60,26 @@ Deno.test("setSecret overwrites an existing secret", async () => {
   });
 });
 
+Deno.test("an open store sees credentials rotated or deleted through another instance", async () => {
+  await withTempDir(async (dir) => {
+    const gateway = createEncryptedFileSecretStore(storeOpts(dir));
+    const cli = createEncryptedFileSecretStore(storeOpts(dir));
+    assertEquals((await gateway.getSecret("github-pat")).ok, false);
+    assertEquals((await cli.setSecret("github-pat", "original")).ok, true);
+    assertEquals(await gateway.getSecret("github-pat"), {
+      ok: true,
+      value: "original",
+    });
+    assertEquals((await cli.setSecret("github-pat", "rotated")).ok, true);
+    assertEquals(await gateway.getSecret("github-pat"), {
+      ok: true,
+      value: "rotated",
+    });
+    assertEquals((await cli.deleteSecret("github-pat")).ok, true);
+    assertEquals((await gateway.getSecret("github-pat")).ok, false);
+  });
+});
+
 Deno.test("deleteSecret removes entry; subsequent getSecret returns error", async () => {
   await withTempDir(async (dir) => {
     const store = createEncryptedFileSecretStore(storeOpts(dir));

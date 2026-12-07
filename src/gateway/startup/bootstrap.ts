@@ -9,6 +9,7 @@ import {configureChatIntake} from "../../core/security/chat_intake.ts";
  */
 
 import { namedConversations } from "../../core/named_records.ts";
+import { isDeepStrictEqual } from "node:util";
 import { createProviderRegistry } from "../../agent/llm.ts";
 import { loadProvidersFromConfig } from "../../agent/providers/config.ts";
 import { findChatModel, saveActiveChatModel } from "../chat_models.ts";
@@ -25,7 +26,7 @@ import {
   USER_LEVEL_MAP,
 } from "../../core/logger/mod.ts";
 import { logDir as resolveLogDir } from "../../cli/daemon/daemon.ts";
-import { loadConfigWithSecrets } from "../../core/config.ts";
+import { loadConfigSnapshotWithSecrets } from "../../core/config.ts";
 import type { TriggerFishConfig } from "../../core/config.ts";
 import { resolveBaseDir, resolveConfigPath } from "../../cli/config/paths.ts";
 import {
@@ -39,7 +40,9 @@ import {
 export interface BootstrapResult {
   readonly baseDir: string;
   readonly config: TriggerFishConfig;
+  readonly configSource?: string;
   readonly log: ReturnType<typeof createLogger>;
+  readonly setLogLevel?: (level: string) => void;
 }
 
 const bootstrapLog = createLogger("startup");
@@ -127,11 +130,10 @@ function isLogFileBusyError(err: unknown): boolean {
 export async function loadAndValidateConfig(
   configPath: string,
   log: ReturnType<typeof createLogger>,
-): Promise<TriggerFishConfig> {
-  const keychainForConfig = createKeychain();
-  const configResult = await loadConfigWithSecrets(
+): Promise<{ config: TriggerFishConfig; source: string }> {
+  const configResult = await loadConfigSnapshotWithSecrets(
     configPath,
-    keychainForConfig,
+    createKeychain(),
   );
   if (!configResult.ok) {
     log.error("Failed to load configuration:", configResult.error);
@@ -294,7 +296,9 @@ export async function bootstrapConfigAndLogging(): Promise<BootstrapResult> {
   const fileWriter = await initializeStartupLogger();
   bootstrapLog.info("Gateway starting", { operation: "bootstrap" });
   const log = createLogger("main");
-  let config = await loadAndValidateConfig(configPath, log);
+  const startup = await loadAndValidateConfig(configPath, log);
+  let config = startup.config;
+  let configSource = startup.source;
   // Earlier versions saved the owner's active connection only in chat history metadata.
   const preferences = namedConversations(baseDir);
   const previous = preferences.readModel("owner");
@@ -310,6 +314,13 @@ export async function bootstrapConfigAndLogging(): Promise<BootstrapResult> {
         () => true,
       );
       config = { ...config, models: { ...config.models, primary } };
+      const saved = await loadConfigSnapshotWithSecrets(
+        configPath,
+        createKeychain(),
+      );
+      if (saved.ok && isDeepStrictEqual(saved.value.config, config)) {
+        configSource = saved.value.source;
+      }
       preferences.saveModel("owner", "default");
     } else {
       log.warn(
@@ -319,5 +330,15 @@ export async function bootstrapConfigAndLogging(): Promise<BootstrapResult> {
   }
   const finalLog = reinitializeLoggerFromConfig(config, fileWriter);
   configureChatIntake(config, baseDir);
-  return { baseDir, config, log: finalLog };
+  return {
+    baseDir,
+    config,
+    configSource,
+    log: finalLog,
+    setLogLevel: (level) => initLogger({
+      level: USER_LEVEL_MAP[parseUserLogLevel(level)],
+      fileWriter,
+      console: true,
+    }),
+  };
 }

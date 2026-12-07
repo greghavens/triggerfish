@@ -129,6 +129,7 @@ export interface ChatSessionConfig {
   readonly tools?: readonly ToolDefinition[];
   /** Live getter for extra tools resolved at each LLM call (e.g. MCP servers). */
   readonly getExtraTools?: () => readonly ToolDefinition[];
+  readonly configureToolCall?: OrchestratorConfig["configureToolCall"];
   /** Live getter for extra system prompt sections resolved at each LLM call (e.g. MCP servers). */
   readonly getExtraSystemPromptSections?: () =>
     | readonly string[]

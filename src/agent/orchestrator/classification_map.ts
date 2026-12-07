@@ -156,18 +156,13 @@ export function mapToolPrefixClassifications(
   all.set("x_", xClassification);
   integrations.set("x_", xClassification);
 
-  // Plugins — each plugin's tools use {pluginName}_ prefix convention
-  if (config.plugins) {
-    for (const [name, pluginConfig] of Object.entries(config.plugins)) {
-      const cfg = pluginConfig as
-        | { enabled?: boolean; classification?: string }
-        | undefined;
-      if (cfg?.enabled) {
-        const level = (cfg.classification ?? "INTERNAL") as ClassificationLevel;
-        all.set(`${name}_`, level);
-        integrations.set(`${name}_`, level);
-      }
-    }
+  // Obsidian is a built-in integration. Dynamic plugins register only
+  // their namespaced tool prefix, so a plugin cannot shadow another service.
+  const obsidian = config.plugins?.obsidian;
+  if (obsidian?.enabled) {
+    const level = (obsidian.classification ?? "INTERNAL") as ClassificationLevel;
+    all.set("obsidian_", level);
+    integrations.set("obsidian_", level);
   }
 
   // Built-in tool classifications (not user-configurable) — only in `all`

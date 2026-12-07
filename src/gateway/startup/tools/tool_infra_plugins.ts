@@ -10,10 +10,20 @@
  */
 
 import { resolvePluginsRoot } from "../../../plugin/loader.ts";
+import { join } from "@std/path";
+import { isDeepStrictEqual } from "node:util";
+import { isRealPathWithinJail } from "../../../core/security/path_jail.ts";
 import { pluginClassification } from "../../../plugin/registry.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
-import type { ClassificationLevel } from "../../../core/types/classification.ts";
-import type { TriggerFishConfig } from "../../../core/config.ts";
+import {
+  type ClassificationLevel,
+  parseClassification,
+} from "../../../core/types/classification.ts";
+import type { RegisteredPlugin } from "../../../plugin/types.ts";
+import type {
+  PluginConfigEntry,
+  TriggerFishConfig,
+} from "../../../core/config_types.ts";
 import {
   acquirePluginExecutor,
   createPluginRegistry,
@@ -21,20 +31,9 @@ import {
   scanPluginDirectory,
   scanPluginsDirectory,
 } from "../../../plugin/mod.ts";
-import type {
-  PluginContext,
-  PluginRegistry,
-  PluginTrustLevel,
-} from "../../../plugin/mod.ts";
+import type { PluginContext, PluginRegistry } from "../../../plugin/mod.ts";
 
 const pluginLog = createLogger("plugin-init");
-
-/** Per-plugin entry from the `plugins:` config block. */
-interface PluginConfigEntry {
-  readonly enabled?: boolean;
-  readonly trust?: PluginTrustLevel;
-  readonly classification?: string;
-}
 
 /**
  * Initialize dynamically loaded plugins from `~/.triggerfish/plugins/`.
@@ -68,91 +67,178 @@ export async function initializePlugins(
       });
       continue;
     }
-    await initializeSinglePlugin(name, `${pluginsDir}/${name}`, pluginCfg, {
-      registry,
+    const plugin = await loadConfiguredPlugin(
+      name,
+      join(pluginsDir, name),
+      pluginCfg,
       getSessionTaint,
-      toolClassifications,
-      integrationClassifications,
-    });
+    );
+    if (plugin) {
+      registry.registerPlugin(plugin);
+      const prefix = `plugin_${name}_`;
+      toolClassifications.set(prefix, plugin.classification);
+      integrationClassifications.set(prefix, plugin.classification);
+    }
   }
-
   return registry;
 }
 
-/** Shared infrastructure passed to each plugin initialization. */
-interface PluginInitInfra {
-  readonly registry: PluginRegistry;
-  readonly getSessionTaint: () => ClassificationLevel;
-  readonly toolClassifications: Map<string, ClassificationLevel>;
-  readonly integrationClassifications: Map<string, ClassificationLevel>;
+/** Stage changed plugins and keep existing workers alive until commit. */
+export async function preparePluginChanges(
+  previous: TriggerFishConfig["plugins"],
+  next: TriggerFishConfig["plugins"],
+  getSessionTaint: () => ClassificationLevel,
+) {
+  const names = new Set([
+    ...Object.keys(previous ?? {}),
+    ...Object.keys(next ?? {}),
+  ]);
+  const changed = [...names].filter((name) =>
+    !isDeepStrictEqual(previous?.[name], next?.[name])
+  );
+  const replacements = new Map<
+    string,
+    RegisteredPlugin & { classification: ClassificationLevel }
+  >();
+  const dispose = () => {
+    for (const plugin of replacements.values()) plugin.dispose?.();
+    replacements.clear();
+  };
+  let publishLogs = false;
+  try {
+    for (const name of changed) {
+      const entry = next?.[name];
+      if (
+        !/^[a-z][a-z0-9-]*$/.test(name) || name === "obsidian" ||
+        previous?.[name]?.trust === "trusted" || entry?.trust === "trusted"
+      ) throw new Error("Plugin change requires gateway startup");
+      if (
+        entry !== undefined && (
+          !entry || typeof entry !== "object" || Array.isArray(entry) ||
+          (entry.enabled !== undefined && typeof entry.enabled !== "boolean") ||
+          (entry.trust !== undefined && entry.trust !== "sandboxed") ||
+          (entry.classification !== undefined &&
+            (typeof entry.classification !== "string" ||
+              !parseClassification(entry.classification).ok))
+        )
+      ) throw new Error("Invalid plugin configuration");
+
+      if (entry?.enabled !== true) continue;
+      const root = resolvePluginsRoot();
+      const pluginDir = join(root, name);
+      const entryPoint = join(pluginDir, "mod.ts");
+      const file = await Deno.lstat(entryPoint).catch((error: unknown) => {
+        // The bundled reviewer needs no installed module.
+        if (
+          name === "jev-no-bullshit" && error instanceof Deno.errors.NotFound
+        ) {
+          return undefined;
+        }
+        throw error;
+      });
+      if (!file) continue;
+      if (
+        !isRealPathWithinJail(entryPoint, root) ||
+        !(await Deno.lstat(pluginDir)).isDirectory ||
+        !file.isFile
+      ) {
+        throw new Error("Plugin entry point is missing or unsafe");
+      }
+      const plugin = await loadConfiguredPlugin(
+        name,
+        pluginDir,
+        entry,
+        getSessionTaint,
+        () => publishLogs,
+      );
+      if (!plugin) throw new Error("Plugin failed to initialize");
+      replacements.set(name, plugin);
+    }
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+
+  return {
+    dispose,
+    commit(
+      registry: PluginRegistry,
+      toolClassifications: Map<string, ClassificationLevel>,
+      integrationClassifications: Map<string, ClassificationLevel>,
+    ) {
+      for (const name of changed) {
+        const previous = registry.getPlugin(name);
+        const replacement = replacements.get(name);
+        const prefix = `plugin_${name}_`;
+        if (previous) registry.unregisterPlugin(name);
+        if (replacement) {
+          registry.registerPlugin(replacement);
+          toolClassifications.set(prefix, replacement.classification);
+          integrationClassifications.set(prefix, replacement.classification);
+        } else {
+          toolClassifications.delete(prefix);
+          integrationClassifications.delete(prefix);
+        }
+        previous?.dispose?.();
+      }
+      replacements.clear();
+      publishLogs = true;
+    },
+  };
 }
 
-/** Scan, acquire, and register one config-enabled plugin. */
-async function initializeSinglePlugin(
+/** Scan and load a config-enabled plugin using the startup trust checks. */
+async function loadConfiguredPlugin(
   name: string,
   pluginDir: string,
   pluginCfg: PluginConfigEntry,
-  infra: PluginInitInfra,
-): Promise<void> {
-  // Security scan before any import (host or worker)
-  const scanResult = await scanPluginDirectory(pluginDir);
-  if (!scanResult.ok) {
-    pluginLog.warn("Plugin blocked by security scanner", {
-      operation: "initializePlugins",
-      plugin: name,
-      warnings: scanResult.warnings,
-    });
-    return;
-  }
-
+  getSessionTaint: () => ClassificationLevel,
+  stagedLogs?: () => boolean,
+): Promise<
+  (RegisteredPlugin & { classification: ClassificationLevel }) | undefined
+> {
+  const scanned = await scanPluginDirectory(pluginDir);
+  if (!scanned.ok) return;
   const acquired = await acquirePluginExecutor({
     pluginDir,
     configTrust: pluginCfg.trust ?? "sandboxed",
-    context: buildStartupPluginContext(name, pluginCfg, infra.getSessionTaint),
+    context: buildStartupPluginContext(
+      name,
+      pluginCfg,
+      getSessionTaint,
+      stagedLogs,
+    ),
+    initialize: stagedLogs !== undefined,
   });
   if (!acquired.ok) {
-    pluginLog.error("Plugin initialization failed", {
-      operation: "initializePlugins",
-      plugin: name,
-      err: acquired.error,
-    });
+    if (!stagedLogs) {
+      pluginLog.error("Plugin initialization failed", {
+        operation: "initializePlugins",
+        plugin: name,
+        err: acquired.error,
+      });
+    }
     return;
   }
 
-  const { loaded, executor, effectiveTrust, dispose } = acquired.value;
+  const { loaded, executor, dispose } = acquired.value;
   if (loaded.exports.manifest.name !== name) {
-    pluginLog.warn("Plugin name mismatch", {
-      operation: "initializePlugins",
-      directory: name,
-      manifestName: loaded.exports.manifest.name,
-    });
     dispose?.();
     return;
   }
-
-  const classification = pluginClassification(
-    loaded.exports.manifest.classification,
-    pluginCfg?.classification,
-  );
-  infra.registry.registerPlugin({
-    classification,
+  return {
+    classification: pluginClassification(
+      loaded.exports.manifest.classification,
+      pluginCfg.classification,
+    ),
     loaded,
     executor,
     namespacedTools: namespaceToolDefinitions(
       name,
       loaded.exports.toolDefinitions,
     ),
-    ...(dispose ? { dispose } : {}),
-  });
-
-  const prefix = `plugin_${name}_`;
-  infra.toolClassifications.set(prefix, classification);
-  infra.integrationClassifications.set(prefix, classification);
-  pluginLog.info("Plugin initialized", {
-    operation: "initializePlugins",
-    plugin: name,
-    effectiveTrust,
-  });
+    dispose,
+  };
 }
 
 /** Build the PluginContext used for startup-registered plugins. */
@@ -160,6 +246,7 @@ function buildStartupPluginContext(
   name: string,
   pluginCfg: PluginConfigEntry,
   getSessionTaint: () => ClassificationLevel,
+  logsEnabled: () => boolean = () => true,
 ): PluginContext {
   return {
     pluginName: name,
@@ -169,10 +256,18 @@ function buildStartupPluginContext(
       // Plugins cannot directly escalate taint — this is a no-op placeholder.
     },
     log: {
-      debug: (msg, ctx) => pluginLog.debug(msg, { ...ctx, plugin: name }),
-      info: (msg, ctx) => pluginLog.info(msg, { ...ctx, plugin: name }),
-      warn: (msg, ctx) => pluginLog.warn(msg, { ...ctx, plugin: name }),
-      error: (msg, ctx) => pluginLog.error(msg, { ...ctx, plugin: name }),
+      debug: (msg, ctx) => {
+        if (logsEnabled()) pluginLog.debug(msg, { ...ctx, plugin: name });
+      },
+      info: (msg, ctx) => {
+        if (logsEnabled()) pluginLog.info(msg, { ...ctx, plugin: name });
+      },
+      warn: (msg, ctx) => {
+        if (logsEnabled()) pluginLog.warn(msg, { ...ctx, plugin: name });
+      },
+      error: (msg, ctx) => {
+        if (logsEnabled()) pluginLog.error(msg, { ...ctx, plugin: name });
+      },
     },
     config: (pluginCfg as Record<string, unknown>) ?? {},
   };

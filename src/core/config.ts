@@ -43,8 +43,24 @@ import type { Err, Result, TriggerFishConfig } from "./config_types.ts";
  * @returns Result with parsed config or error string.
  */
 export function loadConfig(path: string): Result<TriggerFishConfig, string> {
+  const source = readConfigSource(path);
+  return source.ok ? parseConfigSource(source.value) : source;
+}
+
+function readConfigSource(path: string): Result<string, string> {
   try {
-    const raw = Deno.readTextFileSync(path);
+    const raw = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+      Deno.readFileSync(path),
+    );
+    return { ok: true, value: raw };
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `Failed to load config: ${message}` };
+  }
+}
+
+function parseConfigSource(raw: string): Result<TriggerFishConfig, string> {
+  try {
     const parsed = parseYaml(raw);
 
     if (typeof parsed !== "object" || parsed === null) {
@@ -536,7 +552,18 @@ export async function loadConfigWithSecrets(
   path: string,
   store: SecretStore,
 ): Promise<Result<TriggerFishConfig, string>> {
-  const raw = loadConfig(path);
+  const snapshot = await loadConfigSnapshotWithSecrets(path, store);
+  return snapshot.ok ? { ok: true, value: snapshot.value.config } : snapshot;
+}
+
+/** Load the original YAML and its resolved configuration from a single read. */
+export async function loadConfigSnapshotWithSecrets(
+  path: string,
+  store: SecretStore,
+): Promise<Result<{ config: TriggerFishConfig; source: string }, string>> {
+  const source = readConfigSource(path);
+  if (!source.ok) return source;
+  const raw = parseConfigSource(source.value);
   if (!raw.ok) {
     return raw;
   }
@@ -551,5 +578,8 @@ export async function loadConfigWithSecrets(
     return validation as Err<string>;
   }
 
-  return { ok: true, value: resolved.value as TriggerFishConfig };
+  return {
+    ok: true,
+    value: { config: resolved.value as TriggerFishConfig, source: source.value },
+  };
 }

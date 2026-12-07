@@ -24,12 +24,14 @@ export async function persistSecretsFile(
   secretsPath: string,
   file: EncryptedSecretsFile,
 ): Promise<void> {
-  await Deno.mkdir(dirname(secretsPath), { recursive: true });
-  await Deno.writeTextFile(secretsPath, JSON.stringify(file, null, 2) + "\n");
-  if (Deno.build.os !== "windows") {
-    try {
-      await Deno.chmod(secretsPath, 0o600);
-    } catch { /* Best-effort */ }
+  const dir = dirname(secretsPath);
+  await Deno.mkdir(dir, { recursive: true });
+  const staged = await Deno.makeTempFile({ dir, prefix: ".secrets-" });
+  try {
+    await Deno.writeTextFile(staged, JSON.stringify(file, null, 2) + "\n");
+    await Deno.rename(staged, secretsPath);
+  } finally {
+    await Deno.remove(staged).catch(() => {});
   }
 }
 
@@ -37,11 +39,11 @@ export async function persistSecretsFile(
 export async function writeUpdatedSecretsFile(
   secretsPath: string,
   updated: EncryptedSecretsFile,
-  cache: SecretsFileCache,
+  cache?: SecretsFileCache,
 ): Promise<Result<true, string>> {
   try {
     await persistSecretsFile(secretsPath, updated);
-    cache.file = updated;
+    if (cache) cache.file = updated;
     return { ok: true, value: true };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
@@ -119,7 +121,7 @@ async function handleLegacyMigration(
   parsed: Record<string, string>,
   getKey: () => Promise<Result<CryptoKey, string>>,
   secretsPath: string,
-  cache: SecretsFileCache,
+  cache?: SecretsFileCache,
 ): Promise<Result<EncryptedSecretsFile, string>> {
   const entryCount = Object.keys(parsed).length;
   log.warn("Migrating legacy plaintext secrets to encrypted format", {
@@ -133,13 +135,8 @@ async function handleLegacyMigration(
   const migrated = await migrateLegacySecretsFile(parsed, keyResult.value);
   if (!migrated.ok) return migrated;
 
-  // Write encrypted to a temp file first, then rename over the legacy
-  // plaintext. This ensures the encrypted data is safely on disk before
-  // the plaintext is removed — a crash between writes is recoverable.
-  cache.file = migrated.value;
-  const tmpPath = secretsPath + ".tmp";
-  await persistSecretsFile(tmpPath, migrated.value);
-  await Deno.rename(tmpPath, secretsPath);
+  await persistSecretsFile(secretsPath, migrated.value);
+  if (cache) cache.file = migrated.value;
 
   log.warn(
     "Secret rotation recommended after migration from plaintext storage",
@@ -155,7 +152,7 @@ export async function classifyAndResolveSecretsJson(
   parsed: unknown,
   getKey: () => Promise<Result<CryptoKey, string>>,
   secretsPath: string,
-  cache: SecretsFileCache,
+  cache?: SecretsFileCache,
 ): Promise<Result<EncryptedSecretsFile, string>> {
   if (isLegacySecretsFormat(parsed)) {
     return handleLegacyMigration(
@@ -171,6 +168,7 @@ export async function classifyAndResolveSecretsJson(
       error: `Unrecognized secrets file format: ${secretsPath}`,
     };
   }
-  cache.file = parsed as EncryptedSecretsFile;
-  return { ok: true, value: cache.file };
+  const file = parsed as EncryptedSecretsFile;
+  if (cache) cache.file = file;
+  return { ok: true, value: file };
 }

@@ -34,7 +34,7 @@ import {
   createPluginScanner,
   createPluginToolExecutor,
 } from "../../../plugin/mod.ts";
-import type { PluginRegistry, PluginTrustLevel } from "../../../plugin/mod.ts";
+import type { PluginRegistry } from "../../../plugin/mod.ts";
 import type { initializeBaseToolDeps } from "./tool_infra_foundation.ts";
 import { createConfigManageExecutor } from "../../tools/executor/executor_config_manage.ts";
 import { createMcpManageExecutor } from "../../tools/executor/executor_mcp_manage.ts";
@@ -186,15 +186,9 @@ export function buildCompositeToolExecutor(
       ? createPluginToolExecutor({
         registry: pluginRegistry,
         getSessionTaint: () => baseDeps.state.session.taint,
-        pluginsConfig: (bootstrap.config.plugins ?? {}) as Record<
-          string,
-          | {
-            enabled?: boolean;
-            trust?: PluginTrustLevel;
-            classification?: string;
-          }
-          | undefined
-        >,
+        get pluginsConfig() {
+          return bootstrap.config.plugins ?? {};
+        },
         toolClassifications: baseDeps.toolClassifications,
         integrationClassifications: baseDeps.integrationClassifications,
         scanPlugin: createPluginScanner(),

@@ -11,6 +11,7 @@
 
 import type { ClassificationLevel } from "../core/types/classification.ts";
 import type { PluginRegistry } from "./registry.ts";
+import { withPluginRegistryChange } from "./registry.ts";
 import type { PluginTrustLevel } from "./types.ts";
 
 /** Re-export tool definitions. */
@@ -100,9 +101,13 @@ export function createPluginToolExecutor(
         activeChanges.add(name);
         try {
           const path = typeof input.path === "string" ? input.path : undefined;
-          return await (install
-            ? executePluginInstall(name, opts, path)
-            : executePluginReload(name, opts));
+          return await withPluginRegistryChange(
+            opts.registry,
+            () =>
+              install
+                ? executePluginInstall(name, opts, path)
+                : executePluginReload(name, opts),
+          );
         } finally {
           activeChanges.delete(name);
         }

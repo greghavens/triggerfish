@@ -1,4 +1,6 @@
 import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
+import { decodePluginToolName } from "../../../plugin/mod.ts";
+import { TOOL_GROUPS } from "../../tools/defs/tool_groups.ts";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";
 /**
  * Chat session lifecycle callbacks and assembly.
@@ -110,33 +112,53 @@ export type { ChatSessionDeps } from "./chat_session.ts";
 export function buildChatSessionDynamicOptions(
   deps: import("./chat_session.ts").ChatSessionDeps,
 ) {
-  const filteredProfile = filterProfileByAvailability(
-    TOOL_PROFILES.cli,
-    deps.serviceAvailability,
+  const registry = deps.pluginRegistry;
+  const extraTools = buildExtraToolsGetter(
+    deps.mcpWiring,
+    deps.isTidepoolCallRef,
+    deps.tidepoolToolsRef,
   );
-  const unconfiguredPrompt = buildUnconfiguredServicesPrompt(
-    deps.serviceAvailability,
+  const extraPrompts = buildExtraSystemPromptGetter(
+    deps.mcpWiring,
+    deps.isTidepoolCallRef,
+    () => deps.state.session.taint,
+    deps.workspacePaths,
+    deps.personaOptions,
+    () => deps.state.session.bumpersEnabled,
   );
+  const owner = () => deps.isOwnerTurnRef?.value !== false;
   return {
-    getExtraTools: buildExtraToolsGetter(
-      deps.mcpWiring,
-      deps.isTidepoolCallRef,
-      deps.tidepoolToolsRef,
-    ),
-    getExtraSystemPromptSections: buildExtraSystemPromptGetter(
-      deps.mcpWiring,
-      deps.isTidepoolCallRef,
-      () => deps.state.session.taint,
-      deps.workspacePaths,
-      deps.personaOptions,
-      () => deps.state.session.bumpersEnabled,
-    ),
-    getOfferedToolPrompt: createChatToolPrompt(filteredProfile),
+    getExtraTools: () => [
+      ...extraTools(),
+      ...(owner() ? registry?.getToolDefinitions() ?? [] : []),
+      ...(deps.serviceAvailability.github ? TOOL_GROUPS.github() : []),
+    ],
+    getExtraSystemPromptSections: async () => {
+      const unconfigured = buildUnconfiguredServicesPrompt(
+        deps.serviceAvailability,
+      );
+      return [
+        ...await extraPrompts(),
+        ...(owner() ? registry?.getSystemPrompts() ?? [] : []),
+        ...(unconfigured ? [unconfigured] : []),
+      ];
+    },
+    configureToolCall(name: string, args: Record<string, unknown>) {
+      if (!registry) return;
+      const decoded = decodePluginToolName(name, registry.getPluginNames());
+      if (!decoded) return;
+      const plugin = registry.getPlugin(decoded.pluginName);
+      return {
+        args,
+        isCurrent: () =>
+          owner() && registry.getPlugin(decoded.pluginName) === plugin,
+      };
+    },
+    getOfferedToolPrompt: createChatToolPrompt(TOOL_PROFILES.cli),
     systemPromptSections: [
       TOOL_BEHAVIOR_PROMPT,
       deps.skillsPrompt,
       deps.triggersPrompt,
-      ...(unconfiguredPrompt ? [unconfiguredPrompt] : []),
     ],
     replyReviewer: () => configuredReplyReviewer(deps.config.plugins?.["jev-no-bullshit"]),
     ...(deps.streamingPref !== undefined
@@ -159,7 +181,7 @@ export function assembleChatSession(
   );
   const filteredProfile = filterProfileByAvailability(
     TOOL_PROFILES.cli,
-    deps.serviceAvailability,
+    { ...deps.serviceAvailability, github: false },
   );
   return createChatSession({
     executeCodingAction: deps.executeCodingAction,

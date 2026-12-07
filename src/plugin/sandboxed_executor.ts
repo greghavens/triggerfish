@@ -65,6 +65,8 @@ export interface AcquirePluginOptions {
   readonly configTrust: PluginTrustLevel;
   /** Context for executor creation and logging. */
   readonly context: PluginContext;
+  /** Require sandbox initialization to succeed before returning an executor. */
+  readonly initialize?: boolean;
 }
 
 /**
@@ -148,11 +150,11 @@ async function acquireWorkerPlugin(
 }
 
 /** Build a worker-backed plugin from serialized exports. */
-function buildWorkerBackedPlugin(
+async function buildWorkerBackedPlugin(
   data: SerializedPluginExports,
   modPath: string,
   opts: AcquirePluginOptions,
-): Result<AcquiredPlugin, string> {
+): Promise<Result<AcquiredPlugin, string>> {
   let workerExecute: PluginToolExecutor = () =>
     Promise.reject(new Error("Plugin sandbox worker not yet created"));
   const candidate: Record<string, unknown> = {
@@ -176,8 +178,21 @@ function buildWorkerBackedPlugin(
     pluginConfig: opts.context.config,
     getSessionTaint: opts.context.getSessionTaint,
     pluginLog: opts.context.log,
+    inspectedExports: data,
   });
   workerExecute = worker.execute;
+  if (opts.initialize) {
+    try {
+      const ready = await worker.ready();
+      if (!ready.ok) {
+        worker.terminate();
+        return ready;
+      }
+    } catch {
+      worker.terminate();
+      return { ok: false, error: "Sandbox initialization failed" };
+    }
+  }
 
   log.info("Plugin running sandboxed in restricted worker", {
     operation: "acquirePluginExecutor",

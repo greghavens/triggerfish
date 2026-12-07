@@ -4,8 +4,7 @@
  * Spawns `worker_runtime.ts` in a Deno Worker whose permissions are
  * restricted to the plugin's own directory (read) and the manifest's
  * declared endpoints (net). Module imports are limited to public code
- * registries. The worker is spawned lazily on first use and respawned
- * on crash; plugin load and executor initialization replay on respawn.
+ * registries. Plugin load and executor initialization replay on respawn.
  *
  * @module
  */
@@ -14,6 +13,7 @@ import type { ClassificationLevel } from "../core/types/classification.ts";
 import type { Result } from "../core/types/classification.ts";
 import { createLogger } from "../core/logger/logger.ts";
 import type { PluginLogger } from "./types.ts";
+import { isDeepStrictEqual } from "node:util";
 
 const log = createLogger("plugin-worker");
 
@@ -49,13 +49,15 @@ interface RpcResponse {
 
 /** A live sandboxed plugin executor backed by a restricted worker. */
 export interface PluginWorker {
+  /** Load the module and initialize its executor inside the sandbox. */
+  readonly ready: () => Promise<Result<void, string>>;
   /** Execute a plugin tool inside the sandbox worker. */
   readonly execute: (
     name: string,
     input: Record<string, unknown>,
     askSystemOne?: import("../core/types/system_one.ts").AskSystemOne,
   ) => Promise<string | null>;
-  /** Terminate the worker. A later execute() respawns it. */
+  /** Permanently dispose of this worker and cancel pending requests. */
   readonly terminate: () => void;
 }
 
@@ -75,6 +77,8 @@ export interface PluginWorkerOptions {
   readonly getSessionTaint: () => ClassificationLevel;
   /** Logger receiving log messages forwarded from the worker. */
   readonly pluginLog: PluginLogger;
+  /** Metadata inspected before granting the worker its network permissions. */
+  readonly inspectedExports?: SerializedPluginExports;
 }
 
 /** Map declared endpoints (URLs or bare hosts) to a net allowlist. */
@@ -156,14 +160,14 @@ function attachWorkerHandlers(
 /**
  * Create a sandboxed plugin executor backed by a restricted worker.
  *
- * The worker is spawned lazily on first execute() and respawned after
- * a crash or terminate(); plugin load and init replay on each spawn.
+ * The worker starts on ready() or execute() and respawns after a crash.
  */
 export function createPluginWorker(opts: PluginWorkerOptions): PluginWorker {
   const netAllowlist = resolveNetAllowlist(opts.declaredEndpoints);
   const pending = new Map<number, PendingRpc>();
   let worker: Worker | null = null;
   let ready: Promise<Result<void, string>> | null = null;
+  let disposed = false;
   let idCounter = 0;
 
   function rpc(
@@ -200,6 +204,12 @@ export function createPluginWorker(opts: PluginWorkerOptions): PluginWorker {
         error: loaded.error ?? "Plugin load failed in sandbox worker",
       };
     }
+    if (
+      opts.inspectedExports &&
+      !isDeepStrictEqual(loaded.value, opts.inspectedExports)
+    ) {
+      return { ok: false, error: "Plugin exports changed after inspection" };
+    }
     const inited = await rpc({
       op: "init",
       pluginName: opts.pluginName,
@@ -216,6 +226,9 @@ export function createPluginWorker(opts: PluginWorkerOptions): PluginWorker {
   }
 
   function ensureReady(): Promise<Result<void, string>> {
+    if (disposed) {
+      return Promise.resolve({ ok: false, error: "Plugin worker is disposed" });
+    }
     if (worker && ready) return ready;
     log.info("Spawning sandboxed plugin worker", {
       operation: "ensureReady",
@@ -234,6 +247,7 @@ export function createPluginWorker(opts: PluginWorkerOptions): PluginWorker {
   }
 
   return {
+    ready: ensureReady,
     execute: async (name, input, askSystemOne) => {
       const readiness = await ensureReady();
       if (!readiness.ok) {
@@ -270,7 +284,10 @@ export function createPluginWorker(opts: PluginWorkerOptions): PluginWorker {
       }
       return resp.value as string | null;
     },
-    terminate: () => teardown("Plugin worker shut down by host"),
+    terminate: () => {
+      disposed = true;
+      teardown("Plugin worker shut down by host");
+    },
   };
 }
 
