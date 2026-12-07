@@ -46,6 +46,8 @@ export interface OrchestratorConfig {
   readonly hookRunner: HookRunner;
   readonly toolApprovalContext?: ToolApprovalContext;
   readonly providerRegistry: LlmProviderRegistry;
+  readonly getGenerationConnections?: () => import("../../core/generation_config.ts").GenerationConnections;
+  readonly publishGeneratedMesh?: (data: string, current: () => boolean) => Promise<void>;
   readonly spinePath?: string;
   /**
    * Maximum tool call iterations before stopping the agent loop.

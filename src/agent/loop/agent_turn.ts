@@ -1,9 +1,15 @@
 import { requestedSearchLocations } from "../dispatch/workspace_search.ts";
-import { generateImageTool, imageGenerationProvider } from "../dispatch/image_generation.ts";
+import {
+  generateImageTool,
+  generateMeshTool,
+  imageGenerationProvider,
+  generateHunyuanMeshTool,
+  maySendGenerationPrompt,
+} from "../dispatch/image_generation.ts";
 import { projectCanvasHistory } from "./loop_types.ts";
 import { pruneToolHistory, selectCheckpointText } from "../compactor/system_one_compaction.ts";
 import { authorizedSystemOne } from "../dispatch/system_one.ts";
-import {readCanvasOutput} from "../../core/conversation/chat_results.ts";
+import {inspectCanvasMesh, readCanvasOutput} from "../../core/conversation/chat_results.ts";
 import {readAttachmentTool} from "../../core/image/attachment_inspection.ts";
 import { toolIsAvailable } from "../dispatch/session_tools.ts";
 import { imageModelRoute, resolveActiveToolList } from "./loop_types.ts";
@@ -735,14 +741,33 @@ export async function orchestrateAgentTurn(
     turnState = { ...turnState, config: {...turnState.config, requestedSearchLocations: requestedSearchLocations(text, workspace)} };
   }
   if (readChatResults) {
-    const registry = turnState.config.providerRegistry;
-    const level = turnState.config.getSessionTaint?.() ?? turnSession.taint;
-    const canGenerate = turnState.config.messageStore && imageGenerationProvider(registry, level)?.generateImage;
+    const config = turnState.config;
+    const level = config.getSessionTaint?.() ?? turnSession.taint;
+    const connections = config.getGenerationConnections?.();
+    const owner = config.isOwnerSession?.() === true;
+    const image = connections?.image_generation;
+    const mesh = connections?.mesh_generation;
+    const canGenerateImage = !!config.messageStore && (image
+      ? owner && maySendGenerationPrompt(image, level)
+      : !!imageGenerationProvider(config.providerRegistry, level)?.generateImage);
+    const canGenerateMesh = owner && !!config.publishGeneratedMesh && !!mesh &&
+      maySendGenerationPrompt(mesh, level);
     turnState = {
       ...turnState,
-      ...(canGenerate && { imageGeneration: {} }),
-      config: {...turnState.config, readChatResults},
-      baseTools: [...turnState.baseTools, readCanvasOutput, ...(canGenerate ? [generateImageTool] : [])],
+      ...(canGenerateImage && { imageGeneration: {} }),
+      ...(canGenerateMesh && {
+        meshGeneration: mesh.protocol === "hunyuan3d" && Array.isArray(message)
+          ? { referenceImages: message.flatMap((block) => block.type === "image" ? [block.source] : []) }
+          : {},
+      }),
+      config: { ...config, readChatResults },
+      baseTools: [
+        ...turnState.baseTools,
+        readCanvasOutput,
+        ...(owner ? [inspectCanvasMesh] : []),
+        ...(canGenerateImage ? [generateImageTool] : []),
+        ...(canGenerateMesh ? [mesh.protocol === "hunyuan3d" ? generateHunyuanMeshTool : generateMeshTool] : []),
+      ],
     };
   }
   if(!protectContext && ctx.history.some(entry=>entry.role==="user" && Array.isArray(entry.content) && entry.content.some(b=>b.type==="file"))) {

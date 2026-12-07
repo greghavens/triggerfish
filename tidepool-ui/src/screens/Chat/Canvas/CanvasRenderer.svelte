@@ -3,19 +3,29 @@
   import { send } from "../../../lib/stores/websocket.svelte.js";
   import tokens from "../../../tokens.css?raw";
   import DOMPurify from "dompurify";
+  import MeshPreview from "./MeshPreview.svelte";
+  import { meshFormat } from "./mesh_viewer.js";
 
   interface Props {
     chatId: string;
     payload: ChatEvent | null;
+    active: boolean;
   }
 
-  let { payload, chatId }: Props = $props();
+  let { payload, chatId, active }: Props = $props();
+  const format = $derived(payload?.type === "canvas_render_file"
+    ? meshFormat(payload.mime, payload.filename)
+    : undefined);
 
   function loaded(event: Event, id: string) {
     const frame = event.currentTarget as HTMLIFrameElement;
     if (frame.isConnected && frame.getBoundingClientRect().width > 0) {
-      send({ topic: "canvas", action: "loaded", chatId, id });
+      reportLoaded(id);
     }
+  }
+
+  function reportLoaded(id: string) {
+    send({ topic: "canvas", action: "loaded", chatId, id });
   }
 
   const CANVAS_CSS = `
@@ -156,12 +166,17 @@
     return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>${CANVAS_CSS}</style></head><body>${body}</body></html>`;
   }
 
-  const srcdoc = $derived(buildDoc());
+  const srcdoc = $derived(format ? "" : buildDoc());
 </script>
 
 {#if payload && "id" in payload}
 {#key payload.id}
 {@const id = payload.id}
+{#if format}
+  {#if active}
+    <MeshPreview {format} data={payload.data as string} filename={payload.filename as string} onloaded={() => reportLoaded(id)} />
+  {/if}
+{:else}
 <iframe
   onload={(event) => loaded(event, id)}
   {srcdoc}
@@ -170,6 +185,7 @@
   class="canvas-frame"
   class:raw={payload.type === "canvas_render_html"}
 ></iframe>
+{/if}
 {/key}
 {/if}
 

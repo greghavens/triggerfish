@@ -384,15 +384,20 @@ export function registerTidepoolChats(options: {
             if (!anchor || !current()) return "Error: Parent message unavailable.";
             return workers.control({ chatId: id, contextId, anchor: anchor.message_id, classification: runtime.getSessionTaint(), profile: record.agentProfile }, args, current, new Set(history.map(row => row.message_id)));
           },
-          executeCanvas: (name, input) =>
-            canvasFor(id, contextId).execute(name, input, current, runtime.getSessionTaint()),
+          executeCanvas: async (name, input, authorized) =>
+            await canvasFor(id, contextId).execute(
+              name,
+              input,
+              () => current() && (authorized?.() ?? true),
+              runtime.getSessionTaint(),
+            ),
           onEvent(event) {
             if (!current()) return;
-            if (event.type === "llm_start" || event.type === "tool_call") {
+            if (event.type === "llm_start" || event.type === "tool_call" || event.type === "tool_progress") {
               turn.preview = "";
             }
             if (
-              ["llm_start", "llm_complete", "tool_call", "tool_result", "reviewed_draft"]
+              ["llm_start", "llm_complete", "tool_call", "tool_result", "reviewed_draft", "tool_progress"]
                 .includes(event.type)
             ) {
               publish(id, { type: "event", event });

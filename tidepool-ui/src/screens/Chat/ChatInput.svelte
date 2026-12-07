@@ -51,17 +51,16 @@
   const ownerQuestion = $derived(chatId ? null : getOwnerQuestion());
   const sideCommand = $derived(!!chatCommandName(inputText));
 
-  const showStop = $derived(thinking && !inputText.trim() && !attachments.length);
+  const hasDraft = $derived(Boolean(inputText.trim()) || attachments.length > 0);
 
-  function clickComposerButton(): void {
-    if (!showStop) return handleSend();
+  function handleStop(): void {
     if (chatId) stopThread(chatId);
     else cancelGeneration();
   }
 
   function handleSend(): void {
     if (!isConnected() || readingFiles) return;
-    if (!inputText.trim() && attachments.length === 0) return;
+    if (!hasDraft) return;
     const id = draftId;
     if (!submitChatInput(inputText, chatId, pastedDrafts.has(id), pastedDrafts.get(id))) return;
     pastedDrafts.delete(id);
@@ -342,16 +341,23 @@
       rows="1"
       disabled={false}
     ></textarea>
-    <button
-      class="send-btn"
-      class:stop={showStop}
-      onclick={clickComposerButton}
-      disabled={readingFiles > 0}
-      aria-label={showStop ? "Stop" : thinking && !sideCommand ? "Queue message" : "Send"}
-      title={showStop ? "Stop" : thinking && !sideCommand ? "Queue message" : "Send"}
-    >
-      <Icon name={showStop ? "stop" : "send"} size={18} />
-    </button>
+    {#if !thinking || hasDraft}
+      <button
+        type="button"
+        class="send-btn"
+        onclick={handleSend}
+        disabled={readingFiles > 0}
+        aria-label={thinking && !sideCommand ? "Queue message" : "Send"}
+        title={thinking && !sideCommand ? "Queue message" : "Send"}
+      >
+        <Icon name="send" size={18} />
+      </button>
+    {/if}
+    {#if thinking}
+      <button type="button" class="send-btn stop" onclick={handleStop} aria-label="Stop" title="Stop">
+        <Icon name="stop" size={18} />
+      </button>
+    {/if}
   </div>
 </div>
 

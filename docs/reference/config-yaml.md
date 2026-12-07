@@ -352,6 +352,64 @@ remote:
 | `failover_config.retry_delay_ms` | number   | Delay between retries in milliseconds                                                                  |
 | `failover_config.conditions`     | string[] | Conditions that trigger failover                                                                       |
 
+#### Image and mesh generation
+
+In Tidepool, open **Connect a provider** and choose **Image generation** or
+**Mesh generation** under **Connection purpose**. Select a provider, enter its
+credentials, and choose a model. The **vLLM-Omni** preset starts with the local
+API URL and lists running image models from `/v1/models`. The wizard stores the
+API key in the keychain. You can also add either connection under the existing
+`models` block in `triggerfish.yaml`. Both connections
+work with a text-only primary model. Tidepool shows generated images inline and
+places generated meshes in Canvas as downloadable GLB files. Saves to these
+connection settings are applied by the gateway's configuration watcher.
+
+```yaml
+models:
+  image_generation:
+    model: Qwen/Qwen-Image
+    endpoint: http://127.0.0.1:8091/v1/images/generations
+    classification: PUBLIC
+    # apiKey: "secret:image-generation-key"
+  mesh_generation:
+    protocol: meshy
+    model: meshy-t2.5
+    apiKey: "secret:mesh-generation-key"
+    classification: PUBLIC
+```
+
+- **Images** use OpenAI-compatible `/v1/images/generations` endpoints that
+  return a base64 PNG, JPEG, or WebP in `data[0].b64_json`. The example uses
+  vLLM-Omni. Omit `endpoint` and provide `apiKey` to use OpenAI's endpoint.
+  [vLLM-Omni image API](https://docs.vllm.ai/projects/vllm-omni/en/stable/serving/image_generation_api/)
+  · [OpenAI images API](https://developers.openai.com/api/reference/resources/images/methods/generate)
+- **Meshes** use Meshy with `protocol: meshy`, the default. Alternatively,
+  use `protocol: glb` with an `endpoint` that accepts a JSON POST containing
+  `model` and `prompt` and returns a self-contained GLB 2.0 file.
+  [Meshy Text to 3D API](https://docs.meshy.ai/en/api/v2/text-to-3d)
+- **Hunyuan3D (Local)** uses `protocol: hunyuan3d`, model
+  `tencent/Hunyuan3D-2.1`, and a loopback endpoint such as
+  `http://127.0.0.1:8092/generate`. The wizard verifies the running server
+  using its health and OpenAPI endpoints. Attach one reference image to the
+  mesh request or configure a local image generator to use a text prompt.
+  Triggerfish requests 20 shape inference steps and reports the color data
+  declared in the returned GLB. Ask for color or textures to have
+  `generate_mesh` request a baked texture from a texture-enabled Hunyuan server.
+  [Hunyuan3D 2.1 API](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/API_DOCUMENTATION.md)
+- **Tencent Hunyuan 3D (Cloud)** uses `protocol: tencent-hunyuan` and supports
+  text prompts with models `"3.1"` and `"3.0"`. Use keychain references in
+  `secretId` and `secretKey`. Choose `ap-singapore` (default),
+  `eu-frankfurt` or `na-siliconvalley` for `region`. The service returns
+  an untextured GLB in geometry mode.
+  [Tencent Hunyuan 3D API](https://www.tencentcloud.com/document/api/1284/75540)
+- Each connection accepts a keychain reference in `apiKey`. Its
+  `classification` sets the highest session classification allowed to send
+  prompts and defaults to `PUBLIC`. Custom endpoints use HTTPS or loopback HTTP.
+
+Ask the chat to inspect a saved mesh to use `inspect_canvas_mesh`. The tool
+renders two views of the GLB and sends the resulting image to the vision model
+allowed for that chat's classification.
+
 ### `channels`
 
 Each channel key is the channel type. All channel types support a

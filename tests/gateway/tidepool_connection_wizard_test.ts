@@ -85,6 +85,7 @@ Deno.test({
     );
     host.registerSocketCleanup((socket) => manager.close(socket));
     const originalFetch = globalThis.fetch;
+    const hunyuanRequests: string[] = [];
     const calls: string[] = [];
     const gatewayChecks: string[] = [];
     const omlxEndpoint = "http://127.0.0.1:8000/v1";
@@ -107,6 +108,58 @@ Deno.test({
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       const address = new URL(request.url);
+      if (address.hostname === "models.opencode.ai") {
+        return Response.json({
+          "fixture-catalog": {
+            name: "Fixture Catalog",
+            models: {
+              "fixture-chat": {
+                type: "chat",
+                modalities: { output: ["text"] },
+                api: {
+                  "chat-completions": {
+                    base_url: "https://fixture.example/v1",
+                    sdk: {
+                      opencodeai: "@opencode/ai/providers/openai-compatible",
+                    },
+                  },
+                },
+              },
+            },
+          },
+        });
+      }
+      if (address.port === "8092" && address.pathname !== "/v1/models") {
+        assertEquals(request.method, "GET");
+        assertEquals(request.headers.get("authorization"), null);
+        hunyuanRequests.push(address.pathname);
+        if (address.pathname === "/health") {
+          return Response.json({ status: "healthy" });
+        }
+        assertEquals(address.pathname, "/openapi.json");
+        return Response.json({
+          info: { title: "Hunyuan3D API Server", version: "2.1.0" },
+          paths: { "/generate": { post: { requestBody: { required: true } } } },
+        });
+      }
+      if (address.port === "8091" || address.port === "8092") {
+        assertEquals(address.pathname, "/v1/models");
+        const image = address.port === "8091";
+        const role = image ? "image_generation" : "mesh_generation";
+        assertEquals(
+          request.headers.get("authorization"),
+          "Bearer " + role + "-fixture-key",
+        );
+        return Response.json({
+          data: [
+            { id: "fixture/chat", output_modalities: ["text"] },
+            {
+              id: image ? "fixture/image" : "fixture/mesh",
+              output_modalities: [image ? "image" : "3d"],
+            },
+          ],
+        });
+      }
       if (address.origin === new URL(omlxEndpoint).origin) {
         if (request.url === omlxEndpoint + "/models") {
           return request.headers.get("authorization") === `Bearer ${omlxKey}`
@@ -375,6 +428,223 @@ Deno.test({
       assert(keyRef && keyRef.startsWith("secret:"));
       assertEquals(saved.get(keyRef.slice("secret:".length)), omlxKey);
       assert(!(await Deno.readTextFile(path)).includes(omlxKey));
+
+      const purpose = '.wizard select[name="purpose"]';
+      for (
+        const [width, role, modelId, endpoint] of [
+          [
+            1600,
+            "image_generation",
+            "fixture/image",
+            "http://127.0.0.1:8091/v1/images/generations",
+          ],
+          [
+            580,
+            "mesh_generation",
+            "fixture/mesh",
+            "http://127.0.0.1:8092/mesh",
+          ],
+        ] as const
+      ) {
+        await page.setViewport({ width, height: 900 });
+        await command("/connect");
+        await assertDarkSelect(purpose);
+        await page.focus(purpose);
+        assert(
+          await page.$eval(
+            purpose,
+            (control) => document.activeElement === control,
+          ),
+        );
+        await page.select(purpose, role);
+        const providerId = role === "image_generation"
+          ? "vllm-omni"
+          : "custom-glb";
+        const providerSelect = '.wizard select[name="provider"]';
+        await page.waitForSelector(
+          `${providerSelect} option[value="${providerId}"]`,
+        );
+        assertEquals(await page.select(providerSelect, providerId), [
+          providerId,
+        ]);
+        await page.click('.wizard form button[type="submit"]');
+        await page.waitForSelector('.wizard input[type="url"]');
+        if (role === "image_generation") {
+          assertEquals(
+            await page.$eval(
+              '.wizard input[type="url"]',
+              (field) => field.value,
+            ),
+            "http://127.0.0.1:8000/v1",
+          );
+        }
+        await page.locator('.wizard input[type="url"]').fill(endpoint);
+        const fixtureKey = role + "-fixture-key";
+        await page.locator('.wizard input[type="password"]').fill(fixtureKey);
+        await page.click('.wizard form button[type="submit"]');
+        await page.waitForSelector(`.wizard form option[value="${modelId}"]`);
+        assertEquals(
+          await page.$('.wizard form option[value="fixture/chat"]'),
+          null,
+        );
+        await page.select(".wizard form select", modelId);
+        const save = await page.waitForSelector(
+          '.wizard form button[type="submit"]:not(:disabled)',
+        );
+        await save!.focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() =>
+          document.querySelector('.wizard [role="status"]')?.textContent
+            ?.trim() === "Connection saved."
+        );
+        const updated = loadConfig(path);
+        assert(updated.ok);
+        assertEquals(
+          updated.value.models.primary,
+          localConfig.value.models.primary,
+        );
+        const connection = updated.value.models[role];
+        assertEquals(connection?.model, modelId);
+        const referenceKey = connection?.apiKey;
+        assert(referenceKey && referenceKey.startsWith("secret:"));
+        assertEquals(
+          saved.get(referenceKey.slice("secret:".length)),
+          fixtureKey,
+        );
+        assert(!(await Deno.readTextFile(path)).includes(fixtureKey));
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(".wizard", { hidden: true });
+      }
+      const hunyuanModel = "tencent/Hunyuan3D-2.1";
+      for (const width of [1600, 580]) {
+        await page.setViewport({ width, height: 900 });
+        await command("/connect");
+        await page.waitForSelector(purpose);
+        await page.select(purpose, "mesh_generation");
+        const providerSelect = '.wizard select[name="provider"]';
+        await page.waitForSelector(
+          `${providerSelect} option[value="tencent-hunyuan"]`,
+        );
+        const meshProviders = await page.$$eval(
+          `${providerSelect} option[value]`,
+          (options) => options.map((option) => option.value),
+        );
+        for (
+          const existing of [
+            "custom-glb",
+            "hunyuan3d",
+            "meshy",
+            "tencent-hunyuan",
+          ]
+        ) {
+          assert(
+            meshProviders.includes(existing),
+            `Missing mesh provider ${existing}`,
+          );
+        }
+        assertEquals(await page.select(providerSelect, "tencent-hunyuan"), [
+          "tencent-hunyuan",
+        ]);
+        await page.focus('.wizard form button[type="submit"]');
+        await page.keyboard.press("Enter");
+        const region = '.wizard select[name="region"]';
+        await assertDarkSelect(region);
+        await page.select(region, "eu-frankfurt");
+        const secretId = '.wizard input[name="secretId"]';
+        const secretKey = '.wizard input[name="secretKey"]';
+        const fixtureId = "FixtureTencentSecretId";
+        const fixtureKey = "FixtureTencentSecretKey";
+        await page.locator(secretId).fill(fixtureId);
+        await page.focus(secretId);
+        await page.keyboard.press("Tab");
+        assert(
+          await page.$eval(
+            secretKey,
+            (field) => field === document.activeElement,
+          ),
+        );
+        await page.keyboard.type(fixtureKey);
+        await page.focus('.wizard form button[type="submit"]');
+        await page.keyboard.press("Enter");
+        await page.waitForSelector('.wizard select option[value="3.1"]');
+        await page.select(".wizard form select", "3.1");
+        await page.focus('.wizard form button[type="submit"]');
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() =>
+          document.querySelector('.wizard [role="status"]')?.textContent
+            ?.trim() === "Connection saved."
+        );
+        const cloudConfig = loadConfig(path);
+        assert(cloudConfig.ok);
+        const cloud = cloudConfig.value.models.mesh_generation;
+        assert(cloud?.protocol === "tencent-hunyuan");
+        assertEquals(cloud.region, "eu-frankfurt");
+        for (
+          const [reference, expected] of [[cloud.secretId, fixtureId], [
+            cloud.secretKey,
+            fixtureKey,
+          ]]
+        ) {
+          assert(reference.startsWith("secret:"));
+          assertEquals(saved.get(reference.slice("secret:".length)), expected);
+          assert(!(await Deno.readTextFile(path)).includes(expected));
+        }
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(".wizard", { hidden: true });
+        await command("/connect");
+        await page.waitForSelector(purpose);
+        await page.select(purpose, "mesh_generation");
+        await page.waitForSelector(
+          `${providerSelect} option[value="hunyuan3d"]`,
+        );
+        assertEquals(await page.select(providerSelect, "hunyuan3d"), [
+          "hunyuan3d",
+        ]);
+        await page.focus('.wizard form button[type="submit"]');
+        await page.keyboard.press("Enter");
+        const urlField = '.wizard input[type="url"]';
+        await page.waitForSelector(urlField);
+        assertEquals(
+          await page.$eval(urlField, (field) => field.value),
+          "http://127.0.0.1:8092",
+        );
+        await page.focus('.wizard form button[type="submit"]');
+        await page.keyboard.press("Enter");
+        await page.waitForSelector(
+          `.wizard form option[value="${hunyuanModel}"]`,
+        );
+        await assertDarkSelect(".wizard form select");
+        await page.select(".wizard form select", hunyuanModel);
+        const save = await page.waitForSelector(
+          '.wizard form button[type="submit"]:not(:disabled)',
+        );
+        await save!.focus();
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() =>
+          document.querySelector('.wizard [role="status"]')?.textContent
+            ?.trim() === "Connection saved."
+        );
+        const updated = loadConfig(path);
+        assert(updated.ok);
+        assertEquals(
+          updated.value.models.primary,
+          localConfig.value.models.primary,
+        );
+        assertEquals(updated.value.models.mesh_generation, {
+          protocol: "hunyuan3d",
+          endpoint: "http://127.0.0.1:8092/generate",
+          model: hunyuanModel,
+          classification: "PUBLIC",
+        });
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(".wizard", { hidden: true });
+      }
+      assertEquals(
+        hunyuanRequests,
+        Array.from({ length: 4 }, () => ["/health", "/openapi.json"]).flat(),
+      );
+      await page.setViewport({ width: 1600, height: 900 });
+
       await page.click('nav button[title="Tools"]');
       await page.click('#nav-children-tools button[title="Models"]');
       await page.locator(

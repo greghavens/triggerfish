@@ -8,16 +8,20 @@
  * @module
  */
 
-import { reviewReply } from "../../plugin/reply_review.ts";
+import { reviewEnabled, reviewReply } from "../../plugin/reply_review.ts";
 import { SOURCE_READ_REQUIRED } from "../dispatch/source_bound_turn.ts";
-import type { Result } from "../../core/types/classification.ts";
+import { canFlowTo, type Result } from "../../core/types/classification.ts";
+import { createThinkingFilter } from "../../core/streaming/think_filter.ts";
 import { parseNativeToolCalls } from "../dispatch/tool_format.ts";
 import {
   BUMPERS_BLOCK_USER_RESPONSE,
   orchestrateToolCallBatch,
   prepareConfiguredToolCall,
 } from "../dispatch/tool_dispatch.ts";
-import { deliverFinalResponse } from "../dispatch/response_handling.ts";
+import {
+  deliverFinalResponse,
+  evaluatePreOutputHook,
+} from "../dispatch/response_handling.ts";
 import {
   buildRecoveryNudge,
   classifyResponseQuality,
@@ -316,12 +320,30 @@ async function persistAssistantToolCallTurn(
     }
     return;
   }
+  const { config } = ctx.state;
+  const taint = config.getSessionTaint?.() ?? ctx.session.taint;
+  const current = () =>
+    !ctx.signal?.aborted && config.isOwnerSession?.() === true &&
+    (config.isToolSessionCurrent?.(ctx.session.id) ?? true) &&
+    taint === (config.getSessionTaint?.() ?? ctx.session.taint);
+  const toolProgress = !!ctx.onReplyChunk && !ctx.workerBoundary &&
+    !reviewEnabled(ctx) && !!content.trim() && current() &&
+    canFlowTo(taint, ctx.targetClassification) &&
+    (await evaluatePreOutputHook(
+      config,
+      ctx.session,
+      content,
+      ctx.targetClassification,
+      true,
+    )).ok && current();
+  ctx.signal?.throwIfAborted();
   const nativeToolCalls = iter.completion.toolCalls;
-  await store.append({
+  const record = await store.append({
     session_id: ctx.sessionKey,
     role: "assistant",
     content,
-    classification: ctx.state.config.getSessionTaint?.() ?? ctx.session.taint,
+    classification: taint,
+    ...(toolProgress && { toolProgress: true }),
     tool_calls: Array.isArray(nativeToolCalls) && nativeToolCalls.length > 0
       ? nativeToolCalls
       : iter.parsedCalls.map((c) => ({
@@ -335,6 +357,19 @@ async function persistAssistantToolCallTurn(
     ...(iter.completion.provider ? { provider: iter.completion.provider } : {}),
     ...(iter.completion.model ? { model: iter.completion.model } : {}),
   });
+  if (toolProgress && current()) {
+    ctx.state.emit({
+      type: "tool_progress",
+      entry: {
+        role: "assistant",
+        messageId: record.message_id,
+        text: record.content,
+        taint: record.classification,
+        timestamp: Date.parse(record.timestamp),
+        toolProgress: true,
+      },
+    });
+  }
 }
 
 /** Append tool call results to history and return early on abort or bumper block. */
@@ -400,10 +435,8 @@ async function handleToolCallsIteration(
       return { ok: false, error: "Operation cancelled by user" };
     }
   }
-  const cleanedContent = iter.completion.content
-    .replace(THINK_TAG_REGEX, "")
-    .replace(ORPHAN_THINK_CLOSE_REGEX, "")
-    .trim();
+  const cleanedContent = createThinkingFilter(false)
+    .filter(iter.completion.content).visible.trim();
   // When the LLM emits tool calls with no text content, use a single space
   // as the assistant message. Any readable placeholder text (even "[results]")
   // gets mimicked by the LLM on subsequent turns, producing zero-tool-call

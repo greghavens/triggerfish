@@ -10,6 +10,7 @@ import type { CodingProjectConfig } from "./coding_config.ts";
 
 import type { ModelProfileAllowlists } from "./model_profile_selection.ts";
 import type { ProviderConnections } from "./model_connection_config.ts";
+import type { GenerationConnections } from "./generation_config.ts";
 import type { DelegatedGoalConfig } from "./delegated_goal_config.ts";
 
 export const sentinelOutputLanguages = ["en", "es", "ko", "zh", "ja"] as const;
@@ -272,7 +273,7 @@ export interface TriggerFishConfig {
     readonly team?: boolean;
   };
   readonly coding_projects?: Readonly<Record<string, CodingProjectConfig>>;
-  readonly models: {
+  readonly models: GenerationConnections & {
     readonly primary: {
       readonly variant?: string;
       readonly provider: string;

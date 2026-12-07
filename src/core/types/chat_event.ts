@@ -27,9 +27,15 @@ export type ReviewedDraftEvent = {
   readonly entry: ChatHistoryWireEntry;
 };
 
+export type ToolProgressEvent = {
+  readonly type: "tool_progress";
+  readonly entry: ChatHistoryWireEntry;
+};
+
 /** Events sent over the chat wire protocol. */
 export type ChatEvent =
   | ReviewedDraftEvent
+  | ToolProgressEvent
   | {type:"clipboard_result";requestId:string;level?:ClassificationLevel;ticket?:string;message?:string}
   | {type:"input_classification_closed";nonce:string}
   | {type:"input_classification"; nonce:string; source:string; current:string; level:string; chatId?:string}
@@ -228,6 +234,7 @@ export type ChatEvent =
 
 /** Single entry in the chat_history wire event. */
 export interface ChatHistoryWireEntry {
+  readonly toolProgress?: true;
   readonly feedbackId?: string;
   readonly generatedImageId?: string;
   readonly triggerSource?: string;

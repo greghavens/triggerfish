@@ -60,6 +60,7 @@ function buildRecord(
     content: input.content,
     ...(input.workerResultId && { workerResultId: input.workerResultId }),
     ...(input.role === "assistant" && input.reviewRedirected && { reviewRedirected: true }),
+    ...(input.role === "assistant" && input.toolProgress && { toolProgress: true }),
     ...(input.role === "user" && input.triggerSource && { triggerSource: input.triggerSource }),
     ...(input.role === "user" && input.multimodal_content && {
       multimodal_content: input.multimodal_content,

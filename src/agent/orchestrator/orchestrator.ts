@@ -110,6 +110,11 @@ export interface OrchestratorState {
     pending?: import("../../core/image/generated_image.ts").GeneratedImage;
     accepted?: import("../../core/image/generated_image.ts").GeneratedImage;
     busy?: boolean;
+    requested?: boolean;
+  };
+  readonly meshGeneration?: {
+    readonly referenceImages?: readonly { readonly media_type: string; readonly data: string }[];
+    requested?: boolean;
   };
   readonly sourceBoundTurn?:
     import("../dispatch/source_bound_turn.ts").SourceBoundTurn;

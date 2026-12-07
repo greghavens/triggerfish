@@ -28,6 +28,13 @@ import {
 } from "../../../dive/cloud.ts";
 import { chatModelRef } from "../../chat_models.ts";
 import { connectChatProvider } from "../../chat_connections.ts";
+import {
+  discoverGenerationModels,
+  generationPresets,
+  generationSetupStatus,
+  isGenerationPurpose,
+  saveGenerationConnection,
+} from "./generation_connection_setup.ts";
 
 const additionalProviders = [
   { id: "triggerfish", label: "Triggerfish Gateway" },
@@ -191,6 +198,8 @@ export function createModelConnectionSetup(
             reference: chatModelRef(model),
           })),
           savedLicense: license.ok && !!license.value,
+          generation: generationSetupStatus(path),
+          generationPresets,
         });
         return true;
       }
@@ -219,6 +228,13 @@ export function createModelConnectionSetup(
       if (action === "setup_discover_models") {
         error =
           "Could not list models. Check the API base URL and key, or enter a model ID.";
+        if (isGenerationPurpose(request.purpose)) {
+          const models = await discoverGenerationModels(
+            path, request.purpose, request, secrets, allowed, task.signal,
+          );
+          if (allowed()) send({ type: "setup_models", models });
+          return true;
+        }
         const name = request.provider;
         if (typeof name !== "string") {
           throw new Error("Model discovery is unavailable for this provider.");
@@ -280,6 +296,16 @@ export function createModelConnectionSetup(
         );
         models.sort((a, b) => a.label.localeCompare(b.label));
         if (allowed()) send({ type: "setup_models", models });
+        return true;
+      }
+      if (action === "setup_save" && isGenerationPurpose(request.purpose)) {
+        error = "Could not save the generation connection.";
+        const saved = await saveGenerationConnection(path, request, secrets, allowed);
+        if (allowed()) {
+          send(saved.ok
+            ? { type: "setup_generation_saved", ...saved.value }
+            : { type: "setup_error", message: saved.error });
+        }
         return true;
       }
       const cloudAccount = action === "setup_triggerfish_account";

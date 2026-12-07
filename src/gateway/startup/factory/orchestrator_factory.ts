@@ -1,6 +1,7 @@
 import { chatWorkerTools } from "../../../core/types/orchestrator.ts";
 import { recordedFileChange } from "../../../core/conversation/file_change.ts";
 import { backgroundAgent } from "../services/chat_workers.ts";
+import { publishMeshToCanvas } from "../services/tidepool_chat_canvas.ts";
 import { readCanvasOutput } from "../../../core/conversation/chat_results.ts";
 import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
 import { pinSubagentModel } from "../../../agent/providers/subagent_model.ts";
@@ -721,6 +722,13 @@ export function createOrchestratorFactory(
               config.models.live_route_allowlists,
             )
             : infra.registry),
+        ...(ownerChat && { getGenerationConnections: () => config.models }),
+        ...(ownerChat?.executeCanvas && {
+          publishGeneratedMesh: (data: string, current: () => boolean) =>
+            publishMeshToCanvas(data, (name, input) =>
+              ownerChat.executeCanvas!(name, input, current)
+            ),
+        }),
         spinePath: infra.spinePath,
         maxIterations: options?.maxIterations,
         maxToolResponseChars: isTrigger ? 8_000 : undefined,

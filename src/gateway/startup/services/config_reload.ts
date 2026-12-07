@@ -204,20 +204,38 @@ export function startGatewayConfigReload(
           ) {
             throw new Error("Could not load configuration");
           }
-          const { plugins, logging, ...rest } = resolved
+          const { plugins, logging, models, ...rest } = resolved
             .value as TriggerFishConfig;
-          const { plugins: oldPlugins, logging: oldLogging, ...active } =
-            config;
-          if (!isDeepStrictEqual(rest, active)) {
+          const {
+            plugins: oldPlugins,
+            logging: oldLogging,
+            models: oldModels,
+            ...active
+          } = config;
+          const { image_generation, mesh_generation, ...startupModels } =
+            models;
+          const {
+            image_generation: oldImage,
+            mesh_generation: oldMesh,
+            ...activeStartupModels
+          } = oldModels;
+          if (
+            !isDeepStrictEqual(rest, active) ||
+            !isDeepStrictEqual(startupModels, activeStartupModels)
+          ) {
             log.warn(
-              "Configuration reload requires a restart for settings outside live plugin and logging configuration.",
+              "Configuration reload requires a restart for startup-only settings.",
               { operation: "configReload" },
             );
             return false;
           }
           const loggingChanged = !isDeepStrictEqual(logging, oldLogging);
           const pluginsChanged = !isDeepStrictEqual(plugins, oldPlugins);
-          if (!loggingChanged && !pluginsChanged) {
+          const imageChanged = !isDeepStrictEqual(image_generation, oldImage);
+          const meshChanged = !isDeepStrictEqual(mesh_generation, oldMesh);
+          if (
+            !loggingChanged && !pluginsChanged && !imageChanged && !meshChanged
+          ) {
             acceptedSource = source;
             return true;
           }
@@ -263,7 +281,19 @@ export function startGatewayConfigReload(
               tools.toolClassifications,
               tools.integrationClassifications,
             );
-            Object.assign(config, { plugins, logging });
+            Object.assign(config, {
+              plugins,
+              logging,
+              ...(imageChanged || meshChanged
+                ? {
+                  models: {
+                    ...oldModels,
+                    ...(imageChanged && { image_generation }),
+                    ...(meshChanged && { mesh_generation }),
+                  },
+                }
+                : {}),
+            });
             if (level !== undefined) bootstrap.setLogLevel?.(level);
             acceptedSource = source;
             log.info("Gateway configuration reloaded.", {

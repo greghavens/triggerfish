@@ -151,9 +151,6 @@ export function buildMainChatSession(
 ) {
   const liveRouteAllowlist =
     (bootstrap.config.models as ModelsConfig).live_route_allowlists;
-  const modelsConfig = bootstrap.config.models as
-    | Record<string, unknown>
-    | undefined;
   const authorizeExecutionEvidence = buildExecutionTracePayloadAuthorizer(
     bootstrap.config,
     toolInfra.mainKeychain,
@@ -394,7 +391,7 @@ export function buildMainChatSession(
     triggersPrompt: toolInfra.triggersPrompt,
     mainKeychain: toolInfra.mainKeychain,
     state: toolInfra.state,
-    streamingPref: modelsConfig?.streaming,
+    streamingPref: bootstrap.config.models.streaming,
     config: bootstrap.config,
     visionProvider: toolInfra.visionProvider,
     toolClassifications: toolInfra.toolClassifications,

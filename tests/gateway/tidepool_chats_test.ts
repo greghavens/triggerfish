@@ -574,9 +574,44 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
         await page.$('button[aria-label="Close Epsilon project"]'),
         null,
       );
+      await page.click("[role=tab][data-chat=owner]");
+      await waitText(content, "Main history only.");
+      await page.evaluate(() => {
+        Object.defineProperty(globalThis, "__TAURI__", {
+          configurable: true,
+          value: { core: { invoke: () => Promise.resolve(undefined) } },
+        });
+      });
       await page.locator(`${history} ::-p-text(Delta project)`).click();
-      await page.click('button[title="Stop"]');
-      await page.waitForSelector('button[title="Send"]');
+      const stop = 'button[aria-label="Stop"]:enabled';
+      await page.waitForSelector(stop, { visible: true });
+      await page.type(".chat-panel textarea", "Keep this draft");
+      await page.waitForSelector('button[aria-label="Queue message"]:enabled');
+      await page.waitForSelector(stop, { visible: true });
+      const wide = page.viewport();
+      await page.setViewport({ width: 580, height: 850 });
+      await page.evaluate(() => {
+        dispatchEvent(new CustomEvent("tidepool-native-file-drop", {
+          detail: { phase: "start", id: 17 },
+        }));
+      });
+      await page.waitForSelector('button[aria-label="Queue message"]:disabled');
+      const interrupt = await page.waitForSelector(stop, { visible: true });
+      await interrupt!.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForSelector('button[aria-label="Stop"]', { hidden: true });
+      assertEquals(
+        await page.$eval(".chat-panel textarea", (input) => input.value),
+        "Keep this draft",
+      );
+      await page.evaluate(() => {
+        dispatchEvent(new CustomEvent("tidepool-native-file-drop", {
+          detail: { phase: "finish", id: 17 },
+        }));
+        Reflect.deleteProperty(globalThis, "__TAURI__");
+      });
+      await page.waitForSelector('button[aria-label="Send"]:enabled');
+      if (wide) await page.setViewport(wide);
       for (const gate of release.values()) gate.resolve();
       await page.locator(`${history} ::-p-text(Epsilon project)`).click();
       await waitText(content, "Epsilon finished.");

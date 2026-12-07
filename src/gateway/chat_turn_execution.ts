@@ -108,6 +108,8 @@ export function assembleOrchestratorConfig(
   return {
     hookRunner: config.hookRunner,
     providerRegistry: config.providerRegistry,
+    getGenerationConnections: config.getGenerationConnections,
+    publishGeneratedMesh: config.publishGeneratedMesh,
     spinePath: config.spinePath,
     tools: config.tools,
     getExtraTools: config.getExtraTools,

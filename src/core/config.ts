@@ -8,6 +8,7 @@ import { codingNamePattern, isCodingProject } from "./coding_config.ts";
  */
 
 import { parse as parseYaml } from "@std/yaml";
+import { validateGenerationConnections } from "./generation_config.ts";
 import { validPlannerHeartbeatSeconds } from "./evidence_task_progression.ts";
 import {
   isProviderOAuthConfig,
@@ -105,7 +106,8 @@ export function enforceConfig(
   const primaryResult = validatePrimaryModel(models);
   if (!primaryResult.ok) return primaryResult;
 
-  const connectionError = validateModelConnections(models.providers);
+  const connectionError = validateModelConnections(models.providers) ??
+    validateGenerationConnections(models);
   if (connectionError) return { ok: false, error: connectionError };
 
   const systemOne = models.system_one;

@@ -56,9 +56,12 @@ const commonChatTools = new Set([
   "web_fetch",
   "ask_user_question",
   "tidepool_render_html",
+  "tidepool_render_file",
   "tidepool_output",
   "read_canvas_output",
+  "inspect_canvas_mesh",
   "generate_image",
+  "generate_mesh",
   "background_agent",
 ]);
 

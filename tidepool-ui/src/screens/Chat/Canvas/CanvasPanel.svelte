@@ -3,7 +3,7 @@
   import CanvasRenderer from "./CanvasRenderer.svelte";
   import type { ChatCanvas } from "../../../lib/stores/canvas.svelte.js";
 
-  let { canvas, chatId }: { canvas: ChatCanvas; chatId: string } = $props();
+  let { canvas, chatId, visible }: { canvas: ChatCanvas; chatId: string; visible: boolean } = $props();
   const opened = new SvelteSet<string>();
   $effect(() => {
     if (canvas.activeId) opened.add(canvas.activeId);
@@ -17,7 +17,7 @@
   {#each canvas.renders as output (output.id)}
     {#if opened.has(output.id)}
       <div class="document" hidden={canvas.activeId !== output.id}>
-        <CanvasRenderer {chatId} payload={output.payload} />
+        <CanvasRenderer {chatId} payload={output.payload} active={visible && canvas.activeId === output.id} />
       </div>
     {/if}
   {/each}

@@ -1,5 +1,7 @@
 import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
 import { decodePluginToolName } from "../../../plugin/mod.ts";
+import { authenticatedChatEndpoint } from "../../../core/owner_socket.ts";
+import { publishMeshToCanvas } from "./tidepool_chat_canvas.ts";
 import { TOOL_GROUPS } from "../../tools/defs/tool_groups.ts";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";
 /**
@@ -209,6 +211,15 @@ export function assembleChatSession(
     sentinelOutputLanguage: deps.config.sentinel?.output_language,
     hookRunner: deps.hookRunner,
     providerRegistry: deps.registry,
+    getGenerationConnections: () => deps.config.models,
+    publishGeneratedMesh: (data, current) =>
+      publishMeshToCanvas(data, (name, input) => {
+        if (!current() || !deps.isTidepoolCallRef.value ||
+          !authenticatedChatEndpoint()) {
+          return Promise.resolve("Canvas output unavailable.");
+        }
+        return deps.toolExecutor(name, input);
+      }),
     providerConfigPath: deps.customToolsBaseDir
       ? resolveConfigPath(deps.customToolsBaseDir)
       : undefined,

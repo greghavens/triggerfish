@@ -103,6 +103,7 @@ export interface ChatEvent {
 
 /** A chat message for display. */
 export interface ChatMessage {
+  toolProgress?: true;
   messageId?: string;
   feedbackId?: string;
   triggerSource?: string;

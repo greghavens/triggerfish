@@ -87,6 +87,8 @@ export interface ChannelRegistrationConfig {
 
 /** Configuration for creating a ChatSession. */
 export interface ChatSessionConfig {
+  readonly getGenerationConnections?: OrchestratorConfig["getGenerationConnections"];
+  readonly publishGeneratedMesh?: OrchestratorConfig["publishGeneratedMesh"];
   readonly executeCodingAction?:
     import("./chat_session_interface.ts").ChatSession["executeCodingAction"];
 

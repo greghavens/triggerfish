@@ -38,6 +38,8 @@ interface ConversationFields {
   readonly triggerSource?: string;
   readonly workerResultId?: string;
   readonly reviewRedirected?: true;
+  /** Assistant tool-call text approved for display in the conversation. */
+  readonly toolProgress?: true;
   /** Original user content when the message includes attachments. */
   readonly multimodal_content?: readonly ContentBlock[];
   /** Model binding under which this user image was attached. */

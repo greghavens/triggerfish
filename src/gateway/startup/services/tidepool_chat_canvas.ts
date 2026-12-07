@@ -80,3 +80,19 @@ export function namedChatCanvas(
     },
   };
 }
+
+/** Deliver the verified GLB through the same file output as other Canvas downloads. */
+export async function publishMeshToCanvas(
+  data: string,
+  execute: (name: string, input: Record<string, unknown>) => Promise<string>,
+): Promise<void> {
+  const result = await execute("tidepool_render_file", {
+    label: "Generated mesh",
+    filename: "mesh.glb",
+    mime: "model/gltf-binary",
+    data,
+  });
+  if (!/Output ID [0-9a-f-]{36}\.$/i.test(result)) {
+    throw new Error("The generated mesh could not be saved to Canvas.");
+  }
+}

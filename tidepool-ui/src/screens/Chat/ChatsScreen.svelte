@@ -74,7 +74,7 @@
           {/if}
           <div class="canvas-slot" id={`canvas-${tab}`} style:--canvas-width={`${canvas.widthPercent}%`}
             hidden={selected !== tab || !canvas.visible}>
-            <CanvasPanel chatId={tab} {canvas} />
+            <CanvasPanel chatId={tab} {canvas} visible={selected === tab && canvas.visible} />
           </div>
         {/if}
       {/each}

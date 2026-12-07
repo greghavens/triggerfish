@@ -365,6 +365,38 @@ Deno.test("gateway restores the working YAML when parsing, secrets or plugin loa
     await until(() => !registry.getPlugin("sample"));
     assertEquals(tools.has("plugin_sample_"), false);
     assertEquals(integrations.has("plugin_sample_"), false);
+
+    const generation = initial.replace(
+      "channels: {}",
+      [
+        "  image_generation:",
+        "    model: image-fixture",
+        "    endpoint: http://127.0.0.1:8091/v1/images/generations",
+        "    apiKey: secret:reload-fixture-label",
+        "  mesh_generation:",
+        "    protocol: glb",
+        "    model: mesh-fixture",
+        "    endpoint: http://127.0.0.1:8092/mesh",
+        "channels: {}",
+      ].join("\n"),
+    );
+    await replaceYaml(path, generation);
+    await until(() =>
+      config.models.image_generation?.model === "image-fixture"
+    );
+    assertEquals(config.models.image_generation?.apiKey, "first");
+    assertEquals(config.models.mesh_generation?.model, "mesh-fixture");
+
+    await replaceYaml(
+      path,
+      generation.replace("127.0.0.1:8092", "192.0.2.1:8092"),
+    );
+    await until(() => errors.length === 4);
+    assertEquals(await Deno.readTextFile(path), generation);
+    assertEquals(
+      config.models.mesh_generation?.endpoint,
+      "http://127.0.0.1:8092/mesh",
+    );
   } finally {
     finishLookup.resolve();
     stop?.();

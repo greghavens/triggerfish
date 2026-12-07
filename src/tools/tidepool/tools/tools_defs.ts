@@ -75,13 +75,13 @@ function buildRenderFileParams(): ToolDefinition["parameters"] {
     mime: {
       type: "string",
       description:
-        "MIME type (e.g. 'image/png', 'application/pdf', 'text/plain')",
+        "MIME type (e.g. 'image/png', 'application/pdf', 'model/stl', 'text/plain')",
       required: true,
     },
-    files:{type:"array",description:"When the user asks for grouped output, supply the generated files to package into a downloadable ZIP. Use relative filenames to retain project directories.",items:{type:"object",required:["path"],properties:{path:{type:"string"},text:{type:"string"},base64:{type:"string"}}}},
+    files:{type:"array",description:"Supply this only for a downloadable ZIP. Use relative filenames to retain project directories.",items:{type:"object",required:["path"],properties:{path:{type:"string"},text:{type:"string"},base64:{type:"string"}}}},
     data: {
       type: "string",
-      description: "Base64-encoded file data, or supply files to create a ZIP.",
+      description: "Base64-encoded data for a single file. Use files to create a ZIP.",
     },
   };
 }
@@ -91,7 +91,7 @@ function buildRenderFileDef(): ToolDefinition {
     name: "tidepool_render_file",
     description:
       "Render a file with preview and download in the Tidepool canvas. " +
-      "Supports images, PDFs, text/code files, and archives.",
+      "Supports images, PDFs, GLB and STL meshes, text/code files, and archives.",
     parameters: buildRenderFileParams(),
   };
 }
@@ -167,6 +167,8 @@ export function buildTidepoolToolDefinitions(): readonly ToolDefinition[] {
 export const TIDEPOOL_SYSTEM_PROMPT = `## Tidepool Canvas
 
 For image generation, call generate_image to return an image inline. If it is unavailable or fails, say so. Use SVG or HTML illustrations only when the user asks for that format.\n\nUse the Canvas for playable games, interactive apps, and simulations the owner asks to see or use here. Render a working self-contained HTML app with inline JavaScript for interactions. Use the render result to report whether the chat window loaded it.
+
+For requests to generate a 3D mesh, default to the configured generate_mesh tool. It delivers a GLB to Canvas. If the generator is unavailable or returns an error, report that and ask before switching to code. Use code to construct geometry when the user requests a script or procedural model. To show an existing or assistant-created STL, call tidepool_render_file with its filename, model/stl, and the actual base64 file data.
 
 ${canvasHtmlEnvironment}
 

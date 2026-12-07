@@ -210,21 +210,25 @@ function applyModel(chat: Thread, message: Record<string, unknown>) {
 }
 
 function applyEvent(chat: Thread, event: Record<string, unknown>) {
-  if (event.type === "reviewed_draft") {
+  if (event.type === "reviewed_draft" || event.type === "tool_progress") {
     const entry = event.entry as ChatHistoryWireEntry;
+    if (event.type === "tool_progress") {
+      chat.partial = "";
+      if (chat.messages.some((message) => message.messageId === entry.messageId)) return;
+    }
     const id = entry.messageId ?? `thread-${++nextMessageId}`;
     chat.messages.push({
       ...entry,
       id,
       toolCalls: chat.tools,
     });
-    chat.reviewedDraftId = id;
+    if (event.type === "reviewed_draft") chat.reviewedDraftId = id;
     chat.tools = [];
     return;
   }
   if (event.type === "llm_start") chat.waitingForModel = true;
   if (event.type === "llm_complete") chat.waitingForModel = false;
-  if (event.type === "llm_start" || (event.type === "llm_complete" && event.hasToolCalls)) chat.partial = "";
+  if (event.type === "llm_start") chat.partial = "";
   if (event.type === "tool_call" && typeof event.name === "string") {
     chat.partial = "";
     chat.tools.push({ id: `tool-${++nextMessageId}`, name: event.name, args: JSON.stringify(event.args ?? {}), state: "running", isWeb: ["web_search", "web_fetch", "brave_search", "google_search"].includes(event.name) });

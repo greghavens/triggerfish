@@ -74,12 +74,12 @@
   <div class="message-list" bind:this={viewport} use:autoScroll onscroll={updatePosition}>
     <div class="chat-column message-column" bind:this={column}>
       {#each visible as msg, i (msg.id)}
-        {@const rewound = historical && i === index && !!msg.messageId}
+        {@const rewound = historical && i === index && !!msg.messageId && !msg.toolProgress}
         {@const unanswered = !historical && chatId && !thread?.sentinel && msg === head && msg.role === "user" && !thinking}
         <Message message={msg} {chatId} {editDisabled} canBranch={rewound}
           resume={rewound ? () => trim("resume", msg.messageId)
             : unanswered ? () => continueThreadMessage(chatId!, msg.messageId!) : undefined}
-          remove={!historical && msg === head && msg.role === "assistant" ? () => trim("delete_response", msg.messageId) : undefined}
+          remove={!historical && msg === head && msg.role === "assistant" && !msg.toolProgress ? () => trim("delete_response", msg.messageId) : undefined}
           rewind={i < visible.length - 1 ? () => seek(i, true) : undefined} />
       {/each}
 

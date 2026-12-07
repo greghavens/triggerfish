@@ -10,6 +10,25 @@ import { createOrchestratorFactory } from "../../src/gateway/startup/factory/orc
 import { registerTidepoolChats } from "../../src/gateway/startup/services/tidepool_chats.ts";
 import { createA2UIHost } from "../../src/tools/tidepool/host/host.ts";
 
+Deno.test("Mesh inspection lookup selects a GLB in the current Canvas results", () => {
+  const mesh = (id: string) => ({
+    type: "canvas_render_file" as const,
+    id,
+    label: id,
+    filename: "mesh.glb",
+    mime: "model/gltf-binary",
+    data: "AAAA",
+  });
+  const first = mesh(crypto.randomUUID());
+  const latest = mesh(crypto.randomUUID());
+  const html = { type: "canvas_render_html" as const, id: crypto.randomUUID(), label: "Notes", html: "<p>Notes</p>" };
+  const outputs = [first, latest, html];
+  assertEquals(chatResults(outputs, [], first.id)?.mesh?.(), first);
+  assertEquals(chatResults(outputs, [], html.id)?.mesh?.(), latest);
+  assertEquals(chatResults(outputs, [])?.mesh?.(html.id), undefined);
+  assertEquals(chatResults(outputs, [])?.mesh?.(crypto.randomUUID()), undefined);
+});
+
 Deno.test("The next request in the same chat contains the workbook previously rendered by the model", async () => {
   const root = await Deno.makeTempDir();
   const storage = createMemoryStorage();

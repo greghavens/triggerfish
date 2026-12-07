@@ -295,6 +295,7 @@ function hydrateChatHistory(
       messageId: entry.messageId,
       feedbackId: entry.feedbackId,
       triggerSource: entry.triggerSource,
+      toolProgress: entry.toolProgress,
       role,
       text: entry.text,
       generatedImageId: entry.generatedImageId,
@@ -361,8 +362,13 @@ function handleMessage(msg: Record<string, unknown>): void {
       _sentinelMode = msg.active === true;
       break;
 
+    case "tool_progress":
     case "reviewed_draft": {
       const entry = msg.entry as ChatHistoryWireEntry;
+      if (type === "tool_progress") {
+        _partialText = "";
+        if (_messages.some((message) => message.messageId === entry.messageId)) break;
+      }
       _messages.push({
         ...entry,
         id: entry.messageId ?? genId(),
@@ -395,7 +401,6 @@ function handleMessage(msg: Record<string, unknown>): void {
       break;
     case "llm_complete":
       waitingForModel = false;
-      if (msg.hasToolCalls === true) _partialText = "";
       break;
     case "turn_end":
       activeUserId = undefined;
@@ -407,6 +412,7 @@ function handleMessage(msg: Record<string, unknown>): void {
       break;
 
     case "tool_call": {
+      _partialText = "";
       const name = msg.name as string;
       const args =
         typeof msg.args === "string"

@@ -64,6 +64,7 @@ export interface OrchestratorCreateOptions {
     readonly executeCanvas?: (
       name: string,
       input: Record<string, unknown>,
+      authorized?: () => boolean,
     ) => Promise<string>;
     readonly readProfile?: () =>
       | import("../core/agent_profiles.ts").AgentProfileRevision

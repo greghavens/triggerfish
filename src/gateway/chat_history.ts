@@ -21,20 +21,25 @@ import type { ChatHistoryEntry } from "./chat_session_interface.ts";
 
 const log = createLogger("chat-history");
 
+function visibleMessage(record: ConversationRecord): boolean {
+  return record.role === "user" ||
+    (record.role === "assistant" && (!record.tool_calls?.length ||
+      (record.toolProgress === true && !!record.content.trim())));
+}
+
 /** Map a ConversationRecord to a wire-format ChatHistoryEntry, or null if not displayable. */
 function mapRecordToHistoryEntry(
   record: ConversationRecord,
 ): ChatHistoryEntry | null {
-  if (record.role !== "user" && record.role !== "assistant") return null;
-  // Tool-requesting assistant turns carry no user-visible text — they exist
-  // for trace export. Rendering them produces blank chat bubbles.
-  if (record.tool_calls && record.tool_calls.length > 0) return null;
+  if ((record.role !== "user" && record.role !== "assistant") ||
+    !visibleMessage(record)) return null;
   const attachments = chatAttachments(record.multimodal_content ?? record.content, record.message_id);
   // Older trigger turns stored the formatted result without source metadata.
   const triggerSource = record.role === "user" && (record.triggerSource ??
     /^\[Trigger output loaded into context\]\nSource: ([^\n]+)\nClassification: (?:PUBLIC|INTERNAL|CONFIDENTIAL|RESTRICTED)\nFired at: /.exec(record.content)?.[1]);
   return {
     messageId: record.message_id,
+    ...(record.toolProgress && { toolProgress: true }),
     ...(record.role === "assistant" && record.responseFeedback && { feedbackId: record.responseFeedback.id }),
     ...(triggerSource && { triggerSource }),
     role: record.workerResultId ? "assistant" : record.role,
@@ -106,10 +111,10 @@ export interface ChatHistoryEdit {
 /** Under the turn lock, validate the displayed head before discarding newer turns and their tool records. */
 export async function editChatHistory(store: MessageStore, sessionId: string, edit: ChatHistoryEdit, current: () => boolean) {
   const rows = (await store.loadActive(sessionId)).sort((a, b) => a.sequence - b.sequence);
-  const visible = rows.filter(row => row.role === "user" || row.role === "assistant" && !row.tool_calls?.length);
+  const visible = rows.filter(visibleMessage);
   const head = visible.at(-1);
   const index = visible.findIndex(row => row.message_id === edit.messageId);
-  if (!head || head.message_id !== edit.headId || index < 0 ||
+  if (!head || head.message_id !== edit.headId || index < 0 || visible[index].toolProgress ||
     (edit.action === "delete_response" && (head.role !== "assistant" || head.message_id !== edit.messageId))) {
     throw new Error("Chat history changed. Choose the message again.");
   }

@@ -75,12 +75,15 @@ function executeTidepoolRenderFile(
   const label = input.label;
   const filename = input.filename;
   const mime = input.mime;
+  const files = input.files;
   let data = input.data;
-  if(input.files!==undefined){
-    if(data!==undefined || mime!=="application/zip" || typeof filename!=="string" || !filename.toLowerCase().endsWith(".zip") || !Array.isArray(input.files) || !input.files.length || input.files.length>512) return "Choose a ZIP filename and up to 512 files.";
+  if (files != null && (!Array.isArray(files) || files.length > 0)) {
+    if (data != null && data !== "" || mime !== "application/zip" ||
+      typeof filename !== "string" || !filename.toLowerCase().endsWith(".zip") ||
+      !Array.isArray(files) || files.length > 512) return "Choose a ZIP filename and up to 512 files.";
     const entries:Record<string,Uint8Array>=Object.create(null);
     let bytes=0;
-    for(const item of input.files){
+    for(const item of files){
       if(!item || typeof item.path!=="string" || !safeMember(item.path) || Object.hasOwn(entries,item.path) || (typeof item.text==="string")===(typeof item.base64==="string")) return "Invalid or duplicate ZIP entry.";
       const value=typeof item.text==="string"?new TextEncoder().encode(item.text):Uint8Array.fromBase64(item.base64);
       bytes+=value.length;if(bytes>10*1024*1024)return "ZIP contents exceed 10 MB.";entries[item.path]=value;

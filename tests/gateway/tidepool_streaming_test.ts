@@ -1,6 +1,8 @@
 import { assertEquals } from "@std/assert";
 import puppeteer from "puppeteer-core";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
+import { createMessageStore } from "../../src/core/conversation/mod.ts";
+import { createMemoryStorage } from "../../src/core/storage/memory.ts";
 import { createPolicyEngine } from "../../src/core/policy/engine.ts";
 import { withNonOutputHooks } from "../../src/core/policy/hooks/hook_runner.ts";
 import {
@@ -17,6 +19,139 @@ import { wrapChatSessionForTidepool } from "../../src/gateway/startup/services/c
 import { createA2UIHost } from "../../src/tools/tidepool/host/host.ts";
 
 const executablePath = Deno.env.get("TRIGGERFISH_TEST_CHROME");
+
+Deno.test({
+  name:
+    "Owner chat preserves approved streaming text before tool calls and on reload",
+  ignore: !executablePath,
+  sanitizeOps: false,
+  sanitizeResources: false,
+  async fn() {
+    const browser = await puppeteer.launch({
+      executablePath,
+      args: ["--no-sandbox", "--disable-gpu"],
+    });
+    const storage = createMemoryStorage();
+    const registry = createProviderRegistry();
+    const engine = createPolicyEngine();
+    for (const rule of createDefaultRules()) engine.addRule(rule);
+    engine.addRule({
+      id: "block-fixture-text",
+      hook: "PRE_OUTPUT",
+      priority: 900,
+      conditions: [{
+        field: "content",
+        operator: "contains",
+        value: "Blocked fixture text",
+      }],
+      action: "BLOCK",
+    });
+    const hooks = createHookRunner(engine);
+    const finish = Promise.withResolvers<void>();
+    let step = 0;
+    const first = "I found one result.";
+    const second = "I found another result.";
+    const final = "The checks are complete.";
+    registry.register({
+      name: "fixture",
+      supportsStreaming: true,
+      complete() {
+        throw new Error("Fixture must use the streaming provider");
+      },
+      async *stream() {
+        const index = step++;
+        if (index === 3) {
+          await finish.promise;
+          yield { text: final, done: true };
+          return;
+        }
+        yield { text: "<think>Private fixture text</think>", done: false };
+        yield {
+          text: [first, "Blocked fixture text", second][index],
+          done: false,
+        };
+        yield {
+          text: "",
+          done: true,
+          toolCalls: [{
+            id: "check-" + index,
+            type: "function",
+            function: {
+              name: "fixture_check",
+              arguments: JSON.stringify({ index }),
+            },
+          }],
+        };
+      },
+    });
+    registry.setDefault("fixture");
+    const session = createSession({
+      userId: "owner" as UserId,
+      channelId: "tidepool-fixture" as ChannelId,
+    });
+    const host = createA2UIHost({
+      sessionKey: "stream-fixture",
+      chatSession: createChatSession({
+        session,
+        providerRegistry: registry,
+        hookRunner: withNonOutputHooks(hooks, hooks),
+        messageStore: createMessageStore(storage),
+        tools: [{
+          name: "fixture_check",
+          description: "Return a fixture check result",
+          parameters: {
+            index: {
+              type: "number",
+              required: true,
+              description: "Check index",
+            },
+          },
+        }],
+        toolExecutor: (name) => {
+          assertEquals(name, "fixture_check");
+          return Promise.resolve("Check passed.");
+        },
+      }),
+    });
+    try {
+      await host.start(0);
+      const page = await browser.newPage();
+      page.setDefaultTimeout(5000);
+      await page.goto(`http://127.0.0.1:${host.port}/?key=stream-fixture`);
+      await page.locator("textarea").fill("Run the fixture checks.");
+      await page.focus("textarea");
+      await page.keyboard.press("Enter");
+      const replies = () =>
+        page.$$eval(
+          ".message.assistant:not(.streaming) .message-content",
+          (items) => items.map((item) => item.textContent?.trim()),
+        );
+      const waitFor = (text: string) =>
+        page.waitForFunction(
+          (expected) =>
+            [...document.querySelectorAll(
+              ".message.assistant:not(.streaming) .message-content",
+            )]
+              .some((item) => item.textContent?.trim() === expected),
+          {},
+          text,
+        );
+      await waitFor(second);
+      assertEquals(await replies(), [first, second]);
+      finish.resolve();
+      await waitFor(final);
+      assertEquals(await replies(), [first, second, final]);
+      await page.reload();
+      await waitFor(final);
+      assertEquals(await replies(), [first, second, final]);
+    } finally {
+      finish.resolve();
+      await browser.close();
+      await host.stop();
+      await storage.close();
+    }
+  },
+});
 
 Deno.test({
   name:
