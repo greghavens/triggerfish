@@ -5,7 +5,7 @@ import {
   verifyGatewayConnection,
 } from "../agent/providers/gateway.ts";
 import { withRetry } from "../agent/providers/retry.ts";
-import { enforceConfig } from "../core/config.ts";
+import { enforceConfig, type TriggerFishConfig } from "../core/config.ts";
 import { readConfigYaml, writeConfigYaml } from "../core/config_io.ts";
 import { validModelId } from "../core/model_connection_config.ts";
 import { readReviewedModelRetryPolicy } from "../core/model_monitor.ts";
@@ -191,8 +191,14 @@ export async function connectChatProvider(
   const { licenseKey: _license, apiKey: _apiKey, ...configuration } =
     connection;
   const priorModel = prior?.model;
+  const web = config.web as TriggerFishConfig["web"];
+  const enableCloudSearch = name === "triggerfish" &&
+    !web?.search?.provider && !web?.search?.api_key;
   const next = {
     ...config,
+    ...(enableCloudSearch && {
+      web: { ...web, search: { ...web?.search, provider: "cloud" } },
+    }),
     models: {
       ...models,
       primary: { provider: name, ...(model && { model }) },

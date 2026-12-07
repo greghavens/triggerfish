@@ -2,14 +2,6 @@ import { gatewayPresets } from "../../../agent/providers/gateway_presets.ts";
 import type { ProviderConnectionConfig } from "../../../core/model_connection_config.ts";
 import type { LlmProvider } from "../../../core/types/llm.ts";
 
-const localRuntimes = new Set([
-  "lmstudio",
-  "ollama",
-  "llama.cpp",
-  "vllm",
-  "qvac",
-]);
-
 export type ChatModelAvailability =
   | "ready"
   | "authenticated"
@@ -39,14 +31,14 @@ export async function checkChatModelAvailability(
     const health = await target.checkConnection();
     return health === "authenticated" && recent !== "unknown" ? recent : health;
   }
-  if (!localRuntimes.has(provider)) return recent;
+  const preset = gatewayPresets.get(provider);
+  if (!preset?.local) return recent;
   if (!connection) return "unknown";
   const entry = Object.hasOwn(connection.models ?? {}, model)
     ? connection.models?.[model]
     : undefined;
   const base = entry?.settings?.baseURL ?? connection.settings?.baseURL ??
-    connection.endpoint ??
-    gatewayPresets.get(provider)?.baseURL;
+    connection.endpoint ?? preset.baseURL;
   const endpoint = typeof base === "string" ? URL.parse(base) : null;
   if (
     !endpoint || !["http:", "https:"].includes(endpoint.protocol) ||
@@ -62,7 +54,7 @@ export async function checkChatModelAvailability(
     if (!result.ok) {
       await result.body?.cancel();
       return result.status === 401 || result.status === 403
-        ? "unknown"
+        ? recent
         : "offline";
     }
     const payload = await result.json();

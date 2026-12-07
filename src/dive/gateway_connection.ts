@@ -32,10 +32,10 @@ export async function promptGatewayConnection(
     search: true,
     options: [
       { name: "Browse the public model catalog", value: "catalog" },
-      ...[...gatewayPresets.keys()].sort().map((value) => ({
-        name: value,
+      ...[...gatewayPresets].map(([value, { label }]) => ({
+        name: label,
         value,
-      })),
+      })).sort((a, b) => a.name.localeCompare(b.name)),
       { name: "Custom endpoint or Model transport", value: "custom" },
     ],
   });

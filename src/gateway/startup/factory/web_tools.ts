@@ -18,7 +18,13 @@ import {
   sentinelNativeCapturePath,
   sentinelSnapshotPath,
 } from "../../../sentinel/paths.ts";
-import type { TriggerFishConfig } from "../../../core/config.ts";
+import { resolveConfigPath } from "../../../cli/config/paths.ts";
+import { loadConfig, type TriggerFishConfig } from "../../../core/config.ts";
+import {
+  createKeychain,
+  type SecretStore,
+} from "../../../core/secrets/keychain/keychain.ts";
+import { resolveSecretRef } from "../../../core/secrets/resolver.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import {
   createBraveSearchProvider,
@@ -60,17 +66,34 @@ export function buildDomainSecurityConfig(
 /** Build search provider from config, applying rate limiting if configured. */
 function buildSearchProvider(
   config: TriggerFishConfig,
+  baseDir: string,
+  secrets?: SecretStore,
 ): SearchProvider | undefined {
   const searchConfig = config.web?.search;
 
-  // Cloud search provider for Triggerfish Gateway subscribers
-  if (searchConfig?.provider === "cloud") {
-    const tfProvider = config.models.providers["triggerfish"];
-    return createCloudSearchProvider({
-      gatewayUrl: (tfProvider as unknown as Record<string, string>)
-        ?.gatewayUrl,
-      licenseKey: (tfProvider as unknown as Record<string, string>)
-        ?.licenseKey,
+  // Gateway sign-in can enable cloud search while the tool executor is running.
+  if (
+    searchConfig?.provider === "cloud" ||
+    (!searchConfig?.provider && !searchConfig?.api_key)
+  ) {
+    const path = resolveConfigPath(baseDir);
+    return createCloudSearchProvider(async () => {
+      const current = loadConfig(path);
+      if (!current.ok || current.value.web?.search?.provider !== "cloud") {
+        return;
+      }
+      const tfProvider = current.value.models.providers?.triggerfish;
+      const credential = await resolveSecretRef(
+        tfProvider?.licenseKey,
+        secrets ??= createKeychain(),
+      );
+      if (!credential.ok) return;
+      return {
+        gatewayUrl: tfProvider?.gatewayUrl,
+        licenseKey: typeof credential.value === "string"
+          ? credential.value
+          : undefined,
+      };
     });
   }
 
@@ -94,6 +117,7 @@ function buildSearchProvider(
 export function buildWebTools(
   config: TriggerFishConfig,
   baseDir: string,
+  secrets?: SecretStore,
 ): WebToolsResult {
   const domainSecConfig = buildDomainSecurityConfig(config);
   const domainPolicy = createDomainPolicy(domainSecConfig);
@@ -107,7 +131,7 @@ export function buildWebTools(
   const capturePath = sentinelNativeCapturePath(sentinelSnapshotPath(baseDir));
   const log = createLogger("sentinel.web");
   return {
-    searchProvider: buildSearchProvider(config),
+    searchProvider: buildSearchProvider(config, baseDir, secrets),
     webFetcher: origins.size === 0 ? webFetcher : {
       async fetch(url, options) {
         const startedAt = new Date().toISOString();

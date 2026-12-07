@@ -87,9 +87,51 @@ Deno.test({
     const originalFetch = globalThis.fetch;
     const calls: string[] = [];
     const gatewayChecks: string[] = [];
+    const omlxEndpoint = "http://127.0.0.1:8000/v1";
+    const omlxModel = "fixture/local";
+    const omlxKey = "fixture-omlx-key";
+    function completion(model: string) {
+      return Response.json({
+        id: "fixture-completion",
+        object: "chat.completion",
+        created: 1,
+        model,
+        choices: [{
+          index: 0,
+          message: { role: "assistant", content: "OK" },
+          finish_reason: "stop",
+        }],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      });
+    }
     globalThis.fetch = async (input, init) => {
       const request = new Request(input, init);
       const address = new URL(request.url);
+      if (address.origin === new URL(omlxEndpoint).origin) {
+        if (request.url === omlxEndpoint + "/models") {
+          return request.headers.get("authorization") === `Bearer ${omlxKey}`
+            ? Response.json({ data: [{ id: omlxModel }] })
+            : new Response(null, { status: 401 });
+        }
+        assertEquals(request.url, omlxEndpoint + "/chat/completions");
+        assertEquals(request.headers.get("authorization"), `Bearer ${omlxKey}`);
+        assertEquals((await request.json()).model, omlxModel);
+        return completion(omlxModel);
+      }
+      if (address.hostname === "generativelanguage.googleapis.com") {
+        assertEquals(address.pathname, "/v1beta/models");
+        assertEquals(request.headers.get("x-goog-api-key"), "fixture-google");
+        return Response.json({
+          models: [{
+            name: "models/gemini-fixture",
+            displayName: "Gemini Fixture",
+            supportedGenerationMethods: ["generateContent"],
+          }, {
+            name: "models/embedding-fixture",
+            supportedGenerationMethods: ["embedContent"],
+          }],
+        });
+      }
       if (address.hostname === "api.trigger.fish") {
         gatewayChecks.push(address.pathname);
         assertEquals(request.method, "GET");
@@ -123,18 +165,7 @@ Deno.test({
       assertEquals(address.pathname, "/api/v1/chat/completions");
       const body = await request.json();
       assertEquals(body.model, "fixture/ready");
-      return Response.json({
-        id: "fixture-completion",
-        object: "chat.completion",
-        created: 1,
-        model: "fixture/ready",
-        choices: [{
-          index: 0,
-          message: { role: "assistant", content: "OK" },
-          finish_reason: "stop",
-        }],
-        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
-      });
+      return completion(body.model);
     };
     let browser;
     try {
@@ -207,6 +238,26 @@ Deno.test({
           option.value === "openrouter"
         )
       );
+      const providerOptions = await page.$$eval(
+        '.wizard form select option:not([value=""])',
+        (options) => options.map((option) => option.textContent!.trim()),
+      );
+      assertEquals(
+        providerOptions,
+        [...providerOptions].sort((a, b) => a.localeCompare(b)),
+      );
+      for (
+        const label of [
+          "AIHubMix",
+          "Custom OpenAI-compatible endpoint",
+          "DevPass (LLM Gateway)",
+          "GitLab Duo",
+          "LM Studio",
+          "oMLX",
+          "QVAC",
+          "vLLM",
+        ]
+      ) assert(providerOptions.includes(label), label);
       await assertDarkSelect(".wizard form select");
       await assertDarkSelect(".wizard > label select");
       assertEquals(
@@ -283,6 +334,78 @@ Deno.test({
       assert(
         !(await Deno.readTextFile(path)).includes("fixture-openrouter-key"),
       );
+      await command("/connect omlx");
+      await page.waitForSelector('.wizard input[type="url"]');
+      assertEquals(
+        await page.$eval('.wizard input[type="url"]', (input) => input.value),
+        omlxEndpoint,
+      );
+      await page.type('.wizard input[type="password"]', "invalid-key");
+      await page.click('.wizard form button[type="submit"]');
+      await page.waitForSelector('.wizard [role="alert"]');
+      await page.waitForSelector('.wizard input[maxlength="256"]');
+      await page.locator(".wizard ::-p-text(Back)").click();
+      await page.locator('.wizard input[type="password"]').fill(omlxKey);
+      await page.click('.wizard form button[type="submit"]');
+      await page.waitForFunction(
+        (model) =>
+          Array.from(document.querySelectorAll(".wizard form option"))
+            .some((option) => option.getAttribute("value") === model),
+        {},
+        omlxModel,
+      );
+      await page.select(".wizard form select", omlxModel);
+      await page.click('.wizard form button[type="submit"]');
+      await page.waitForFunction(
+        (reference) =>
+          document.querySelector(".provider")?.getAttribute("title") ===
+            `Choose a model (${reference})` &&
+          document.querySelector(".model-status")?.textContent ===
+            "Model ready",
+        {},
+        `omlx/${omlxModel}`,
+      );
+      const localConfig = loadConfig(path);
+      assert(localConfig.ok);
+      assertEquals(localConfig.value.models.primary, {
+        provider: "omlx",
+        model: omlxModel,
+      });
+      const keyRef = localConfig.value.models.providers.omlx.apiKey;
+      assert(keyRef && keyRef.startsWith("secret:"));
+      assertEquals(saved.get(keyRef.slice("secret:".length)), omlxKey);
+      assert(!(await Deno.readTextFile(path)).includes(omlxKey));
+      await page.click('nav button[title="Tools"]');
+      await page.click('#nav-children-tools button[title="Models"]');
+      await page.locator(
+        `.management-panel article ::-p-text(omlx/${omlxModel})`,
+      )
+        .click();
+      await page.locator(".management-panel ::-p-text(Discover models)")
+        .click();
+      await page.waitForFunction(
+        (model) =>
+          Array.from(document.querySelectorAll(".management-panel li"))
+            .some((item) => item.textContent?.trim().startsWith(model)),
+        {},
+        omlxModel,
+      );
+      await page.click('nav button[title="Chats"]');
+      await command("/connect google");
+      await page.waitForSelector('.wizard input[type="password"]');
+      await page.type('.wizard input[type="password"]', "fixture-google");
+      await page.click('.wizard form button[type="submit"]');
+      await page.waitForSelector('.wizard option[value="gemini-fixture"]');
+      assertEquals(
+        await page.$$eval(
+          ".wizard form option",
+          (options) =>
+            options.slice(1).map((option) => option.textContent?.trim()),
+        ),
+        ["Gemini Fixture · gemini-fixture"],
+      );
+      await page.keyboard.press("Escape");
+      await page.waitForSelector(".wizard", { hidden: true });
       for (
         const [slash, label] of [
           ["/model", "Models"],
@@ -338,12 +461,12 @@ Deno.test({
       await page.waitForSelector('.wizard input[type="password"]');
       await page.goto(`http://127.0.0.1:${host.port}/?key=${sessionKey}`);
       await command("/connect triggerfish");
-      await page.waitForSelector('.wizard input[type="password"]');
+      await page.locator(".wizard ::-p-text(Enter a license key)").click();
       await page.type(
         '.wizard input[type="password"]',
         "fixture-triggerfish-license",
       );
-      await page.click('.wizard form button[type="submit"]');
+      await page.click('.wizard details form button[type="submit"]');
       await page.waitForFunction(() =>
         document.querySelector(".provider .provider-name")?.textContent ===
           "Triggerfish" &&
@@ -363,6 +486,31 @@ Deno.test({
       await page.waitForSelector('.model-picker [aria-label="Models"]');
       await page.locator(".model-picker ::-p-text(Connect a provider)").click();
       await page.waitForSelector(".wizard form select");
+      await page.waitForFunction(() =>
+        document.querySelector('.wizard form option[value="omlx"]')
+      );
+      await page.select(".wizard form select", "omlx");
+      await page.focus(".wizard form select");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() =>
+        document.querySelector(".wizard h3")?.textContent === "oMLX"
+      );
+      await page.focus('.wizard form button[type="submit"]');
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(
+        (model) =>
+          Array.from(document.querySelectorAll(".wizard form option"))
+            .some((option) => option.getAttribute("value") === model),
+        {},
+        omlxModel,
+      );
+      assert(
+        await page.$eval(
+          ".connection-picker",
+          (panel) => panel.scrollWidth <= panel.clientWidth,
+        ),
+      );
       assertEquals(gatewayChecks, [
         "/v1/license/validate",
         "/v1/license/validate",
@@ -378,7 +526,8 @@ Deno.test({
       );
       await page.reload();
       await page.waitForFunction(() =>
-        document.querySelector(".provider .provider-name")?.textContent === "Triggerfish"
+        document.querySelector(".provider .provider-name")?.textContent ===
+          "Triggerfish"
       );
       assertEquals(gatewayChecks.length, 2);
     } finally {

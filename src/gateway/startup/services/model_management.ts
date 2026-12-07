@@ -29,6 +29,12 @@ import {
   type ProviderConnectionConfig,
 } from "../../../core/model_connection_config.ts";
 import { gatewayPresets } from "../../../agent/providers/gateway_presets.ts";
+import { gatewayPackage } from "../../../agent/providers/gateway_packages.ts";
+import {
+  gatewayInventoryPreset,
+  gatewayInventoryURL,
+  listGatewayModels,
+} from "../../../agent/providers/gateway_inventory.ts";
 import {
   chatGptAccess,
   chatGptAccountStatus,
@@ -46,21 +52,31 @@ function discoveryEndpoint(
   name: string,
   connection?: ProviderConnectionConfig,
 ) {
-  if (!connection) return;
-  if (connection.account === "chatgpt") return new URL(chatGptAPI + "/models");
-  if (connection.modelsURL) return modelInventoryURL(connection.modelsURL);
-  if (!["lmstudio", "ollama", "llama.cpp", "vllm"].includes(name)) return;
-  const endpoint = modelInventoryURL(
-    connection.settings?.baseURL ?? connection.endpoint ??
-      gatewayPresets.get(name)?.baseURL,
+  if (!connection || name === "triggerfish") return;
+  if (connection.account === "chatgpt") {
+    return { url: new URL(chatGptAPI + "/models"), format: "chatgpt" as const };
+  }
+  if (connection.modelsURL) {
+    const url = modelInventoryURL(connection.modelsURL);
+    return url && { url, format: "openai" as const };
+  }
+  const baseURL = connection.settings?.baseURL ?? connection.endpoint;
+  const source = gatewayInventoryPreset(name, connection.package) ??
+    (baseURL && !gatewayPresets.has(name) &&
+        !connection.package && !gatewayPackage(name)
+      ? gatewayInventoryPreset("custom")
+      : undefined);
+  if (!source) return;
+  const url = gatewayInventoryURL(
+    source,
+    baseURL === gatewayPresets.get(name)?.baseURL ? undefined : baseURL,
   );
-  if (
-    !endpoint ||
-    !["127.0.0.1", "[::1]", "localhost"].includes(endpoint.hostname)
-  ) return;
-  const base = endpoint.pathname.replace(/\/$/, "");
-  endpoint.pathname = (base || "/v1") + "/models";
-  return endpoint;
+  if (url) {
+    const env = gatewayInventoryURL(source)?.href === url.href
+      ? source.env
+      : undefined;
+    return { url, format: source.format, env };
+  }
 }
 
 interface ModelManagement {
@@ -477,10 +493,11 @@ export function createModelManagement(
               await forgetProviderOAuth(name, connection.oauth, secrets);
               send({ type: "sign_out_result" });
             } else {
-              const url = discoveryEndpoint(name, connection);
-              if (!url) {
+              const inventory = discoveryEndpoint(name, connection);
+              if (!inventory) {
                 throw new Error("Configure a model inventory URL first.");
               }
+              const { url, format, env } = inventory;
               if (
                 connection.oauth &&
                 !hasOAuthAudience(url.href, connection.oauth.audience)
@@ -494,38 +511,17 @@ export function createModelManagement(
                 : connection.oauth
                 ? await providerOAuthAccess(name, connection.oauth, secrets)
                 : connection.apiKey ??
-                  connection.env?.map((variable) => Deno.env.get(variable))
+                  (connection.env ?? env)?.map((variable) =>
+                    Deno.env.get(variable)
+                  )
                     .find(Boolean);
-              const response = await fetch(url, {
-                headers: key ? { authorization: `Bearer ${key}` } : undefined,
-                redirect: "error",
-                signal: AbortSignal.any([
-                  task.signal,
-                  AbortSignal.timeout(15_000),
-                ]),
-              });
-              if (!response.ok) throw new Error("Model discovery failed.");
-              const payload = await response.json();
-              const entries = payload.data ?? payload.models;
-              if (!Array.isArray(entries)) {
-                throw new Error("Invalid model inventory.");
-              }
-              const models = entries.slice(0, 200).flatMap((entry) => {
-                const id = chatGpt && entry?.visibility === "list"
-                  ? entry.slug
-                  : chatGpt
-                  ? undefined
-                  : entry?.id;
-                return validModelId(id)
-                  ? [{
-                    id,
-                    label: chatGpt && validModelId(entry.display_name)
-                      ? entry.display_name
-                      : id,
-                  }]
-                  : [];
-              });
-              send({ type: "discover_result", models });
+              const models = await listGatewayModels(
+                url,
+                key,
+                task.signal,
+                format,
+              );
+              send({ type: "discover_result", models: models.slice(0, 200) });
             }
           } finally {
             probes.delete(socket);

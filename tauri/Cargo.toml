@@ -7,6 +7,7 @@ license = "MIT"
 
 [dependencies]
 base64 = "0.22"
+open = "5"
 rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-notification = "2"

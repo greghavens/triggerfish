@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { isConnected, offTopic, onTopic, send } from "../../lib/stores/websocket.svelte.js";
 
-  type Preset = { id: string; label: string; endpoint?: string; anonymous?: boolean; account?: string };
+  type Preset = { id: string; label: string; endpoint?: string; discoverModels?: boolean; account?: string };
   type Configured = { provider: string; model: string; reference: string };
   type Choice = { id: string; label: string };
   let { initialProvider, close, useModel }: {
@@ -21,6 +21,7 @@
   let existing = $state<Configured[]>([]);
   let models = $state<Choice[]>([]);
   let model = $state("");
+  let manualModel = $state(false);
   let search = $state("");
   let savedLicense = $state(false);
   let busy = $state("");
@@ -56,8 +57,19 @@
   function back() {
     if (busy) return;
     if (step === "model" && provider === "openrouter") send({ topic: "models", action: "setup_cancel" });
+    if (step !== "model" || provider === "openrouter") credential = "";
     step = step === "model" ? "credentials" : "provider";
-    credential = ""; models = []; model = ""; problem = ""; authLink = "";
+    models = []; model = ""; manualModel = false; search = ""; problem = ""; authLink = "";
+  }
+  function enterModelSelection() {
+    step = "model";
+    if (selected?.discoverModels) {
+      request("setup_discover_models", {
+        provider,
+        baseURL: endpoint.trim() || undefined,
+        apiKey: credential,
+      });
+    }
   }
   function save() {
     const name = provider === "custom" ? connectionName.trim() : provider;
@@ -82,7 +94,10 @@
     authLink = "";
     waitingForEmail = false;
     if (event.type === "setup_catalog") {
-      choices = [...(event.presets as Preset[]), { id: "custom", label: "Custom OpenAI-compatible endpoint" }];
+      choices = [
+        ...(event.presets as Preset[]),
+        { id: "custom", label: "Custom OpenAI-compatible endpoint", discoverModels: true },
+      ].sort((a, b) => a.label.localeCompare(b.label));
       existing = event.configured as Configured[];
       savedLicense = event.savedLicense === true;
       if (!initialized && initialProvider && choices.some(({ id }) => id === initialProvider)) {
@@ -91,9 +106,9 @@
       }
       initialized = true;
     } else if (event.type === "setup_models") {
-      credential = "";
+      if (provider === "openrouter") credential = "";
       models = event.models as Choice[];
-      if (!models.some(({ id }) => id === model)) model = "";
+      if (provider === "openrouter" && !models.some(({ id }) => id === model)) model = "";
       step = "model";
     } else if (event.type === "setup_connected" && typeof event.reference === "string") {
       credential = "";
@@ -189,7 +204,7 @@
     {:else}
       <form onsubmit={(event) => {
         event.preventDefault();
-        step = "model";
+        enterModelSelection();
       }}>
         {#if provider === "custom"}
           <label>Connection name <input bind:value={connectionName} pattern={"[a-z0-9][a-z0-9_.\\-]{0,63}"} required /></label>
@@ -211,20 +226,25 @@
   {:else}
     <h3>{selected?.label ?? provider}</h3>
     <form onsubmit={(event) => { event.preventDefault(); save(); }}>
-      {#if provider === "openrouter" && models.length}
+      {#if models.length && !manualModel}
         <label>Search models <input type="search" bind:value={search} /></label>
         <label>Model
           <select bind:value={model} required>
             <option value="">Choose a model</option>
             {#if model && !available.some(({ id }) => id === model)}<option value={model}>{model}</option>{/if}
             {#each available as option (option.id)}
-              <option value={option.id}>{option.label} · {option.id}</option>
+              <option value={option.id}>{option.label === option.id ? option.id : option.label + " · " + option.id}</option>
             {/each}
           </select>
         </label>
         {#if !available.length}<p>No matching models.</p>{/if}
       {:else}
         <label>Model ID <input bind:value={model} maxlength="256" required /></label>
+      {/if}
+      {#if models.length && provider !== "openrouter"}
+        <button type="button" onclick={() => { manualModel = !manualModel; }}>
+          {manualModel ? "Choose from discovered models" : "Enter a model ID"}
+        </button>
       {/if}
       <button class="primary" type="submit" disabled={!model.trim() || !!busy}>
         {selected?.account === "chatgpt" ? "Save connection" : "Verify and use in chat"}

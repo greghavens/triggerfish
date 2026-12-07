@@ -9,6 +9,7 @@
   "app": {
     "windows": [
       {
+        "create": false,
         "title": "Triggerfish",
         "width": 1280,
         "height": 800,

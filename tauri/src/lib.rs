@@ -8,7 +8,7 @@ mod notifications;
 mod session_key;
 mod tray;
 
-use tauri::{image::Image, Manager};
+use tauri::{image::Image, webview::NewWindowResponse, WebviewWindowBuilder};
 
 /// Embedded HTML shown while the gateway is unreachable.
 const CONNECTING_HTML: &str = r#"<!DOCTYPE html>
@@ -53,8 +53,28 @@ pub fn run() {
             chat_clipboard::copy_chat_response,
         ])
         .setup(|app| {
-            let window = app.get_webview_window("main")
-                .expect("main window not found");
+            let config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .expect("main window configuration not found");
+            let window = WebviewWindowBuilder::from_config(app, config)?
+                .on_new_window(|url, _| {
+                    if matches!(url.scheme(), "http" | "https")
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                    {
+                        std::thread::spawn(move || {
+                            if open::that_detached(url.as_str()).is_err() {
+                                eprintln!("Could not open the link in the default browser");
+                            }
+                        });
+                    }
+                    NewWindowResponse::Deny
+                })
+                .build()?;
 
             #[cfg(target_os = "linux")]
             {

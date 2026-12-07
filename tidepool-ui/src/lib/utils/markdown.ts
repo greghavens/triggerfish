@@ -50,8 +50,26 @@ const markdown = new Marked({
   extensions: [mathExtension(true), mathExtension(false)],
 });
 
+const sanitizer = DOMPurify();
+sanitizer.addHook("afterSanitizeAttributes", (element) => {
+  if (element.localName !== "a") return;
+  const href = element.getAttribute("href")?.trim();
+  if (!href || href.startsWith("#")) return;
+
+  let destination: URL;
+  try {
+    destination = new URL(href, document.baseURI);
+  } catch {
+    return;
+  }
+  if (destination.protocol === "http:" || destination.protocol === "https:") {
+    element.setAttribute("target", "_blank");
+    element.setAttribute("rel", "noopener noreferrer");
+  }
+});
+
 /** Render Markdown and math to sanitized HTML. */
 export function renderMarkdown(text: string): string {
   const cleaned = text.replace(/<think>[\s\S]*?<\/think>/g, "");
-  return DOMPurify.sanitize(markdown.parse(cleaned) as string);
+  return sanitizer.sanitize(markdown.parse(cleaned) as string);
 }

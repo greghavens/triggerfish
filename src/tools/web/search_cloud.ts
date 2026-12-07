@@ -9,6 +9,12 @@
 
 import type { Result } from "../../core/types/classification.ts";
 import { createLogger } from "../../core/logger/logger.ts";
+import { PRODUCTION_GATEWAY_URL } from "../../dive/cloud_server.ts";
+import {
+  type BraveApiResponse,
+  buildBraveSearchParams,
+  parseBraveResults,
+} from "./search_brave.ts";
 import type {
   SearchOptions,
   SearchProvider,
@@ -27,8 +33,7 @@ export interface CloudSearchConfig {
 }
 
 /** Shape of the cloud search API response. */
-interface CloudSearchResponse {
-  readonly query?: string;
+interface CloudSearchResponse extends BraveApiResponse {
   readonly results?: readonly {
     readonly title?: string;
     readonly url?: string;
@@ -43,14 +48,12 @@ function buildCloudSearchBody(
   query: string,
   options?: SearchOptions,
 ): Record<string, unknown> {
-  const body: Record<string, unknown> = { query };
-  if (options?.maxResults !== undefined) {
-    body.max_results = Math.min(options.maxResults, 20);
-  }
-  if (options?.language) body.language = options.language;
-  if (options?.region) body.region = options.region;
-  if (options?.safeSearch) body.safe_search = options.safeSearch;
-  return body;
+  const params = buildBraveSearchParams(query, options);
+  const count = params.get("count");
+  return {
+    ...Object.fromEntries(params),
+    ...(count !== null && { count: Number(count) }),
+  };
 }
 
 /** Execute the cloud search HTTP request. */
@@ -69,6 +72,7 @@ async function fetchCloudResults(
         "Authorization": `Bearer ${licenseKey}`,
       },
       body: JSON.stringify(body),
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
   } catch (err) {
@@ -106,6 +110,7 @@ function parseCloudResults(
   query: string,
   data: CloudSearchResponse,
 ): SearchResult {
+  if (data.web) return parseBraveResults(query, data);
   const items: SearchResultItem[] = (data.results ?? [])
     .filter(
       (
@@ -141,15 +146,8 @@ function parseCloudResults(
  * @returns A SearchProvider backed by the Triggerfish Gateway gateway
  */
 export function createCloudSearchProvider(
-  config: CloudSearchConfig,
+  config: CloudSearchConfig | (() => Promise<CloudSearchConfig | undefined>),
 ): SearchProvider {
-  const gatewayUrl = config.gatewayUrl ??
-    Deno.env.get("TRIGGERFISH_GATEWAY_URL") ??
-    "https://api.trigger.fish";
-  const licenseKey = config.licenseKey ??
-    Deno.env.get("TRIGGERFISH_LICENSE_KEY") ?? "";
-  const endpoint = `${gatewayUrl}/v1/search/web`;
-
   return {
     id: "cloud",
     name: "Triggerfish Gateway Search",
@@ -161,6 +159,15 @@ export function createCloudSearchProvider(
       if (query.trim().length === 0) {
         return { ok: false, error: "Search query cannot be empty" };
       }
+      const current = typeof config === "function" ? await config() : config;
+      if (!current) {
+        return { ok: false, error: "Web search is not configured." };
+      }
+      const gatewayUrl = current.gatewayUrl ??
+        Deno.env.get("TRIGGERFISH_GATEWAY_URL") ?? PRODUCTION_GATEWAY_URL;
+      const licenseKey = current.licenseKey ??
+        Deno.env.get("TRIGGERFISH_LICENSE_KEY") ?? "";
+      const endpoint = `${gatewayUrl.replace(/\/$/, "")}/v1/search/web`;
 
       const body = buildCloudSearchBody(query, options);
       const fetchResult = await fetchCloudResults(

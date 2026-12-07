@@ -213,7 +213,7 @@
           </form>
         {/if}
         {#if chosen.discovery}
-          <button type="button" disabled={!!busy} onclick={() => request("discover", { provider: chosen.provider })}>Discover account models</button>
+          <button type="button" disabled={!!busy} onclick={() => request("discover", { provider: chosen.provider })}>Discover models</button>
         {/if}
         {#if !chosen.default}
           <button type="button" disabled={!!busy} onclick={() => {

@@ -33,7 +33,7 @@ interface BraveWebResult {
 }
 
 /** Shape of the Brave API response. */
-interface BraveApiResponse {
+export interface BraveApiResponse {
   readonly web?: {
     readonly results?: readonly BraveWebResult[];
     readonly totalEstimatedMatches?: number;
@@ -41,7 +41,7 @@ interface BraveApiResponse {
 }
 
 /** Build URL search params from query and options. */
-function buildSearchParams(
+export function buildBraveSearchParams(
   query: string,
   options?: SearchOptions,
 ): URLSearchParams {
@@ -104,7 +104,7 @@ async function fetchBraveResults(
 }
 
 /** Parse a Brave API response into a SearchResult. */
-function parseBraveResults(
+export function parseBraveResults(
   query: string,
   data: BraveApiResponse,
 ): SearchResult {
@@ -151,7 +151,7 @@ export function createBraveSearchProvider(
         return { ok: false, error: "Search query cannot be empty" };
       }
 
-      const params = buildSearchParams(query, options);
+      const params = buildBraveSearchParams(query, options);
       const fetchResult = await fetchBraveResults(
         endpoint,
         config.apiKey,

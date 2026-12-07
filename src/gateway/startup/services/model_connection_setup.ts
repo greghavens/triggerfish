@@ -1,12 +1,18 @@
 import { gatewayPresets } from "../../../agent/providers/gateway_presets.ts";
 import { gatewayPackage } from "../../../agent/providers/gateway_packages.ts";
 import {
+  gatewayInventoryPreset,
+  gatewayInventoryURL,
+  listGatewayModels,
+} from "../../../agent/providers/gateway_inventory.ts";
+import {
   authorizeOpenRouter,
   listOpenRouterSetupModels,
   openRouterKeyIsValid,
 } from "../../../agent/providers/openrouter_setup.ts";
 import { isModelProfileName } from "../../../core/model_profile_selection.ts";
 import { validModelId } from "../../../core/model_connection_config.ts";
+import { loadConfigWithSecrets } from "../../../core/config.ts";
 import type { SecretStore } from "../../../core/secrets/keychain/keychain.ts";
 import type { LlmProviderRegistry, LlmUsage } from "../../../core/types/llm.ts";
 import {
@@ -18,17 +24,16 @@ import {
 import { chatModelRef } from "../../chat_models.ts";
 import { connectChatProvider } from "../../chat_connections.ts";
 
-const highlighted = [
+const additionalProviders = [
   { id: "triggerfish", label: "Triggerfish Gateway" },
-  { id: "openrouter", label: "OpenRouter" },
   { id: "openai", label: "OpenAI API" },
   { id: "anthropic", label: "Anthropic API" },
   { id: "google", label: "Google Gemini" },
 ];
-const local = new Set(["lmstudio", "ollama", "llama.cpp", "vllm", "qvac"]);
 const methods = new Set([
   "setup_catalog",
   "setup_openrouter",
+  "setup_discover_models",
   "setup_triggerfish_account",
   "setup_save",
   "setup_cancel",
@@ -136,18 +141,23 @@ export function createModelConnectionSetup(
     try {
       if (action === "setup_catalog") {
         const license = await secrets.getSecret("cloud:licenseKey");
-        const presets = [...gatewayPresets].flatMap(([id, preset]) =>
-          highlighted.some((option) => option.id === id) ? [] : [{
-            id,
-            label: id === "lmstudio" ? "LM Studio" : id,
-            endpoint: preset.baseURL,
-            anonymous: local.has(id),
-            account: preset.account,
-          }]
-        );
+        const presets = [...gatewayPresets].map(([id, preset]) => ({
+          id,
+          label: preset.label,
+          endpoint: preset.baseURL,
+          anonymous: !!preset.local,
+          discoverModels: !!gatewayInventoryPreset(id),
+          account: preset.account,
+        }));
         send({
           type: "setup_catalog",
-          presets: [...highlighted, ...presets],
+          presets: [
+            ...additionalProviders.map((option) => ({
+              ...option,
+              discoverModels: !!gatewayInventoryPreset(option.id),
+            })),
+            ...presets,
+          ],
           configured: (registry.listModels?.() ?? []).map((model) => ({
             provider: model.name,
             model: model.model ?? "",
@@ -179,6 +189,63 @@ export function createModelConnectionSetup(
         send({ type: "setup_models", models });
         return true;
       }
+      if (action === "setup_discover_models") {
+        error =
+          "Could not list models. Check the API base URL and key, or enter a model ID.";
+        const name = request.provider;
+        if (typeof name !== "string") {
+          throw new Error("Model discovery is unavailable for this provider.");
+        }
+        const source = gatewayInventoryPreset(name);
+        if (!source) throw new Error("Model discovery is unavailable.");
+        const preset = gatewayPresets.get(name);
+        const baseURL = typeof request.baseURL === "string"
+          ? request.baseURL.trim()
+          : "";
+        const url = gatewayInventoryURL(
+          source,
+          baseURL && baseURL !== preset?.baseURL ? baseURL : undefined,
+        );
+        if (!url) throw new Error("Invalid model endpoint.");
+
+        let key = typeof request.apiKey === "string"
+          ? request.apiKey.trim() || undefined
+          : undefined;
+        if (key && (key.length > 4096 || /[\p{Cc}\p{Cf}]/u.test(key))) {
+          throw new Error("Invalid credential.");
+        }
+        if (!key) {
+          const config = await loadConfigWithSecrets(path, secrets);
+          const saved = config.ok &&
+              Object.hasOwn(config.value.models.providers, name)
+            ? config.value.models.providers[name]
+            : undefined;
+          const savedBaseURL = saved?.settings?.baseURL ?? saved?.endpoint;
+          const savedURL = gatewayInventoryURL(
+            source,
+            savedBaseURL === preset?.baseURL ? undefined : savedBaseURL,
+          );
+          if (savedURL?.href === url.href) {
+            key = saved?.apiKey ??
+              saved?.env?.map((variable) => Deno.env.get(variable))
+                .find(Boolean);
+          }
+          if (!key && gatewayInventoryURL(source)?.href === url.href) {
+            key = source.env?.map((variable) => Deno.env.get(variable))
+              .find(Boolean);
+          }
+        }
+        if (!allowed()) return true;
+        const models = await listGatewayModels(
+          url,
+          key,
+          task.signal,
+          source.format,
+        );
+        models.sort((a, b) => a.label.localeCompare(b.label));
+        if (allowed()) send({ type: "setup_models", models });
+        return true;
+      }
       const cloudAccount = action === "setup_triggerfish_account";
       const name = cloudAccount ? "triggerfish" : request.provider;
       if (
@@ -186,7 +253,7 @@ export function createModelConnectionSetup(
         (name !== "triggerfish" && !validModelId(request.model)) ||
         (!gatewayPresets.has(name) && !gatewayPackage(name) &&
           typeof request.baseURL !== "string" &&
-          !highlighted.some((item) => item.id === name))
+          !additionalProviders.some((item) => item.id === name))
       ) throw new Error("Invalid provider.");
       const selected = drafts.get(socket);
       let key = name === "openrouter"

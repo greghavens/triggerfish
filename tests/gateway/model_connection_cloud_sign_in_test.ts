@@ -2,7 +2,9 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import { stringify } from "@std/yaml";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { resolveConfigPath } from "../../src/cli/config/paths.ts";
+import { loadConfig } from "../../src/core/config.ts";
 import { createMemorySecretStore } from "../../src/core/secrets/keychain/keychain.ts";
+import { buildWebTools } from "../../src/gateway/startup/factory/web_tools.ts";
 import { createModelConnectionSetup } from "../../src/gateway/startup/services/model_connection_setup.ts";
 
 Deno.test("Tidepool connects a Triggerfish account after an email sign-in callback", async () => {
@@ -36,21 +38,48 @@ Deno.test("Tidepool connects a Triggerfish account after an email sign-in callba
         channels: {},
       }),
     );
+    const startingConfig = loadConfig(path);
+    assert(startingConfig.ok);
+    const { searchProvider } = buildWebTools(
+      startingConfig.value,
+      directory,
+      secrets,
+    );
+    assert(searchProvider);
+    const query = "fixture query";
+    assertEquals((await searchProvider.search(query)).ok, false);
     globalThis.fetch = async (input, init) => {
-      switch (new URL(String(input)).pathname) {
+      const request = new Request(input, init);
+      switch (new URL(request.url).pathname) {
         case "/v1/setup/magic-link": {
-          assertEquals(init?.method, "POST");
-          const body = JSON.parse(String(init?.body));
+          assertEquals(request.method, "POST");
+          const body = await request.json();
           assertEquals(body.email, account);
           dispatched.resolve(body);
           return Response.json({ sent: true });
         }
         case "/v1/license/validate":
           assertEquals(
-            new Headers(init?.headers).get("authorization"),
+            request.headers.get("authorization"),
             `Bearer ${license}`,
           );
           return Response.json({ valid: true });
+        case "/v1/search/web":
+          assertEquals(request.method, "POST");
+          assertEquals(
+            request.headers.get("authorization"),
+            `Bearer ${license}`,
+          );
+          assertEquals(await request.json(), { q: query, count: 1 });
+          return Response.json({
+            web: {
+              results: [{
+                title: "Fixture",
+                url: "https://example.test",
+                description: "A result from the Gateway search proxy.",
+              }],
+            },
+          });
         default:
           throw new Error("Unexpected network request from model setup");
       }
@@ -85,6 +114,16 @@ Deno.test("Tidepool connects a Triggerfish account after an email sign-in callba
     ]);
     assert(reloaded);
     assertEquals(registry.getDefault()?.name, "triggerfish");
+    const connectedConfig = loadConfig(path);
+    assert(connectedConfig.ok);
+    assertEquals(connectedConfig.value.web?.search?.provider, "cloud");
+    const search = await searchProvider.search(query, { maxResults: 1 });
+    assert(search.ok);
+    assertEquals(search.value.results, [{
+      title: "Fixture",
+      url: "https://example.test",
+      snippet: "A result from the Gateway search proxy.",
+    }]);
     const config = await Deno.readTextFile(path);
     assert(!config.includes(license));
     const names = await secrets.listSecrets();
