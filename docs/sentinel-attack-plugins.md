@@ -6,6 +6,11 @@ assessment worker. Anything that needs a large external binary, a long-running
 service, or host-level state changes lives in a framework plugin and is called
 through `sentinel_plugin_call`.
 
+The engine plugins live in the separate
+[Reef registry](https://github.com/greghavens/reef-registry) under `plugins/`,
+not in the Triggerfish docs tree. Install and enable them through the normal
+plugin flow before using `sentinel_plugin_list`.
+
 ## What stays in core
 
 | Capability | Why it stays in Sentinel |
