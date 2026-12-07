@@ -430,6 +430,11 @@ import {
   isSentinelPentestTool,
   sentinelPentestTools,
 } from "./sentinel_pentest_tools.ts";
+import {
+  executeSentinelAttackTool,
+  isSentinelAttackDefinition,
+  sentinelAttackTools,
+} from "./sentinel_attack_tools.ts";
 
 import {
   executeSentinelGraphFactTool,
@@ -5761,6 +5766,7 @@ export function sentinelBuiltinToolDefinitions(): readonly ToolDefinition[] {
     intermediateWorkflowObservationTool,
     ...sentinelFindingWriteTools,
     ...sentinelPentestTools,
+    ...sentinelAttackTools,
     proposeWorkerGoalTool,
     proveWorkerGoalTool,
     sentinelFindingTrafficAttachTool,
@@ -5953,6 +5959,7 @@ function createAgent(
         ? [sharedWorkerReviewTool]
         : []),
       intermediateWorkflowObservationTool,
+      ...sentinelAttackTools,
       ...sentinelFindingWriteTools.filter(({ name }) =>
         name !== INCONCLUSIVE_RECHECK_TOOL ||
         readAssignedModelReview(options)?.plannerRound?.recheckFindingId !==
@@ -6152,6 +6159,7 @@ function createAgent(
     workerNarrativeCommit.name,
     ...sentinelFindingWriteTools.map(({ name }) => name),
     "sentinel_pentest_probe",
+    ...sentinelAttackTools.map(({ name }) => name),
     "sentinel_claim_intent",
     "sentinel_record_finding_retest_result",
     startPentestTool.name,
@@ -7524,7 +7532,8 @@ function createAgent(
         if (
           active?.emptyAssessment &&
           (tool.name === assessmentTool.name || isSentinelEvidenceDigestTool(tool.name) ||
-            isSentinelPentestTool(tool.name))
+            isSentinelPentestTool(tool.name) ||
+            isSentinelAttackDefinition(tool.name))
         ) return [];
         const source = tool.name === sentinelInventoryTool.name
           ? sentinelInventoryToolForScope(options)
@@ -8342,6 +8351,15 @@ function createAgent(
         } catch {
           return "Error: The goal proposal could not be recorded.";
         }
+      }
+      if (isSentinelAttackDefinition(name)) {
+        const result = await executeSentinelAttackTool(
+          options,
+          name,
+          args,
+          turn.signal,
+        );
+        return result ?? "Error: The active Sentinel attack tool is unavailable.";
       }
       if (isSentinelPentestTool(name)) {
         const result = await executeSentinelPentestTool(

@@ -19,6 +19,7 @@
   import AssessmentComparison from "./AssessmentComparison.svelte";
   import EvidenceComparison from "./EvidenceComparison.svelte";
   import TrafficEvidence from "./TrafficEvidence.svelte";
+  import AttackTools from "./AttackTools.svelte";
   import DecisionHistory from "./DecisionHistory.svelte";
   import FindingsTable from "./FindingsTable.svelte";
   import ProvenanceGraph from "./ProvenanceGraph.svelte";
@@ -2793,6 +2794,8 @@
       {/key}
 
       <div class="operations">
+        <AttackTools caseId={caseId} revision={displayedRevision} language={workspaceLanguage}
+          disabled={!online || !!pending} />
         <section class="panel queue" aria-labelledby="queue-heading">
           <header class="panel-header">
             <h2 id="queue-heading">{t("Task queue")}</h2>

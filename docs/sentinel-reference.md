@@ -1756,3 +1756,57 @@ uses `nmap` when the binary is installed and falls back to a bounded TCP
 connect scan. `shell_open` accepts `network: true` to share the host network
 namespace, plus an optional HTTP(S) `proxy` exported to the terminal; combine
 it with the live proxy address for a recorded session.
+
+## Active testing tools and operator grants
+
+Leased Sentinel workers can use a bounded active testing suite in addition to
+the single-request probe. Every tool checks the exact assigned asset, records a
+digest-addressed evidence record, and spends from a case-run request budget.
+
+| Tool | Use it to |
+| --- | --- |
+| `sentinel_http_request` | Open a session and send stateful HTTP requests with a cookie jar, redirects, and auth headers. |
+| `sentinel_probe_compare` | Compare two saved probes or attack evidence records by status, headers, body digest, and timing. |
+| `sentinel_oast` | Start or inspect HTTP and DNS out-of-band callbacks for blind SSRF, XSS, and injection. |
+| `sentinel_tls_inspect` | Read certificate names, validity, protocol, cipher, and verification. |
+| `sentinel_dns_query` | Resolve bounded A, AAAA, CNAME, MX, TXT, NS, SRV, or PTR records. |
+| `sentinel_port_scan` | Scan the assigned host for open TCP ports and service hints. |
+| `sentinel_crawl` | Crawl one same-origin site with depth, page, and robots.txt limits. |
+| `sentinel_content_discovery` | Probe a bounded path list and report distinct responses. |
+| `sentinel_raw_probe` | Send bounded TCP or UDP bytes and record the response. |
+| `sentinel_command` | Run one allowlisted command with a timeout, network access, and `SENTINEL_TARGET`. |
+| `sentinel_auth_test` | Try bounded credential pairs sequentially with lockout-aware delays. |
+| `sentinel_technique_run` | Run one ATT&CK technique command and read the matching defense coverage. |
+| `sentinel_cloud_check` | Read one AWS, GCP, or Azure metadata endpoint from the gateway host. |
+| `sentinel_identity_check` | Query LDAP root DSE, an LDAP bind, an SMB null session, or a Kerberos KDC. |
+| `sentinel_email_posture` | Read SPF, DKIM, DMARC, SMTP banner, relay, and VRFY behavior. |
+
+Each tool has a capability tier: `observe`, `active-safe`, `state-changing`,
+`credential`, or `destructive`. New case runs allow `observe` and
+`active-safe` by default. Grant higher tiers for the exact case run with
+`operator_runs` `action: "set_attack_policy"`, an exact tier array, and a
+request UUID. Read the current grant with `action: "attack_policy"` and the
+budget with `action: "attack_budget"`. In Tidepool, the **Pentest and red
+team** panel exposes the same actions, or use
+`/sentinel-attack <case> <revision> grant <tiers>`.
+
+The default budget allows 240 requests per rolling minute and 2,000 per run,
+with at most four concurrent active operations. Adjust these constants in
+`src/sentinel/attack_policy.ts` if a deployment needs a different ceiling.
+
+Run one active tool directly with `operator_runs` `action: "attack_tool"`, the
+exact tool name, a published target asset ID, the tool arguments, and a request
+UUID. It still checks the case-run tier grant and budget.
+
+Attack evidence is stored in `sentinel-attack-evidence.json` with exact bodies
+under `sentinel-attack-blobs/`. List or read it with `operator_runs` `action:
+"attack_evidence"`, or attach records to a finding with `evidenceIds` on
+`sentinel_report_finding`. `sentinel_finding_retest_context` returns the
+attached attack evidence with the original probe IDs.
+
+`operator_runs` actions `oast_start`, `oast_status`, and `oast_stop` manage
+case-level callbacks even when no worker is leased. A callback URL uses the token
+as its path; a DNS listener, when configured, records the queried name and
+answers with an empty A or AAAA record. Point a delegated hostname at the
+gateway and pass `publicBaseUrl` or `dnsSuffix` when the target must resolve a
+public address.

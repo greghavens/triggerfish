@@ -34,6 +34,7 @@ export function chatDestination(input: string) {
     case "/skill": return "tools" as const;
     case "/cron": return "workflows" as const;
     case "/sentinel-agent":
+    case "/sentinel-attack":
     case "/sentinel-retest":
     case "/sentinel-traffic":
     case "/sentinel-recheck": return "sentinel" as const;

@@ -94,6 +94,7 @@ export type ChatEvent =
     readonly sentinelRecheckCommand?: string;
     readonly sentinelRetestCommand?: string;
     readonly sentinelTrafficCommand?: string;
+    readonly sentinelAttackCommand?: string;
   }
   | {
     readonly type: "response_chunk";
@@ -140,6 +141,7 @@ export type ChatEvent =
     readonly sentinelRecheckCommand?: string;
     readonly sentinelRetestCommand?: string;
     readonly sentinelTrafficCommand?: string;
+    readonly sentinelAttackCommand?: string;
   }
   | { readonly type: "vision_start"; readonly imageCount: number }
   | { readonly type: "vision_complete"; readonly imageCount: number }

@@ -422,6 +422,12 @@ export const sentinelFindingWriteTools: readonly ToolDefinition[] = [
           "Optional exact sentinel_pentest_probe IDs that confirmed this finding.",
         items: { type: "string" },
       },
+      evidenceIds: {
+        type: "array",
+        description:
+          "Optional exact sentinel-evidence IDs from active attack tools that confirmed this finding.",
+        items: { type: "string" },
+      },
     },
   },
   {
@@ -1052,20 +1058,28 @@ export function executeSentinelWorkerFindingTool(
           const persistPentestArtifact = (findingId: string) => {
             const poc = args.poc;
             const probes = args.probeIds;
-            if (poc === undefined && probes === undefined) return;
+            const evidence = args.evidenceIds;
+            if (
+              poc === undefined && probes === undefined &&
+              evidence === undefined
+            ) return;
             if (typeof poc !== "string" || !poc.trim() || poc.length > 8192) {
               return;
             }
             const ids = probes === undefined ? [] : probes;
+            const evidenceIds = evidence === undefined ? [] : evidence;
             if (
               !Array.isArray(ids) || ids.length > 16 ||
-              ids.some((id) => typeof id !== "string")
+              ids.some((id) => typeof id !== "string") ||
+              !Array.isArray(evidenceIds) || evidenceIds.length > 16 ||
+              evidenceIds.some((id) => typeof id !== "string")
             ) return;
             openSentinelPentestStore(scope.snapshotPath).recordArtifact({
               findingId,
               targetId: asset,
               proofOfConcept: poc,
               probeIds: ids as string[],
+              ...(evidenceIds.length && { evidenceIds: evidenceIds as string[] }),
               requestId: receipt.requestId,
             });
           };

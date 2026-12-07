@@ -11,7 +11,7 @@ import { selectSavedWorkflows } from "./stores/workflows.svelte.js";
 export { chatCommandName };
 
 const ownerCommands = new Set([
-  "/sentinel", "/sentinel-agent", "/sentinel-traffic", "/sentinel-retest", "/sentinel-recheck",
+  "/sentinel", "/sentinel-agent", "/sentinel-traffic", "/sentinel-retest", "/sentinel-recheck", "/sentinel-attack",
   "/conversation", "/recover", "/recover-subagent", "/recover-team", "/agent-profile",
   "/goal", "/btw", "/bumpers", "/connect", "/model", "/models",
 ]);
@@ -56,6 +56,7 @@ export function submitChatInput(input: string, chatId?: string, pasted=false,cli
     const headings: Record<string, string> = {
       "/sentinel-traffic": "traffic-heading", "/sentinel-agent": "activity-heading",
       "/sentinel-retest": "queue-heading", "/sentinel-recheck": "queue-heading",
+      "/sentinel-attack": "attack-heading",
     };
     const heading = headings[text];
     if (heading) void tick().then(() => document.getElementById(heading)?.scrollIntoView({ block: "start" }));

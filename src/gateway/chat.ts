@@ -2739,6 +2739,104 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
       }
       if (
         typeof content === "string" &&
+        /^\/sentinel-attack(?:\s|$)/.test(content)
+      ) {
+        const read =
+          /^\/sentinel-attack ([a-zA-Z0-9_-]+) ([1-9][0-9]*) (status|budget|policy|evidence)(?: ([A-Za-z0-9_:-]+))?$/
+            .exec(content);
+        const grant =
+          /^\/sentinel-attack ([a-zA-Z0-9_-]+) ([1-9][0-9]*) grant ([a-z,-]+)$/
+            .exec(content);
+        const oast =
+          /^\/sentinel-attack ([a-zA-Z0-9_-]+) ([1-9][0-9]*) oast (status|start|stop)(?: ([A-Za-z0-9:_-]+))?$/
+            .exec(content);
+        if ((!read && !grant && !oast) || !config.operatorRunExecutor) {
+          sendEvent({
+            type: "error",
+            message:
+              "Use /sentinel-attack <case> <revision> <status|budget|policy|evidence|grant|oast> [value].",
+          });
+          return;
+        }
+        const release = await acquireTurnMutex(state);
+        state.activeSessionId = state.ownerSessionId;
+        try {
+          const [, id, revision] = (read ?? grant ?? oast)!;
+          let args: Record<string, unknown> = {
+            kind: "sentinel",
+            id,
+            revision: Number(revision),
+          };
+          if (read) {
+            const [, , , verb, value] = read;
+            if (verb === "budget") args = { ...args, action: "attack_budget" };
+            else if (verb === "evidence") {
+              args = {
+                ...args,
+                action: "attack_evidence",
+                ...(value?.startsWith("sentinel-evidence:")
+                  ? { evidenceId: value }
+                  : value
+                  ? { kind: value }
+                  : {}),
+              };
+            } else args = { ...args, action: "attack_policy" };
+          } else if (grant) {
+            args = {
+              ...args,
+              action: "set_attack_policy",
+              tiers: grant[3].split(",").filter(Boolean),
+              requestId: crypto.randomUUID(),
+            };
+          } else {
+            const verb = oast![3];
+            args = {
+              ...args,
+              action: verb === "start"
+                ? "oast_start"
+                : verb === "stop"
+                ? "oast_stop"
+                : "oast_status",
+              ...(oast![4] && { listenerId: oast![4] }),
+              ...(verb === "start" && { requestId: crypto.randomUUID() }),
+            };
+          }
+          const result = await orchestrator.executeOperatorTool({
+            name: operatorRunTool.name,
+            args,
+          }, {
+            session: getSession(),
+            targetClassification: ownerTargetClassification,
+            signal,
+          });
+          if (signal?.aborted) return;
+          if (result.ok) {
+            sendEvent({
+              type: "response",
+              text: result.value,
+              sentinelAttackCommand: content,
+              taint: getSessionTaint(),
+            });
+          } else {
+            sendEvent({
+              type: "error",
+              message: result.error,
+              sentinelAttackCommand: content,
+            });
+          }
+        } catch {
+          sendEvent({
+            type: "error",
+            message: "The Sentinel attack tool is unavailable.",
+            sentinelAttackCommand: content,
+          });
+        } finally {
+          release();
+        }
+        return;
+      }
+      if (
+        typeof content === "string" &&
         /^\/sentinel-recheck(?:\s|$)/.test(content)
       ) {
         const args =

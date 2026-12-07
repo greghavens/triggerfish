@@ -125,7 +125,34 @@ import {
   openSentinelPentestStore,
   type PentestIntent,
 } from "../sentinel/pentest.ts";
-import { startSentinelFindingRetest } from "./sentinel_pentest_tools.ts";
+import {
+  readSentinelAttackBudget,
+  readSentinelAttackPolicy,
+  recordSentinelAttackPolicy,
+  type SentinelAttackTier,
+  sentinelAttackTiers,
+  sentinelAttackToolPolicies,
+} from "../sentinel/attack_policy.ts";
+import {
+  listSentinelAttackEvidence,
+  readSentinelAttackEvidence,
+  readSentinelAttackEvidenceBody,
+  sentinelAttackEvidenceKinds,
+} from "../sentinel/attack_evidence.ts";
+import {
+  listSentinelOast,
+  readSentinelOast,
+  startSentinelOast,
+  stopSentinelOast,
+} from "../sentinel/attack_oast.ts";
+import {
+  executeSentinelAttackTool,
+  isSentinelAttackDefinition,
+} from "./sentinel_attack_tools.ts";
+import {
+  startSentinelFindingRetest,
+  targetHost,
+} from "./sentinel_pentest_tools.ts";
 import {
   readLiveTrafficStatus,
   startLiveTrafficRecorder,
@@ -595,6 +622,14 @@ export const operatorRunTool: ToolDefinition = {
         "live_traffic_status",
         "live_traffic_start",
         "live_traffic_stop",
+        "attack_policy",
+        "set_attack_policy",
+        "attack_budget",
+        "attack_evidence",
+        "attack_tool",
+        "oast_status",
+        "oast_start",
+        "oast_stop",
         "tasks",
         "worker_limit",
         "set_worker_limit",
@@ -5881,6 +5916,362 @@ ${
           ? stopLiveTrafficRecorder(path)
           : readLiveTrafficStatus(path);
         return safeProjection({ status });
+      }
+      if (action === "attack_policy" || action === "attack_budget") {
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          Object.keys(args).some((key) =>
+            !["action", "kind", "id", "revision"].includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (!state?.plan.runId || state.revision !== ref.revision) {
+          return unavailable;
+        }
+        return safeProjection(
+          action === "attack_budget"
+            ? {
+              run: ref,
+              budget: readSentinelAttackBudget(path, {
+                caseId: ref.id,
+                runId: state.plan.runId,
+              }),
+            }
+            : {
+              run: ref,
+              policy: readSentinelAttackPolicy(path, ref.id, state.plan.runId),
+              defaults: ["observe", "active-safe"],
+              tiers: sentinelAttackTiers,
+              tools: sentinelAttackToolPolicies,
+            },
+        );
+      }
+      if (action === "set_attack_policy") {
+        const { tiers, note, requestId } = args;
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          !Array.isArray(tiers) ||
+          new Set(tiers).size !== tiers.length ||
+          tiers.length > sentinelAttackTiers.length ||
+          tiers.some((tier) =>
+            typeof tier !== "string" ||
+            !sentinelAttackTiers.some((allowed) => allowed === tier)
+          ) ||
+          (note !== undefined &&
+            (typeof note !== "string" || !note.trim() || note.length > 1000 ||
+              /[\p{Cc}\p{Cf}]/u.test(note) ||
+              redactCredentialText(note) !== note)) ||
+          typeof requestId !== "string" || !digestPattern.test(requestId) ||
+          Object.keys(args).some((key) =>
+            ![
+              "action",
+              "kind",
+              "id",
+              "revision",
+              "tiers",
+              "note",
+              "requestId",
+            ].includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (!state?.plan.runId || state.revision !== ref.revision) {
+          return unavailable;
+        }
+        const draft = {
+          caseId: ref.id,
+          runId: state.plan.runId,
+          tiers: tiers as SentinelAttackTier[],
+          ...(typeof note === "string" && { note: note.trim() }),
+          requestId: requestId.toLowerCase(),
+        };
+        if (
+          !await options.confirm(
+            `Set the exact active attack tiers for this case run?\n${
+              JSON.stringify({ run: ref, policy: draft })
+            }`,
+          )
+        ) return "Error: The operator declined the run action.";
+        if (!await context.authorizeOwnerRunCall(args)) return unavailable;
+        const grant = recordSentinelAttackPolicy(path, draft);
+        return grant
+          ? safeProjection({
+            run: ref,
+            grant,
+            policy: readSentinelAttackPolicy(path, ref.id, state.plan.runId),
+          })
+          : unavailable;
+      }
+      if (action === "attack_evidence") {
+        const { evidenceId, kind, targetId, offset, limit } = args;
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          (evidenceId !== undefined &&
+            (typeof evidenceId !== "string" ||
+              !/^sentinel-evidence:[a-f0-9]{64}$/.test(evidenceId))) ||
+          (kind !== undefined &&
+            (typeof kind !== "string" ||
+              !sentinelAttackEvidenceKinds.some((allowed) =>
+                allowed === kind
+              ))) ||
+          (targetId !== undefined &&
+            (typeof targetId !== "string" || !targetId.trim() ||
+              targetId.length > 4096)) ||
+          (offset !== undefined &&
+            (typeof offset !== "number" || !Number.isSafeInteger(offset) ||
+              offset < 0 || offset > 10_000)) ||
+          (limit !== undefined &&
+            (typeof limit !== "number" || !Number.isSafeInteger(limit) ||
+              limit < 1 || limit > 100)) ||
+          Object.keys(args).some((key) =>
+            ![
+              "action",
+              "kind",
+              "id",
+              "revision",
+              "evidenceId",
+              "targetId",
+              "offset",
+              "limit",
+            ].includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (!state?.plan.runId || state.revision !== ref.revision) {
+          return unavailable;
+        }
+        if (typeof evidenceId === "string") {
+          const evidence = readSentinelAttackEvidence(path, evidenceId);
+          if (
+            !evidence || evidence.caseId !== ref.id ||
+            evidence.runId !== state.plan.runId
+          ) return unavailable;
+          const body = readSentinelAttackEvidenceBody(path, evidence);
+          return safeProjection({
+            run: ref,
+            evidence,
+            body: body?.slice(0, 64 * 1024),
+          });
+        }
+        return safeProjection({
+          run: ref,
+          evidence: listSentinelAttackEvidence(path, {
+            caseId: ref.id,
+            runId: state.plan.runId,
+            ...(kind !== undefined && {
+              kind: kind as (typeof sentinelAttackEvidenceKinds)[number],
+            }),
+            ...(targetId !== undefined && { targetId }),
+            offset: offset ?? 0,
+            limit: limit ?? 20,
+          }),
+        });
+      }
+      if (action === "attack_tool") {
+        const { tool, targetId, toolArgs, requestId } = args;
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          typeof tool !== "string" || !isSentinelAttackDefinition(tool) ||
+          typeof targetId !== "string" || !targetId.trim() ||
+          targetId.length > 4096 ||
+          !toolArgs || typeof toolArgs !== "object" ||
+          Array.isArray(toolArgs) ||
+          typeof requestId !== "string" || !digestPattern.test(requestId) ||
+          Object.keys(args).some((key) =>
+            ![
+              "action",
+              "kind",
+              "id",
+              "revision",
+              "tool",
+              "targetId",
+              "toolArgs",
+              "requestId",
+            ].includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (!state?.plan.runId || state.revision !== ref.revision) {
+          return unavailable;
+        }
+        const host = targetHost({ snapshotPath: path }, targetId);
+        if (!host) return unavailable;
+        const exact = requestId.toLowerCase();
+        const selectedArgs = {
+          ...(toolArgs as Record<string, unknown>),
+          requestId: (toolArgs as Record<string, unknown>).requestId ?? exact,
+        };
+        if (
+          !await options.confirm(
+            `Run this exact active testing tool for the selected asset?\n${
+              JSON.stringify({
+                run: ref,
+                tool,
+                targetId,
+                args: selectedArgs,
+              })
+            }`,
+          )
+        ) return "Error: The operator declined the run action.";
+        if (!await context.authorizeOwnerRunCall(args)) return unavailable;
+        const result = await executeSentinelAttackTool(
+          {
+            snapshotPath: path,
+            operatorTarget: {
+              caseId: ref.id,
+              runId: state.plan.runId,
+              revision: state.revision,
+              targetId,
+              host,
+            },
+          },
+          tool,
+          selectedArgs,
+        );
+        return result ?? unavailable;
+      }
+      if (
+        action === "oast_status" || action === "oast_start" ||
+        action === "oast_stop"
+      ) {
+        const {
+          listenerId,
+          hostname,
+          port,
+          dnsPort,
+          dnsSuffix,
+          publicBaseUrl,
+          targetId,
+          requestId,
+        } = args;
+        if (
+          !context?.authenticatedOwnerSessionId ||
+          !context.authorizeOwnerRunCall ||
+          !canFlowTo("INTERNAL", context.ceiling ?? "PUBLIC") ||
+          ref?.kind !== "sentinel" || ref.revision === undefined ||
+          (listenerId !== undefined &&
+            (typeof listenerId !== "string" || !listenerId.length ||
+              listenerId.length > 128)) ||
+          (hostname !== undefined &&
+            (typeof hostname !== "string" || !hostname.length ||
+              hostname.length > 253)) ||
+          (port !== undefined &&
+            (typeof port !== "number" || !Number.isSafeInteger(port) ||
+              port < 0 || port > 65_535)) ||
+          (dnsPort !== undefined &&
+            (typeof dnsPort !== "number" || !Number.isSafeInteger(dnsPort) ||
+              dnsPort < 1 || dnsPort > 65_535)) ||
+          (dnsSuffix !== undefined &&
+            (typeof dnsSuffix !== "string" || !dnsSuffix.length ||
+              dnsSuffix.length > 253)) ||
+          (publicBaseUrl !== undefined &&
+            (typeof publicBaseUrl !== "string" || !publicBaseUrl.length ||
+              publicBaseUrl.length > 4096)) ||
+          (targetId !== undefined &&
+            (typeof targetId !== "string" || !targetId.length ||
+              targetId.length > 4096)) ||
+          (requestId !== undefined &&
+            (typeof requestId !== "string" ||
+              !digestPattern.test(requestId))) ||
+          Object.keys(args).some((key) =>
+            ![
+              "action",
+              "kind",
+              "id",
+              "revision",
+              "listenerId",
+              "hostname",
+              "port",
+              "dnsPort",
+              "dnsSuffix",
+              "publicBaseUrl",
+              "targetId",
+              "requestId",
+            ].includes(key)
+          )
+        ) return unavailable;
+        const path = resolveSentinelCasePath(options.baseDir, ref.id);
+        const state = readSentinelAssessment(path);
+        if (!state?.plan.runId || state.revision !== ref.revision) {
+          return unavailable;
+        }
+        if (action === "oast_status") {
+          return safeProjection({
+            run: ref,
+            listeners: listSentinelOast(path, ref.id, state.plan.runId),
+          });
+        }
+        if (action === "oast_stop") {
+          if (typeof listenerId !== "string") return unavailable;
+          const listener = readSentinelOast(path, listenerId);
+          if (!listener || listener.caseId !== ref.id) return unavailable;
+          if (
+            !await options.confirm(
+              `Stop this exact Sentinel callback listener?\n${
+                JSON.stringify({ run: ref, listener: listenerId })
+              }`,
+            )
+          ) return "Error: The operator declined the run action.";
+          if (!await context.authorizeOwnerRunCall(args)) return unavailable;
+          return safeProjection({
+            run: ref,
+            stopped: await stopSentinelOast(path, listenerId),
+          });
+        }
+        if (typeof requestId !== "string") return unavailable;
+        if (
+          !await options.confirm(
+            `Start a Sentinel callback listener for this case revision?\n${
+              JSON.stringify({
+                run: ref,
+                listener: {
+                  hostname: hostname ?? "127.0.0.1",
+                  port: port ?? 0,
+                  dnsPort,
+                  dnsSuffix,
+                  publicBaseUrl,
+                  targetId: targetId ?? "operator",
+                },
+              })
+            }`,
+          )
+        ) return "Error: The operator declined the run action.";
+        if (!await context.authorizeOwnerRunCall(args)) return unavailable;
+        try {
+          const listener = startSentinelOast(path, {
+            caseId: ref.id,
+            runId: state.plan.runId,
+            evidenceRevision: state.revision,
+            targetId: targetId ?? "operator",
+            ...(typeof hostname === "string" && { hostname }),
+            ...(typeof port === "number" && { port }),
+            ...(typeof dnsPort === "number" && { dnsPort }),
+            ...(typeof dnsSuffix === "string" && { dnsSuffix }),
+            ...(typeof publicBaseUrl === "string" && { publicBaseUrl }),
+            requestId: requestId.toLowerCase(),
+          });
+          return listener
+            ? safeProjection({ run: ref, listener })
+            : unavailable;
+        } catch {
+          return unavailable;
+        }
       }
       if (
         action === "assessment_templates" ||
