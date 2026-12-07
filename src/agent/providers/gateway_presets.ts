@@ -22,6 +22,10 @@ export const gatewayPresets = new Map<string, GatewayPreset>([
     account: "chatgpt",
   }],
   ["azure", { label: "Azure OpenAI", package: "azure" }],
+  ["claude-agent", {
+    label: "Claude Agent (local Claude Code)",
+    package: "claude-agent",
+  }],
   ["cloudflare-ai-gateway", {
     label: "Cloudflare AI Gateway",
     package: "cloudflare-ai-gateway",

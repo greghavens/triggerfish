@@ -1,6 +1,11 @@
 import { gatewayPresets } from "../../../agent/providers/gateway_presets.ts";
 import { gatewayPackage } from "../../../agent/providers/gateway_packages.ts";
 import {
+  catalogConnection,
+  catalogDeploymentFields,
+  loadGatewayCatalog,
+} from "../../../agent/providers/gateway_catalog.ts";
+import {
   gatewayInventoryPreset,
   gatewayInventoryURL,
   listGatewayModels,
@@ -140,23 +145,45 @@ export function createModelConnectionSetup(
       "The connection could not be verified. Check the provider, model, and credential.";
     try {
       if (action === "setup_catalog") {
-        const license = await secrets.getSecret("cloud:licenseKey");
-        const presets = [...gatewayPresets].map(([id, preset]) => ({
+        const [license, catalog] = await Promise.all([
+          secrets.getSecret("cloud:licenseKey"),
+          loadGatewayCatalog().catch(() => undefined),
+        ]);
+        if (!allowed()) return true;
+        const presets = new Map([...gatewayPresets].map(([id, preset]) => [
           id,
-          label: preset.label,
-          endpoint: preset.baseURL,
-          anonymous: !!preset.local,
-          discoverModels: !!gatewayInventoryPreset(id),
-          account: preset.account,
-        }));
+          {
+            id,
+            label: preset.label,
+            endpoint: preset.baseURL,
+            discoverModels: !!gatewayInventoryPreset(id),
+            account: preset.account,
+          },
+        ]));
+        for (const provider of additionalProviders) {
+          presets.set(provider.id, {
+            ...provider,
+            endpoint: undefined,
+            account: undefined,
+            discoverModels: !!gatewayInventoryPreset(provider.id),
+          });
+        }
         send({
           type: "setup_catalog",
+          catalogAvailable: !!catalog,
           presets: [
-            ...additionalProviders.map((option) => ({
-              ...option,
-              discoverModels: !!gatewayInventoryPreset(option.id),
+            ...[...presets.values()].filter(({ id }) =>
+              gatewayPresets.get(id)?.local || !catalog?.has(id)
+            ),
+            ...[...(catalog?.values() ?? [])].filter(({ id }) =>
+              !gatewayPresets.get(id)?.local
+            ).map(({ id, label }) => ({
+              id,
+              label,
+              catalog: id !== "openrouter",
+              discoverModels: true,
+              fields: catalogDeploymentFields(id),
             })),
-            ...presets,
           ],
           configured: (registry.listModels?.() ?? []).map((model) => ({
             provider: model.name,
@@ -195,6 +222,15 @@ export function createModelConnectionSetup(
         const name = request.provider;
         if (typeof name !== "string") {
           throw new Error("Model discovery is unavailable for this provider.");
+        }
+        if (request.catalog === true) {
+          const provider = (await loadGatewayCatalog()).get(name);
+          if (!provider) throw new Error("Catalog provider unavailable.");
+          const models = [...provider.models.values()]
+            .map(({ id, label }) => ({ id, label }))
+            .sort((a, b) => a.label.localeCompare(b.label));
+          if (allowed()) send({ type: "setup_models", models });
+          return true;
         }
         const source = gatewayInventoryPreset(name);
         if (!source) throw new Error("Model discovery is unavailable.");
@@ -251,8 +287,8 @@ export function createModelConnectionSetup(
       if (
         !isModelProfileName(name) ||
         (name !== "triggerfish" && !validModelId(request.model)) ||
-        (!gatewayPresets.has(name) && !gatewayPackage(name) &&
-          typeof request.baseURL !== "string" &&
+        (request.catalog !== true && !gatewayPresets.has(name) &&
+          !gatewayPackage(name) && typeof request.baseURL !== "string" &&
           !additionalProviders.some((item) => item.id === name))
       ) throw new Error("Invalid provider.");
       const selected = drafts.get(socket);
@@ -279,6 +315,41 @@ export function createModelConnectionSetup(
         error =
           "The Triggerfish Cloud connection could not be verified or saved.";
       }
+      const baseURL = name !== "openrouter" && name !== "triggerfish" &&
+          typeof request.baseURL === "string"
+        ? request.baseURL.trim() || undefined
+        : undefined;
+      let catalog;
+      if (request.catalog === true && validModelId(request.model)) {
+        const provider = (await loadGatewayCatalog()).get(name);
+        const model = provider?.models.get(request.model);
+        if (!provider || !model) throw new Error("Catalog model unavailable.");
+        const supplied = request.settings as
+          | Record<string, unknown>
+          | undefined;
+        const settings = Object.fromEntries(
+          catalogDeploymentFields(name).flatMap(({ key }) => {
+            const value = supplied?.[key];
+            return validModelId(value) ? [[key, value]] : [];
+          }),
+        );
+        if (settings.instanceUrl) {
+          const url = URL.parse(String(settings.instanceUrl));
+          if (
+            url?.protocol !== "https:" || url.username || url.password ||
+            url.search || url.hash
+          ) {
+            error = "Enter an HTTPS GitLab instance URL.";
+            throw new Error(error);
+          }
+        }
+        try {
+          catalog = catalogConnection(provider, model, baseURL, settings);
+        } catch {
+          error = "Enter the API base URL for this deployment.";
+          throw new Error(error);
+        }
+      }
       await connectChatProvider(
         path,
         registry,
@@ -287,10 +358,8 @@ export function createModelConnectionSetup(
           name,
           guided: true,
           model: name === "triggerfish" ? undefined : request.model as string,
-          baseURL: name !== "openrouter" && name !== "triggerfish" &&
-              typeof request.baseURL === "string"
-            ? request.baseURL.trim() || undefined
-            : undefined,
+          baseURL,
+          catalog,
           onVerified: (usage, elapsed) =>
             record(name, request.model as string, usage, elapsed),
         },

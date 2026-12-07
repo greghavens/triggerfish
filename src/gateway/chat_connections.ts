@@ -25,6 +25,7 @@ export interface ChatConnectionRequest {
   readonly name: string;
   readonly model?: string;
   readonly baseURL?: string;
+  readonly catalog?: ProviderConnectionConfig;
   readonly guided?: boolean;
   readonly onVerified?: (usage: LlmUsage, elapsed: number) => void;
 }
@@ -54,7 +55,7 @@ export async function connectChatProvider(
     !isModelProfileName(name) ||
     (name !== "triggerfish" && !validModelId(model)) ||
     (name !== "triggerfish" && !gatewayPresets.has(name) &&
-      !gatewayPackage(name) && !request.baseURL)
+      !gatewayPackage(name) && !request.baseURL && !request.catalog)
   ) {
     throw new Error("Select a provider and model.");
   }
@@ -123,12 +124,34 @@ export async function connectChatProvider(
         previous ?? {};
       return { ...rest, baseURL: "https://openrouter.ai/api/v1" };
     }
-    return { ...previous, ...(endpoint && { baseURL: endpoint.href }) };
+    return {
+      ...previous,
+      ...request.catalog?.settings,
+      ...(endpoint && !request.catalog && { baseURL: endpoint.href }),
+    };
   };
+  const connectionModels = request.catalog?.models
+    ? {
+      ...(prior?.model && { [prior.model]: {} }),
+      ...prior?.models,
+      ...request.catalog.models,
+    }
+    : prior?.model && prior.model !== model
+    ? { [prior.model]: {}, ...prior.models }
+    : prior?.models;
+  if (
+    !key && prior?.apiKey && request.catalog &&
+    connectionOrigin(prior, name, prior.model) !==
+      connectionOrigin(request.catalog, name, model)
+  ) {
+    throw new Error("Enter the credential for the selected model endpoint.");
+  }
   const settings = connectionSettings(prior?.settings);
   const connection: ProviderConnectionConfig = {
     ...prior,
     ...(model && { model }),
+    ...(request.catalog?.env && { env: request.catalog.env }),
+    ...(connectionModels && { models: connectionModels }),
     // Explicit settings select the shared transport even for a legacy provider name.
     settings,
     ...(gatewayPresets.get(name)?.account &&
@@ -190,7 +213,6 @@ export async function connectChatProvider(
 
   const { licenseKey: _license, apiKey: _apiKey, ...configuration } =
     connection;
-  const priorModel = prior?.model;
   const web = config.web as TriggerFishConfig["web"];
   const enableCloudSearch = name === "triggerfish" &&
     !web?.search?.provider && !web?.search?.api_key;
@@ -206,8 +228,6 @@ export async function connectChatProvider(
         ...providers,
         [name]: {
           ...configuration,
-          ...(priorModel && priorModel !== model &&
-            { models: { [priorModel]: {}, ...prior?.models } }),
           ...(name === "triggerfish" && {
             licenseKey: secretName
               ? `secret:${secretName}`
@@ -242,4 +262,16 @@ export async function connectChatProvider(
   return connection.account === "chatgpt"
     ? `Added ${name}/${model}. Continue with ChatGPT in Tidepool under Management → Models.`
     : `Connected ${name}/${model}.`;
+}
+
+function connectionOrigin(
+  connection: ProviderConnectionConfig,
+  name: string,
+  model?: string,
+) {
+  const endpoint =
+    (model ? connection.models?.[model]?.settings?.baseURL : undefined) ??
+      connection.settings?.baseURL ?? connection.endpoint ??
+      gatewayPresets.get(name)?.baseURL;
+  return typeof endpoint === "string" ? URL.parse(endpoint)?.origin : undefined;
 }

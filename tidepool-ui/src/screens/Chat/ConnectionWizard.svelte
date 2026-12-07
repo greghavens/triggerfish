@@ -2,7 +2,8 @@
   import { onMount } from "svelte";
   import { isConnected, offTopic, onTopic, send } from "../../lib/stores/websocket.svelte.js";
 
-  type Preset = { id: string; label: string; endpoint?: string; discoverModels?: boolean; account?: string };
+  type Field = { key: string; label: string };
+  type Preset = { id: string; label: string; endpoint?: string; discoverModels?: boolean; account?: string; catalog?: boolean; fields?: Field[] };
   type Configured = { provider: string; model: string; reference: string };
   type Choice = { id: string; label: string };
   let { initialProvider, close, useModel }: {
@@ -18,6 +19,9 @@
   let endpoint = $state("");
   let credential = $state("");
   let choices = $state<Preset[]>([]);
+  let catalogAvailable = $state(true);
+  let providerSearch = $state("");
+  let settings = $state<Record<string, string>>({});
   let existing = $state<Configured[]>([]);
   let models = $state<Choice[]>([]);
   let model = $state("");
@@ -31,6 +35,9 @@
   let requestId = "";
   let initialized = false;
   const selected = $derived(choices.find((item) => item.id === provider));
+  const matchingProviders = $derived(choices.filter(({ id, label }) =>
+    (label + " " + id).toLowerCase().includes(providerSearch.trim().toLowerCase())
+  ));
   const available = $derived(models.filter(({ id, label }) =>
     (label + " " + id).toLowerCase().includes(search.trim().toLowerCase())
   ).slice(0, 100));
@@ -52,6 +59,7 @@
     email = "";
     endpoint = selected?.endpoint ?? "";
     connectionName = "";
+    settings = {};
     step = "credentials";
   }
   function back() {
@@ -66,6 +74,7 @@
     if (selected?.discoverModels) {
       request("setup_discover_models", {
         provider,
+        catalog: selected?.catalog,
         baseURL: endpoint.trim() || undefined,
         apiKey: credential,
       });
@@ -75,6 +84,8 @@
     const name = provider === "custom" ? connectionName.trim() : provider;
     request("setup_save", {
       provider: name,
+      catalog: selected?.catalog,
+      settings,
       model: provider === "triggerfish" ? undefined : model.trim(),
       baseURL: endpoint.trim() || undefined,
       apiKey: provider !== "openrouter" ? credential : undefined,
@@ -98,6 +109,7 @@
         ...(event.presets as Preset[]),
         { id: "custom", label: "Custom OpenAI-compatible endpoint", discoverModels: true },
       ].sort((a, b) => a.label.localeCompare(b.label));
+      catalogAvailable = event.catalogAvailable !== false;
       existing = event.configured as Configured[];
       savedLicense = event.savedLicense === true;
       if (!initialized && initialProvider && choices.some(({ id }) => id === initialProvider)) {
@@ -142,12 +154,21 @@
   <header><h2>Connect a model provider</h2><button type="button" onclick={close}>Close</button></header>
   {#if step === "provider"}
     <form onsubmit={(event) => { event.preventDefault(); enterCredentials(); }}>
+      <label>Search providers <input type="search" bind:value={providerSearch} /></label>
       <label>Provider
         <select bind:value={provider} required>
           <option value="">Choose a provider</option>
-          {#each choices as item}<option value={item.id}>{item.label}</option>{/each}
+          {#if selected && !matchingProviders.some(({ id }) => id === provider)}
+            <option value={provider}>{selected.label}</option>
+          {/if}
+          {#each matchingProviders as item (item.id)}<option value={item.id}>{item.label}</option>{/each}
         </select>
       </label>
+      {#if choices.length && !matchingProviders.length}<p>No matching providers.</p>{/if}
+      {#if !catalogAvailable}<p role="status">The OpenCode catalog is unavailable. Try again or use a preset.</p>{/if}
+      {#if !catalogAvailable}
+        <button type="button" disabled={!!busy} onclick={() => request("setup_catalog")}>Try again</button>
+      {/if}
       <button class="primary" type="submit" disabled={!provider || !!busy}>Continue</button>
     </form>
     {#if existing.length}
@@ -209,10 +230,13 @@
         {#if provider === "custom"}
           <label>Connection name <input bind:value={connectionName} pattern={"[a-z0-9][a-z0-9_.\\-]{0,63}"} required /></label>
         {/if}
-        {#if !selected?.account}
+        {#if !selected?.account && provider !== "claude-agent"}
           <label>API base URL <input type="url" bind:value={endpoint} placeholder="Provider default" required={provider === "custom"} /></label>
         {/if}
-        {#if selected?.account !== "chatgpt"}
+        {#each selected?.fields ?? [] as field (field.key)}
+          <label>{field.label}<input bind:value={settings[field.key]} maxlength="256" placeholder="Use configured settings" /></label>
+        {/each}
+        {#if selected?.account !== "chatgpt" && provider !== "claude-agent"}
           <label>
             API key
             <input type="password" bind:value={credential} maxlength="4096" autocomplete="off"
@@ -241,7 +265,7 @@
       {:else}
         <label>Model ID <input bind:value={model} maxlength="256" required /></label>
       {/if}
-      {#if models.length && provider !== "openrouter"}
+      {#if models.length && provider !== "openrouter" && !selected?.catalog}
         <button type="button" onclick={() => { manualModel = !manualModel; }}>
           {manualModel ? "Choose from discovered models" : "Enter a model ID"}
         </button>

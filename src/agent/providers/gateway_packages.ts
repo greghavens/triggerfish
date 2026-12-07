@@ -1,4 +1,5 @@
 import type { LanguageModelV3 } from "@ai-sdk/provider";
+import { openCodePackage } from "./opencode_packages.ts";
 
 export interface TransportSettings extends Readonly<Record<string, unknown>> {
   readonly name: string;
@@ -29,6 +30,10 @@ const factories: Record<string, Factory> = {
   async "openai/chat"(id, settings) {
     const { createOpenAI } = await import("@ai-sdk/openai");
     return createOpenAI(settings).chat(id);
+  },
+  async "claude-agent"(id) {
+    const { createClaudeAgentModel } = await import("./claude_agent.ts");
+    return createClaudeAgentModel(id);
   },
   async "anthropic"(id, settings) {
     const { createAnthropic } = await import("@ai-sdk/anthropic");
@@ -77,6 +82,20 @@ const factories: Record<string, Factory> = {
       "@jerome-benoit/sap-ai-provider"
     );
     return createSAPAIProvider(settings)(id);
+  },
+  async "aihubmix"(id, settings) {
+    const { createAihubmix } = await import("@aihubmix/ai-sdk-provider");
+    return createAihubmix({
+      ...settings,
+      // The SDK appends a protocol-specific path to the gateway origin.
+      baseURL: settings.baseURL?.replace(/\/v1\/?$/, ""),
+    })(id);
+  },
+  async "merge-gateway"(id, settings) {
+    const { createMergeGateway } = await import(
+      "merge-gateway-ai-sdk-provider"
+    );
+    return createMergeGateway(settings)(id);
   },
   async gitlab(id, settings) {
     const { createGitLab } = await import("gitlab-ai-provider");
@@ -137,10 +156,15 @@ const aliases = new Map<string, string>([
   ["sap-ai-provider-v2", "sap-ai-core"],
   ["sap-ai-provider", "sap-ai-core"],
   ["gitlab-ai-provider", "gitlab"],
+  ["@aihubmix/ai-sdk-provider", "aihubmix"],
+  ["merge-gateway-ai-sdk-provider", "merge-gateway"],
+  ["@qvac/ai-sdk-provider", "openai-compatible"],
+  ["@saladtechnologies-oss/ai-sdk-provider", "openai-compatible"],
 ]);
 
 export function gatewayPackage(name: string): Factory | undefined {
+  if (name.startsWith("@opencode/ai/providers/")) return openCodePackage(name);
   const short = name.replace(/^@[^/]+\/(?:providers\/)?/, "");
-  const key = aliases.get(short) ?? short;
+  const key = aliases.get(name) ?? aliases.get(short) ?? short;
   return Object.hasOwn(factories, key) ? factories[key] : undefined;
 }

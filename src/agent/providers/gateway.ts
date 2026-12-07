@@ -17,6 +17,7 @@ import { resolveModelInfo } from "../models.ts";
 import { gatewayMessages, gatewayOutput } from "./gateway_messages.ts";
 import { gatewayPackage, type TransportSettings } from "./gateway_packages.ts";
 import { gatewayPresets } from "./gateway_presets.ts";
+import { catalogDefaultSettings } from "./gateway_catalog.ts";
 
 const legacyProviders = new Set([
   "anthropic",
@@ -51,10 +52,10 @@ function normalizeUsage(
   metadata?: SharedV3ProviderMetadata,
 ) {
   const accounting = metadata?.openrouter?.usage;
-  const cost =
-    accounting && typeof accounting === "object" && "cost" in accounting
+  const cost = metadata?.opencode?.reportedCostUsd ??
+    (accounting && typeof accounting === "object" && "cost" in accounting
       ? accounting.cost
-      : undefined;
+      : undefined);
   return {
     inputTokens: usage.inputTokens.total ?? 0,
     outputTokens: usage.outputTokens.total ?? 0,
@@ -73,7 +74,12 @@ function providerFailure(
   signal?: AbortSignal,
 ): never {
   signal?.throwIfAborted();
-  const status = APICallError.isInstance(error) ? error.statusCode : undefined;
+  const status = APICallError.isInstance(error)
+    ? error.statusCode
+    : error instanceof Error && "status" in error &&
+        typeof error.status === "number"
+    ? error.status
+    : undefined;
   throw Object.assign(
     new Error(`${name} request failed${status ? ` (${status})` : ""}.`),
     { status },
@@ -84,14 +90,15 @@ function transportFetch(
   fields: unknown,
   audience?: string,
   chatGpt = false,
+  copilot = false,
 ): typeof fetch | undefined {
   const hasBody = typeof fields === "object" && fields !== null &&
     !Array.isArray(fields);
-  if (!hasBody && !audience && !chatGpt) return;
+  if (!hasBody && !audience && !chatGpt && !copilot) return;
   return async (input, init) => {
     const request = new Request(
       input,
-      audience || chatGpt ? { ...init, redirect: "error" } : init,
+      audience || chatGpt || copilot ? { ...init, redirect: "error" } : init,
     );
     if (chatGpt) {
       if (
@@ -138,6 +145,34 @@ function transportFetch(
         "The provider endpoint does not match the OAuth audience.",
       );
     }
+    if (copilot) {
+      const key = request.headers.get("x-api-key");
+      if (key) {
+        request.headers.delete("x-api-key");
+        request.headers.set("authorization", "Bearer " + key);
+      }
+      request.headers.set("X-GitHub-Api-Version", "2026-08-01");
+      request.headers.set("OpenAI-Intent", "conversation-edits");
+      request.headers.set("X-Interaction-Type", "conversation-agent");
+      request.headers.set("User-Agent", "Triggerfish");
+      request.headers.set("x-initiator", "user");
+      if (request.method === "POST") {
+        const body = await request.clone().json();
+        const input = body.messages ?? body.input;
+        if (Array.isArray(input) && input.at(-1)?.role !== "user") {
+          request.headers.set("x-initiator", "agent");
+        }
+        if (
+          Array.isArray(input) &&
+          input.some((item) =>
+            Array.isArray(item?.content) &&
+            item.content.some((part: { type?: string }) =>
+              ["image", "image_url", "input_image"].includes(part?.type ?? "")
+            )
+          )
+        ) request.headers.set("Copilot-Vision-Request", "true");
+      }
+    }
     if (
       hasBody && request.method === "POST" &&
       request.headers.get("content-type")?.includes("application/json")
@@ -178,7 +213,11 @@ export function createGatewayProvider(
     throw new Error(`Unsupported model provider package: ${packageName}`);
   }
   const load = factory;
-  const settings = { ...config.settings, ...entry?.settings };
+  const settings = {
+    ...catalogDefaultSettings(name),
+    ...config.settings,
+    ...entry?.settings,
+  };
   for (const field of ["headers", "body"] as const) {
     if (config.settings?.[field] || entry?.settings?.[field]) {
       settings[field] = {
@@ -244,10 +283,18 @@ export function createGatewayProvider(
         (typeof settings.apiKey === "string"
           ? settings.apiKey
           : config.apiKey ??
-            env.map((key) => Deno.env.get(key)).find(Boolean)),
+            env.map((key) => Deno.env.get(key)).find(Boolean) ??
+            (typeof settings.defaultApiKey === "string"
+              ? settings.defaultApiKey
+              : undefined)),
       ...(chatGpt &&
         { headers: undefined, organization: undefined, project: undefined }),
-      fetch: transportFetch(settings.body, config.oauth?.audience, chatGpt),
+      fetch: transportFetch(
+        settings.body,
+        config.oauth?.audience,
+        chatGpt,
+        name === "github-copilot",
+      ),
     } as TransportSettings).catch((error) => {
       binding = undefined;
       throw error;
@@ -320,7 +367,7 @@ export function createGatewayProvider(
     },
     contextWindow: variantSettings?.contextWindow ?? entry?.contextWindow ??
       limits.contextWindow,
-    supportsStreaming: true,
+    supportsStreaming: packageName !== "claude-agent",
     async complete(messages, tools, options) {
       const signal = options.signal as AbortSignal | undefined;
       try {

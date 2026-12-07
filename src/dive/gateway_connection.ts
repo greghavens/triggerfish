@@ -1,6 +1,12 @@
 import { Confirm, Input, Secret, Select } from "@cliffy/prompt";
 import { verifyGatewayConnection } from "../agent/providers/gateway.ts";
-import { loadGatewayCatalog } from "./gateway_catalog.ts";
+import {
+  catalogConnection,
+  catalogDefaultSettings,
+  catalogDeploymentFields,
+  loadGatewayCatalog,
+  resolveCatalogEndpoint,
+} from "../agent/providers/gateway_catalog.ts";
 import { gatewayPackage } from "../agent/providers/gateway_packages.ts";
 import { gatewayPresets } from "../agent/providers/gateway_presets.ts";
 import { signInChatGpt } from "../agent/providers/chatgpt_account.ts";
@@ -272,30 +278,33 @@ async function promptCatalogConnection(
     );
     return;
   }
-  if (!catalog.length) return;
+  if (!catalog.size) return;
   const id = await Select.prompt({
     message: "Catalog provider",
     search: true,
-    options: catalog.sort((a, b) => a.label.localeCompare(b.label)).map((
+    options: [...catalog.values()].sort((a, b) =>
+      a.label.localeCompare(b.label)
+    ).map((
       { id, label },
     ) => ({
       name: `${label} (${id})`,
       value: id,
     })),
   });
-  const available = catalog.find((provider) => provider.id === id)!;
+  const available = catalog.get(id)!;
   const model = await Select.prompt({
     message: "Catalog model",
     search: true,
-    options: available.models.sort((a, b) => a.label.localeCompare(b.label))
+    options: [...available.models.values()].sort((a, b) =>
+      a.label.localeCompare(b.label)
+    )
       .map(({ id, label }) => ({
         name: `${label} (${id})`,
         value: id,
       })),
   });
-  const { route, needsEndpoint } = available.models.find(({ id }) =>
-    id === model
-  )!;
+  const catalogModel = available.models.get(model)!;
+  const { route, endpointTemplate } = catalogModel;
   const provider = await Input.prompt({
     message: "Connection name",
     default: id,
@@ -303,11 +312,32 @@ async function promptCatalogConnection(
       isModelProfileName(value) && value !== "triggerfish" ||
       "Enter a provider ID using letters, digits, dots, underscores or hyphens.",
   });
-  let baseURL = typeof route.settings?.baseURL === "string"
-    ? route.settings.baseURL
+  const previous = Object.hasOwn(existing, provider)
+    ? existing[provider]
     : undefined;
-  if (needsEndpoint) {
-    baseURL = await Input.prompt({
+  const settings: Record<string, unknown> = {
+    ...catalogDefaultSettings(id),
+    ...previous?.settings,
+  };
+  if (id === "gitlab" || id === "sap-ai-core" || id === "watsonx") {
+    await promptDeploymentSettings(id, settings);
+  } else {
+    for (const { key, label } of catalogDeploymentFields(id)) {
+      const value = await Input.prompt({
+        message: label + " (Enter for deployment defaults)",
+        default: typeof settings[key] === "string"
+          ? settings[key] as string
+          : undefined,
+      });
+      if (value) settings[key] = value;
+    }
+  }
+  const defaultURL = typeof route.settings?.baseURL === "string"
+    ? route.settings.baseURL
+    : resolveCatalogEndpoint(id, endpointTemplate, settings);
+  let endpoint: string | undefined;
+  if (!defaultURL && endpointTemplate) {
+    endpoint = await Input.prompt({
       message: "API base URL for your deployment",
       validate: (value) => {
         const url = URL.parse(value);
@@ -317,12 +347,13 @@ async function promptCatalogConnection(
       },
     });
   }
-  if (baseURL) console.log(`  API base URL: ${baseURL}`);
-  const previous = Object.hasOwn(existing, provider)
-    ? existing[provider]
-    : undefined;
-  const settings = { ...route.settings, ...(baseURL && { baseURL }) };
-  await promptDeploymentSettings(id, settings);
+  if (defaultURL) console.log(`  API base URL: ${defaultURL}`);
+  const selected = catalogConnection(
+    available,
+    catalogModel,
+    endpoint,
+    settings,
+  );
   const apiKey = await Secret.prompt({
     message: "API key (Enter for existing, cloud, or anonymous credentials)",
   });
@@ -332,13 +363,12 @@ async function promptCatalogConnection(
     connection: {
       ...previous,
       model,
+      env: selected.env,
+      settings,
       models: {
         ...(previous?.model && { [previous.model]: {} }),
         ...previous?.models,
-        [model]: {
-          ...route,
-          settings,
-        },
+        ...selected.models,
       },
       ...(apiKey && { apiKey }),
     },
