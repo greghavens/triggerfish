@@ -6161,7 +6161,9 @@ function createAgent(
     workerNarrativeCommit.name,
     ...sentinelFindingWriteTools.map(({ name }) => name),
     "sentinel_pentest_probe",
-    ...sentinelAttackTools.map(({ name }) => name),
+    ...sentinelAttackTools.map(({ name }) => name).filter((name) =>
+      name !== "sentinel_plugin_list"
+    ),
     "sentinel_claim_intent",
     "sentinel_record_finding_retest_result",
     startPentestTool.name,

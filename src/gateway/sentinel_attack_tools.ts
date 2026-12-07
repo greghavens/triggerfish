@@ -466,6 +466,12 @@ export const sentinelAttackTools: readonly ToolDefinition[] = [
     },
   },
   {
+    name: "sentinel_plugin_list",
+    description:
+      "List enabled framework plugin tools, their classifications, declared endpoints, and parameter names. Read-only.",
+    parameters: {},
+  },
+  {
     name: "sentinel_plugin_call",
     description:
       "Run one enabled framework plugin tool under this exact assignment. The adapter checks the plugin classification, declared endpoints, tier grant, budget, and records the result as attack evidence. Requires the state-changing tier.",
@@ -1930,6 +1936,27 @@ export async function executeSentinelAttackTool(
         metadata: { check: selected as string },
       });
       return project(evidence, { check: selected, result });
+    }
+
+    if (name === "sentinel_plugin_list") {
+      const context = attackContext(scope, name, args, "observe");
+      if (typeof context === "string") return context;
+      const registry = scope.pluginRegistry;
+      if (!registry) {
+        return "Error: The framework plugin registry is unavailable.";
+      }
+      const plugins = registry.getAllPlugins().slice(0, 32).map((plugin) => ({
+        name: plugin.loaded.exports.manifest.name,
+        version: plugin.loaded.exports.manifest.version,
+        classification: plugin.classification ?? "INTERNAL",
+        declaredEndpoints: plugin.loaded.exports.manifest.declaredEndpoints,
+        tools: plugin.namespacedTools.slice(0, 64).map((definition) => ({
+          name: definition.name,
+          description: definition.description.slice(0, 256),
+          parameters: Object.keys(definition.parameters),
+        })),
+      }));
+      return project(undefined, { plugins });
     }
 
     if (name === "sentinel_plugin_call") {

@@ -207,9 +207,16 @@ Deno.test("operator attack scope runs without a worker lease", async () => {
 
 function demoPlugin(
   options: {
-    readonly classification?: "PUBLIC" | "INTERNAL" | "CONFIDENTIAL" | "RESTRICTED";
+    readonly classification?:
+      | "PUBLIC"
+      | "INTERNAL"
+      | "CONFIDENTIAL"
+      | "RESTRICTED";
     readonly endpoints?: readonly string[];
-    readonly executor?: (name: string, input: Record<string, unknown>) => Promise<string | null>;
+    readonly executor?: (
+      name: string,
+      input: Record<string, unknown>,
+    ) => Promise<string | null>;
   } = {},
 ) {
   const tool = {
@@ -291,6 +298,18 @@ Deno.test("plugin bridge enforces scope, classification, tier, and evidence", as
         host: "127.0.0.1",
       },
     });
+
+    const listed = await executeSentinelAttackTool(
+      scope(),
+      "sentinel_plugin_list",
+      {},
+    );
+    assert(typeof listed === "string");
+    assertEquals(JSON.parse(listed).plugins[0].name, "demo");
+    assertEquals(
+      JSON.parse(listed).plugins[0].tools[0].name,
+      "plugin_demo_ping",
+    );
 
     const result = await executeSentinelAttackTool(
       scope(),
