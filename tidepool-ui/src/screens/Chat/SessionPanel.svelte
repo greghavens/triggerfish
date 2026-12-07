@@ -87,7 +87,8 @@
       <h2>Code changes</h2>
       {#each files as file (file.path)}
         <button title={file.path} onclick={() => jumpToTurn(file.anchor)}>
-          <span>{file.path}</span><small>{file.operation}</small>
+          <span>{file.path}</span>
+          <small>{file.operation === "Wrote" ? "Written" : file.operation}</small>
         </button>
       {/each}
     </section>

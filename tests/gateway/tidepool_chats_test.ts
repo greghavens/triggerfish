@@ -239,6 +239,9 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
           return;
         }
         if (input === "Continue Epsilon") {
+          const instructions = String(prompt[0].content);
+          assert(instructions.includes('{"command":"cat notes.txt","cwd":"."}'));
+          assert(instructions.includes('{"command":"cat notes.txt","cwd":"reports"}'));
           yield { text: "Epsilon follow-up received.", done: true };
           return;
         }

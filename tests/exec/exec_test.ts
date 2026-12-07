@@ -458,13 +458,20 @@ Deno.test("ExecTools: run_command with relative cwd resolves under cwdOverride",
   const ws = await createWorkspace({ agentId: "test", basePath: tmpDir });
   const tools = createExecTools(ws, { cwdOverride: ws.publicPath });
   try {
-    // Create a subdir inside public/
     await Deno.mkdir(join(ws.publicPath, "myproject"), { recursive: true });
-    const result = await tools.runCommand("pwd", "myproject");
-    assertEquals(result.ok, true);
-    if (result.ok) {
-      assertStringIncludes(result.value.stdout.trim(), "public/myproject");
-    }
+    await Deno.writeTextFile(
+      join(ws.publicPath, "myproject", "notes.txt"),
+      "workspace notes",
+    );
+    const missing = await tools.runCommand("cat notes.txt", "missing");
+    assert(!missing.ok);
+    assertStringIncludes(missing.error, 'Use cwd "."');
+    const nested = await tools.runCommand("cat notes.txt", "myproject");
+    assert(nested.ok);
+    assertEquals(nested.value.stdout, "workspace notes");
+    const root = await tools.runCommand("cat myproject/notes.txt", ".");
+    assert(root.ok);
+    assertEquals(root.value.stdout, nested.value.stdout);
   } finally {
     await ws.destroy();
   }

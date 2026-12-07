@@ -17,6 +17,7 @@ import { createLogger } from "../core/logger/logger.ts";
 import type { ExecToolsOptions, RunResult } from "./tools.ts";
 
 const log = createLogger("exec");
+const cwdHint = 'Use cwd "." for the active workspace root or a workspace-relative subdirectory.';
 
 /** Resolve the effective cwd from options, supporting both static and dynamic overrides. */
 function resolveCwd(workspace: Workspace, options?: ExecToolsOptions): string {
@@ -68,7 +69,7 @@ function resolveEffectiveCwd(
       });
       return {
         ok: false,
-        error: `Working directory "${perCallCwd}" escapes the workspace`,
+        error: `Working directory "${perCallCwd}" escapes the workspace. ${cwdHint}`,
       };
     }
     return { ok: true, value: resolved };
@@ -100,7 +101,7 @@ export async function invokeShellCommand(
     });
     return {
       ok: false,
-      error: `Working directory does not exist: ${perCallCwd ?? "."}`,
+      error: `Working directory does not exist: ${perCallCwd ?? "."}. ${cwdHint}`,
     };
   }
 

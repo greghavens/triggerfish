@@ -23,7 +23,7 @@ function buildReadFileDef(): ToolDefinition {
       path: {
         type: "string",
         description:
-          "File path to read (relative to workspace or absolute within workspace)",
+          "Workspace-relative path to read, for example reports/notes.txt.",
         required: true,
       },
     },
@@ -58,7 +58,7 @@ function buildListDirectoryDef(): ToolDefinition {
       path: {
         type: "string",
         description:
-          "Directory path to list (relative to workspace or absolute within workspace)",
+          "Relative directory to list. Use '.' for the current working directory.",
         required: true,
       },
     },
@@ -68,17 +68,18 @@ function buildListDirectoryDef(): ToolDefinition {
 function buildRunCommandDef(): ToolDefinition {
   return {
     name: "run_command",
-    description: "Run a shell command in the agent workspace directory.",
+    description:
+      "Run a shell command in the active workspace. Use paths relative to the command's working directory.",
     parameters: {
       command: {
         type: "string",
-        description: "Shell command to execute",
+        description: "Shell command to execute, for example 'cat notes.txt'.",
         required: true,
       },
       cwd: {
         type: "string",
         description:
-          "Working directory for the command (relative to workspace or absolute within workspace). Defaults to workspace root.",
+          "Working directory for this command. Use '.' for the workspace root or a relative subdirectory such as 'reports'. If omitted, use the current working directory.",
       },
     },
   };
@@ -197,7 +198,7 @@ function buildEditFileDef(): ToolDefinition {
       path: {
         type: "string",
         description:
-          "File path to edit (relative to workspace or absolute within workspace)",
+          "Workspace-relative path to edit, for example reports/notes.txt.",
         required: true,
       },
       old_text: {

@@ -191,10 +191,19 @@ Deno.test({
         host.broadcastChatEvent({ type: "tool_result", name, result, blocked: false });
       }
       await page.waitForSelector('.session-panel .wide button[title="src/widgets.ts"]');
+      assertEquals(
+        await page.$eval('.session-panel .wide button[title="src/widgets.ts"] small', (label) => label.textContent),
+        "Written",
+      );
       assertEquals(await page.$('.session-panel button[title="misleading.ts"]'), null);
       await checkChatGeometry(600);
-      await page.click(".session-panel summary");
+      await page.focus(".session-panel summary");
+      await page.keyboard.press("Enter");
       await page.waitForSelector('.session-panel details button[title="src/widgets.ts"]', {visible: true});
+      assertEquals(
+        await page.$eval('.session-panel details button[title="src/widgets.ts"] small', (label) => label.textContent),
+        "Written",
+      );
       await page.setViewport({ width: 1440, height: 900 });
       await page.click('.session-panel .wide button[title="Counter"]');
       await page.waitForSelector(iframe, { visible: true });
