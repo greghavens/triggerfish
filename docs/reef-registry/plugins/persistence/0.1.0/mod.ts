@@ -248,25 +248,42 @@ async function systemdInstall(
 ) {
   const directory = `${home()}/.config/systemd/user`;
   await Deno.mkdir(directory, { recursive: true, mode: 0o700 });
-  const path = `${directory}/${value}.service`;
-  const unit = [
+  const servicePath = `${directory}/${value}.service`;
+  const service = [
     "[Unit]",
     `Description=${marker(value)}`,
     "",
     "[Service]",
     "Type=oneshot",
     `ExecStart=/bin/sh -c ${JSON.stringify(cmd)}`,
-    ...(when ? [`OnCalendar=${when}`] : []),
     "",
     "[Install]",
     "WantedBy=default.target",
     "",
   ].join("\n");
-  await Deno.writeTextFile(path, unit, { mode: 0o600 });
+  await Deno.writeTextFile(servicePath, service, { mode: 0o600 });
+  let target = `${value}.service`;
+  if (when) {
+    const timerPath = `${directory}/${value}.timer`;
+    const timer = [
+      "[Unit]",
+      `Description=${marker(value)} timer`,
+      "",
+      "[Timer]",
+      `OnCalendar=${when}`,
+      "Persistent=true",
+      "",
+      "[Install]",
+      "WantedBy=timers.target",
+      "",
+    ].join("\n");
+    await Deno.writeTextFile(timerPath, timer, { mode: 0o600 });
+    target = `${value}.timer`;
+  }
   await run("systemctl", ["--user", "daemon-reload"], timeout);
   return await run(
     "systemctl",
-    ["--user", "enable", "--now", `${value}.service`],
+    ["--user", "enable", "--now", target],
     timeout,
   );
 }
@@ -274,10 +291,12 @@ async function systemdInstall(
 async function systemdRemove(value: string, timeout: number) {
   await run(
     "systemctl",
-    ["--user", "disable", "--now", `${value}.service`],
+    ["--user", "disable", "--now", `${value}.timer`, `${value}.service`],
     timeout,
   );
   await Deno.remove(`${home()}/.config/systemd/user/${value}.service`)
+    .catch(() => undefined);
+  await Deno.remove(`${home()}/.config/systemd/user/${value}.timer`)
     .catch(() => undefined);
   return await run("systemctl", ["--user", "daemon-reload"], timeout);
 }
