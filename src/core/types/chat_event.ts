@@ -253,6 +253,11 @@ export type ChatClientMessage =
   | {type:"input_decision"; nonce:string; choice:string; remember?:boolean}
   | { readonly type: "coding"; readonly request: unknown }
   | {
+    readonly type: "sentinel_attack";
+    readonly requestId: string;
+    readonly command: string;
+  }
+  | {
     readonly type: "message";
     readonly content: MessageContent;
     readonly selectedOutput?: string;

@@ -75,6 +75,7 @@ export const HEALTH_CARD_IDS = [
   "skills",
   "secrets",
   "security",
+  "tor",
   "cron",
   "triggers",
   "webhooks",

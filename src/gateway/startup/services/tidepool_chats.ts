@@ -63,6 +63,7 @@ import {
 import {
   acquireNamedConversationTurn,
   namedConversationSessionId,
+  namedConversationWorkspaceIds,
   readNamedConversationContext,
   resetNamedConversation,
   startNamedConversationTurn,
@@ -88,6 +89,7 @@ interface ChatTurn {
 /** Additional owner chats use independent workspaces and orchestrators. */
 export function registerTidepoolChats(options: {
   host: A2UIHost;
+  canvasStls?: import("../../../tools/tidepool/host/host_types.ts").A2UIHostOptions["canvasStls"];
   baseDir: string;
   factory: OrchestratorFactory;
   messages: MessageStore;
@@ -108,12 +110,15 @@ export function registerTidepoolChats(options: {
   onModelChanged?: () => void;
   mainModel: () => string;
 }) {
-  const { host, baseDir, factory, messages, registry } = options;
+  const { host, baseDir, factory, messages, registry, canvasStls } = options;
   const records = namedConversations(baseDir);
   const profiles = openAgentProfiles(baseDir);
   const clients = new Map<WebSocket, Set<string>>();
   const active = new Map<string, ChatTurn>();
   const titles = new Map<string, AbortController>();
+  const bumpersKey = (id: string) => "tidepool:bumpers:" + id;
+  const bumpersEnabled = async (id: string) =>
+    (await options.storage.get(bumpersKey(id))) !== "false";
 
   function send(socket: WebSocket, message: object) {
     trySendSocketPayload(
@@ -316,6 +321,31 @@ export function registerTidepoolChats(options: {
   });
   options.ownerChat?.bindWorkerControl?.(workers.control, workers.stopContext);
 
+  const cleanupPrefix = "tidepool:deleted-workspace:";
+  function cleanupWorkspace(id: string) {
+    const key = cleanupPrefix + id;
+    return navigator.locks.request(key, async () => {
+      if (!isValidSessionId(id) || !records.read(id)?.deleted) return;
+      await stopNamedConversationTurns(baseDir, id);
+      const workspaceIds = await namedConversationWorkspaceIds(options.storage, id);
+      await Promise.all(Array.from(workspaceIds, contextId => workers.stopContext(contextId)));
+      for (const contextId of workspaceIds) {
+        const path = join(baseDir, "workspaces", "owner-chat-" + contextId);
+        try {
+          await Deno.remove(path, { recursive: true });
+        } catch (error) {
+          if (!(error instanceof Deno.errors.NotFound)) throw error;
+        }
+      }
+      await options.storage.delete(key);
+    }).catch((error) => {
+      chatLog.error("Deleted chat workspace cleanup will retry on startup", { id, error });
+    });
+  }
+  void options.storage.list(cleanupPrefix).then((keys) =>
+    Promise.all(keys.map((key) => cleanupWorkspace(key.slice(cleanupPrefix.length))))
+  ).catch((error) => chatLog.error("Could not resume chat workspace cleanup", { error }));
+
   async function run(
     record: NamedRecord,
     input: { content: MessageContent } | { savedUserMessageId: string } | { worker: ChatWorker },
@@ -375,6 +405,7 @@ export function registerTidepoolChats(options: {
           contextId,
           message: text,
           taint,
+          bumpersEnabled: await bumpersEnabled(id),
           providerRegistry: offered,
           readProfile,
           isCurrent: current,
@@ -384,12 +415,13 @@ export function registerTidepoolChats(options: {
             if (!anchor || !current()) return "Error: Parent message unavailable.";
             return workers.control({ chatId: id, contextId, anchor: anchor.message_id, classification: runtime.getSessionTaint(), profile: record.agentProfile }, args, current, new Set(history.map(row => row.message_id)));
           },
-          executeCanvas: async (name, input, authorized) =>
+          executeCanvas: async (name, input, authorized, workspacePath) =>
             await canvasFor(id, contextId).execute(
               name,
               input,
               () => current() && (authorized?.() ?? true),
               runtime.getSessionTaint(),
+              canvasStls && ((filename) => canvasStls.save(workspacePath, filename)),
             ),
           onEvent(event) {
             if (!current()) return;
@@ -685,15 +717,22 @@ export function registerTidepoolChats(options: {
           await publishRecord(record);
           throw new Error("This chat has changed. Try the action again.");
         }
+        if (action === "delete") {
+          await options.storage.set(cleanupPrefix + id, "pending");
+          if (!current()) return;
+        }
         const updated = records.apply(crypto.randomUUID(), [{
           id,
           expectedVersion: record.version,
           ...(action === "delete" ? { deleted: true as const } : { archived: action === "archive" }),
         }])?.[0];
         if (!updated) throw new Error("Could not update this chat. Try again.");
+        if (updated.deleted) void cleanupWorkspace(id);
         if (updated.archived || updated.deleted) {
-          workers.stopContext((await readNamedConversationContext(options.storage, id)).contextId);
           stopNamedConversationTurns(baseDir, id);
+          if (updated.archived && !updated.deleted) {
+            workers.stopContext((await readNamedConversationContext(options.storage, id)).contextId);
+          }
           titles.get(id)?.abort();
           for (const [client, ids] of clients) {
             ids.delete(id);
@@ -776,7 +815,7 @@ export function registerTidepoolChats(options: {
       }
       if (
         mode?.chat.active &&
-        ["message", "continue_message", "compact", "clear"].includes(String(action))
+        ["message", "continue_message", "compact", "clear", "bumpers"].includes(String(action))
       ) {
         throw new Error("Exit Sentinel mode to use normal chat controls.");
       }
@@ -819,7 +858,7 @@ export function registerTidepoolChats(options: {
           throw new Error("Open the command from the Tidepool composer.");
         }
         await run(record, { content }, typeof request.selectedOutput === "string" ? request.selectedOutput : undefined);
-      } else if (action === "clear" || action === "compact") {
+      } else if (action === "clear" || action === "compact" || action === "bumpers") {
         if (!subscriptions.has(id)) throw new Error("Open the chat first.");
         const reservation = startNamedConversationTurn(baseDir, id);
         if (!reservation) {
@@ -832,7 +871,16 @@ export function registerTidepoolChats(options: {
             !current() || reservation.signal.aborted ||
             records.read(id)?.deleted
           ) return;
-          if (action === "clear") {
+          if (action === "bumpers") {
+            const enabled = !await bumpersEnabled(id);
+            if (!current() || reservation.signal.aborted) return;
+            await options.storage.set(bumpersKey(id), String(enabled));
+            respond({
+              type: "notice",
+              chatId: id,
+              message: enabled ? "Bumpers **enabled** for this chat." : "Bumpers **disabled** for this chat.",
+            });
+          } else if (action === "clear") {
             titles.get(id)?.abort();
             const { contextId } = await readNamedConversationContext(options.storage,id);
             workers.stopContext(contextId);

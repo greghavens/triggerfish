@@ -13,7 +13,7 @@ export { chatCommandName };
 const ownerCommands = new Set([
   "/sentinel", "/sentinel-agent", "/sentinel-traffic", "/sentinel-retest", "/sentinel-recheck", "/sentinel-attack",
   "/conversation", "/recover", "/recover-subagent", "/recover-team", "/agent-profile",
-  "/goal", "/btw", "/bumpers", "/connect", "/model", "/models",
+  "/goal", "/btw", "/connect", "/model", "/models",
 ]);
 
 /** Dispatch keyboard, send-button, and command picker submissions in the selected tab. */
@@ -66,6 +66,14 @@ export function submitChatInput(input: string, chatId?: string, pasted=false,cli
   if (text === "/clear" || text === "/reset" || text === "/compact") {
     if (chatId) changeThreadContext(chatId, text === "/compact" ? "compact" : "clear");
     else sendMessage(text);
+    return true;
+  }
+
+  if (text === "/bumpers") {
+    if (chatId) {
+      if (!getThread(chatId)?.loaded) return false;
+      changeThreadContext(chatId, "bumpers");
+    } else sendMessage(text);
     return true;
   }
 

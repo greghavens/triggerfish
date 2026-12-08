@@ -137,6 +137,6 @@ function sendCanvasRenderHistory(
 ): void {
   if (state.canvasRenders.length === 0) return;
   for (const render of state.canvasRenders) {
-    trySendSocketPayload(socket, JSON.stringify(render.message));
+    trySendSocketPayload(socket, JSON.stringify({ ...render.message, restored: true }));
   }
 }

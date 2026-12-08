@@ -1,6 +1,7 @@
 <script lang="ts">
   import Nav from "./Nav.svelte";
   import ChatsScreen from "./screens/Chat/ChatsScreen.svelte";
+  import ProjectsScreen from "./screens/Projects/ProjectsScreen.svelte";
   import AgentsScreen from "./screens/Agents/AgentsScreen.svelte";
   import SentinelScreen from "./screens/Sentinel/SentinelScreen.svelte";
   import WorkflowsScreen from "./screens/Workflows/WorkflowsScreen.svelte";
@@ -27,7 +28,9 @@
 
 <main class="screens">
   <div class="chat-view" hidden={screen !== "chat"}><ChatsScreen /></div>
-  {#if screen === "agents"}
+  {#if screen === "projects"}
+    <ProjectsScreen />
+  {:else if screen === "agents"}
     <AgentsScreen />
   {:else if screen === "sentinel"}
     <SentinelScreen />

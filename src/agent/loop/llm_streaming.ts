@@ -47,6 +47,27 @@ interface ConsumeStreamOptions {
   /** Abort signal — checked each chunk to honour ESC/Ctrl+C during streaming. */
   readonly signal?: AbortSignal;
   readonly onText?: (text: string) => Promise<void>;
+  readonly onToolCall?: (call: unknown) => void;
+}
+
+/** Release the turn even if a provider stalls while handling its abort signal. */
+export async function awaitModelCall<T>(
+  call: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (!signal) return await call();
+  signal.throwIfAborted();
+  const { promise, reject } = Promise.withResolvers<never>();
+  const abort = () => reject(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await Promise.race([promise, Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return call();
+    })]);
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
 }
 
 /** Consume a provider stream, emitting response_chunk events, and return a completion result. */
@@ -95,6 +116,9 @@ export async function consumeProviderStream(
     }
 
     if (chunk.text && options?.onText) await options.onText(chunk.text);
+    if (chunk.completedToolCall !== undefined && !signal?.aborted) {
+      options?.onToolCall?.(chunk.completedToolCall);
+    }
 
     if (chunk.done) {
       if (chunk.responseFeedback) feedback = chunk.responseFeedback;
@@ -163,6 +187,7 @@ function accumulateTokenUsage(
 async function runLlmProviderCall(
   ctx: AgentLoopContext,
   iterations: number,
+  onFirstToolCall?: (call: unknown, tools: readonly import("../../core/types/tool.ts").ToolDefinition[]) => void,
 ) {
   const registry = ctx.state.config.providerRegistry;
   const taint = ctx.state.config.getSessionTaint?.() ??
@@ -242,8 +267,10 @@ async function runLlmProviderCall(
     provider: provider.name,
     ...(provider.model ? { model: provider.model } : {}),
   };
+  ctx.signal?.throwIfAborted();
   try {
     if (useStreaming) {
+      let first = true;
       const stream = provider.stream!(messages, nativeTools, callOptions);
       const completion = await consumeProviderStream(
         stream,
@@ -252,6 +279,11 @@ async function runLlmProviderCall(
         {
           signal: ctx.signal,
           onText: authorizeReplyChunks(ctx),
+          onToolCall: onFirstToolCall && ((call) => {
+            if (!first) return;
+            first = false;
+            onFirstToolCall(call, tools);
+          }),
         },
       );
       return {
@@ -272,6 +304,7 @@ async function runLlmProviderCall(
     );
     return { completion: { ...completion, ...attribution }, tools };
   } catch (err) {
+    if (ctx.signal?.aborted) throw err;
     log.error("LLM provider call failed", {
       operation: "runLlmProviderCall",
       provider: provider.name,
@@ -299,6 +332,7 @@ async function runLlmProviderCall(
 export async function callLlmAndRecordUsage(
   ctx: AgentLoopContext,
   iterations: number,
+  onFirstToolCall?: Parameters<typeof runLlmProviderCall>[2],
 ): Promise<LlmCallOutcome> {
   const maxIter = ctx.state.config.getMaxIterations?.() ??
     ctx.state.config.maxIterations ?? MAX_TOOL_ITERATIONS;
@@ -316,9 +350,16 @@ export async function callLlmAndRecordUsage(
       result: { ok: false, error: "The current tool source is unavailable." },
     };
   }
-  const { completion, tools } = await runLlmProviderCall(ctx, iterations);
+  const reply = await awaitModelCall(
+    () => runLlmProviderCall(ctx, iterations, onFirstToolCall),
+    ctx.signal,
+  ).catch((error) => {
+    if (ctx.signal?.aborted) return undefined;
+    throw error;
+  });
+  if (!reply || ctx.signal?.aborted) return CANCELLED_RESULT;
+  const { completion, tools } = reply;
   accumulateTokenUsage(ctx, completion, iterations);
-  if (ctx.signal?.aborted) return CANCELLED_RESULT;
   if (!ctx.toolPersistence) {
     traceLog(
       ctx.state,

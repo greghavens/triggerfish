@@ -5,6 +5,8 @@ import { parseClassification } from "../core/types/classification.ts";
 
 const idle = new Map<string, PromiseWithResolvers<void>>();
 const active = new Map<string, Set<AbortController>>();
+const contextPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const previousContexts = (id: string) => "tidepool:previous-contexts:" + id;
 
 export function namedConversationSessionId(id: string): SessionId {
   return `named-conversation-${id}` as SessionId;
@@ -12,12 +14,32 @@ export function namedConversationSessionId(id: string): SessionId {
 
 /** Rotate the active session and workspace together while keeping the named tab. */
 export async function resetNamedConversation(storage: StorageProvider, id: string) {
+  const { contextId } = await readNamedConversationContext(storage, id);
+  if (contextId !== id) {
+    const retired = await readPreviousContexts(storage, id);
+    await storage.set(previousContexts(id), JSON.stringify([...new Set([...retired, contextId])]));
+  }
   await storage.set("tidepool:active-context:" + id, crypto.randomUUID());
+}
+
+async function readPreviousContexts(storage: StorageProvider, id: string): Promise<string[]> {
+  const retired: unknown = JSON.parse(await storage.get(previousContexts(id)) ?? "[]");
+  if (!Array.isArray(retired) || retired.some((value) =>
+    typeof value !== "string" || !contextPattern.test(value)
+  )) {
+    throw new Error("The chat's previous workspaces could not be loaded.");
+  }
+  return retired;
+}
+
+export async function namedConversationWorkspaceIds(storage: StorageProvider, id: string) {
+  const { contextId } = await readNamedConversationContext(storage, id);
+  return new Set([id, contextId, ...await readPreviousContexts(storage, id)]);
 }
 
 export async function readNamedConversationContext(storage: StorageProvider, id: string) {
   const contextId = await storage.get("tidepool:active-context:" + id);
-  if (contextId !== null && !/^[0-9a-f-]{36}$/.test(contextId)) {
+  if (contextId !== null && !contextPattern.test(contextId)) {
     throw new Error("The chat context could not be loaded.");
   }
   const floorKey = "tidepool:context-floor:" + (contextId ?? id);
@@ -55,7 +77,10 @@ export function startNamedConversationTurn(baseDir: string, id: string) {
 }
 
 export function stopNamedConversationTurns(baseDir: string, id: string) {
-  for (const turn of active.get(resolve(baseDir, id)) ?? []) turn.abort();
+  const key = resolve(baseDir, id);
+  const stopped = idle.get(key)?.promise;
+  for (const turn of active.get(key) ?? []) turn.abort();
+  return stopped;
 }
 
 

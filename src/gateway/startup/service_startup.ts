@@ -1,6 +1,11 @@
 import { createCodingProjects } from "../coding_projects.ts";
 import { createModelManagement } from "./services/model_management.ts";
-import { captureOwnerSocket } from "../../core/owner_socket.ts";
+import {
+  authenticatedChatEndpoint,
+  captureOwnerSocket,
+} from "../../core/owner_socket.ts";
+import { createCanvasStlStore } from "../../tools/tidepool/canvas_stl.ts";
+import { registerTidepoolProjects } from "./services/tidepool_projects.ts";
 import { bindModelCallScope } from "../../agent/providers/monitoring.ts";
 import {
   createSentinelFindingDelivery,
@@ -372,6 +377,46 @@ export function buildMainChatSession(
         traceAccess,
       );
     },
+    async runTorCommand(command) {
+      const controller = coreInfra.torNetworkRef.value;
+      if (!controller) return "Tor control is unavailable.";
+      const sub = command.trim().split(/\s+/)[1]?.toLowerCase();
+      if (sub === "on") {
+        const result = await controller.enable();
+        return result.ok
+          ? "Tor egress enabled — routing all outbound traffic through Tor."
+          : `Could not enable Tor: ${result.error}`;
+      }
+      if (sub === "off") {
+        const result = await controller.disable();
+        return result.ok
+          ? "Tor egress disabled — outbound traffic goes direct."
+          : `Could not disable Tor: ${result.error}`;
+      }
+      if (sub === "rotate" || sub === "newnym") {
+        const result = await controller.newnym();
+        return result.ok
+          ? "Requested a new Tor exit circuit."
+          : `Circuit rotation failed: ${result.error}`;
+      }
+      const view = controller.statusView();
+      const stateText = !view.enabled
+        ? "disabled"
+        : view.state === "connected"
+        ? "connected"
+        : view.state === "bootstrapping" || view.state === "starting"
+        ? `bootstrapping${
+          view.bootstrapPercent !== undefined
+            ? ` ${view.bootstrapPercent}%`
+            : ""
+        }`
+        : `down${view.failClosed ? " — outbound blocked" : ""}`;
+      return [
+        `Tor egress: ${view.enabled ? "enabled" : "disabled"}`,
+        `State: ${stateText}`,
+        view.error ? `Error: ${view.error}` : undefined,
+      ].filter((line): line is string => line !== undefined).join("\n");
+    },
     sentinelSnapshotPath: sentinelSnapshotPath(bootstrap.baseDir),
     sentinelSharedInventoryBaseDir: bootstrap.baseDir,
     resolveSentinelChatCase(caseId) {
@@ -462,15 +507,38 @@ export async function launchTidepoolService(
     toolInfra.cliCredentialPrompt,
     toolInfra.cliConfirmPrompt,
   );
+  const canvasStls = createCanvasStlStore(join(bootstrap.baseDir, "canvas-stl"));
   const tidepoolHost = await startTidepoolHost(
     tidepoolChatSession,
     notificationService,
     bootstrap.log,
     port,
     coreInfra.storage,
+    canvasStls,
   );
-  toolInfra.tidepoolToolsRef.value = createTidePoolTools(tidepoolHost);
+  toolInfra.tidepoolToolsRef.value = createTidePoolTools(
+    tidepoolHost,
+    null,
+    async (filename) => {
+      const endpoint = authenticatedChatEndpoint();
+      const context = chatSession.ownerContextId?.();
+      const saved = await canvasStls.save(
+        endpoint ? chatSession.workspacePath : null,
+        filename,
+      );
+      return endpoint === authenticatedChatEndpoint() &&
+          context === chatSession.ownerContextId?.()
+        ? saved
+        : { ok: false, error: "Chat closed." };
+    },
+  );
   toolInfra.mcpBroadcastRefs.tidepoolHost = tidepoolHost;
+  registerTidepoolProjects(tidepoolHost, {
+    storage: coreInfra.storage,
+    baseDir: bootstrap.baseDir,
+    ownerContextId: () => chatSession.ownerContextId?.(),
+    messages: coreInfra.messageStore,
+  });
 
   registerTidepoolChats({
     configPath: resolveConfigPath(bootstrap.baseDir),
@@ -483,6 +551,7 @@ export async function launchTidepoolService(
     ownerChat: tidepoolChatSession,
     storage: coreInfra.storage,
     host: tidepoolHost,
+    canvasStls,
     baseDir: bootstrap.baseDir,
     factory: coreInfra.factory,
     messages: coreInfra.messageStore,

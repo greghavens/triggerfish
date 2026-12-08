@@ -260,15 +260,18 @@ function isPathLikeToken(token: string): boolean {
  * identifies redirect targets and path-like tokens, and returns a
  * deduplicated list.
  */
-export function extractCommandPaths(command: string): readonly string[] {
+export function extractCommandPaths(
+  command: string,
+  includeBareOperands = false,
+): readonly string[] {
   const segments = splitOnShellOperators(command);
   const paths = new Set<string>();
 
   for (const segment of segments) {
     const tokens = tokenizeRespectingQuotes(segment);
-    collectPathsFromTokens(tokens, paths);
+    collectPathsFromTokens(tokens, paths, includeBareOperands);
     for (const inner of extractSubstitutionSpans(segment)) {
-      for (const path of extractCommandPaths(inner)) {
+      for (const path of extractCommandPaths(inner, includeBareOperands)) {
         paths.add(path);
       }
     }
@@ -345,10 +348,11 @@ function collectBacktickSpans(segment: string, spans: string[]): void {
 function collectPathsFromTokens(
   tokens: readonly string[],
   paths: Set<string>,
+  includeBareOperands: boolean,
 ): void {
   let expectRedirectTarget = false;
 
-  for (const token of tokens) {
+  for (const [index, token] of tokens.entries()) {
     if (expectRedirectTarget) {
       addPath(stripTrailingMetachars(token), paths);
       expectRedirectTarget = false;
@@ -365,7 +369,11 @@ function collectPathsFromTokens(
       addPath(stripTrailingMetachars(attached), paths);
       continue;
     }
-    addIfPathLike(stripTrailingMetachars(token), paths);
+    const path = stripTrailingMetachars(token);
+    if (includeBareOperands && index > 0 && !token.startsWith("-") &&
+        !token.includes("://")) {
+      addPath(path, paths);
+    } else addIfPathLike(path, paths);
   }
 }
 

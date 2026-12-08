@@ -92,7 +92,7 @@ export function createChatWorkers(
 ) {
   const live = new Map<
     string,
-    { anchor: string; controller: AbortController; notes: string[] }
+    { anchor: string; controller: AbortController; notes: string[]; done: Promise<void> }
   >();
   const key = (job: ChatWorker) => prefix + job.contextId + ":" + job.id;
   const save = (job: ChatWorker) => storage.set(key(job), JSON.stringify(job));
@@ -212,10 +212,10 @@ export function createChatWorkers(
         const controller = new AbortController();
         if (!current()) controller.abort();
         const notes: string[] = [];
-        live.set(key(job), { anchor: job.anchor, controller, notes });
-        void finish(job, controller, notes).catch((err) =>
+        const done = Promise.resolve().then(() => finish(job, controller, notes)).catch((err) =>
           log.error("Worker result delivery failed", err)
         );
+        live.set(key(job), { anchor: job.anchor, controller, notes, done });
         return JSON.stringify({ id: job.id, status: job.status });
       }
       const read = async (k: string): Promise<ChatWorker | undefined> => {
@@ -268,12 +268,17 @@ export function createChatWorkers(
       return "Steering note queued for the next worker decision.";
     },
     stopContext(contextId: string, retained?: ReadonlySet<string>) {
+      const stopped: Promise<void>[] = [];
       for (const [k, worker] of live) {
         if (
           k.startsWith(prefix + contextId + ":") &&
           !retained?.has(worker.anchor)
-        ) worker.controller.abort();
+        ) {
+          worker.controller.abort();
+          stopped.push(worker.done);
+        }
       }
+      return Promise.all(stopped);
     },
   };
 }

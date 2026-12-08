@@ -29,6 +29,7 @@ const KNOWN_COMMANDS = new Set([
   "stop",
   "status",
   "logs",
+  "tor",
   "config",
   "dive",
   "patrol",
@@ -179,6 +180,9 @@ export function parseCommand(
     const sub = positional[1];
     return { command, subcommand: sub, flags };
   }
+  if (command === "tor" && positional.length > 1) {
+    return { command, subcommand: positional[1], flags };
+  }
   if (command === "skill" && positional.length > 1) {
     const sub = positional[1];
     if (sub === "search" && positional.length > 2) {
@@ -226,6 +230,7 @@ COMMANDS:
   start       Install and start the daemon
   stop        Stop the daemon
   status      Show daemon status
+  tor         Control Tor egress (on, off, status)
   logs        View or bundle daemon logs
   patrol      Run health diagnostics
   restart     Stop and restart the daemon
@@ -264,6 +269,11 @@ TIDEPOOL SUBCOMMANDS:
   tidepool                               Open native window (or browser fallback)
   tidepool open                          Same as above
   tidepool url                           Print Tidepool A2UI URL (if running)
+
+TOR SUBCOMMANDS:
+  tor on                                 Route all egress through Tor
+  tor off                                Return egress to direct connections
+  tor status                             Show Tor mode, daemon, and binary state
 
 CRON SUBCOMMANDS:
   cron list                              List all cron jobs
@@ -305,6 +315,7 @@ const HELP_EXAMPLES_OPS =
   triggerfish connect google                          # Link Google account
   triggerfish disconnect google                       # Remove Google account
   triggerfish patrol                                # Health check
+  triggerfish tor status                            # Show Tor egress state
   triggerfish tidepool                              # Open Tidepool UI
   triggerfish tidepool url                          # Show Tidepool A2UI URL
   triggerfish uninstall                             # Remove Triggerfish completely

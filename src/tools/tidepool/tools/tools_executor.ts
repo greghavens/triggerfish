@@ -1,4 +1,5 @@
 import { zipSync } from "npm:fflate@0.8.3";
+import { basename } from "@std/path";
 import {safeMember} from "../../../core/image/structured_attachment.ts";
 /**
  * Tidepool tool executor for orchestrator wiring.
@@ -68,10 +69,10 @@ function executeTidepoolRenderHtml(
   });
 }
 
-function executeTidepoolRenderFile(
+async function executeTidepoolRenderFile(
   tools: TidePoolTools,
   input: Record<string, unknown>,
-): string | Promise<string> {
+): Promise<string> {
   const label = input.label;
   const filename = input.filename;
   const mime = input.mime;
@@ -90,11 +91,22 @@ function executeTidepoolRenderFile(
     }
     data=zipSync(entries).toBase64();
   }
-  if (typeof label !== "string" || label.length === 0) {
-    return "Error: tidepool_render_file requires a non-empty 'label' argument.";
-  }
   if (typeof filename !== "string" || filename.length === 0) {
     return "Error: tidepool_render_file requires a non-empty 'filename' argument.";
+  }
+  if ((data == null || data === "") && filename.toLowerCase().endsWith(".stl")) {
+    const name = basename(filename);
+    const title = typeof label === "string" && label.length > 0 ? label : name;
+    const saved = await tools.saveStl?.(filename);
+    if (!saved?.ok) {
+      return "Render error: " + (saved?.error ?? "Workspace STL rendering is unavailable.");
+    }
+    const result = tools.renderFile(title, { filename: name, mime: "model/stl", fileId: saved.value });
+    if (!result.ok) return `Render error: ${result.error}`;
+    return renderStatus(tools, result.value, { description: `file "${name}" (model/stl) as "${title}"` });
+  }
+  if (typeof label !== "string" || label.length === 0) {
+    return "Error: tidepool_render_file requires a non-empty 'label' argument.";
   }
   if (typeof mime !== "string" || mime.length === 0) {
     return "Error: tidepool_render_file requires a non-empty 'mime' argument.";

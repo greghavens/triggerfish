@@ -5,6 +5,8 @@ import { join } from "@std/path";
 import { createHash } from "node:crypto";
 import type { AgentRecoveryPolicy } from "../core/agent_recovery.ts";
 import { redactCredentialText } from "../core/logger/redactor.ts";
+import { attachNetnsSeal, buildSealedCommand } from "../exec/command.ts";
+import { getToolEgressProxyUrl } from "../core/security/tool_egress_proxy.ts";
 import { DatabaseSync } from "node:sqlite";
 import {
   customToolManageName,
@@ -286,22 +288,58 @@ export function createCustomToolBindings(baseDir: string) {
     return { name, kind, url, method, description } satisfies ExecutableTool;
   }
 
+  /** Single-quote one argument for the sealed namespace's /bin/sh exec. */
+  function shellQuote(value: string): string {
+    return `'${value.replace(/'/g, `'\\''`)}'`;
+  }
+
   async function runExecutable(
     tool: ExecutableTool,
     input: Record<string, unknown>,
   ) {
     const body = JSON.stringify(input.args ?? input);
+    // While Tor egress is active the gateway publishes the tool egress
+    // proxy URL. Propagate it to spawned scripts/binaries so proxy-aware
+    // tools tunnel through Tor; plain sockets are covered by the netns
+    // seal below. Without a proxy nothing changes from direct mode.
+    const egressUrl = getToolEgressProxyUrl();
+    const proxyVars: Record<string, string> = egressUrl
+      ? {
+        HTTP_PROXY: egressUrl,
+        HTTPS_PROXY: egressUrl,
+        ALL_PROXY: egressUrl,
+        NO_PROXY: "localhost,127.0.0.1",
+      }
+      : {};
+    const spawnEnv = {
+      ...Deno.env.toObject(),
+      ...proxyVars,
+      CUSTOM_TOOL_INPUT: body,
+    };
+    const spawnBase: Deno.CommandOptions = {
+      env: spawnEnv,
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+    };
     if (tool.kind === "command") {
-      const output = await new Deno.Command(tool.command!, {
-        args: [
-          ...(tool.args ?? []),
-          ...(Array.isArray(input.args) ? input.args.map(String) : []),
-        ],
-        env: { ...Deno.env.toObject(), CUSTOM_TOOL_INPUT: body },
-        stdin: "null",
-        stdout: "piped",
-        stderr: "piped",
-      }).output();
+      const argv = [
+        tool.command!,
+        ...(tool.args ?? []),
+        ...(Array.isArray(input.args) ? input.args.map(String) : []),
+      ];
+      // With Tor egress active, seal the subprocess in a fresh
+      // user+network namespace so raw sockets — including external DNS —
+      // cannot leave the host; the tool egress proxy stays reachable.
+      const sealed = await buildSealedCommand(
+        argv.map(shellQuote).join(" "),
+        spawnBase,
+      );
+      const command = sealed?.command ??
+        new Deno.Command(tool.command!, { args: argv.slice(1), ...spawnBase });
+      const child = command.spawn();
+      await attachNetnsSeal(child, sealed, "customToolCommand");
+      const output = await child.output();
       return JSON.stringify({
         exitCode: output.code,
         stdout: new TextDecoder().decode(output.stdout.slice(0, 64 * 1024)),
@@ -310,35 +348,49 @@ export function createCustomToolBindings(baseDir: string) {
     }
     if (tool.kind === "script") {
       const command = tool.language === "python" ? "python3" : "node";
-      const output = await new Deno.Command(command, {
-        args: [
-          tool.language === "python" ? "-c" : "-e",
-          tool.language === "python"
-            ? `import os;exec(${JSON.stringify(tool.source)})`
-            : tool.source!,
-        ],
-        env: { ...Deno.env.toObject(), CUSTOM_TOOL_INPUT: body },
-        stdin: "null",
-        stdout: "piped",
-        stderr: "piped",
-      }).output();
+      const flag = tool.language === "python" ? "-c" : "-e";
+      const source = tool.language === "python"
+        ? `import os;exec(${JSON.stringify(tool.source)})`
+        : tool.source!;
+      const sealed = await buildSealedCommand(
+        [command, flag, source].map(shellQuote).join(" "),
+        spawnBase,
+      );
+      const proc = sealed?.command ??
+        new Deno.Command(command, { args: [flag, source], ...spawnBase });
+      const child = proc.spawn();
+      await attachNetnsSeal(child, sealed, "customToolScript");
+      const output = await child.output();
       return JSON.stringify({
         exitCode: output.code,
         stdout: new TextDecoder().decode(output.stdout.slice(0, 64 * 1024)),
         stderr: new TextDecoder().decode(output.stderr.slice(0, 8 * 1024)),
       });
     }
-    const response = await fetch(tool.url!, {
-      method: tool.method,
-      headers: { "content-type": "application/json" },
-      ...(tool.method !== "GET" && tool.method !== "HEAD" && { body }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    const text = await response.text();
-    return JSON.stringify({
-      status: response.status,
-      body: text.slice(0, 64 * 1024),
-    });
+    // HTTP bindings tunnel through the published tool egress proxy while
+    // Tor mode is on; without a proxy they connect directly, which is
+    // exactly how direct mode behaves.
+    const client = egressUrl
+      ? Deno.createHttpClient({ proxy: { url: egressUrl } })
+      : undefined;
+    try {
+      const response = await fetch(tool.url!, {
+        ...(client && { client }),
+        method: tool.method,
+        headers: { "content-type": "application/json" },
+        ...(tool.method !== "GET" && tool.method !== "HEAD" && { body }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const text = await response.text();
+      return JSON.stringify({
+        status: response.status,
+        body: text.slice(0, 64 * 1024),
+      });
+    } finally {
+      // Release the egress client once the body is read (synchronous in
+      // Deno 2.x) so repeated custom-tool calls do not leak clients.
+      client?.close();
+    }
   }
 
   function readProposal(name: string) {

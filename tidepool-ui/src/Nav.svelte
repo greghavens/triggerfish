@@ -18,6 +18,7 @@
 
   const labels: Record<ScreenId, string> = {
     chat: "Chats",
+    projects: "Projects",
     agents: "Agents",
     sentinel: "Sentinel",
     workflows: "Workflows",
@@ -30,6 +31,7 @@
 
   const iconNames: Record<ScreenId, string> = {
     chat: "chat",
+    projects: "folder",
     agents: "agents",
     sentinel: "sentinel",
     workflows: "workflows",

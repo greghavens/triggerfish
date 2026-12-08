@@ -167,6 +167,16 @@ RestartForceExitStatus=138
 RestartSec=5
 Environment=DENO_DIR=%h/.cache/deno
 Environment="PATH=${userPath}"
+# NOTE: the tool network-namespace seals want source-side CAP_NET_ADMIN
+# (veth create/move, runc pattern) and CAP_DAC_OVERRIDE (root-owned
+# route_localnet sysctls). They are intentionally NOT granted here: systemd
+# applies AmbientCapabilities to a *user* service by raising the caps into the
+# permitted set via capset, and on kernels that reject that unprivileged raise
+# the service dies at step CAPABILITIES (exit 218). The seals probe for the
+# caps at runtime (netnsSealAvailable) and degrade to the proxy-only egress
+# path when they are absent, so omitting the directives is safe. Grant them via
+# file capabilities (setcap cap_net_admin,cap_dac_override+ep <binary>) if the
+# kernel-level DNS seal is required.
 
 [Install]
 WantedBy=default.target

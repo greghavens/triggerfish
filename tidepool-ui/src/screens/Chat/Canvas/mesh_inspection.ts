@@ -22,7 +22,8 @@ export function startMeshInspectionRenderer() {
       if (!context) throw new Error("The inspection canvas could not be created.");
       await new Promise<void>((resolve, reject) => {
         preview = showMesh(source, meshBytes(data).buffer, abort.signal, resolve,
-          () => reject(new Error("This GLB could not be rendered.")));
+          () => reject(new Error("This GLB could not be rendered.")),
+          { bufferSize: VIEW_SIZE });
       });
       context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--bg2").trim();
       context.fillRect(0, 0, composite.width, composite.height);

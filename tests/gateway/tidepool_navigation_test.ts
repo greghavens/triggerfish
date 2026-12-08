@@ -91,6 +91,7 @@ Deno.test({
         const expected = await geometry();
         for (
           const name of [
+            "Projects",
             "Agents",
             "Workflows",
             "Settings",
@@ -183,25 +184,39 @@ Deno.test({
       await checkChatGeometry(5120);
       await page.$eval(".message-list", (node) => { node.scrollTop = node.scrollHeight; });
       await page.waitForSelector(".scroll-position", {hidden: true});
+      const filePath = "scratch/very-long-inventory-report-for-this-workspace.json";
+      const fileChange = `button[title="${filePath}"]`;
       for (const [name, result] of [
-        ["write_file", "Wrote 35 bytes to src/widgets.ts"], ["edit_file", "Error: file missing"],
+        ["write_file", `Wrote 35 bytes to ${filePath}`], ["edit_file", "Error: file missing"],
         ["read_file", "Wrote 35 bytes to misleading.ts"],
       ]) {
         host.broadcastChatEvent({ type: "tool_call", name, args: {} });
         host.broadcastChatEvent({ type: "tool_result", name, result, blocked: false });
       }
-      await page.waitForSelector('.session-panel .wide button[title="src/widgets.ts"]');
+      const wideChange = `.session-panel .wide ${fileChange}`;
+      await page.waitForSelector(wideChange, { visible: true });
       assertEquals(
-        await page.$eval('.session-panel .wide button[title="src/widgets.ts"] small', (label) => label.textContent),
-        "Written",
+        await page.$eval(wideChange, (row) => {
+          const path = row.querySelector("span")!;
+          const label = row.querySelector("small")!;
+          const range = document.createRange();
+          range.selectNodeContents(path);
+          const pathWraps = range.getClientRects().length > 1;
+          range.selectNodeContents(label);
+          const labelFits = range.getClientRects().length === 1 &&
+            range.getBoundingClientRect().right <= row.getBoundingClientRect().right;
+          return [pathWraps, labelFits, label.textContent];
+        }),
+        [true, true, "Written"],
       );
       assertEquals(await page.$('.session-panel button[title="misleading.ts"]'), null);
       await checkChatGeometry(600);
       await page.focus(".session-panel summary");
       await page.keyboard.press("Enter");
-      await page.waitForSelector('.session-panel details button[title="src/widgets.ts"]', {visible: true});
+      const narrowChange = `.session-panel details ${fileChange}`;
+      await page.waitForSelector(narrowChange, { visible: true });
       assertEquals(
-        await page.$eval('.session-panel details button[title="src/widgets.ts"] small', (label) => label.textContent),
+        await page.$eval(`${narrowChange} small`, (label) => label.textContent),
         "Written",
       );
       await page.setViewport({ width: 1440, height: 900 });

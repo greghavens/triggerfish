@@ -33,6 +33,7 @@ export {
   type CloudSearchConfig,
   createBraveSearchProvider,
   createCloudSearchProvider,
+  createDuckDuckGoSearchProvider,
   createRateLimitedSearchProvider,
   type SearchOptions,
   type SearchProvider,

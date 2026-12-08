@@ -4,6 +4,7 @@ import os, sys, resource, select, termios, signal, struct, fcntl
 # Keep only the three protocol descriptors even under socket activation.
 os.closerange(3,2147483647)
 network = "network" in sys.argv[1:]
+sealed = "seal" in sys.argv[1:]
 proxy = sys.argv[sys.argv.index("proxy")+1] if "proxy" in sys.argv else ""
 
 # Capture precisely the system Python modules needed by the inner PTY bridge,
@@ -203,7 +204,10 @@ os.set_inheritable(fd,True)
 
 # Child processes cannot widen affinity (the seccomp allowlist excludes it).
 os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
-args = [bwrap,"--unshare-cgroup-try","--unshare-user","--unshare-pid",*("" if network else ["--unshare-net"]),"--unshare-ipc","--unshare-uts",
+# Sealed terminals (Tor egress) get a fresh netns the gateway attaches a
+# veth to; plain network terminals share the host netns as before, and
+# offline terminals keep the loopback-only namespace.
+args = [bwrap,"--unshare-cgroup-try","--unshare-user","--unshare-pid",*("" if network and not sealed else ["--unshare-net"]),"--unshare-ipc","--unshare-uts",
         "--disable-userns","--assert-userns-disabled","--uid","65534","--gid","65534",
         "--cap-drop","ALL","--new-session","--die-with-parent","--as-pid-1",
         "--clearenv","--hostname","terminal","--symlink","usr/bin","/bin",
@@ -259,7 +263,12 @@ proxy = sys.argv[sys.argv.index("proxy")+1] if "proxy" in sys.argv else ""
 child_env = {"TERM":"xterm-256color","HOME":"/tmp","PATH":"/usr/bin:/bin"}
 if "network" in sys.argv:
     if proxy:
-        for key in ("HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy"):
+        keys = ("HTTP_PROXY","HTTPS_PROXY","http_proxy","https_proxy")
+        if "seal" in sys.argv:
+            # The sealed namespace has no route except to the egress proxy;
+            # ALL_PROXY covers tools that only read the generic variable.
+            keys = keys + ("ALL_PROXY",)
+        for key in keys:
             child_env[key] = proxy
         child_env["NO_PROXY"] = "127.0.0.1,localhost"
     child_env["SSL_CERT_FILE"] = "/etc/ssl/certs/ca-certificates.crt"

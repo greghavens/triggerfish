@@ -10,6 +10,7 @@ import {replyToIntake} from "../../../core/security/chat_intake.ts";
  */
 
 import type { ChatClientMessage, ChatSession } from "../../../gateway/chat.ts";
+import type { ChatEvent } from "../../../core/types/chat_event.ts";
 import type { createSentinelSocketMode } from "../../../gateway/sentinel_socket_mode.ts";
 import { createSideQuestionSocket } from "../../../gateway/side_question.ts";
 import type { createOwnerQuestionSocket } from "../../../gateway/owner_question.ts";
@@ -96,6 +97,40 @@ export function dispatchClientChatMessage(
         if (ctx.ref.current === controller) ctx.ref.current = null;
         send({ type: "turn_end" });
       });
+    return;
+  }
+  if (msg.type === "sentinel_attack") {
+    if (typeof msg.requestId !== "string" || !msg.requestId ||
+      msg.requestId.length > 64) return;
+    const { command, requestId } = msg;
+    const sendReply = (event: ChatEvent) =>
+      trySendSocketPayload(
+        ctx.socket,
+        JSON.stringify({ ...event, topic: "sentinel", requestId }),
+      );
+    const unavailable = () =>
+      sendReply({ type: "error", message: "The Sentinel attack tool is unavailable." });
+    if (!authenticatedChatEndpoint() || typeof command !== "string" ||
+      !/^\/sentinel-attack(?:\s|$)/.test(command) ||
+      ctx.ref.current || ctx.sentinelMode?.active) {
+      unavailable();
+      return;
+    }
+    const controller = new AbortController();
+    ctx.ref.current = controller;
+    const { signal } = controller;
+    void ctx.chatSession.executeAgentTurn(command, (event) => {
+      if (signal.aborted) return;
+      if (event.type === "response" || event.type === "error") sendReply(event);
+      if (event.type === "confirm_prompt") {
+        trySendSocketPayload(ctx.socket, JSON.stringify(event));
+      }
+    }, signal).catch(() => {
+      if (!signal.aborted) unavailable();
+    }).finally(() => {
+      if (ctx.ref.current === controller) ctx.ref.current = null;
+      trySendSocketPayload(ctx.socket, JSON.stringify({ type: "turn_end" }));
+    });
     return;
   }
   const side = ctx.ref.side ??= createSideQuestionSocket(
@@ -262,7 +297,7 @@ async function executeAgentTurnFromSocket(
           content,
           (event) => {
             // The final response replaces the live preview in these clients.
-            if (!onReplyChunk || event.type !== "response_chunk") send(event);
+            if (!signal.aborted && (!onReplyChunk || event.type !== "response_chunk")) send(event);
           },
           signal,
           onReplyChunk,

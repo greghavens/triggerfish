@@ -255,6 +255,11 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
         working.set(input, String(options.sessionId));
         yield { text: `${input} started. `, done: false };
         const signal = options.signal as AbortSignal | undefined;
+        if (input === "Delta") {
+          await release.get(input)!.promise;
+          yield { text: "Delta finished.", done: true };
+          return;
+        }
         await Promise.race([
           release.get(input)!.promise,
           new Promise<void>((resolve) =>
@@ -468,11 +473,18 @@ Prices: $5 and $10. Literal: \`$z$\`.`.replaceAll("\\`", "`"),
         await page.waitForSelector(".model-picker " + selector);
         await closeControls();
       }
-      for (const name of ["/btw", "/goal", "/bumpers"]) {
+      for (const name of ["/btw", "/goal"]) {
         await command(name);
         await waitText(".model-picker", "Continue in Owner chat");
         await closeControls();
       }
+      await command("/bumpers");
+      await waitText(content, "disabled for this chat");
+      assertEquals(await storage.get("tidepool:bumpers:" + legacy), "false");
+      assertEquals(await storage.get("prefs:owner:bumpers_default"), null);
+      await command("/bumpers");
+      await waitText(content, "enabled for this chat");
+      assertEquals(await storage.get("tidepool:bumpers:" + legacy), "true");
       for (
         const [name, label] of [
           ["/conversation", "Named conversation"],

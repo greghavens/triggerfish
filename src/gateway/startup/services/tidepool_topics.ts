@@ -37,6 +37,7 @@ import {
   createHealthTopicDispatcher,
   createLogsTopicDispatcher,
   createMemoryTopicDispatcher,
+  createNetworkTopicDispatcher,
   createSettingsTopicDispatcher,
   createWorkflowsTopicDispatcher,
 } from "../../../tools/tidepool/host/host_topic_dispatch.ts";
@@ -114,6 +115,13 @@ export function registerTidepoolTopicHandlers(
     sessionUser: () => toolInfra.state.session.userId,
     runSavedWorkflow,
   });
+  const torNetwork = coreInfra.torNetworkRef.value;
+  if (torNetwork) {
+    tidepoolHost.registerTopicHandler(
+      "network",
+      createNetworkTopicDispatcher(torNetwork),
+    );
+  }
 }
 
 /** Wire logs topic: create sink, register handler, pipe log file. */

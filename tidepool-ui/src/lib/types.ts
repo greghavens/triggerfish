@@ -10,6 +10,7 @@ export type ClassificationLevel =
 /** Screen identifiers matching server-side ScreenId. */
 export type ScreenId =
   | "chat"
+  | "projects"
   | "agents"
   | "sentinel"
   | "workflows"

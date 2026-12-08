@@ -65,6 +65,12 @@ export {
 export type { SafeFetchHopPolicy, SsrfChecker } from "./safe_fetch.ts";
 export { createEgressProxy } from "./egress_proxy.ts";
 export type { EgressProxy, EgressResolver } from "./egress_proxy.ts";
+export {
+  getEgressUpstream,
+  setEgressUpstream,
+} from "./egress_upstream.ts";
+export type { EgressUpstreamDialer } from "./egress_upstream.ts";
+export { encodeSocksAddress, socks5Connect } from "./socks5_client.ts";
 
 export { timingSafeEqual, verifyHmacSha256 } from "./hmac.ts";
 

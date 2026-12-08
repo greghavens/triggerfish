@@ -1,6 +1,10 @@
 import { assertEquals } from "@std/assert";
 import type { MessageContent } from "../../../src/core/image/content.ts";
-import type { ChatSession } from "../../../src/gateway/chat.ts";
+import { withChatSocket } from "../../../src/core/owner_socket.ts";
+import type {
+  ChatEventSender,
+  ChatSession,
+} from "../../../src/gateway/chat.ts";
 import { routeHostRequest } from "../../../src/tools/tidepool/host/host_server.ts";
 import type { A2UIHostState } from "../../../src/tools/tidepool/host/host_types.ts";
 import {
@@ -110,6 +114,79 @@ Deno.test("Tidepool cancellation aborts pending Sentinel routing before agent fa
   await finished.promise;
   assertEquals(invoked, false);
   assertEquals(sent, [{ type: "cancelled" }, { type: "turn_end" }]);
+});
+
+Deno.test("Tidepool sends Sentinel panel results and errors only to the requesting panel", async () => {
+  const sent: unknown[] = [];
+  let done = Promise.withResolvers<void>();
+  const ctx: ChatDispatchContext = {
+    socket: {
+      readyState: WebSocket.OPEN,
+      send(payload: string) {
+        const event = JSON.parse(payload);
+        sent.push(event);
+        if (event.type === "turn_end") done.resolve();
+      },
+    } as unknown as WebSocket,
+    chatSession: {
+      executeAgentTurn(content: string, send: ChatEventSender) {
+        send({
+          type: "tool_result",
+          name: "operator_runs",
+          result: "data",
+          blocked: false,
+        });
+        if (content.endsWith("status")) {
+          send({ type: "response", text: "data" });
+        } else send({ type: "error", message: "Invalid command" });
+        return Promise.resolve();
+      },
+    } as unknown as ChatSession,
+    ref: { current: null },
+  };
+  const command = "/sentinel-attack main 1 status";
+  const dispatch = (msg: object) =>
+    withChatSocket(ctx.chatSession, true, () => true, () => {
+      dispatchClientChatMessage(JSON.stringify(msg), ctx);
+    });
+
+  dispatch({ type: "sentinel_attack", requestId: "status", command });
+  await done.promise;
+  assertEquals(sent.splice(0), [
+    { topic: "sentinel", requestId: "status", type: "response", text: "data" },
+    { type: "turn_end" },
+  ]);
+
+  done = Promise.withResolvers<void>();
+  dispatch({
+    type: "sentinel_attack",
+    requestId: "invalid",
+    command: "/sentinel-attack",
+  });
+  await done.promise;
+  assertEquals(sent.splice(0), [
+    {
+      topic: "sentinel",
+      requestId: "invalid",
+      type: "error",
+      message: "Invalid command",
+    },
+    { type: "turn_end" },
+  ]);
+
+  done = Promise.withResolvers<void>();
+  dispatch({ type: "message", content: command });
+  await done.promise;
+  assertEquals(sent, [
+    {
+      type: "tool_result",
+      name: "operator_runs",
+      result: "data",
+      blocked: false,
+    },
+    { type: "response", text: "data" },
+    { type: "turn_end" },
+  ]);
 });
 
 Deno.test("Tidepool isolates normal chat controls and stale prompt replies in Sentinel mode", () => {

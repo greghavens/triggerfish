@@ -53,6 +53,8 @@ export interface FileEntry {
 export interface ExecToolsOptions {
   /** Override CWD for command execution (e.g., session-taint workspace dir). */
   readonly cwdOverride?: string | (() => string);
+  /** Keep the command cwd and recognized operands inside the active workspace. */
+  readonly restrictCommandPaths?: boolean;
 }
 
 /** Execution tools bound to a workspace. */
@@ -62,7 +64,7 @@ export interface ExecTools {
   /** Read a file from the workspace. Path is relative to workspace root. */
   read(path: string): Promise<Result<string, string>>;
   /** Run a shell command in the workspace directory. */
-  runCommand(command: string, cwd?: string): Promise<Result<RunResult, string>>;
+  runCommand(command: string, cwd?: string, signal?: AbortSignal): Promise<Result<RunResult, string>>;
   /** List files in the workspace (or a subdirectory). */
   ls(path?: string): Promise<Result<readonly FileEntry[], string>>;
 }
@@ -198,8 +200,8 @@ export function createExecTools(
   return {
     write: (path, content) => writeFile(workspace, path, content),
     read: (path) => readFile(workspace, path),
-    runCommand: (command, cwd) =>
-      invokeShellCommand(workspace, command, options, cwd),
+    runCommand: (command, cwd, signal) =>
+      invokeShellCommand(workspace, command, options, cwd, signal),
     ls: (path) => listDirectory(workspace, path),
   };
 }

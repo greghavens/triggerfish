@@ -28,9 +28,22 @@ export async function startGatewayServer(): Promise<void> {
     coreInfra,
     toolInfra,
   );
+  const torNetwork = coreInfra.torNetworkRef.value;
+  if (torNetwork) {
+    // Best-effort background bring-up: status events notify clients while
+    // the transport supervises and retries on its own.
+    void torNetwork.applyConfig().catch(() => {
+      /* Controller logs failures; fail-closed blocks outbound. */
+    });
+    shutdownDeps.torNetwork = torNetwork;
+  }
   registerShutdownHandlers({
     ...shutdownDeps,
-    stopConfigReload: startGatewayConfigReload(bootstrap, toolInfra),
+    stopConfigReload: startGatewayConfigReload(
+      bootstrap,
+      toolInfra,
+      torNetwork ?? undefined,
+    ),
   });
   // Keep running until interrupted
   await new Promise(() => {}); // Never resolves — signal handler calls Deno.exit()

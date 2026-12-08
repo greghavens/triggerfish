@@ -29,7 +29,7 @@ const prompt = optional(
 const definitions: Record<TerminalName, Omit<ToolDefinition, "name">> = {
   shell_open: {
     description:
-      "Run an explicit command in an isolated terminal. Use dispatch for long jobs and read output with shell_read using the returned session_id. Set network to share the host network namespace with the supplied policy proxy.",
+      "Run an explicit command in an isolated terminal. Use dispatch for long jobs and read output with shell_read using the returned session_id. Set network for a loopback-only namespace that reaches the network only through the supplied policy proxy.",
     parameters: {
       command: {
         type: "string",
@@ -57,11 +57,11 @@ const definitions: Record<TerminalName, Omit<ToolDefinition, "name">> = {
       ),
       network: optional(
         "boolean",
-        "Share the host network namespace for this terminal.",
+        "Give this terminal a loopback-only network namespace; proxy-aware clients then reach the network only through the proxy.",
       ),
       proxy: optional(
         "string",
-        "HTTP(S) proxy URL exported as HTTP_PROXY and HTTPS_PROXY in network mode.",
+        "HTTP(S)/SOCKS proxy URL exported as HTTP_PROXY, HTTPS_PROXY and ALL_PROXY in network mode.",
       ),
     },
   },

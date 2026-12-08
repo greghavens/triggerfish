@@ -15,6 +15,7 @@
     forward: `<path d="m4 6 8 6-8 6V6Zm8 0 8 6-8 6V6Z"/>`,
     check: `<path d="m4 12 5 5L20 6"/>`,
     chat: `<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>`,
+    folder: `<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`,
     agents: `<circle cx="12" cy="7" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/><circle cx="19" cy="11" r="2.5"/><path d="M21.5 18.5a4 4 0 0 0-3-3.5"/>`,
     workflows: `<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="3" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><line x1="9" y1="6" x2="15" y2="6"/><line x1="6" y1="9" x2="6" y2="15"/><line x1="6" y1="15" x2="9" y2="18"/><line x1="18" y1="9" x2="18" y2="15"/><line x1="18" y1="15" x2="15" y2="18"/>`,
     health: `<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>`,

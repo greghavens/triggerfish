@@ -64,6 +64,11 @@ import type { OrchestratorConfig } from "../../../agent/orchestrator/orchestrato
 import { createSavedSourceAuthorization } from "../../../agent/dispatch/saved_source_authorization.ts";
 import { createWorkspace } from "../../../exec/workspace.ts";
 import type { ToolFloorRegistry } from "../../../core/security/tool_floors.ts";
+import {
+  BUMPER_BLOCK_MESSAGE,
+  BUMPERS_SYSTEM_PROMPT,
+  wouldBumpersBlock,
+} from "../../../core/session/bumpers.ts";
 import { TRIGGER_SESSION_SYSTEM_PROMPT } from "../../tools/trigger/trigger_tools.ts";
 import {
   buildWorkspacePrompt,
@@ -270,6 +275,7 @@ export function createOrchestratorFactory(
             id: namedConversationSessionId(ownerChat.contextId ?? ownerChat.id),
             userId: "owner" as UserId,
             channelId: channelId as ChannelId,
+            bumpersEnabled: ownerChat.bumpersEnabled,
           }),
           ownerChat.taint,
           "Restore saved chat context",
@@ -398,6 +404,7 @@ export function createOrchestratorFactory(
         githubExecutor,
         skillContextTracker,
         getSessionTaint: () => session.taint,
+        restrictCommandPaths: ownerChat?.bumpersEnabled,
         memoryAgentId: isTrigger ? OWNER_MEMORY_AGENT_ID : undefined,
         lineageStore: factoryLineageStore,
         activeTodosOnly: ownerChat !== undefined,
@@ -579,7 +586,12 @@ export function createOrchestratorFactory(
           }
           if (ownerChat.controlWorker && name === backgroundAgent.name) return ownerChat.controlWorker(input);
           if (ownerChat.executeCanvas && name.startsWith("tidepool_")) {
-            return ownerChat.executeCanvas(name, input);
+            return ownerChat.executeCanvas(
+              name,
+              input,
+              ownerChat.isCurrent,
+              resolveWorkspacePathForTaint(session.taint, workspace),
+            );
           }
         }
         if (
@@ -747,7 +759,12 @@ export function createOrchestratorFactory(
         ],
         getExtraSystemPromptSections: () => [
           buildWorkspacePrompt(session.taint, workspacePaths),
+          ...(ownerChat?.bumpersEnabled ? [BUMPERS_SYSTEM_PROMPT] : []),
         ],
+        ...(ownerChat?.bumpersEnabled && {
+          checkBumpersBlock: (level: ClassificationLevel) =>
+            wouldBumpersBlock(session, level) ? BUMPER_BLOCK_MESSAGE : null,
+        }),
         visionProvider: infra.visionProvider,
         toolClassifications: readObservation
           ? new Map([...infra.toolClassifications ?? [], [
@@ -762,7 +779,7 @@ export function createOrchestratorFactory(
           session = updateTaint(session, level, reason);
         },
         pathClassifier: buildSchedulerPathClassifier(
-          fsPathMap,
+          fsPathMap ?? (ownerChat?.bumpersEnabled ? new Map() : undefined),
           fsDefault,
           workspace,
           {

@@ -18,3 +18,5 @@ export { createMemoryTopicDispatcher } from "./host_dispatch_memory.ts";
 export { createWorkflowsTopicDispatcher } from "./host_dispatch_workflows.ts";
 
 export { createSettingsTopicDispatcher } from "./host_dispatch_settings.ts";
+
+export { createNetworkTopicDispatcher } from "./host_dispatch_network.ts";

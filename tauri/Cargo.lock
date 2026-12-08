@@ -4467,6 +4467,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-window-state",
  "tokio",
+ "webkit2gtk",
 ]
 
 [[package]]

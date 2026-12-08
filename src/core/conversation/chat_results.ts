@@ -3,7 +3,10 @@ import type { ToolDefinition } from "../types/tool.ts";
 import type { ChatFileChange } from "./file_change.ts";
 
 type Output = Extract<CanvasMessage, { id: string }>;
-type CanvasMesh = Extract<CanvasMessage, { type: "canvas_render_file" }>;
+type CanvasMesh = Extract<CanvasMessage, {
+  type: "canvas_render_file";
+  data: string;
+}>;
 
 /** A request-local view of the same outputs and change receipts as the chat panel. */
 export interface ChatResults {
@@ -54,10 +57,10 @@ export const inspectCanvasMesh: ToolDefinition = {
 
 function isCanvasMesh(output: Output): output is CanvasMesh {
   return output.type === "canvas_render_file" &&
-    output.mime === "model/gltf-binary";
+    output.mime === "model/gltf-binary" && output.data !== undefined;
 }
 
-function source(output: Output): string {
+function source(output: Output): string | undefined {
   switch (output.type) {
     case "canvas_render_html":
       return output.html;
@@ -96,6 +99,7 @@ export function chatResults(
   for (const output of priority) {
     if (sources.has(output.id)) continue;
     const value = source(output);
+    if (value === undefined) continue;
     sources.set(output.id, value);
     if (output.type !== "canvas_render_file" && value.length <= remaining) {
       inline.add(output.id);
@@ -107,10 +111,14 @@ export function chatResults(
     label: output.label,
     type: output.type,
     ...(output.type === "canvas_render_file" &&
-      { filename: output.filename, mime: output.mime, encoding: "base64" }),
+      {
+        filename: output.filename,
+        mime: output.mime,
+        ...(output.data !== undefined && { encoding: "base64" }),
+      }),
     ...(inline.has(output.id)
       ? { source: sources.get(output.id) }
-      : { characters: sources.get(output.id)!.length }),
+      : { characters: sources.get(output.id)?.length }),
   }));
   return {
     ...(meshes.length && {

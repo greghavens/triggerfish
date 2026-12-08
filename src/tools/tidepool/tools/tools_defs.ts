@@ -64,24 +64,22 @@ function buildRenderFileParams(): ToolDefinition["parameters"] {
   return {
     label: {
       type: "string",
-      description: "Short label shown in the chat timeline",
-      required: true,
+      description: "Short label shown in the chat timeline. Defaults to the filename for a workspace STL.",
     },
     filename: {
       type: "string",
-      description: "Original filename (e.g. 'report.pdf', 'chart.png')",
+      description: "Workspace path for an STL (e.g. 'scratch/part.stl'), or the original filename for an inline file.",
       required: true,
     },
     mime: {
       type: "string",
       description:
-        "MIME type (e.g. 'image/png', 'application/pdf', 'model/stl', 'text/plain')",
-      required: true,
+        "MIME type for inline files (e.g. 'image/png', 'application/pdf', 'text/plain'). Inferred for a workspace STL.",
     },
     files:{type:"array",description:"Supply this only for a downloadable ZIP. Use relative filenames to retain project directories.",items:{type:"object",required:["path"],properties:{path:{type:"string"},text:{type:"string"},base64:{type:"string"}}}},
     data: {
       type: "string",
-      description: "Base64-encoded data for a single file. Use files to create a ZIP.",
+      description: "Base64-encoded data for an inline file. Omit for a workspace STL. Use files to create a ZIP.",
     },
   };
 }
@@ -91,7 +89,7 @@ function buildRenderFileDef(): ToolDefinition {
     name: "tidepool_render_file",
     description:
       "Render a file with preview and download in the Tidepool canvas. " +
-      "Supports images, PDFs, GLB and STL meshes, text/code files, and archives.",
+      "Supply only the workspace filename to show an STL. Also supports inline images, PDFs, GLB meshes, text/code files, and archives.",
     parameters: buildRenderFileParams(),
   };
 }
@@ -168,14 +166,14 @@ export const TIDEPOOL_SYSTEM_PROMPT = `## Tidepool Canvas
 
 For image generation, call generate_image to return an image inline. If it is unavailable or fails, say so. Use SVG or HTML illustrations only when the user asks for that format.\n\nUse the Canvas for playable games, interactive apps, and simulations the owner asks to see or use here. Render a working self-contained HTML app with inline JavaScript for interactions. Use the render result to report whether the chat window loaded it.
 
-For requests to generate a 3D mesh, default to the configured generate_mesh tool. It delivers a GLB to Canvas. If the generator is unavailable or returns an error, report that and ask before switching to code. Use code to construct geometry when the user requests a script or procedural model. To show an existing or assistant-created STL, call tidepool_render_file with its filename, model/stl, and the actual base64 file data.
+For requests to generate a 3D mesh, default to the configured generate_mesh tool. It delivers a GLB to Canvas. If the generator is unavailable or returns an error, report that and ask before switching to code. Use code to construct geometry when the user requests a script or procedural model. To show an existing or assistant-created STL in the active workspace, call tidepool_render_file with its workspace-relative filename and omit data.
 
 ${canvasHtmlEnvironment}
 
 ### Tools
 - **tidepool_render_component** — Structured UI (cards, tables, charts, forms, images, markdown, layouts)
 - **tidepool_render_html** — Raw HTML/SVG
-- **tidepool_render_file** — File preview + download (base64 data)
+- **tidepool_render_file** — File preview + download (workspace filename for STL)
 - **tidepool_resize** — Change the share of chat width used by the current Canvas. Zero collapses it and a positive percentage reopens it with its live contents intact.
 - **tidepool_update** — Patch a component's props by ID
 - **tidepool_clear** — Clear the canvas

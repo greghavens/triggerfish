@@ -9,6 +9,8 @@
 import { createSentinelEgressChecker } from "../../../sentinel/egress.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 import { canFlowTo } from "../../../core/types/classification.ts";
+import { readTorSection } from "../../../core/network/tor_transport.ts";
+import { getToolEgressProxyUrl } from "../../../core/security/tool_egress_proxy.ts";
 import {
   publishSentinelWebCapture,
   sentinelCaptureOrigins,
@@ -31,6 +33,7 @@ import {
   createCloudSearchProvider,
   createDomainClassifier,
   createDomainPolicy,
+  createDuckDuckGoSearchProvider,
   createRateLimitedSearchProvider,
   createWebFetcher,
 } from "../../../tools/web/mod.ts";
@@ -56,15 +59,17 @@ export function buildDomainSecurityConfig(
   return {
     allowlist: webConfig?.domains?.allowlist ?? [],
     denylist: webConfig?.domains?.denylist ?? [],
-    get classificationMap() {return (config.web?.domains?.classifications ?? []).map((c) => ({
-      pattern: c.pattern,
-      classification: c.classification as ClassificationLevel,
-    }));},
+    get classificationMap() {
+      return (config.web?.domains?.classifications ?? []).map((c) => ({
+        pattern: c.pattern,
+        classification: c.classification as ClassificationLevel,
+      }));
+    },
   };
 }
 
-/** Build search provider from config, applying rate limiting if configured. */
-function buildSearchProvider(
+/** Build the configured (non-Tor) search provider from config. */
+function buildConfiguredSearchProvider(
   config: TriggerFishConfig,
   baseDir: string,
   secrets?: SecretStore,
@@ -107,6 +112,52 @@ function buildSearchProvider(
     return createRateLimitedSearchProvider(provider, searchConfig.rate_limit);
   }
   return provider;
+}
+
+/**
+ * Build search provider from config, applying rate limiting if configured.
+ *
+ * Tor egress mode swaps the provider at query time: while the tool egress
+ * proxy is published, searches run through the keyless DuckDuckGo provider
+ * over Tor. If Tor mode is configured but the proxy never came up, the
+ * search fails closed instead of falling back to a direct connection.
+ * Direct mode behaves exactly as before.
+ */
+function buildSearchProvider(
+  config: TriggerFishConfig,
+  baseDir: string,
+  secrets?: SecretStore,
+): SearchProvider | undefined {
+  const configured = buildConfiguredSearchProvider(config, baseDir, secrets);
+  const duckDuckGo = createDuckDuckGoSearchProvider();
+  return {
+    id: "gateway",
+    name: "Web search",
+
+    async search(query, options) {
+      if (getToolEgressProxyUrl() !== undefined) {
+        return await duckDuckGo.search(query, options);
+      }
+      // No published proxy: distinguish "Tor mode on but proxy down" (fail
+      // closed) from direct mode (configured provider, unchanged behavior).
+      const current = loadConfig(resolveConfigPath(baseDir));
+      if (current.ok && readTorSection(current.value).mode === "tor") {
+        return {
+          ok: false,
+          error:
+            "Tor egress is active but no egress proxy is available; web_search refuses to connect directly.",
+        };
+      }
+      if (!configured) {
+        return {
+          ok: false,
+          error:
+            "Web search is not configured. Set up a search provider in triggerfish.yaml.",
+        };
+      }
+      return await configured.search(query, options);
+    },
+  };
 }
 
 /**

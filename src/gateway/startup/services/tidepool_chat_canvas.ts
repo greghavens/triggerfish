@@ -12,6 +12,7 @@ import {
   type CanvasMessage,
   createTidepoolToolExecutor,
   createTidePoolTools,
+  type TidePoolTools,
 } from "../../../tools/tidepool/mod.ts";
 
 export function namedChatCanvas(
@@ -36,6 +37,7 @@ export function namedChatCanvas(
       input: Record<string, unknown>,
       current: () => boolean,
       taint: ClassificationLevel = "PUBLIC",
+      saveStl?: TidePoolTools["saveStl"],
     ) {
       return navigator.locks.request(key, async () => {
         const workspace = await load();
@@ -54,6 +56,7 @@ export function namedChatCanvas(
         const tools = createTidePoolTools(
           {
             sendCanvas(event) {
+              if (!current()) return;
               applyCanvasMessage(workspace, event, taint);
               delivery = deliver(event);
             },
@@ -69,6 +72,7 @@ export function namedChatCanvas(
             waitForCanvasDisplay: () => delivery ?? Promise.resolve(false),
           },
           component?.type === "canvas_render_component" ? component.tree : null,
+          saveStl,
         );
         const result = await createTidepoolToolExecutor(() => tools)(
           name,

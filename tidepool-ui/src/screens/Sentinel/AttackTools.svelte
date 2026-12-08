@@ -63,8 +63,9 @@
     if (unavailable) return;
     status = "";
     body = undefined;
-    pending = command;
-    send({ type: "message", content: command });
+    const requestId = crypto.randomUUID();
+    pending = requestId;
+    send({ type: "sentinel_attack", requestId, command });
     timer = setTimeout(() => {
       finish();
       status = t("No response received. You can retry this request.");
@@ -109,7 +110,7 @@
   }
 
   function receive(message: Record<string, unknown>) {
-    if (!pending || message.sentinelAttackCommand !== pending) return;
+    if (!pending || message.requestId !== pending) return;
     finish();
     const text = String(message.type === "error" ? message.message : message.text);
     if (!text.startsWith("{")) {
@@ -152,11 +153,11 @@
         status = t("Connection lost. You can retry this request.");
       }
     };
-    onTopic("chat", receive);
+    onTopic("sentinel", receive);
     onTopic("shell", disconnected);
     return () => {
       finish();
-      offTopic("chat", receive);
+      offTopic("sentinel", receive);
       offTopic("shell", disconnected);
     };
   });

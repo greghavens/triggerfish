@@ -174,10 +174,9 @@ function formatCommandOutput(out: {
   readonly exitCode: number;
   readonly duration: number;
 }): string {
-  const parts: string[] = [];
+  const parts = [`[exit code: ${out.exitCode}, ${Math.round(out.duration)}ms]`];
   if (out.stdout) parts.push(out.stdout);
   if (out.stderr) parts.push(`[stderr] ${out.stderr}`);
-  parts.push(`[exit code: ${out.exitCode}, ${Math.round(out.duration)}ms]`);
   return parts.join("\n");
 }
 
@@ -185,6 +184,7 @@ function formatCommandOutput(out: {
 export async function invokeShellCommand(
   input: Record<string, unknown>,
   execTools: ToolExecutorOptions["execTools"],
+  signal?: AbortSignal,
 ): Promise<string> {
   const command = input.command ?? input.cmd;
   if (typeof command !== "string" || command.length === 0) {
@@ -193,7 +193,7 @@ export async function invokeShellCommand(
   const cwd = typeof input.cwd === "string" && input.cwd.length > 0
     ? input.cwd
     : undefined;
-  const result = await execTools.runCommand(command, cwd);
+  const result = await execTools.runCommand(command, cwd, signal);
   if (!result.ok) return `Error: ${result.error}`;
   return formatCommandOutput(result.value);
 }

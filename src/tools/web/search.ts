@@ -24,4 +24,6 @@ export {
   createCloudSearchProvider,
 } from "./search_cloud.ts";
 
+export { createDuckDuckGoSearchProvider } from "./duckduckgo.ts";
+
 export { createRateLimitedSearchProvider } from "./search_rate_limit.ts";

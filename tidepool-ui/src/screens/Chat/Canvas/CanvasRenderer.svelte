@@ -7,7 +7,7 @@
   import { meshFormat } from "./mesh_viewer.js";
 
   interface Props {
-    chatId: string;
+    chatId?: string;
     payload: ChatEvent | null;
     active: boolean;
   }
@@ -25,6 +25,7 @@
   }
 
   function reportLoaded(id: string) {
+    if (!chatId) return;
     send({ topic: "canvas", action: "loaded", chatId, id });
   }
 
@@ -172,9 +173,9 @@
 {#if payload && "id" in payload}
 {#key payload.id}
 {@const id = payload.id}
-{#if format}
+{#if payload.type === "canvas_render_file" && format}
   {#if active}
-    <MeshPreview {format} data={payload.data as string} filename={payload.filename as string} onloaded={() => reportLoaded(id)} />
+    <MeshPreview {format} data={payload.data} fileId={payload.fileId} filename={payload.filename} onloaded={() => reportLoaded(id)} />
   {/if}
 {:else}
 <iframe

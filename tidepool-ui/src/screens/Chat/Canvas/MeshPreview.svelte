@@ -1,8 +1,11 @@
 <script lang="ts">
   import { meshBytes, showMesh, type MeshFormat } from "./mesh_viewer.js";
+  import { CANVAS_STL_PATH } from "../../../../../src/tools/tidepool/canvas_protocol.ts";
+  import { tidepoolSessionKey } from "../../../lib/stores/websocket.svelte.js";
 
-  let { data, filename, format, onloaded }: {
-    data: string;
+  let { data, fileId, filename, format, onloaded }: {
+    data?: string;
+    fileId?: string;
     filename: string;
     format: MeshFormat;
     onloaded: () => void;
@@ -14,23 +17,47 @@
   const controlsId = $props.id();
 
   $effect(() => {
-    if (!element) return;
+    const canvas = element;
+    if (!canvas) return;
+    const inlineData = data;
+    const reference = fileId;
+    const meshType = format;
+    const loaded = onloaded;
     status = "loading";
     download = "";
-    onloaded();
     const controller = new AbortController();
     let url: string | undefined;
     let dispose: (() => void) | undefined;
-    try {
-      const bytes = meshBytes(data);
-      url = URL.createObjectURL(new Blob([bytes], { type: format === "stl" ? "model/stl" : "model/gltf-binary" }));
-      download = url;
-      dispose = showMesh(element, bytes.buffer, controller.signal,
-        () => { status = "ready"; },
-        () => { status = "unavailable"; }, format).dispose;
-    } catch {
-      status = "unavailable";
+
+    async function meshBuffer() {
+      if (!reference) {
+        loaded();
+        return meshBytes(inlineData ?? "").buffer;
+      }
+      const key = tidepoolSessionKey();
+      const response = await fetch(CANVAS_STL_PATH + encodeURIComponent(reference), {
+        headers: key ? { Authorization: "Bearer " + key } : {},
+        signal: controller.signal,
+        redirect: "error",
+      });
+      if (!response.ok) throw new Error("Could not load the workspace STL.");
+      return response.arrayBuffer();
     }
+
+    void meshBuffer().then((buffer) => {
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(new Blob([buffer], { type: meshType === "stl" ? "model/stl" : "model/gltf-binary" }));
+      download = url;
+      dispose = showMesh(canvas, buffer, controller.signal,
+        () => {
+          status = "ready";
+          if (reference) loaded();
+        },
+        () => { status = "unavailable"; }, { format: meshType }).dispose;
+    }).catch(() => {
+      if (!controller.signal.aborted) status = "unavailable";
+    });
+
     return () => {
       controller.abort();
       dispose?.();

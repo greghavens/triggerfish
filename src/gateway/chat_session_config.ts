@@ -115,6 +115,7 @@ export interface ChatSessionConfig {
     ceiling: ClassificationLevel,
     traceAccess?: ManagedGoalTraceAccess,
   ) => Promise<string | undefined>;
+  readonly runTorCommand?: (command: string) => Promise<string | undefined>;
   readonly sentinelSnapshotPath?: string;
   readonly sentinelSharedInventoryBaseDir?: string;
   readonly resolveSentinelChatCase?: (caseId: string) => string | undefined;

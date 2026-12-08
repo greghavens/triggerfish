@@ -406,17 +406,71 @@ export function createGatewayProvider(
     },
     async *stream(messages, tools, options) {
       const signal = options.signal as AbortSignal | undefined;
+      // The compatible SDK emits its tool-call event at EOF, even when the
+      // server has already ended the tool batch and is still sending usage.
+      const compatibleChat = packageName === "openai-compatible" ||
+        packageName === "@ai-sdk/openai-compatible";
       try {
         const { stream } = await (await loadModel()).doStream(
-          request(messages, tools, signal, options.probe === true),
+          {
+            ...request(messages, tools, signal, options.probe === true),
+            ...(compatibleChat && { includeRawChunks: true }),
+          },
         );
         const parts: LanguageModelV3Content[] = [];
         const textParts = new Map<
           string,
           Extract<LanguageModelV3Content, { type: "text" | "reasoning" }>
         >();
+        let firstInput: { id: string; name: string; arguments: string } | undefined;
+        let firstWireId: string | undefined;
+        let conflictingWireId = false;
+        let announcedId: string | undefined;
         for await (const event of stream) {
           switch (event.type) {
+            case "raw": {
+              if (!compatibleChat || announcedId) break;
+              const choice = (event.rawValue as {
+                choices?: readonly {
+                  finish_reason?: unknown;
+                  delta?: { tool_calls?: readonly { index?: unknown; id?: unknown }[] };
+                }[];
+              } | null)?.choices?.[0];
+              const calls = choice?.delta?.tool_calls;
+              if (Array.isArray(calls) && calls.length) {
+                for (const call of calls) {
+                  if (call?.index === 0 && typeof call.id === "string" && call.id) {
+                    conflictingWireId ||= !!firstWireId && firstWireId !== call.id;
+                    firstWireId = call.id;
+                  }
+                }
+              } else if (
+                choice?.finish_reason === "tool_calls" && !conflictingWireId &&
+                firstInput?.name === "run_command" && firstInput.id === firstWireId
+              ) {
+                announcedId = firstInput.id;
+                yield {
+                  text: "",
+                  done: false,
+                  completedToolCall: {
+                    type: "function",
+                    id: firstInput.id,
+                    function: { name: firstInput.name, arguments: firstInput.arguments },
+                  },
+                };
+              }
+              break;
+            }
+            case "tool-input-start":
+              if (compatibleChat && !firstInput) {
+                firstInput = { id: event.id, name: event.toolName, arguments: "" };
+              }
+              break;
+            case "tool-input-delta":
+              if (firstInput?.name === "run_command" && firstInput.id === event.id) {
+                firstInput.arguments += event.delta;
+              }
+              break;
             case "text-start":
             case "reasoning-start": {
               const part = {
@@ -447,9 +501,14 @@ export function createGatewayProvider(
               }
               break;
             }
-            case "tool-call":
+            case "tool-call": {
               parts.push(event);
+              const completedToolCall = gatewayOutput([event], route).toolCalls[0];
+              if (completedToolCall && completedToolCall.id !== announcedId) {
+                yield { text: "", done: false, completedToolCall };
+              }
               break;
+            }
             case "error":
               throw event.error;
             case "finish": {

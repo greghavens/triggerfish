@@ -198,6 +198,7 @@ export function assembleChatSession(
     runTeamRecoveryCommand: deps.runTeamRecoveryCommand,
     goalCompletionPath: deps.goalCompletionPath,
     runManagedGoalCommand: deps.runManagedGoalCommand,
+    runTorCommand: deps.runTorCommand,
     sentinelSnapshotPath: deps.sentinelSnapshotPath,
     sentinelSharedInventoryBaseDir: deps.sentinelSharedInventoryBaseDir,
     resolveSentinelChatCase: deps.resolveSentinelChatCase,

@@ -7,6 +7,8 @@ mod image_paste;
 mod notifications;
 mod session_key;
 mod tray;
+#[cfg(target_os = "linux")]
+mod webview_recovery;
 
 use tauri::{image::Image, webview::NewWindowResponse, WebviewWindowBuilder};
 
@@ -80,6 +82,7 @@ pub fn run() {
             {
                 image_paste::connect(&window)?;
                 file_drop::connect(&window)?;
+                webview_recovery::connect(&window)?;
             }
 
             // Try to load the gateway URL with the session key.

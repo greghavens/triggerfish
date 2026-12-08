@@ -188,6 +188,7 @@ export function assembleSchedulerToolExecutor(opts: {
   readonly skillContextTracker?: SkillContextTracker;
   /** Live getter for session taint, used for taint-aware command cwd. */
   readonly getSessionTaint?: () => ClassificationLevel;
+  readonly restrictCommandPaths?: boolean;
   /** Override memory namespace (e.g. triggers share the owner namespace). */
   readonly memoryAgentId?: string;
   readonly lineageStore?: LineageStore;
@@ -243,6 +244,7 @@ export function assembleSchedulerToolExecutor(opts: {
     execTools: createExecTools(workspace, {
       cwdOverride: () =>
         resolveWorkspacePathForTaint(getTaint(), workspacePaths),
+      restrictCommandPaths: opts.restrictCommandPaths,
     }),
     filesystemSandbox,
     cronManager: opts.cronManager,

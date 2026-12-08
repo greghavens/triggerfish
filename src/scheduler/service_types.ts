@@ -52,6 +52,7 @@ export interface OrchestratorCreateOptions {
     readonly contextId?: string;
     readonly message?: string;
     readonly taint: ClassificationLevel;
+    readonly bumpersEnabled?: boolean;
     readonly providerRegistry:
       import("../core/types/llm.ts").LlmProviderRegistry;
     readonly onEvent: NonNullable<
@@ -65,6 +66,7 @@ export interface OrchestratorCreateOptions {
       name: string,
       input: Record<string, unknown>,
       authorized?: () => boolean,
+      workspacePath?: string,
     ) => Promise<string>;
     readonly readProfile?: () =>
       | import("../core/agent_profiles.ts").AgentProfileRevision

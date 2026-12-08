@@ -94,21 +94,22 @@ Deno.test("capToolResponse: empty string passes through", () => {
   assertEquals(cache.size, 0);
 });
 
-Deno.test("capToolResponse: over-budget response is truncated with marker", () => {
+Deno.test("capToolResponse: long command results keep their exit status and a plain truncation marker", () => {
   const cache = new ResponseCache();
   // Build a response that exceeds the budget
   const lines = Array.from(
     { length: 200 },
     (_, i) => `line ${i}: ${"x".repeat(80)}`,
   );
-  const text = lines.join("\n");
-  const result = capToolResponse("some_tool", text, cache, 500);
+  const text = ["[exit code: 2, 5ms]", ...lines].join("\n");
+  const result = capToolResponse("run_command", text, cache);
   // Should be truncated
   assertEquals(result.length < text.length, true);
   assertMatch(
     result,
-    /… \[truncated — \d+ chars remaining, use read_more\(cache_id="[a-f0-9]{6}"\) to continue\]/,
+    /^\[exit code: 2, 5ms\]/,
   );
+  assertMatch(result, /… \[truncated — \d+ chars remaining, cache_id="[a-f0-9]{6}"\]$/);
   assertEquals(cache.size, 1);
 });
 
@@ -197,7 +198,7 @@ Deno.test("readMoreFromCache: missing cache_id returns error", () => {
   const cache = new ResponseCache();
   const result = readMoreFromCache(cache, "gone42");
   assertMatch(result, /not found/);
-  assertMatch(result, /evicted/);
+  assertMatch(result, /remaining output is unavailable/);
 });
 
 Deno.test("readMoreFromCache: handles long newline-free segments without cursor regression", () => {

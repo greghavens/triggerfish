@@ -4,9 +4,12 @@
   import { getMessages, getSentinelMode, getToolCalls } from "../../lib/stores/chat.svelte.js";
   import { getThread, OWNER_CHAT } from "../../lib/stores/chats.svelte.js";
   import Icon from "../../lib/components/Icon.svelte";
+  import ProjectPicker from "../../lib/components/ProjectPicker.svelte";
   import type { ToolCall } from "../../lib/types.js";
+  import type { ProjectReference } from "../../../../src/tools/tidepool/project_protocol.ts";
 
   let { chatId }: { chatId: string } = $props();
+  let adding = $state<{ reference: ProjectReference; label: string }>();
   const owner = $derived(chatId === OWNER_CHAT);
   const thread = $derived(owner ? undefined : getThread(chatId));
   const sentinel = $derived(owner ? getSentinelMode() : thread?.sentinel);
@@ -61,6 +64,9 @@
       {#each outputs as output (output.id)}
         <div class="output-row">
           <button title={output.label} aria-pressed={canvas.visible && canvas.activeId === output.id} onclick={() => canvas.show(output.id)}>{output.label}</button>
+          <button class="remove" aria-label={`Add ${output.label} to project`} title="Add to project" onclick={() => adding = {
+            reference: { kind: "canvas", chatId, outputId: output.id }, label: output.label
+          }}><Icon name="folder" size={13} /></button>
           <button class="remove" aria-label={`Delete ${output.label}`} onclick={() => canvas.remove(chatId, output.id)}><Icon name="close" size={13} /></button>
         </div>
       {/each}
@@ -70,7 +76,14 @@
     <section>
       <h2>Generated images</h2>
       {#each images as message, index (message.generatedImageId)}
-        <button onclick={() => showGeneratedImage(message.generatedImageId!, message.id)}>Image {index + 1}</button>
+        <div class="output-row">
+          <button onclick={() => showGeneratedImage(message.generatedImageId!, message.id)}>Image {index + 1}</button>
+          {#if message.messageId}
+            <button class="remove" aria-label={`Add Image ${index + 1} to project`} title="Add to project" onclick={() => adding = {
+              reference: { kind: "image", chatId, messageId: message.messageId! }, label: `Image ${index + 1}`
+            }}><Icon name="folder" size={13} /></button>
+          {/if}
+        </div>
       {/each}
     </section>
   {/if}
@@ -105,6 +118,9 @@
     {@render items()}
   </details>
 </aside>
+{#if adding}
+  <ProjectPicker reference={adding.reference} label={adding.label} onclose={() => adding = undefined} />
+{/if}
 
 <style>
   .session-panel {
@@ -128,7 +144,12 @@
   .output-row button[aria-pressed="true"] { color: var(--accent); }
   .output-row .remove { flex: none; width: var(--target-min); align-items: center; justify-content: center; color: var(--fg2); }
   button:hover { color: var(--accent); }
-  small { color: var(--fg2); font-size: var(--text-meta); }
+  small {
+    flex-shrink: 0;
+    white-space: nowrap;
+    color: var(--fg2);
+    font-size: var(--text-meta);
+  }
   details { display: none; }
   @container chat-region (max-width: 56rem) {
     .wide { display: none; }

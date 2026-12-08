@@ -213,7 +213,7 @@ function resolveFilesystemInput(
 
 /** Parse exit code from the formatted command result string. */
 function parseExitCode(result: string): number {
-  const match = result.match(/\[exit code: (\d+)/);
+  const match = result.match(/^\[exit code: (\d+)/);
   return match ? Number(match[1]) : -1;
 }
 
@@ -222,12 +222,13 @@ async function invokeCommandWithCwdTracking(
   input: Record<string, unknown>,
   execTools: ToolExecutorOptions["execTools"],
   cwdTracker: CwdTracker,
+  signal?: AbortSignal,
 ): Promise<string> {
   const hasExplicitCwd = typeof input.cwd === "string" && input.cwd.length > 0;
   const resolved = (!hasExplicitCwd && cwdTracker.workingDir !== ".")
     ? { ...input, cwd: cwdTracker.workingDir }
     : input;
-  const result = await invokeShellCommand(resolved, execTools);
+  const result = await invokeShellCommand(resolved, execTools, signal);
   const command = (input.command ?? input.cmd) as string | undefined;
   if (command && !hasExplicitCwd) {
     syncCwdAfterCommand(cwdTracker, command, parseExitCode(result));
@@ -262,7 +263,7 @@ export function dispatchFilesystemTool(
         sandbox,
       );
     case "run_command":
-      return invokeCommandWithCwdTracking(input, opts.execTools, cwdTracker);
+      return invokeCommandWithCwdTracking(input, opts.execTools, cwdTracker, context?.signal);
     case "nmap_scan":
       return scanNetworkTarget(input);
     case "search_files":

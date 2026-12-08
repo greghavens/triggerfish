@@ -13,6 +13,7 @@ import type { Result } from "../../../core/types/classification.ts";
 import type { A2UIComponent, ComponentTree } from "../components.ts";
 import type {
   CanvasClearMessage,
+  CanvasFileSource,
   CanvasRenderComponentMessage,
   CanvasRenderFileMessage,
   CanvasRenderHtmlMessage,
@@ -25,14 +26,9 @@ import { generateRenderId } from "../canvas_protocol.ts";
 // ---------------------------------------------------------------------------
 
 /** Options for the renderFile canvas method. */
-export interface RenderFileOptions {
-  /** File name for display and download. */
-  readonly filename: string;
-  /** MIME type of the file content. */
-  readonly mime: string;
-  /** Base64-encoded or raw file data. */
-  readonly data: string;
-}
+export type RenderFileOptions =
+  & Pick<CanvasRenderFileMessage, "filename" | "mime">
+  & CanvasFileSource;
 
 // ---------------------------------------------------------------------------
 // TidePoolTools interface
@@ -43,6 +39,7 @@ export interface TidePoolTools {
   resize(widthPercent: number): void;
   manageCanvasOutput?(input: Record<string, unknown>): Promise<string>;
   confirmDisplay?(id: string): Promise<boolean>;
+  saveStl?(filename: string): Promise<Result<string, string>>;
   /** Render a component tree in the canvas, broadcasting to all clients. */
   renderComponent(label: string, tree: ComponentTree): Result<string, string>;
   /** Render raw HTML/SVG in the canvas. */
@@ -139,9 +136,7 @@ function sendRenderFile(
     type: "canvas_render_file",
     id: generateRenderId(),
     label,
-    filename: options.filename,
-    mime: options.mime,
-    data: options.data,
+    ...options,
   };
   host.sendCanvas(msg);
   return { ok: true, value: msg.id };
@@ -192,10 +187,12 @@ export function applyComponentUpdate(
 export function createTidePoolTools(
   host: Pick<A2UIHost, "sendCanvas" | "waitForCanvasDisplay" | "manageCanvasOutput" | "getCanvasTree">,
   initialTree: ComponentTree | null = null,
+  saveStl?: TidePoolTools["saveStl"],
 ): TidePoolTools {
   let currentTree = initialTree;
 
   return {
+    saveStl,
     manageCanvasOutput: host.manageCanvasOutput,
     resize(widthPercent) {
       host.sendCanvas({ type: "canvas_resize", widthPercent });

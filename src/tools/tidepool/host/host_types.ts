@@ -15,6 +15,7 @@ import type {
   CanvasRenderHtmlMessage,
 } from "../canvas_protocol.ts";
 import type { ChatEvent } from "../../../core/types/chat_event.ts";
+import type { createCanvasStlStore } from "../canvas_stl.ts";
 
 /** Server-side record of a canvas render for history restoration. */
 export interface CanvasRenderRecord {
@@ -33,6 +34,7 @@ export interface CanvasRenderRecord {
 
 /** Options for creating an A2UI host. */
 export interface A2UIHostOptions {
+  readonly canvasStls?: ReturnType<typeof createCanvasStlStore>;
   readonly storage?: import("../../../core/storage/provider.ts").StorageProvider;
   /** Chat session for handling browser chat messages. */
   readonly chatSession?: import("../../../gateway/chat.ts").ChatSession;
@@ -43,6 +45,7 @@ export interface A2UIHostOptions {
 
 /** A2UI WebSocket host that broadcasts component trees and canvas messages to connected clients. */
 export interface A2UIHost {
+  registerProjectHandler?(handler: (request: Request) => Promise<Response>): void;
   ownerCanvasSnapshot?(session: string): string | null;
   manageCanvasOutput?(input: Record<string, unknown>, worker?: { sessionId: string; taint: import("../../../core/types/classification.ts").ClassificationLevel }): Promise<string>;
   getCanvasTree?(): ComponentTree | null;
@@ -72,6 +75,8 @@ export interface A2UIHost {
    * Broadcast a raw chat event (e.g. trigger_prompt) to all connected Tidepool clients.
    */
   broadcastChatEvent(event: ChatEvent): void;
+  /** Broadcast an arbitrary JSON event (e.g. network status) to all clients. */
+  broadcastEvent(event: Record<string, unknown>): void;
   /** Register a handler for a WebSocket topic (e.g. "logs", "health", "agents"). */
   registerTopicHandler(topic: string, handler: TopicHandler): void;
   /** Register a callback invoked when a socket disconnects, for subscriber cleanup. */
@@ -92,6 +97,8 @@ export type TopicHandler = (
 
 /** Mutable state shared across the A2UI host closure. */
 export interface A2UIHostState {
+  projectHandler?: (request: Request) => Promise<Response>;
+  readonly canvasStls?: ReturnType<typeof createCanvasStlStore>;
   readonly clients: Set<WebSocket>;
   server: Deno.HttpServer | null;
   currentTree: ComponentTree | null;

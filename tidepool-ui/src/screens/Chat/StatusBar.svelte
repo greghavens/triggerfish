@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { getConnectionState, onTopic, offTopic, send } from "../../lib/stores/websocket.svelte.js";
   import { getTaint, getProvider, getModel, getMcpConnected, getMcpConfigured } from "../../lib/stores/session.svelte.js";
+  import { getTorIndicator } from "../../lib/stores/tor.svelte.js";
   import type { StatusColor } from "../../lib/types.js";
   import { getChatAction, getThinking, sendMessage, showChatAction } from "../../lib/stores/chat.svelte.js";
   import { navigateTo } from "../../lib/stores/nav.svelte.js";
@@ -99,6 +100,7 @@
           ? "yellow"
           : "red",
   );
+  const torIndicator = $derived(getTorIndicator());
 </script>
 
 
@@ -112,6 +114,15 @@
           ? "Gateway connecting…"
           : "Gateway disconnected"}
     </span>
+    {#if torIndicator}
+      <span class="tor-status" title={torIndicator.title}>
+        <StatusDot color={torIndicator.color} size={7} />
+        <span aria-live="polite">{torIndicator.label}</span>
+        {#if torIndicator.percent !== undefined}
+          <span class="tor-percent">{torIndicator.percent}%</span>
+        {/if}
+      </span>
+    {/if}
     {#if provider}
       <div class="provider-control" aria-live="polite" aria-atomic="true">
         <button type="button" class="provider" aria-expanded={action?.view === "models"}
@@ -173,7 +184,7 @@
       <div class="management-actions" aria-label="Chat commands">
         {#each [
           ["/connect", "Connect a provider"], ["/model", "Choose a model"], ["/agent-profile", "Choose an agent"],
-          ["/sentinel", "Toggle Sentinel chat"], ["/status", "View status"],
+          ["/sentinel", "Toggle Sentinel chat"], ["/status", "View status"], ["/tor", "Tor egress"],
           ["/btw", "Side question"], ["/goal", "Goal status"], ["/cron", "Schedule a workflow"],
           ["/approvals", "Approval inbox"], ["/skill", "Skill tools"], ["/conversation", "Open a conversation"],
           ["/recover", "Recover an execution"], ["/recover-team", "Recover a team"], ["/recover-subagent", "Recover a subagent"],
@@ -219,6 +230,19 @@
     gap: 7px;
     color: var(--fg2);
     white-space: nowrap;
+  }
+
+  .tor-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--fg2);
+    white-space: nowrap;
+  }
+
+  .tor-percent {
+    font-variant-numeric: tabular-nums;
+    color: var(--fg2);
   }
 
   .provider-control { min-width: 0; max-width: 100%; }

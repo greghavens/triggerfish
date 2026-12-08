@@ -1,7 +1,142 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { loadProvidersFromConfig } from "../../src/agent/providers/config.ts";
 import type { LlmMessage } from "../../src/agent/llm.ts";
+import { createOrchestrator } from "../../src/agent/orchestrator/orchestrator.ts";
+import { createMessageStore } from "../../src/core/conversation/mod.ts";
+import { createMemoryStorage } from "../../src/core/storage/memory.ts";
+import { createPolicyEngine } from "../../src/core/policy/engine.ts";
+import { createHookRunner } from "../../src/core/policy/hooks/hooks.ts";
+import { type ChannelId, createSession, type UserId } from "../../src/core/types/session.ts";
+import { createExecTools } from "../../src/exec/tools.ts";
+import { createWorkspace } from "../../src/exec/workspace.ts";
+import { invokeShellCommand } from "../../src/gateway/tools/executor/executor_filesystem.ts";
+
+Deno.test("vLLM shell calls start before the stream closes and are recorded once", async () => {
+  const basePath = await Deno.makeTempDir();
+  const workspace = await createWorkspace({ agentId: "early-shell", basePath });
+  const storage = createMemoryStorage();
+  const store = createMessageStore(storage);
+  const commandFinished = Promise.withResolvers<string>();
+  const finishStream = Promise.withResolvers<void>();
+  const abort = new AbortController();
+  const encoder = new TextEncoder();
+  const toolId = "command-1";
+  let calls = 0;
+  let requests = 0;
+  const server = Deno.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    onListen() {},
+  }, async (request) => {
+    const body = await request.json();
+    const first = ++requests === 1;
+    const encode = (delta: object, finish_reason: string | null = null) =>
+      encoder.encode(`data: ${JSON.stringify({
+        id: "fixture",
+        object: "chat.completion.chunk",
+        model: "fixture",
+        choices: [{ index: 0, delta, finish_reason }],
+      })}\n\n`);
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        if (first) {
+          controller.enqueue(encode({
+            tool_calls: [{
+              index: 0,
+              id: toolId,
+              type: "function",
+              function: { name: "run_command", arguments: '{"command":"printf ' },
+            }],
+          }));
+          controller.enqueue(encode({
+            tool_calls: [{ index: 0, function: { arguments: 'fixture","cwd":"."}' } }],
+          }));
+          controller.enqueue(encode({}, "tool_calls"));
+          await finishStream.promise;
+        } else {
+          const tool = (body.messages as Record<string, unknown>[]).find(
+            (message) => message.role === "tool" && message.tool_call_id === toolId,
+          );
+          assertStringIncludes(String(tool?.content), "fixture");
+          controller.enqueue(encode({ content: "Done." }));
+          controller.enqueue(encode({}, "stop"));
+        }
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      },
+    });
+    return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+  });
+  const registry = createProviderRegistry();
+  const session = createSession({
+    userId: "owner" as UserId,
+    channelId: "tidepool" as ChannelId,
+  });
+  loadProvidersFromConfig({
+    primary: { provider: "vllm", model: "fixture" },
+    providers: { vllm: { endpoint: `http://127.0.0.1:${server.addr.port}/v1` } },
+  }, registry);
+  const exec = createExecTools(workspace);
+  const agent = createOrchestrator({
+    providerRegistry: registry,
+    hookRunner: createHookRunner(createPolicyEngine()),
+    isOwnerSession: () => true,
+    messageStore: store,
+    tools: [{
+      name: "run_command",
+      description: "Run a workspace command",
+      parameters: {
+        command: { type: "string", description: "Command" },
+        cwd: { type: "string", description: "Directory" },
+      },
+    }],
+    async toolExecutor(name, args, context) {
+      assertEquals(name, "run_command");
+      calls++;
+      const result = await invokeShellCommand(args, exec, context?.signal);
+      commandFinished.resolve(result);
+      return result;
+    },
+  });
+  const turn = agent.executeAgentTurn({
+    session,
+    message: "Run a fixture command.",
+    targetClassification: "PUBLIC",
+    signal: abort.signal,
+    onReplyChunk() {},
+  });
+  let timeout: number | undefined;
+  try {
+    const output = await Promise.race([
+      commandFinished.promise,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Shell waited for EOF.")), 3000);
+      }),
+    ]);
+    assert(output.startsWith("[exit code: 0,"));
+    assertStringIncludes(output, "fixture");
+    assertEquals((await store.loadSession(session.id)).map((row) => row.role), ["user"]);
+    finishStream.resolve();
+    assert((await turn).ok);
+    assertEquals(calls, 1);
+    assertEquals(requests, 2);
+    assertEquals((await store.loadSession(session.id)).map((row) => row.role), [
+      "user",
+      "assistant",
+      "tool_call",
+      "assistant",
+    ]);
+  } finally {
+    clearTimeout(timeout);
+    finishStream.resolve();
+    abort.abort();
+    await turn.catch(() => {});
+    await server.shutdown();
+    await storage.close();
+    await Deno.remove(basePath, { recursive: true });
+  }
+});
 
 Deno.test("gateway alias, primary model, auth, tool replay, and streaming use the configured API", async () => {
   const requests: {

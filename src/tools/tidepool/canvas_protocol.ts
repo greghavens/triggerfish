@@ -38,8 +38,15 @@ export interface CanvasRenderHtmlMessage {
   readonly target?: ScreenId;
 }
 
+export const MAX_CANVAS_MESH_BYTES = 20 * 1024 * 1024;
+export const CANVAS_STL_PATH = "/canvas/stl/";
+
+export type CanvasFileSource =
+  | { readonly data: string; readonly fileId?: never }
+  | { readonly fileId: string; readonly data?: never };
+
 /** Render a file with preview and download in the canvas. */
-export interface CanvasRenderFileMessage {
+export type CanvasRenderFileMessage = {
   readonly type: "canvas_render_file";
   /** Unique render ID for history tracking. */
   readonly id: string;
@@ -50,11 +57,9 @@ export interface CanvasRenderFileMessage {
   readonly filename: string;
   /** MIME type of the file. */
   readonly mime: string;
-  /** Base64-encoded file data. */
-  readonly data: string;
   /** Target screen for this push. Defaults to "chat" canvas. */
   readonly target?: ScreenId;
-}
+} & CanvasFileSource;
 
 /** Update an existing component tree in the canvas (full patched tree). */
 export interface CanvasUpdateMessage {

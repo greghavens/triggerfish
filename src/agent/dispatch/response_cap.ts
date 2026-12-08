@@ -165,7 +165,7 @@ export function capToolResponse(
 
   const truncated = text.slice(0, sliceEnd);
   const marker =
-    `\n… [truncated — ${remaining} chars remaining, use read_more(cache_id="${cacheId}") to continue]`;
+    `\n… [truncated — ${remaining} chars remaining, cache_id="${cacheId}"]`;
   return truncated + marker;
 }
 
@@ -182,7 +182,7 @@ export function readMoreFromCache(
 ): string {
   const entry = cache.get(cacheId);
   if (!entry) {
-    return `Error: cache_id "${cacheId}" not found — it may have been evicted. Re-run the original tool call to get fresh results.`;
+    return `Error: cache_id "${cacheId}" not found. The remaining output is unavailable.`;
   }
 
   const startOffset = offset ?? entry.cursor;
@@ -206,7 +206,7 @@ export function readMoreFromCache(
   }
 
   return chunk +
-    `\n… [truncated — ${remaining} chars remaining, use read_more(cache_id="${cacheId}") to continue]`;
+    `\n… [truncated — ${remaining} chars remaining, cache_id="${cacheId}"]`;
 }
 
 /** Tool definition for the read_more pagination tool. */

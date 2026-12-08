@@ -137,11 +137,13 @@ export async function startTidepoolHost(
   log: ReturnType<typeof createLogger>,
   port = TIDEPOOL_PORT,
   storage?: import("../../../core/storage/provider.ts").StorageProvider,
+  canvasStls?: import("../../../tools/tidepool/host/host_types.ts").A2UIHostOptions["canvasStls"],
 ) {
   const sessionKey = await resolveSessionKey();
   const tidepoolHost = createA2UIHost({
     chatSession: tidepoolChatSession,
     storage,
+    canvasStls,
     sessionKey,
     async onAuthenticatedConnect() {
       await notificationService.flushPending("owner" as UserId, {

@@ -229,7 +229,7 @@ export async function orchestrateOwnerAgentTurn(
     triggerInput?: ProcessMessageOptions["triggerInput"];
   },
 ): Promise<void> {
-  const release = await acquireTurnMutex(state);
+  const release = await acquireTurnMutex(state, signal);
   state.ownerCompactionActive = !recovery &&
     refreshCommittedHistory !== undefined;
   let response: ChatEvent | undefined;

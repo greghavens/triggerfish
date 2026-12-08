@@ -35,9 +35,11 @@ import { requestedChatTools } from "../dispatch/tool_search.ts";
 import { extractText } from "../../core/image/content.ts";
 import type { AgentLoopContext } from "./loop_types.ts";
 import { buildLlmMessages, resolveActiveToolList } from "./loop_types.ts";
+import { awaitModelCall } from "./llm_streaming.ts";
 import {
   callLlmAndRecordUsage,
   dispatchIterationOutcome,
+  startStreamedShellCall,
 } from "./loop_iteration.ts";
 import { SourceBoundTurn } from "../dispatch/source_bound_turn.ts";
 import { createLogger } from "../../core/logger/logger.ts";
@@ -145,6 +147,13 @@ async function executeIteration(
     ctx.workerBoundary &&
     await checkWorkerBoundary(ctx, "before_model") === "stopped"
   ) return { done: true, result: stoppedWorker };
+  const modelContext = modelSignal ? { ...ctx, signal: modelSignal } : ctx;
+  let streamedShell: ReturnType<typeof startStreamedShellCall>;
+  await using _streamedShellCleanup = {
+    async [Symbol.asyncDispose]() {
+      await streamedShell?.cancel();
+    },
+  };
   const llmResult = pending
     ? {
       ok: true as const,
@@ -163,8 +172,11 @@ async function executeIteration(
       },
     }
     : await callLlmAndRecordUsage(
-      modelSignal ? { ...ctx, signal: modelSignal } : ctx,
+      modelContext,
       iteration,
+      (call, tools) => {
+        streamedShell = startStreamedShellCall(modelContext, tools, call);
+      },
     );
   if (ctx.signal?.aborted) return { done: true, result: stoppedWorker };
   if (deadlineReached?.()) {
@@ -203,6 +215,7 @@ async function executeIteration(
     completion: llmResult.completion,
     tools: llmResult.tools,
     iteration,
+    streamedShell,
   });
   if (outcome.action === "continue") return { done: false };
   if (outcome.action === "force_text_only") {
@@ -259,11 +272,14 @@ async function forceTextOnlyResponse(
       !await ctx.state.sourceBoundTurn.authorize()
     ) throw new Error("The current tool source is unavailable.");
     const messages = buildLlmMessages(ctx.systemPrompt, ctx.history, provider, ctx.activeUser, await ctx.state.config.readChatResults?.(), !!ctx.state.config.readChatResults);
-    return await provider.complete(messages, [], {
-      sessionId: ctx.sessionKey,
+    return await awaitModelCall(
+      () => provider.complete(messages, [], {
+        sessionId: ctx.sessionKey,
+        signal,
+        modelUsageClassification: taint,
+      }),
       signal,
-      modelUsageClassification: taint,
-    });
+    );
   }
   let completion;
   try {

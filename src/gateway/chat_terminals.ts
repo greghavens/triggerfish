@@ -10,6 +10,7 @@ import {
 import type { SessionState } from "../core/types/session.ts";
 import type { ToolExecutionContext } from "../core/types/tool.ts";
 import { createTerminalSessions } from "../exec/terminal_sessions.ts";
+import { getToolEgressProxyUrl } from "../core/security/tool_egress_proxy.ts";
 
 export function createChatTerminals(options: {
   runtime(): OrchestratorConfig;
@@ -92,9 +93,15 @@ export function createChatTerminals(options: {
       let resultBound = false;
       let noticeSource: (() => boolean) | undefined;
       const pending: (() => void)[] = [];
+      // While Tor egress is on, network terminals are forced through the
+      // gateway egress proxy regardless of the proxy the model supplied.
+      const egressUrl = getToolEgressProxyUrl();
+      const callArgs = egressUrl !== undefined && args.network === true
+        ? { ...args, proxy: egressUrl }
+        : args;
       const result = await manager.execute(
         name,
-        args,
+        callArgs,
         scope,
         () =>
           resultBound && name === "shell_open"

@@ -113,7 +113,7 @@ export function changeCanvasOutput(
       input.data.length
     ) {
       Uint8Array.fromBase64(input.data);
-      next = { ...output, data: input.data };
+      next = { ...output, fileId: undefined, data: input.data };
     } else {throw Error(
         "Supply the updated component tree or base64 file data.",
       );}

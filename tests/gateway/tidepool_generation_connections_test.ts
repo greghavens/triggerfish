@@ -15,8 +15,12 @@ import {
   type UserId,
 } from "../../src/core/types/session.ts";
 import { createChatSession } from "../../src/gateway/chat.ts";
+import { readNamedConversationContext } from "../../src/gateway/named_conversation_turns.ts";
 import { createOrchestratorFactory } from "../../src/gateway/startup/factory/orchestrator_factory.ts";
 import { registerTidepoolChats } from "../../src/gateway/startup/services/tidepool_chats.ts";
+import { CANVAS_STL_PATH } from "../../src/tools/tidepool/canvas_protocol.ts";
+import { createCanvasStlStore } from "../../src/tools/tidepool/canvas_stl.ts";
+import { loadCanvasWorkspace } from "../../src/tools/tidepool/canvas_workspace.ts";
 import { createA2UIHost } from "../../src/tools/tidepool/host/host.ts";
 
 const raster =
@@ -337,13 +341,15 @@ Deno.test({
               type: "function",
               function: {
                 name,
-                arguments: JSON.stringify({
-                  label: index ? "ASCII triangle" : "Binary triangle",
-                  filename: index ? "ascii.stl" : "binary.STL",
-                  mime: index ? "model/stl" : "application/octet-stream",
-                  data: (index ? asciiStl : binaryStl).toBase64(),
-                  files: index ? null : [],
-                }),
+                arguments: JSON.stringify(index
+                  ? {
+                    label: "ASCII triangle",
+                    filename: "ascii.stl",
+                    mime: "model/stl",
+                    data: asciiStl.toBase64(),
+                    files: null,
+                  }
+                  : { filename: "scratch/binary.STL" }),
               },
             }],
           });
@@ -436,11 +442,17 @@ Deno.test({
       providerRegistry: registry,
       hookRunner,
     });
-    const host = createA2UIHost({ sessionKey: key, chatSession: ownerChat });
+    const canvasStls = createCanvasStlStore(join(root, "canvas-stl"));
+    const host = createA2UIHost({
+      sessionKey: key,
+      chatSession: ownerChat,
+      canvasStls,
+    });
     const origin = "http://127.0.0.1:" + service.addr.port;
     registerTidepoolChats({
       baseDir: root,
       host,
+      canvasStls,
       storage,
       registry,
       hookRunner,
@@ -512,6 +524,32 @@ Deno.test({
           "The mesh is ready.",
         )
       );
+      const livePreview = await page.waitForSelector(
+        '.mesh-preview[data-preview="ready"] canvas',
+        { visible: true },
+      );
+      assert(livePreview);
+      for (const [width, height] of [[960, 660], [580, 540], [1440, 800]]) {
+        const before = await livePreview.evaluate((canvas) => ({
+          width: canvas.clientWidth,
+          height: canvas.clientHeight,
+          buffer: [canvas.width, canvas.height],
+        }));
+        await page.setViewport({ width, height });
+        await page.waitForFunction((canvas, before) => canvas.isConnected &&
+          (canvas.clientWidth !== before.width || canvas.clientHeight !== before.height),
+          {}, livePreview, before);
+        assertEquals(
+          await livePreview.evaluate((canvas) => [canvas.width, canvas.height]),
+          before.buffer,
+        );
+        assert(await livePreview.evaluate(async (canvas) => {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+          const pixels = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+          return pixels?.some((value, index) => index % 4 === 3 && value > 0);
+        }));
+        await page.waitForSelector(".nav-bar");
+      }
 
       for (const width of [1440, 580]) {
         await page.setViewport({ width, height: 800 });
@@ -600,6 +638,29 @@ Deno.test({
         visionResult,
       );
       assert(inspected);
+      const chatId = await page.$eval(
+        '[role="tab"][aria-selected="true"][data-chat]',
+        (element) => element.getAttribute("data-chat"),
+      );
+      assert(chatId);
+      const { contextId, taint } = await readNamedConversationContext(
+        storage,
+        chatId,
+      );
+      const workspace = join(
+        root,
+        "workspaces",
+        "owner-chat-" + contextId,
+        taint.toLowerCase(),
+      );
+      const source = join(workspace, "scratch", "binary.STL");
+      await Deno.writeFile(source, binaryStl);
+      const outside = join(root, "outside.stl");
+      await Deno.writeFile(outside, binaryStl);
+      assert(!(await canvasStls.save(workspace, outside)).ok);
+      const stlResponse = page.waitForResponse((response) =>
+        new URL(response.url()).pathname.startsWith(CANVAS_STL_PATH)
+      );
       await say(stlQuestion);
       const stlMessages = () =>
         page.$$eval(
@@ -609,6 +670,23 @@ Deno.test({
       await page.waitForSelector(
         '.mesh-preview[data-preview="ready"] a[download="ascii.stl"]',
       );
+      const binary = await stlResponse;
+      assertEquals(binary.status(), 200);
+      const denied = await fetch(binary.url());
+      assertEquals(denied.status, 401);
+      await denied.body?.cancel();
+      const saved = loadCanvasWorkspace(
+        await storage.get("tidepool:canvas:" + contextId),
+      );
+      const reference = saved.active.map(({ message }) => message).find((
+        message,
+      ) =>
+        message.type === "canvas_render_file" &&
+        message.filename === "binary.STL"
+      );
+      assert(reference?.type === "canvas_render_file" && reference.fileId);
+      assertEquals(reference.data, undefined);
+      await Deno.remove(source);
       assertEquals(await stlMessages(), progress);
       assertEquals(await page.$(".message.streaming"), null);
       const canvas = await page.waitForSelector(
@@ -641,7 +719,7 @@ Deno.test({
       await stlSummary!.focus();
       await page.keyboard.press("Enter");
       const binaryItem = await page.waitForSelector(
-        '.session-panel details button[title="Binary triangle"]',
+        '.session-panel details button[title="binary.STL"]',
         { visible: true },
       );
       await binaryItem!.focus();
@@ -662,6 +740,20 @@ Deno.test({
         Array.from(binaryStl),
       );
       await page.setViewport({ width: 1440, height: 800 });
+      const recovery = new URL(page.url());
+      recovery.searchParams.set("canvasRecovery", "1");
+      await page.goto(recovery.href);
+      await page.waitForFunction(() =>
+        document.body.textContent?.includes("Both STL previews are ready.")
+      );
+      const recoveryToggle = await page.waitForSelector(
+        'button[aria-label="Expand Canvas"]',
+        { visible: true },
+      );
+      assertEquals(await page.$(".mesh-preview canvas"), null);
+      await recoveryToggle!.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForSelector('.mesh-preview[data-preview="ready"] canvas', { visible: true });
       const tab = '[role="tab"][aria-selected="true"][data-chat]';
       const previousChat = await page.$eval(
         tab,

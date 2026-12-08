@@ -12,6 +12,7 @@ import type { BootstrapResult } from "../bootstrap.ts";
 import { preparePluginChanges } from "../tools/tool_infra_plugins.ts";
 import type { ToolInfraResult } from "../tools/tool_infra_types.ts";
 import { createConfigWatcher } from "./config_watcher.ts";
+import type { TorNetworkController } from "./tor_network.ts";
 
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
 const CREDENTIAL_CHECK_MS = 5_000;
@@ -145,6 +146,7 @@ export function startGatewayConfigReload(
     | "integrationClassifications"
     | "serviceAvailability"
   >,
+  torNetwork?: Pick<TorNetworkController, "applyConfig">,
 ): () => void {
   const { config, log } = bootstrap;
   const path = resolveConfigPath(bootstrap.baseDir);
@@ -204,12 +206,13 @@ export function startGatewayConfigReload(
           ) {
             throw new Error("Could not load configuration");
           }
-          const { plugins, logging, models, ...rest } = resolved
+          const { plugins, logging, models, network, ...rest } = resolved
             .value as TriggerFishConfig;
           const {
             plugins: oldPlugins,
             logging: oldLogging,
             models: oldModels,
+            network: oldNetwork,
             ...active
           } = config;
           const { image_generation, mesh_generation, ...startupModels } =
@@ -231,10 +234,12 @@ export function startGatewayConfigReload(
           }
           const loggingChanged = !isDeepStrictEqual(logging, oldLogging);
           const pluginsChanged = !isDeepStrictEqual(plugins, oldPlugins);
+          const networkChanged = !isDeepStrictEqual(network, oldNetwork);
           const imageChanged = !isDeepStrictEqual(image_generation, oldImage);
           const meshChanged = !isDeepStrictEqual(mesh_generation, oldMesh);
           if (
-            !loggingChanged && !pluginsChanged && !imageChanged && !meshChanged
+            !loggingChanged && !pluginsChanged && !networkChanged &&
+            !imageChanged && !meshChanged
           ) {
             acceptedSource = source;
             return true;
@@ -284,6 +289,7 @@ export function startGatewayConfigReload(
             Object.assign(config, {
               plugins,
               logging,
+              network,
               ...(imageChanged || meshChanged
                 ? {
                   models: {
@@ -294,6 +300,14 @@ export function startGatewayConfigReload(
                 }
                 : {}),
             });
+            if (networkChanged) {
+              void torNetwork?.applyConfig().catch((err: unknown) => {
+                log.error("Tor egress reconcile failed after config reload", {
+                  operation: "configReload",
+                  err: err instanceof Error ? err.message : String(err),
+                });
+              });
+            }
             if (level !== undefined) bootstrap.setLogLevel?.(level);
             acceptedSource = source;
             log.info("Gateway configuration reloaded.", {

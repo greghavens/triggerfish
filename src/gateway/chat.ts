@@ -3104,6 +3104,29 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         }
         return;
       }
+      if (
+        typeof content === "string" &&
+        (content === "/tor" || content.startsWith("/tor ")) &&
+        config.runTorCommand
+      ) {
+        try {
+          const ownerId = getSession().id;
+          const result = await config.runTorCommand(content);
+          if (signal?.aborted || getSession().id !== ownerId) return;
+          sendEvent(
+            result === undefined
+              ? { type: "error", message: "Tor command unavailable." }
+              : {
+                type: "response",
+                text: result,
+                taint: ownerTargetClassification,
+              },
+          );
+        } catch {
+          sendEvent({ type: "error", message: "Tor command failed." });
+        }
+        return;
+      }
       if (typeof content === "string" && chatCommandName(content)) {
         sendEvent({ type: "error", message: "Unknown chat command. Open /help to choose a command." });
         return;

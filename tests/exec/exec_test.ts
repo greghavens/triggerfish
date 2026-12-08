@@ -381,6 +381,35 @@ Deno.test("ExecTools: cwdOverride sets command working directory", async () => {
   }
 });
 
+Deno.test("Command bumpers keep paths in the active workspace partition", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const workspace = await createWorkspace({ agentId: "chat", basePath: root });
+    const tools = createExecTools(workspace, {
+      cwdOverride: workspace.publicPath,
+      restrictCommandPaths: true,
+    });
+    const inside = await tools.runCommand("printf 'part' > part.stl", "scratch");
+    assert(inside.ok && inside.value.exitCode === 0);
+    assertEquals(
+      await Deno.readTextFile(join(workspace.publicPath, "scratch", "part.stl")),
+      "part",
+    );
+    const fromHome = await tools.runCommand("cd && pwd -P", "scratch");
+    assert(fromHome.ok);
+    assertEquals(
+      fromHome.value.stdout.trim(),
+      await Deno.realPath(workspace.publicPath),
+    );
+    assert(!(await tools.runCommand("pwd", "..")).ok);
+    assert(!(await tools.runCommand("printf outside > ../outside.txt")).ok);
+    await Deno.symlink(workspace.internalPath, join(workspace.publicPath, "alias"));
+    assert(!(await tools.runCommand("cd alias && pwd")).ok);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 // --- cwdOverride sandbox confinement tests (regression: workspace root leak) ---
 
 Deno.test("ExecTools: run_command with cwd '.' resolves to cwdOverride, not workspace root", async () => {
@@ -473,6 +502,40 @@ Deno.test("ExecTools: run_command with relative cwd resolves under cwdOverride",
     assert(root.ok);
     assertEquals(root.value.stdout, nested.value.stdout);
   } finally {
+    await ws.destroy();
+  }
+});
+
+Deno.test("ExecTools: cancelling a shell command stops its subprocesses", async () => {
+  const ws = await createWorkspace({
+    agentId: "cancel-command",
+    basePath: await Deno.makeTempDir(),
+  });
+  const controller = new AbortController();
+  const running = createExecTools(ws).runCommand(
+    "sleep 30 & printf ready > ready.txt; wait",
+    ".",
+    controller.signal,
+  );
+  try {
+    const deadline = AbortSignal.timeout(3000);
+    while (true) {
+      deadline.throwIfAborted();
+      try {
+        await Deno.stat(join(ws.path, "ready.txt"));
+        break;
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+    controller.abort();
+    const start = performance.now();
+    assertEquals(await running, { ok: false, error: "Command cancelled." });
+    assert(performance.now() - start < 3000);
+  } finally {
+    controller.abort();
+    await running;
     await ws.destroy();
   }
 });

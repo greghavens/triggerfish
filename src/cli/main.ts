@@ -156,6 +156,10 @@ function buildCommandDispatchMap(
     start: () => launchDaemon(),
     stop: () => haltDaemon(),
     status: () => reportDaemonStatus(),
+    tor: async () => {
+      const { runTorCommand } = await import("./commands/tor.ts");
+      await runTorCommand(ctx.subcommand);
+    },
     logs: () => displayDaemonLogs(ctx.subcommand, ctx.flags),
     tidepool: async () => {
       const { launchTidepoolServer } = await import("./commands/tidepool.ts");

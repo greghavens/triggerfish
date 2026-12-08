@@ -232,7 +232,8 @@ async function* retryStreamConnection(
       for await (const chunk of factory()) {
         if (
           !committed && opts.retryResponseBody && chunk.reasoning &&
-          !chunk.text && !chunk.done && !chunk.toolCalls?.length
+          !chunk.text && !chunk.done && !chunk.toolCalls?.length &&
+          chunk.completedToolCall === undefined
         ) {
           reasoning.push(chunk);
           continue;

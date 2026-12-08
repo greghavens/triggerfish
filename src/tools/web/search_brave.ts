@@ -9,6 +9,7 @@
 
 import type { Result } from "../../core/types/classification.ts";
 import { createLogger } from "../../core/logger/logger.ts";
+import { createToolEgressClient } from "./egress_client.ts";
 import type {
   SearchOptions,
   SearchProvider,
@@ -64,8 +65,10 @@ async function fetchBraveResults(
   const url = `${endpoint}?${params.toString()}`;
 
   let response: Response;
+  const client = createToolEgressClient();
   try {
     response = await fetch(url, {
+      ...(client && { client }),
       headers: {
         "Accept": "application/json",
         "Accept-Encoding": "gzip",

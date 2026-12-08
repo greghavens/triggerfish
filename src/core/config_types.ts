@@ -503,6 +503,26 @@ export interface TriggerFishConfig {
     /** Auto-approve daemon restarts triggered by config_manage. Default: false. */
     readonly auto_approve_restart?: boolean;
   };
+  readonly network?: {
+    readonly egress?: {
+      /** Outbound transport: "direct" (default) or "tor". */
+      readonly mode?: "direct" | "tor";
+      readonly tor?: {
+        /** Gateway owns the tor process. Default: true. */
+        readonly managed?: boolean;
+        /** Path to the tor binary. Default: "tor" on PATH. */
+        readonly binary?: string;
+        /** SOCKSv5 port of the (external) tor process. Default: 9050. */
+        readonly socks_port?: number;
+        /** Control port for bootstrap gating and circuit rotation. */
+        readonly control_port?: number;
+        /** Block all outbound while Tor is down. Default: true. */
+        readonly fail_closed?: boolean;
+        /** Bootstrap wait budget in milliseconds. Default: 90000. */
+        readonly bootstrap_timeout_ms?: number;
+      };
+    };
+  };
   readonly debug?: boolean;
 }
 

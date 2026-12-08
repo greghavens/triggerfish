@@ -19,10 +19,10 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { isEmbeddedGlbRaster } from "../../../../../src/core/image/embedded_glb_raster.ts";
-
-const MAX_MESH_BYTES = 20 * 1024 * 1024;
+import { MAX_CANVAS_MESH_BYTES } from "../../../../../src/tools/tidepool/canvas_protocol.ts";
 
 export type MeshFormat = "glb" | "stl";
+const PREVIEW_BUFFER_SIZE = 1024;
 
 export function meshFormat(mime: string, filename: string): MeshFormat | undefined {
   const type = mime.toLowerCase().split(";")[0].trim();
@@ -32,11 +32,11 @@ export function meshFormat(mime: string, filename: string): MeshFormat | undefin
 }
 
 export function meshBytes(data: string): Uint8Array<ArrayBuffer> {
-  if (data.length > Math.ceil(MAX_MESH_BYTES / 3) * 4) {
+  if (data.length > Math.ceil(MAX_CANVAS_MESH_BYTES / 3) * 4) {
     throw new Error("The mesh exceeds the size limit.");
   }
   const binary = atob(data);
-  if (binary.length > MAX_MESH_BYTES) throw new Error("The mesh exceeds the size limit.");
+  if (binary.length > MAX_CANVAS_MESH_BYTES) throw new Error("The mesh exceeds the size limit.");
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
   return bytes;
@@ -118,11 +118,23 @@ export function showMesh(
   signal: AbortSignal,
   onReady: () => void,
   onError: () => void,
-  format: MeshFormat = "glb",
+  { format = "glb", bufferSize = PREVIEW_BUFFER_SIZE }: {
+    format?: MeshFormat;
+    bufferSize?: number;
+  } = {},
 ) {
   const hasMaterials = format === "stl" || checkGlb(data);
-  const renderer = new WebGLRenderer({ canvas: element, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  element.width = bufferSize;
+  element.height = bufferSize;
+  const context = element.getContext("2d");
+  if (!context) throw new Error("The mesh display could not be created.");
+  const display = context;
+  // Keep the WebGL surface out of the window compositor and at a fixed size.
+  // Dragging the window edge then changes only CSS layout and projection.
+  const surface = element.ownerDocument.createElement("canvas");
+  surface.width = bufferSize;
+  surface.height = bufferSize;
+  const renderer = new WebGLRenderer({ canvas: surface, antialias: true, alpha: true });
   const scene = new Scene();
   const camera = new PerspectiveCamera(42, 1, 0.05, 40);
   const initialPosition = new Vector3(3, 2, 4).normalize().multiplyScalar(3.6);
@@ -137,21 +149,29 @@ export function showMesh(
   scene.add(keyLight, new HemisphereLight(0xffffff, 0x868d9e, 2));
   let model: Object3D | undefined;
   let disposed = false;
+  let frame = 0;
 
   function render() {
-    if (model && !disposed && element.clientWidth > 0 && element.clientHeight > 0) {
-      renderer.render(scene, camera);
-    }
-  }
-
-  function resize() {
     const { clientWidth, clientHeight } = element;
-    if (!clientWidth || !clientHeight) return;
+    if (!model || disposed || !clientWidth || !clientHeight) return;
     camera.aspect = clientWidth / clientHeight;
     camera.fov = MathUtils.radToDeg(2 * Math.atan(Math.tan(MathUtils.degToRad(21)) / Math.min(1, camera.aspect)));
     camera.updateProjectionMatrix();
-    renderer.setSize(clientWidth, clientHeight, false);
-    render();
+    renderer.render(scene, camera);
+    display.clearRect(0, 0, bufferSize, bufferSize);
+    display.drawImage(surface, 0, 0);
+  }
+
+  function scheduleRender() {
+    if (disposed || frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      try {
+        render();
+      } catch {
+        fail();
+      }
+    });
   }
 
   function keyboard(event: KeyboardEvent) {
@@ -172,15 +192,16 @@ export function showMesh(
     orbit.radius = MathUtils.clamp(orbit.radius, controls.minDistance, controls.maxDistance);
     camera.position.setFromSpherical(orbit.makeSafe());
     controls.update();
-    render();
+    scheduleRender();
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
+    cancelAnimationFrame(frame);
     observer.disconnect();
     element.removeEventListener("keydown", keyboard);
-    element.removeEventListener("webglcontextlost", fail);
+    surface.removeEventListener("webglcontextlost", fail);
     controls.dispose();
     if (model) disposeModel(model);
     renderer.dispose();
@@ -194,9 +215,9 @@ export function showMesh(
   }
 
   element.addEventListener("keydown", keyboard);
-  element.addEventListener("webglcontextlost", fail);
-  controls.addEventListener("change", render);
-  const observer = new ResizeObserver(resize);
+  surface.addEventListener("webglcontextlost", fail);
+  controls.addEventListener("change", scheduleRender);
+  const observer = new ResizeObserver(scheduleRender);
   observer.observe(element);
 
   // The loader creates blob URLs for raster textures embedded in the GLB.
@@ -235,7 +256,7 @@ export function showMesh(
     fitted.position.copy(bounds.getCenter(new Vector3())).multiplyScalar(-1 / radius);
     fitted.add(model);
     scene.add(fitted);
-    resize();
+    render();
     onReady();
   }).catch(fail);
 

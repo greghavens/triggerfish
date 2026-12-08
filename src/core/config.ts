@@ -305,7 +305,59 @@ export function enforceConfig(
     };
   }
 
+  const networkError = validateNetworkConfig(obj.network);
+  if (networkError) return { ok: false, error: networkError };
+
   return { ok: true, value: undefined };
+}
+
+/** Validate the optional network.egress (Tor transport) section. */
+function validateNetworkConfig(network: unknown): string | undefined {
+  if (network === undefined) return undefined;
+  if (!modelRecord(network)) return "network must be a mapping";
+  const egress = network.egress;
+  if (egress === undefined) return undefined;
+  if (!modelRecord(egress)) return "network.egress must be a mapping";
+  const mode = egress.mode;
+  if (
+    mode !== undefined && mode !== "direct" && mode !== "tor"
+  ) {
+    return 'network.egress.mode must be "direct" or "tor"';
+  }
+  const tor = egress.tor;
+  if (tor === undefined) return undefined;
+  if (!modelRecord(tor)) return "network.egress.tor must be a mapping";
+  for (const key of ["managed", "fail_closed"] as const) {
+    const value = tor[key];
+    if (value !== undefined && typeof value !== "boolean") {
+      return `network.egress.tor.${key} must be a boolean`;
+    }
+  }
+  for (
+    const key of ["socks_port", "control_port"] as const
+  ) {
+    const value = tor[key];
+    if (value === undefined) continue;
+    if (
+      typeof value !== "number" || !Number.isInteger(value) ||
+      value < 1 || value > 65535
+    ) {
+      return `network.egress.tor.${key} must be a port number`;
+    }
+  }
+  const timeout = tor.bootstrap_timeout_ms;
+  if (timeout !== undefined) {
+    if (
+      typeof timeout !== "number" || !Number.isInteger(timeout) ||
+      timeout < 1000 || timeout > 600_000
+    ) {
+      return "network.egress.tor.bootstrap_timeout_ms must be between 1000 and 600000";
+    }
+  }
+  if (tor.binary !== undefined && typeof tor.binary !== "string") {
+    return "network.egress.tor.binary must be a string";
+  }
+  return undefined;
 }
 
 function validSentinelGitHubReads(

@@ -2,8 +2,9 @@
 
 import type { Result } from "../types/classification.ts";
 import { createLogger } from "../logger/mod.ts";
-import { resolveAndCheck } from "./ssrf.ts";
+import { isOnionHostname, resolveAndCheck } from "./ssrf.ts";
 import { readEgressTarget, replyEgressTarget } from "./egress_protocol.ts";
+import { getEgressUpstream } from "./egress_upstream.ts";
 
 const log = createLogger("egress-proxy");
 const HANDSHAKE_TIMEOUT_MS = 15_000;
@@ -126,39 +127,69 @@ async function connectApprovedTarget(
     await replyEgressTarget(conn, false);
     return null;
   }
-  const resolved = await resolver(target.hostname, target.port);
-  const address = resolved.ok ? normalizeLiteralAddress(resolved.value) : null;
-  if (!address) {
-    log.warn("Outbound connection blocked by egress policy", {
-      operation: "connectApprovedTarget",
-      hostname: target.hostname,
-      port: target.port,
-      reason: resolved.ok
-        ? "Policy returned a non-literal address"
-        : resolved.error,
-    });
-    await replyEgressTarget(conn, false);
-    return null;
+  // Onion labels are self-authenticating keys carried inside the Tor
+  // network: regular DNS cannot resolve them and literal-IP pinning does
+  // not apply, so the hostname goes to the upstream dialer for remote
+  // (Tor) resolution instead of the local resolver.
+  const onion = isOnionHostname(target.hostname);
+  let dialTarget: string;
+  if (!onion) {
+    const resolved = await resolver(target.hostname, target.port);
+    const address = resolved.ok
+      ? normalizeLiteralAddress(resolved.value)
+      : null;
+    if (!address) {
+      log.warn("Outbound connection blocked by egress policy", {
+        operation: "connectApprovedTarget",
+        hostname: target.hostname,
+        port: target.port,
+        reason: resolved.ok
+          ? "Policy returned a non-literal address"
+          : resolved.error,
+      });
+      await replyEgressTarget(conn, false);
+      return null;
+    }
+    dialTarget = address;
+  } else {
+    dialTarget = target.hostname;
   }
   if (isCurrent && !isCurrent()) {
     await replyEgressTarget(conn, false);
     return null;
   }
-  const upstream = await Deno.connect({
-    hostname: address,
-    port: target.port,
-    signal,
-  });
+  const dialer = getEgressUpstream();
+  let socket: Deno.TcpConn;
+  try {
+    socket = dialer
+      ? await dialer(dialTarget, target.port, signal)
+      : await Deno.connect({
+        hostname: dialTarget,
+        port: target.port,
+        signal,
+      });
+  } catch (err) {
+    // Upstream tunnel failure (e.g. Tor down in fail-closed mode) is a
+    // policy-level refusal: reply DENIED so clients see a clean failure.
+    log.warn("Egress upstream tunnel failed", {
+      operation: "connectApprovedTarget",
+      hostname: target.hostname,
+      port: target.port,
+      err,
+    });
+    await replyEgressTarget(conn, false);
+    return null;
+  }
   try {
     if (isCurrent && !isCurrent()) {
-      closeConnection(upstream);
+      closeConnection(socket);
       await replyEgressTarget(conn, false);
       return null;
     }
     await replyEgressTarget(conn, true);
-    return { socket: upstream, isCurrent };
+    return { socket, isCurrent };
   } catch (err) {
-    closeConnection(upstream);
+    closeConnection(socket);
     throw err;
   }
 }
@@ -168,10 +199,21 @@ export function createEgressProxy(
   resolver: EgressResolver = resolveAndCheck,
   /** Recheck live browser authority on established connections without resolving DNS again. */
   isAuthorized?: (hostname: string, port: number) => boolean,
+  options?: {
+    /**
+     * Loopback address to bind. The tool egress proxy uses 127.0.0.2 so
+     * sealed network namespaces can route it over their veth while keeping
+     * the ordinary 127.0.0.1 plane unreachable from inside. Linux treats
+     * every 127/8 address as local, so no explicit address assignment is
+     * required on the host loopback interface.
+     */
+    bindHostname?: string;
+  },
 ): Result<EgressProxy, string> {
+  const hostname = options?.bindHostname ?? "127.0.0.1";
   let listener: Deno.TcpListener;
   try {
-    listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+    listener = Deno.listen({ hostname, port: 0 });
   } catch (err) {
     log.error("Egress proxy listener failed", {
       operation: "createEgressProxy",
@@ -260,7 +302,7 @@ export function createEgressProxy(
   return {
     ok: true,
     value: {
-      url: `socks5h://127.0.0.1:${listener.addr.port}`,
+      url: `socks5h://${hostname}:${listener.addr.port}`,
       stopAccepting,
       close: async () => {
         stopAccepting();

@@ -48,6 +48,8 @@ Deno.test({
     });
     const hooks = createHookRunner(engine);
     const finish = Promise.withResolvers<void>();
+    const modelStalled = Promise.withResolvers<AbortSignal>();
+    const releaseStalledModel = Promise.withResolvers<void>();
     let step = 0;
     const first = "I found one result.";
     const second = "I found another result.";
@@ -58,8 +60,18 @@ Deno.test({
       complete() {
         throw new Error("Fixture must use the streaming provider");
       },
-      async *stream() {
+      async *stream(_messages, _tools, options) {
         const index = step++;
+        if (index === 4) {
+          modelStalled.resolve(options.signal as AbortSignal);
+          await releaseStalledModel.promise;
+          yield { text: "Late reply from the stopped model.", done: true };
+          return;
+        }
+        if (index === 5) {
+          yield { text: "The next request works.", done: true };
+          return;
+        }
         if (index === 3) {
           await finish.promise;
           yield { text: final, done: true };
@@ -144,8 +156,23 @@ Deno.test({
       await page.reload();
       await waitFor(final);
       assertEquals(await replies(), [first, second, final]);
+      await page.locator("textarea").fill("Start a stalled model call.");
+      await page.focus("textarea");
+      await page.keyboard.press("Enter");
+      const signal = await modelStalled.promise;
+      const stop = 'button[aria-label="Stop"]';
+      await page.locator(stop).click();
+      await page.waitForSelector(stop, { hidden: true });
+      assertEquals(signal.aborted, true);
+      await page.locator("textarea").fill("Start a new request.");
+      await page.focus("textarea");
+      await page.keyboard.press("Enter");
+      await waitFor("The next request works.");
+      releaseStalledModel.resolve();
+      assertEquals(await replies(), [first, second, final, "The next request works."]);
     } finally {
       finish.resolve();
+      releaseStalledModel.resolve();
       await browser.close();
       await host.stop();
       await storage.close();

@@ -2,6 +2,7 @@
   import { onMount, onDestroy } from "svelte";
   import MetricCard from "./MetricCard.svelte";
   import SparkChart from "./SparkChart.svelte";
+  import TorControl from "./TorControl.svelte";
   import StatusDot from "../../lib/components/StatusDot.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import {
@@ -33,6 +34,10 @@
   $effect(() => {
     cards = getCards();
   });
+
+  // The server still reports a read-only Tor card for health aggregation, but
+  // the interactive control replaces it on screen to avoid a duplicate.
+  const visibleCards = $derived(cards.filter((card) => card.cardId !== "tor"));
 
   $effect(() => {
     timeSeries = getTimeSeries();
@@ -88,8 +93,9 @@
   </div>
 
   <div class="health-body">
+    <TorControl />
     <div class="health-cards">
-      {#each cards as card (card.cardId)}
+      {#each visibleCards as card (card.cardId)}
         <MetricCard {card} />
       {/each}
       {#if cards.length === 0}

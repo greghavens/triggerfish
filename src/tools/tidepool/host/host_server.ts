@@ -23,6 +23,8 @@ import {
 } from "./host_chat.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 import { timingSafeEqual } from "../../../core/security/mod.ts";
+import { CANVAS_STL_PATH } from "../canvas_protocol.ts";
+import { TIDEPOOL_PROJECTS_PATH } from "../project_protocol.ts";
 
 const log = createLogger("tidepool-server");
 
@@ -252,7 +254,7 @@ export function routeHostRequest(
   request: Request,
   state: A2UIHostState,
   chatSession: ChatSession | undefined,
-): Response {
+): Response | Promise<Response> {
   if (request.headers.get("upgrade") === "websocket") {
     const rejection = rejectUnauthorized(request, state);
     if (rejection) {
@@ -278,7 +280,18 @@ export function routeHostRequest(
 
   const rejection = rejectUnauthorized(request, state);
   if (rejection) return rejection;
-  if (request.method === "GET" && new URL(request.url).pathname === "/health") {
+  const pathname = new URL(request.url).pathname;
+  if (pathname === TIDEPOOL_PROJECTS_PATH || pathname.startsWith(TIDEPOOL_PROJECTS_PATH + "/")) {
+    return state.sessionKey && state.projectHandler
+      ? state.projectHandler(request)
+      : new Response(null, { status: 404 });
+  }
+  if (pathname.startsWith(CANVAS_STL_PATH)) {
+    return request.method === "GET" && state.sessionKey && state.canvasStls
+      ? state.canvasStls.serve(pathname.slice(CANVAS_STL_PATH.length))
+      : new Response(null, { status: 404 });
+  }
+  if (request.method === "GET" && pathname === "/health") {
     return new Response(null, { status: 204 });
   }
   if (state.cachedHtml) {

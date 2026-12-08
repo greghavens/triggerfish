@@ -76,6 +76,8 @@ export interface LlmStreamChunk {
   readonly reasoning?: string;
   /** Whether this is the final chunk. */
   readonly done: boolean;
+  /** An immutable, fully assembled native tool call, also present in the final batch. */
+  readonly completedToolCall?: unknown;
   /** Gateway feedback capability attached to the terminal chunk. */
   readonly responseFeedback?: ResponseFeedbackRef;
   /** Usage statistics, available on the final chunk. */

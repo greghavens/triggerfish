@@ -344,7 +344,16 @@ export async function resolveAndCheck(
   if (literal.includes(":") || /^\d+(\.\d+){3}$/.test(literal)) {
     return enforceIpListForSsrf(hostname, [literal]);
   }
+  // Onion labels are self-authenticating Tor identities: regular DNS cannot
+  // resolve them and the IP denylist does not apply, so they resolve to
+  // themselves and the pinned transport hands them to the Tor upstream.
+  if (isOnionHostname(hostname)) return { ok: true, value: hostname };
   const resolved = await resolveDnsHostname(hostname);
   if (!resolved.ok) return resolved;
   return enforceIpListForSsrf(hostname, resolved.value);
+}
+
+/** True for Tor onion addresses (16-char v2 / 56-char v3 base32 labels). */
+export function isOnionHostname(hostname: string): boolean {
+  return /^(?:[a-z2-7]{16}|[a-z2-7]{56})\.onion$/.test(hostname);
 }

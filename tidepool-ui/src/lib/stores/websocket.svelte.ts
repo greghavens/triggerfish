@@ -61,15 +61,18 @@ export function isConnected(): boolean {
   return ws?.readyState === WebSocket.OPEN;
 }
 
+export function tidepoolSessionKey(): string | null {
+  return document.querySelector<HTMLMetaElement>('meta[name="tidepool-key"]')
+      ?.content ??
+    new URLSearchParams(location.search).get("key");
+}
+
 /** Connect the WebSocket. */
 export function connect(): void {
   if (ws) return;
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const key =
-    document.querySelector<HTMLMetaElement>('meta[name="tidepool-key"]')
-      ?.content ??
-    new URLSearchParams(location.search).get("key");
+  const key = tidepoolSessionKey();
   const url = new URL(`${protocol}//${location.host}/`);
   if (key) url.searchParams.set("key", key);
   const revision = document.querySelector<HTMLMetaElement>('meta[name="tidepool-ui"]')?.content;

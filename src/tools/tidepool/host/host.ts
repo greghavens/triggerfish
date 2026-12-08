@@ -66,6 +66,7 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     { chatId: string; endpoint?: object; finish: (loaded: boolean) => void }
   >();
   const state: A2UIHostState = {
+    canvasStls: options?.canvasStls,
     clients: new Set<WebSocket>(),
     server: null,
     currentTree: null,
@@ -161,6 +162,9 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
     );
   };
   return {
+    registerProjectHandler(handler) {
+      state.projectHandler = handler;
+    },
     manageCanvasOutput,
     ownerCanvasSnapshot(session) {
       syncCanvasOwner();
@@ -194,8 +198,7 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
             ready.resolve();
           },
         },
-        (request: Request): Response =>
-          routeHostRequest(request, state, chatSession),
+        (request) => routeHostRequest(request, state, chatSession),
       );
 
       await ready.promise;
@@ -276,6 +279,10 @@ export function createA2UIHost(options?: A2UIHostOptions): A2UIHost {
       event: import("../../../core/types/chat_event.ts").ChatEvent,
     ): void {
       syncCanvasOwner();
+      broadcastJsonToClients(state.clients, JSON.stringify(event));
+    },
+
+    broadcastEvent(event: Record<string, unknown>): void {
       broadcastJsonToClients(state.clients, JSON.stringify(event));
     },
 

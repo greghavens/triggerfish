@@ -1,6 +1,8 @@
 import type { CanvasRender, ChatEvent } from "../types.js";
 import { onTopic, send } from "./websocket.svelte.js";
 
+const recoveringCanvas = new URLSearchParams(location.search).has("canvasRecovery");
+
 export class ChatCanvas {
   renders: CanvasRender[] = $state([]);
   widthPercent = $state(50);
@@ -17,16 +19,16 @@ export class ChatCanvas {
     send({topic: chatId === "owner" ? "canvas" : "chats", chatId, action:"delete_output", outputId});
   }
 
-  receive(event: ChatEvent) {
+  receive(event: ChatEvent, restored = false) {
     switch (event.type) {
       case "canvas_render_component":
       case "canvas_render_html":
       case "canvas_render_file": {
         if (this.renders.some((render) => render.id === event.id)) break;
         this.renders = [...this.renders, { id: event.id, label: event.label, payload: event }].slice(-50);
-        this.show(event.id);
+        this.activeId = event.id;
         this.widthPercent = event.widthPercent || 50;
-        this.visible = event.widthPercent !== 0;
+        this.visible = event.widthPercent !== 0 && !(restored && recoveringCanvas);
         break;
       }
       case "canvas_replace": {
@@ -66,7 +68,7 @@ export class ChatCanvas {
     const visible = this.visible;
     const width = this.widthPercent;
     this.receive({ type: "canvas_clear" });
-    for (const event of events) this.receive(event);
+    for (const event of events) this.receive(event, true);
     if (previous && this.renders.at(-1)?.id === latest &&
       this.renders.some((render) => render.id === previous.id && render.payload.widthPercent === previous.widthPercent)) {
       this.activeId = previous.id;
@@ -87,5 +89,7 @@ export function chatCanvas(id: string): ChatCanvas {
 }
 
 onTopic("chat", (event) => {
-  if (typeof event.type === "string" && event.type.startsWith("canvas_")) chatCanvas("owner").receive(event as ChatEvent);
+  if (typeof event.type === "string" && event.type.startsWith("canvas_")) {
+    chatCanvas("owner").receive(event as ChatEvent, event.restored === true);
+  }
 });

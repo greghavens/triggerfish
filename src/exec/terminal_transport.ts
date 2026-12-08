@@ -1,5 +1,14 @@
 /** A disposable Linux PTY with kernel-enforced isolation and bounded I/O. */
 import { createLogger } from "../core/logger/mod.ts";
+import { getToolEgressProxyUrl } from "../core/security/tool_egress_proxy.ts";
+import {
+  configureNetnsSeal,
+  createNetnsSeal,
+  deleteNetnsSeal,
+  moveNetnsSealIntoNamespace,
+  netnsSealAvailable,
+  type NetnsSeal,
+} from "./netns_seal.ts";
 import { prepareTerminal, runTerminal } from "./terminal_linux.ts";
 
 export interface TerminalTransport {
@@ -15,6 +24,44 @@ const unavailable = () => new Error("Isolated terminal unavailable.");
 const maximumWrite = 64 * 1024;
 export const terminalLifetime = 2 * 60 * 60_000;
 export const terminalOutputLimit = 8 * 1024 * 1024;
+
+/**
+ * Find the bwrap sandbox child of the launcher: the one process whose network
+ * namespace differs from the gateway's. The launcher pid is stable through
+ * the python→bwrap execve; the children file lists the sandbox payload.
+ */
+async function findSandboxPid(
+  launcherPid: number,
+): Promise<number | undefined> {
+  let gatewayNet: string;
+  try {
+    gatewayNet = await Deno.readLink(`/proc/${Deno.pid}/ns/net`);
+  } catch {
+    return undefined;
+  }
+  const deadline = performance.now() + 2_000;
+  while (performance.now() < deadline) {
+    try {
+      const children = await Deno.readTextFile(
+        `/proc/${launcherPid}/task/${launcherPid}/children`,
+      );
+      for (const token of children.split(/\s+/)) {
+        const pid = Number(token);
+        if (!Number.isInteger(pid) || pid <= 0) continue;
+        try {
+          const net = await Deno.readLink(`/proc/${pid}/ns/net`);
+          if (net !== gatewayNet) return pid;
+        } catch {
+          // Child vanished between listing and inspection.
+        }
+      }
+    } catch {
+      // The children file is transient while the launcher starts up.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return undefined;
+}
 
 /** Launch an interactive shell, or one exact shell command, inside a fresh private sandbox. */
 export async function startTerminal(
@@ -40,6 +87,10 @@ export async function startTerminal(
   if (bytes.length > 8192 || !current()) throw unavailable();
   const network = options.network === true;
   const proxy = network && options.proxy ? options.proxy : "";
+  // Seal only when this terminal's proxy is exactly the published Tor egress
+  // proxy and the gateway can create veth pairs. Direct mode never seals.
+  const sealed = network && proxy !== "" && proxy === getToolEgressProxyUrl() &&
+    await netnsSealAvailable();
 
   // Only fixed programs and dimensions are visible to the host bootstrap.
   // User input is released over a pipe after PID 1 proves sandbox startup.
@@ -56,6 +107,7 @@ export async function startTerminal(
       String(terminalOutputLimit),
       ...(network ? ["network"] : []),
       ...(proxy ? ["proxy", proxy] : []),
+      ...(sealed ? ["seal"] : []),
     ],
     clearEnv: true,
     cwd: "/",
@@ -124,6 +176,8 @@ export async function startTerminal(
     stage = "authority";
     kill();
   }, 100);
+  let seal: NetnsSeal | null = null;
+  let sealAttached = false;
   try {
     const marker = async (expected: number) => {
       const { done, value } = await startup.read();
@@ -134,6 +188,29 @@ export async function startTerminal(
     await marker(82);
     stage = "authority";
     if (!startupCurrent()) throw unavailable();
+    if (sealed) {
+      // The payload proved it is inside the fresh netns. Attach the veth:
+      // move the child end in, then configure it there (a moved device
+      // arrives DOWN with no address and route_localnet reset). Any failure
+      // leaves the terminal route-less, which fails closed.
+      stage = "seal";
+      seal = await createNetnsSeal();
+      const sandbox = seal ? await findSandboxPid(proc.pid) : undefined;
+      const moved = seal !== null && sandbox !== undefined &&
+        await moveNetnsSealIntoNamespace(seal, sandbox);
+      const configured = seal !== null && moved && sandbox !== undefined &&
+        await configureNetnsSeal(seal, sandbox);
+      if (configured) {
+        sealAttached = true;
+      } else {
+        log.warn("Terminal seal not attached; network fails closed", {
+          operation: "startTerminal",
+          seal: seal?.child,
+        });
+        if (seal) await deleteNetnsSeal(seal.host);
+        seal = null;
+      }
+    }
     stage = "shell-startup";
     const launch = new Uint8Array(bytes.length + 4);
     new DataView(launch.buffer).setUint32(0, bytes.length);
@@ -143,6 +220,7 @@ export async function startTerminal(
     stage = "authority";
     if (!startupCurrent()) throw unavailable();
   } catch {
+    if (seal && !sealAttached) await deleteNetnsSeal(seal.host);
     log.warn("Isolated terminal startup refused", {
       operation: "startTerminal",
       stage,

@@ -47,6 +47,8 @@ import type { DeferredMemoryCheck } from "./trigger_memory.ts";
 import type { GatewayServer } from "../../server/server.ts";
 import type { A2UIHost } from "../../../tools/tidepool/host/host_types.ts";
 import type { BootstrapResult } from "../bootstrap.ts";
+import { createTorNetworkController } from "../services/tor_network.ts";
+import { resolveConfigPath } from "../../../cli/config/paths.ts";
 import {
   buildFilesystemPathMap,
   buildToolFloorRegistryFromConfig,
@@ -64,6 +66,11 @@ export interface GatewayServerRef {
 /** Mutable ref for the Tidepool host, populated after Tidepool start. */
 export interface TidepoolHostRef {
   value: A2UIHost | null;
+}
+
+/** Mutable ref for the Tor network controller, populated after startup. */
+export interface TorNetworkRef {
+  value: import("../services/tor_network.ts").TorNetworkController | null;
 }
 
 /** Result of core infrastructure initialization. */
@@ -91,6 +98,7 @@ export interface CoreInfraResult {
   readonly factory: ReturnType<typeof createOrchestratorFactory>;
   readonly gatewayServerRef: GatewayServerRef;
   readonly tidepoolHostRef: TidepoolHostRef;
+  readonly torNetworkRef: TorNetworkRef;
   readonly deferredMemoryCheck: DeferredMemoryCheck;
   readonly messageStore: MessageStore;
   readonly lineageStore: LineageStore;
@@ -175,6 +183,16 @@ export function buildSchedulerInfrastructure(
   };
   const gatewayServerRef: GatewayServerRef = { value: null };
   const tidepoolHostRef: TidepoolHostRef = { value: null };
+  const torNetworkRef: TorNetworkRef = {
+    value: createTorNetworkController({
+      config: config as unknown as Record<string, unknown>,
+      baseDir,
+      configPath: resolveConfigPath(baseDir),
+      broadcast: (payload) => {
+        tidepoolHostRef.value?.broadcastEvent({ ...payload });
+      },
+    }),
+  };
   const deferredMemoryCheck = createDeferredMemoryCheck();
   const schedulerService = createSchedulerService({
     ...schedulerConfig,
@@ -213,6 +231,7 @@ export function buildSchedulerInfrastructure(
     schedulerGoalCommand: schedulerGoals?.runCommand,
     gatewayServerRef,
     tidepoolHostRef,
+    torNetworkRef,
     deferredMemoryCheck,
   };
 }

@@ -186,7 +186,7 @@ export function sendThreadMessage(id: string, content: MessageContent, selectedO
   } else request("message", id, { content,selectedOutput });
 }
 
-export function changeThreadContext(id: string, action: "clear" | "compact") {
+export function changeThreadContext(id: string, action: "clear" | "compact" | "bumpers") {
   request(action, id);
 }
 

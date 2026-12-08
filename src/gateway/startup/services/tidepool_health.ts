@@ -126,6 +126,7 @@ function buildHealthCards(
     buildSkillsCard(rawConfig),
     buildSecretsCard(),
     buildSecurityCard(rawConfig),
+    buildTorCard(coreInfra),
     buildCronCard(coreInfra),
     buildTriggerCard(bootstrap),
     buildWebhooksCard(bootstrap),
@@ -261,6 +262,61 @@ function buildMemoryCard(): HealthMetricCard {
     value: `${heapMb} MB`,
     detail: `RSS ${rssMb} MB`,
   };
+}
+
+/** Tor egress card. */
+function buildTorCard(coreInfra: CoreInfraResult): HealthMetricCard {
+  const controller = coreInfra.torNetworkRef.value;
+  if (!controller) {
+    return {
+      id: "tor",
+      label: "Tor Egress",
+      status: "gray" as StatusLevel,
+      value: "Unavailable",
+    };
+  }
+  const view = controller.statusView();
+  if (!view.enabled) {
+    return {
+      id: "tor",
+      label: "Tor Egress",
+      status: "gray" as StatusLevel,
+      value: "Disabled",
+      detail: "Outbound traffic goes direct",
+    };
+  }
+  switch (view.state) {
+    case "connected":
+      return {
+        id: "tor",
+        label: "Tor Egress",
+        status: "green" as StatusLevel,
+        value: "Connected",
+        detail: view.circuitId !== undefined
+          ? `Circuit ${view.circuitId}`
+          : undefined,
+      };
+    case "bootstrapping":
+    case "starting":
+      return {
+        id: "tor",
+        label: "Tor Egress",
+        status: "yellow" as StatusLevel,
+        value: view.bootstrapPercent !== undefined
+          ? `Connecting ${view.bootstrapPercent}%`
+          : "Connecting…",
+      };
+    default:
+      return {
+        id: "tor",
+        label: "Tor Egress",
+        status: "red" as StatusLevel,
+        value: "Down",
+        detail: view.failClosed
+          ? "Outbound blocked until Tor recovers"
+          : view.error,
+      };
+  }
 }
 
 /** Cron jobs card. */
