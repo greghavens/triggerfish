@@ -24,6 +24,8 @@ export interface FetchOptions {
   readonly maxContentLength?: number;
   readonly timeout?: number;
   readonly userAgent?: string;
+  /** Aborts the in-flight fetch when the owning turn is cancelled. */
+  readonly signal?: AbortSignal;
 }
 
 /** Result of fetching a web page. */
@@ -65,6 +67,8 @@ export interface FetchPageOptions {
   /** Domain-policy predicate re-applied to every redirect hop (fail closed). */
   readonly isUrlAllowed?: (url: string) => boolean;
   readonly onRedirect?: () => void;
+  /** Caller abort signal (e.g. the owning chat turn); combined with the timeout. */
+  readonly signal?: AbortSignal;
 }
 
 export const DEFAULT_MAX_CONTENT_LENGTH = 512 * 1024; // 512 KB

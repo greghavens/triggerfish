@@ -197,6 +197,7 @@ async function executeWebFetch(
   const mode = input.mode === "raw" ? "raw" as const : "readability" as const;
   const result = await webFetcher.fetch(url, {
     mode,
+    ...(context?.signal && { signal: context.signal }),
     ...(context?.stageSentinelCapture && {
       captureForSentinel: true,
       stageSentinelCapture: context.stageSentinelCapture,

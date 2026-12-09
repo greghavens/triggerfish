@@ -90,6 +90,10 @@ const reservedProfiles = new Set([
 interface ChatTurn {
   readonly controller: AbortController;
   preview: string;
+  /** Set when the cancel watchdog force-resets this turn. */
+  forced: boolean;
+  /** Releases the turn's turn reservation; safe to call more than once. */
+  finish: () => void;
 }
 
 /** Additional owner chats use independent workspaces and orchestrators. */
@@ -427,7 +431,7 @@ export function registerTidepoolChats(options: {
     if (!reservation) throw new Error("This chat already has a running turn.");
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, reservation.signal]);
-    const turn = { controller, preview: "" };
+    const turn: ChatTurn = { controller, preview: "", forced: false, finish: () => reservation.finish() };
     active.set(id, turn);
     const current = () => {
       const saved = records.read(id);
@@ -570,26 +574,30 @@ export function registerTidepoolChats(options: {
       if (completion) throw error;
     } finally {
       try {
-        await persistTaint?.();
-        const saved = records.read(id);
-        const latest = saved && !saved.deleted
-          ? await history(saved)
-          : undefined;
-        if (saved && latest) {
-          publish(id, {
-            type: "finished",
-            cancelled: signal.aborted,
-            // A jailed chat re-serves only the messages this turn appended;
-            // its stored RAM transcript is never replayed to clients.
-            messages: await jailed(id)
-              ? latest.entries.slice(preTurnCount ?? latest.entries.length)
-              : latest.entries,
-            ...modelStatus(saved, latest.taint),
-          });
-          nameOnFinish?.();
-        } else publish(id, { type: "finished", cancelled: true });
+        // A force-reset turn (cancel watchdog) already published its terminal
+        // event; a late-unwinding zombie must not publish a second one.
+        if (!turn.forced) {
+          await persistTaint?.();
+          const saved = records.read(id);
+          const latest = saved && !saved.deleted
+            ? await history(saved)
+            : undefined;
+          if (saved && latest) {
+            publish(id, {
+              type: "finished",
+              cancelled: signal.aborted,
+              // A jailed chat re-serves only the messages this turn appended;
+              // its stored RAM transcript is never replayed to clients.
+              messages: await jailed(id)
+                ? latest.entries.slice(preTurnCount ?? latest.entries.length)
+                : latest.entries,
+              ...modelStatus(saved, latest.taint),
+            });
+            nameOnFinish?.();
+          } else publish(id, { type: "finished", cancelled: true });
+        }
       } finally {
-        active.delete(id);
+        if (active.get(id) === turn) active.delete(id);
         reservation.finish();
       }
     }
@@ -941,7 +949,20 @@ export function registerTidepoolChats(options: {
         const result = await (await canvasFor(id,contextId)).execute("tidepool_output", { action:"delete", id:request.outputId }, current, taint);
         if (result.startsWith("Error:")) throw Error(result);
       } else if (action === "cancel") {
-        active.get(id)?.controller.abort();
+        const turn = active.get(id);
+        if (turn) {
+          turn.controller.abort();
+          // STOP is a guarantee, not a request: if an operation ignores the
+          // abort signal and the turn fails to unwind within the grace
+          // period, force-reset the chat so the owner can keep sending.
+          setTimeout(() => {
+            if (turn.forced || active.get(id) !== turn) return;
+            turn.forced = true;
+            active.delete(id);
+            turn.finish();
+            publish(id, { type: "finished", cancelled: true });
+          }, 3_000);
+        }
       } else if (action === "continue_message") {
         if (!subscriptions.has(id) || typeof request.messageId !== "string" || !isValidSessionId(request.messageId)) {
           throw Error("Choose a saved message in the open chat.");

@@ -115,6 +115,7 @@ export function createWebFetcher(
           url,
           userAgent,
           timeout,
+          ...(options?.signal && { signal: options.signal }),
           maxBytes: maxLen,
           ssrfChecker: resolveAndCheck,
           isUrlAllowed: (hopUrl: string) => domainPolicy.isAllowed(hopUrl),

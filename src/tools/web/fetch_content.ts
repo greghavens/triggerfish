@@ -77,7 +77,9 @@ export async function fetchPageContent(
         "User-Agent": options.userAgent,
         "Accept": "text/html,application/xhtml+xml,*/*",
       },
-      signal: AbortSignal.timeout(options.timeout),
+      signal: options.signal
+        ? AbortSignal.any([options.signal, AbortSignal.timeout(options.timeout)])
+        : AbortSignal.timeout(options.timeout),
     },
     options.ssrfChecker,
     { isUrlAllowed: options.isUrlAllowed, onRedirect: options.onRedirect },

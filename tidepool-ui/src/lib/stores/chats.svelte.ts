@@ -206,7 +206,20 @@ export function saveJailEntry(id: string, path: string, diskPath: string) {
   request("jail_save", id, { path, diskPath });
 }
 
-export function stopThread(id: string) { request("cancel", id); }
+export function stopThread(id: string) {
+  // STOP resets locally at once: drop queued messages so the next send goes
+  // straight to the model, and clear the running state so the composer is
+  // usable without waiting on the gateway to unwind the turn.
+  const chat = getThread(id);
+  if (chat) {
+    chat.queue = [];
+    chat.running = false;
+    chat.pending = false;
+    chat.partial = "";
+    chat.waitingForModel = false;
+  }
+  request("cancel", id);
+}
 export function selectThreadModel(id: string, model: string) { request("model", id, { model }); }
 
 function replaceHistory(chat: Thread, entries: unknown, edited = false) {
@@ -396,8 +409,14 @@ onTopic("chats", (message) => {
       applyModel(chat, message);
       chat.waitingForModel = false;
       if (chat.jailed) requestJailEntries(id);
-      const next = chat.queue.shift();
-      if (next !== undefined) sendThreadMessage(id, next.content, next.selectedOutput);
+      if (message.cancelled) {
+        // A cancelled turn stops everything: drop queued messages so the
+        // owner's next send reaches the model instead of continuing the run.
+        chat.queue = [];
+      } else {
+        const next = chat.queue.shift();
+        if (next !== undefined) sendThreadMessage(id, next.content, next.selectedOutput);
+      }
       break;
     }
     case "jail_entries":
