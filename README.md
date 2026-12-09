@@ -344,6 +344,37 @@ Reef or create your own. See the
 
 ---
 
+## 🧅 Tor Egress & Hardening
+
+Triggerfish can route every tool egress — commands, terminals, web fetch, and
+web search — through a managed Tor process. Enable it with `triggerfish tor on`
+(or `network.egress.mode: tor` in `triggerfish.yaml`); the gateway supervises
+Tor, publishes the egress proxy, fails closed when the tunnel drops, and swaps
+web search to DuckDuckGo over Tor. `triggerfish tor rotate` requests a fresh
+exit circuit, and `triggerfish tor off` restores direct egress.
+
+On Linux the strictest enforcement is a kernel-level network-namespace seal:
+each sealed command runs in its own netns whose only route is the egress
+proxy, so even programs that ignore proxy environment variables cannot leak.
+The gateway probes for the required capabilities at startup and degrades
+gracefully to proxy-only enforcement when they are absent — the default for
+unprivileged installs.
+
+The systemd unit intentionally does not grant capabilities via
+`AmbientCapabilities`: some kernels reject the capset raise that unprivileged
+user services perform there, and the daemon fails to start. Grant them as file
+capabilities instead:
+
+```bash
+sudo setcap cap_net_admin,cap_dac_override+ep ~/.local/bin/triggerfish
+systemctl --user restart triggerfish.service
+```
+
+Re-apply after every reinstall — capabilities live in an xattr on the binary.
+macOS and Windows have no netns primitives and always run proxy-only.
+
+---
+
 ## 🌟 Get Involved
 
 Triggerfish is open source and we'd love your help.
