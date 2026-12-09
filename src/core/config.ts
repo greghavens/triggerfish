@@ -119,14 +119,6 @@ export function enforceConfig(
     return {ok: false, error: "Invalid models.system_one provider, model or enabled setting"};
   }
 
-  if (modelRecord(systemOne) && systemOne.allowed_classifications !== undefined) {
-    const levels = systemOne.allowed_classifications;
-    if (!Array.isArray(levels) || levels.length > 4 || new Set(levels).size !== levels.length ||
-      !levels.every(level => ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"].includes(level)) ||
-      (levels.some(level => level !== "PUBLIC") && !systemOne.provider)) {
-      return { ok: false, error: "System One classification grants require an explicit provider and valid, distinct levels." };
-    }
-  }
   const compaction = models.public_compaction_model;
   if (
     compaction !== undefined && (!modelRecord(compaction) ||

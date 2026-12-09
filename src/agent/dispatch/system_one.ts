@@ -2,7 +2,6 @@ import { maxClassification } from "../../core/types/classification.ts";
 import type { OrchestratorConfig } from "../orchestrator/orchestrator_types.ts";
 import type { SessionState } from "../../core/types/session.ts";
 import type { AskSystemOne } from "../../core/types/system_one.ts";
-import { sessionSystemOne } from "../providers/system_one.ts";
 
 /** Bind an external decision to the current invocation, output policy and session classification. */
 export function authorizedSystemOne(
@@ -16,14 +15,14 @@ export function authorizedSystemOne(
       session.taint,
       config.getSessionTaint?.() ?? session.taint,
     );
-  const provider = sessionSystemOne(config.providerRegistry, classification());
+  const provider = config.providerRegistry.getSystemOne?.();
   if (!provider) return;
   return async (state, questions, sourceCurrent) => {
     const taint = classification();
     const available = () =>
       !signal.aborted && current() && (sourceCurrent?.() ?? true) &&
       classification() === taint &&
-      sessionSystemOne(config.providerRegistry, taint) === provider;
+      config.providerRegistry.getSystemOne?.() === provider;
     if (!available()) throw new Error("System One route unavailable");
     const payload = structuredClone({ state, questions });
     const destination = {

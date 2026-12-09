@@ -175,7 +175,7 @@ export interface LlmProviderRegistry {
   /** Install a validated provider configuration for subsequent turns. */
   replaceConfiguration?(replacement: LlmProviderRegistry): void;
   setSystemOne?(provider: import("./system_one.ts").SystemOneProvider | undefined): void;
-  getSystemOne?(level?: ClassificationLevel): import("./system_one.ts").SystemOneProvider | undefined;
+  getSystemOne?(): import("./system_one.ts").SystemOneProvider | undefined;
   setPublicCompactionModel?(provider: LlmProvider): void;
   getPublicCompactionModel?(): LlmProvider | undefined;
   /** Set the default provider by name. The provider must already be registered. */

@@ -9,7 +9,6 @@ import { Readable } from "node:stream";
 import { extractText } from "../core/image/content.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import { authorizedSystemOne } from "../agent/dispatch/system_one.ts";
-import { sessionSystemOne } from "../agent/providers/system_one.ts";
 import type { AgentLoopContext } from "../agent/loop/loop_types.ts";
 import type { AskSystemOne } from "../core/types/system_one.ts";
 import type { ResponseFeedbackRef } from "../core/types/llm.ts";
@@ -33,10 +32,7 @@ export function reviewEnabled(ctx: AgentLoopContext, mode = reviewerMode(ctx)) {
   const config = ctx.state.config;
   return !!mode && !ctx.workerBoundary &&
     !ctx.state.sourceBoundTurn?.active &&
-    !!sessionSystemOne(
-      config.providerRegistry,
-      config.getSessionTaint?.() ?? ctx.session.taint,
-    );
+    !!config.providerRegistry.getSystemOne?.();
 }
 
 /** The upstream reviewer builds and scores its own questions. Only the host makes network calls. */

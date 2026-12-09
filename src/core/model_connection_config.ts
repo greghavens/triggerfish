@@ -1,6 +1,5 @@
 /** Typed decision model used by browser control, compaction and plugins. */
 export interface SystemOneConfig {
-  readonly allowed_classifications?: readonly import("./types/classification.ts").ClassificationLevel[];
   readonly enabled?: boolean;
   readonly provider?: string;
   readonly model?: string;

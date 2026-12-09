@@ -6197,7 +6197,7 @@ function createAgent(
             if (!turn?.statusRequest) return;
             const signal = callerSignal ? AbortSignal.any([callerSignal, turn.signal]) : turn.signal;
             const current = () => active === turn && !signal.aborted;
-            const decision = source.getSystemOne?.(session.taint);
+            const decision = source.getSystemOne?.();
             if (!decision) return;
             const ask = authorizedSystemOne({ ...baseConfig, providerRegistry: source }, session, signal, current);
             if (!ask) return;

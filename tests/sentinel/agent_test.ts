@@ -3115,13 +3115,13 @@ Deno.test("Sentinel operator status uses the enabled decision provider in place 
     regularSawToolResult.push(messages.some((message) => message.role === "tool"));
     return Promise.resolve(complete("Case status reviewed."));
   });
+  regular.registerClassificationOverride("INTERNAL", regular.getDefault()!);
   const decisionUsage: number[] = [];
   let choice = "sentinel_coverage";
   let confidence = 1;
   let policyAllowed = true;
   regular.setSystemOne!({
     name: "custom-decision-backend",
-    allowedClassifications: ["INTERNAL"],
     model: "operator-choice",
     ask(_state, questions) {
       if (questions.status.type !== "choice") throw new Error("Expected a choice");

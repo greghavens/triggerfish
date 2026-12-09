@@ -5,8 +5,6 @@ import {
   SYSTEM_ONE_URL,
 } from "fast-jev-compaction";
 import type { SystemOneProvider } from "../../core/types/system_one.ts";
-import type { ClassificationLevel } from "../../core/types/classification.ts";
-import type { LlmProviderRegistry } from "../llm.ts";
 import { modelInventoryURL } from "../../core/model_connection_config.ts";
 import type { ModelsConfig } from "./config.ts";
 
@@ -42,7 +40,6 @@ export function resolveSystemOne(
   return {
     name,
     model,
-    allowedClassifications: config?.provider ? [...(config.allowed_classifications ?? [])] : [],
     async ask(state, questions, signal, sessionId, current) {
       const entries = Object.entries(questions);
       if (!entries.length) {
@@ -121,21 +118,4 @@ export function resolveSystemOne(
       };
     },
   };
-}
-
-/** Higher-classification decisions require a matching pinned route or an explicit level grant. */
-export function sessionSystemOne(
-  registry: LlmProviderRegistry,
-  taint: ClassificationLevel,
-) {
-  const provider = registry.getSystemOne?.(taint);
-  if (!provider || !registry.getForClassification(taint)) return;
-  const pinned = registry.getClassificationOverride?.(taint);
-  if (
-    registry.requireExactClassification &&
-    (pinned?.name !== provider.name || pinned.model !== provider.model)
-  ) return;
-  if (pinned && pinned.name !== provider.name) return;
-  if (taint !== "PUBLIC" && !pinned && !provider.allowedClassifications?.includes(taint)) return;
-  return provider;
 }

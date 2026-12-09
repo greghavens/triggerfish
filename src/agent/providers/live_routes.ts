@@ -162,12 +162,6 @@ export function enableLiveProviderRoutes(
         modelRouteIdentity: identities.join(""),
         getDefault: () => defaultProvider,
         getForClassification: (level) => routes.get(level),
-        getSystemOne(level) {
-          const provider = registry.getSystemOne?.(level);
-          if (level && classes.includes(level) &&
-            this.getClassificationOverride?.(level)?.name !== provider?.name) return;
-          return provider;
-        },
         getClassificationOverride(level) {
           if (classes.includes(level)) {
             // The model turn stays pinned. A new transfer of image bytes must

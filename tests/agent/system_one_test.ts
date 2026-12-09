@@ -1,8 +1,15 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { resolveSystemOne } from "../../src/agent/providers/system_one.ts";
+import { authorizedSystemOne } from "../../src/agent/dispatch/system_one.ts";
 import {
-  resolveSystemOne,
-  sessionSystemOne,
-} from "../../src/agent/providers/system_one.ts";
+  type ChannelId,
+  createSession,
+  type UserId,
+} from "../../src/core/types/session.ts";
+import { enableLiveProviderRoutes } from "../../src/agent/providers/live_routes.ts";
+import { join } from "@std/path";
+import { createPolicyEngine } from "../../src/core/policy/engine.ts";
+import { createHookRunner } from "../../src/core/policy/hooks/hooks.ts";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { loadProvidersFromConfig } from "../../src/agent/providers/config.ts";
 import { pruneToolHistory } from "../../src/agent/compactor/system_one_compaction.ts";
@@ -22,27 +29,21 @@ Deno.test("Gateway automatically selects ARC decisions, preserves snapshots and 
   const registry = createProviderRegistry();
   loadProvidersFromConfig(models, registry);
   const live = registry.snapshotForTurn!();
-  assertEquals(sessionSystemOne(live, "PUBLIC")?.model, "arc-decisions-0.1");
-  for (const level of ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const) {
-    assertEquals(sessionSystemOne(live, level), undefined);
+  assertEquals(live.getSystemOne?.()?.model, "arc-decisions-0.1");
+  const chat = { ...live.getDefault()!, name: "local", model: "local-chat" };
+  const hookRunner = createHookRunner(createPolicyEngine());
+  for (const taint of ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const) {
+    const session = createSession({ userId: "owner" as UserId, channelId: "cli" as ChannelId });
+    const classifiedSession = { ...session, taint };
+    const ask = (registry: typeof live) => authorizedSystemOne(
+      { providerRegistry: registry, hookRunner }, classifiedSession,
+      new AbortController().signal, () => true,
+    );
+    assertEquals(typeof ask(live), "function");
+    live.registerClassificationOverride(taint, chat);
+    assertEquals(live.getForClassification(taint), chat);
+    assertEquals(typeof ask({ ...live, requireExactClassification: true }), "function");
   }
-  const granted = createProviderRegistry();
-  loadProvidersFromConfig({ ...models, system_one: { provider: "triggerfish", allowed_classifications: ["INTERNAL"] } }, granted);
-  assertEquals(sessionSystemOne(granted, "INTERNAL")?.name, "triggerfish");
-  assertEquals(sessionSystemOne(granted, "CONFIDENTIAL"), undefined);
-  live.registerClassificationOverride("CONFIDENTIAL", live.getDefault()!);
-  assertEquals(sessionSystemOne(live, "CONFIDENTIAL")?.name, "triggerfish");
-  assertEquals(
-    sessionSystemOne({ ...live, requireExactClassification: true }, "PUBLIC"),
-    undefined,
-  );
-  live.registerClassificationOverride("PUBLIC", live.getDefault()!);
-  assertEquals(sessionSystemOne(live, "PUBLIC")?.name, "triggerfish");
-  live.registerClassificationOverride("RESTRICTED", {
-    ...live.getDefault()!,
-    name: "local",
-  });
-  assertEquals(sessionSystemOne(live, "RESTRICTED"), undefined);
   assertEquals(
     resolveSystemOne({
       ...models,
@@ -58,6 +59,42 @@ Deno.test("Gateway automatically selects ARC decisions, preserves snapshots and 
     resolveSystemOne({ ...models, primary: { provider: "local" } }),
     undefined,
   );
+});
+
+Deno.test("live chat model assignments preserve the configured System One decision route", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const data = join(dir, "data");
+    await Deno.mkdir(data, { mode: 0o700 });
+    await Deno.writeTextFile(join(data, "model-routes.json"), JSON.stringify({
+      RESTRICTED: { provider: "local", model: "local-chat" },
+    }), { mode: 0o600 });
+    const registry = createProviderRegistry();
+    loadProvidersFromConfig(models, registry);
+    registry.register({ ...registry.getDefault()!, name: "local", model: "local-chat" });
+    let decisions = 0;
+    registry.setSystemOne!({
+      name: "decisions",
+      model: "decision-model",
+      ask() {
+        decisions++;
+        return Promise.resolve({ answers: { match: { type: "noul", noul: 1 } } });
+      },
+    });
+    const live = enableLiveProviderRoutes(registry, dir, { RESTRICTED: ["local"] })
+      .snapshotForTurn!();
+    assertEquals(live.getForClassification("RESTRICTED")?.model, "local-chat");
+    const session = createSession({ userId: "owner" as UserId, channelId: "cli" as ChannelId });
+    const ask = authorizedSystemOne({
+      providerRegistry: live,
+      hookRunner: createHookRunner(createPolicyEngine()),
+    }, { ...session, taint: "RESTRICTED" }, new AbortController().signal, () => true);
+    if (!ask) throw new Error("Expected the configured decision model");
+    await ask("fixture", { match: { type: "noul", instructions: "Match?" } });
+    assertEquals(decisions, 1);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("gateway client sends at most 16 questions per authenticated call and merges answers", async () => {
@@ -321,7 +358,6 @@ Deno.test("browser decisions replace both chat planning and chat wrap-up at INTE
   registry.setDefault("chat");
   registry.setSystemOne!({
     name: "decisions",
-    allowedClassifications: ["INTERNAL"],
     model: "test",
     ask(_state, qs) {
       decisions++;
