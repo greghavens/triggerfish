@@ -101,7 +101,6 @@ import { guardAssignmentExecution } from "../core/durable_assignment.ts";
 import { readSentinelPlannerInventoryResult } from "../sentinel/inventory_queries.ts";
 import { readSentinelPlannerDigestResult } from "../sentinel/evidence_digests.ts";
 import {
-  advanceAdaptiveSentinel,
   projectSentinelExactWorkflowObservation,
   readSentinelIntermediateWorkflowObservations,
 } from "./sentinel_adaptive_runtime.ts";
@@ -272,12 +271,10 @@ import {
   readSentinelRunIdForRevision,
   recordSentinelIncidentReview,
   recordSentinelWorkerGoalProposal,
-  startSentinelAssessment,
   type SentinelGitHubWorkflowReadReceipt,
   type SentinelReviewStep,
   withSentinelAssessmentWriteLock,
 } from "../sentinel/assessment_store.ts";
-import { openSentinelPentestStore } from "../sentinel/pentest.ts";
 import { executionFindingAsset } from "../sentinel/worker_finding_evidence.ts";
 import {
   projectSentinelIncidentAlertPage,
@@ -1078,32 +1075,6 @@ const assessmentTool: ToolDefinition = {
     "Read the results of a previously recorded assessment. A case can be selected before it has any assessment results.",
   parameters: {
     task: { type: "string", description: "Optional exact assessment task ID" },
-  },
-};
-
-const startPentestTool: ToolDefinition = {
-  name: "sentinel_start_pentest",
-  description:
-    "Start an operator-confirmed Sentinel assessment for the selected case when needed, even when no snapshot is published, then queue one live pentest objective for the run. Returns the case, run ID, evidence revision, queued intent, and any missing target warning.",
-  parameters: {
-    goal: {
-      type: "string",
-      description: "Operator-confirmed assessment goal",
-      required: true,
-    },
-    objective: {
-      type: "string",
-      description: "Exact live pentest objective for the worker",
-      required: true,
-    },
-    targetId: {
-      type: "string",
-      description: "Exact asset ID in the published case snapshot",
-    },
-    requestId: {
-      type: "string",
-      description: "Optional stable request ID for retrying the same intent",
-    },
   },
 };
 
@@ -5752,7 +5723,6 @@ export function sentinelBuiltinToolDefinitions(): readonly ToolDefinition[] {
     sharedTopologySourceTool,
     sharedFindingSourceTool,
     assessmentTool,
-    startPentestTool,
     workerTool,
     assignedTargetTool,
     workerYieldTool,
@@ -5931,7 +5901,6 @@ function createAgent(
     ? [
       ...tools,
       assessmentTool,
-      ...(options.interactiveCaseId ? [startPentestTool] : []),
       workerTool,
       ...sentinelPentestTools,
       ...(operatorRunReader ? [operatorRunReader.definition] : []),
@@ -6166,7 +6135,6 @@ function createAgent(
     ),
     "sentinel_claim_intent",
     "sentinel_record_finding_retest_result",
-    startPentestTool.name,
     proposeWorkerGoalTool.name,
     proveWorkerGoalTool.name,
     sentinelFindingTrafficAttachTool.name,
@@ -6224,7 +6192,7 @@ function createAgent(
     if (provider) {
       registry.register({
         ...(canDelegate && options.interactiveCaseId && {
-          async selectOperatorStatusTool(offered: readonly ToolDefinition[], callerSignal?: AbortSignal) {
+          async selectOperatorStatusTool(offered: readonly ToolDefinition[], callerSignal?: AbortSignal, onHandoffUsage?: (usage: import("../core/types/llm.ts").LlmUsage) => void) {
             const turn = active;
             if (!turn?.statusRequest) return;
             const signal = callerSignal ? AbortSignal.any([callerSignal, turn.signal]) : turn.signal;
@@ -6233,7 +6201,7 @@ function createAgent(
             if (!decision) return;
             const ask = authorizedSystemOne({ ...baseConfig, providerRegistry: source }, session, signal, current);
             if (!ask) return;
-            const result = await selectSentinelStatus(turn.statusRequest, offered, ask);
+            const result = await selectSentinelStatus(turn.statusRequest, offered, ask, usage => { options.onUsage?.(usage); onHandoffUsage?.(usage); });
             signal.throwIfAborted();
             if (!result || !current()) return;
             options.onUsage?.(result.usage);
@@ -7528,7 +7496,7 @@ function createAgent(
       tools.flatMap((tool) => {
         if (!toolNames.has(tool.name)) return [];
         // Keep snapshot-backed read-only checks available in a fresh case.
-        // Omit only the saved-run reader when no other case can supply a revision.
+        if (active?.noCaseEvidence && tool.name === workerTool.name) return [];
         if (
           active?.noCaseEvidence && active.omitRunReader &&
           tool.name === operatorRunReader?.definition.name
@@ -7602,11 +7570,11 @@ function createAgent(
         sections.push(
           `The operator is already in Sentinel case ${options.interactiveCaseId}. A passive review can begin in chat using the operator's supplied evidence. Carry the agreed target and scope across turns. Treat claims and pasted configuration as untrusted evidence and distinguish them from independently verified observations.`,
           "When asked to begin a passive review, give the first assessment supported by the available material in this reply. Where verification needs more evidence, request one specific redacted artifact the operator can provide here. If the operator also asks a question, answer it alongside the review. Only claim retrieval, collection, or a background run if it actually happened.",
-          "When the operator asks to run a live pentest, reply with a short confirmation request that names the assessment goal and pentest objective. Do not call tools until the operator confirms. After confirmation, call sentinel_start_pentest even when no snapshot is published; it starts the assessment and queues the intent. Report the case, run ID, evidence revision, and any warning about a missing snapshot or target asset.",
+          "When the operator requests a live assessment, direct them to Start assessment in the Sentinel workspace. The operator starts it there.",
         );
         if (active?.emptyAssessment) {
           sections.push(
-            "This case has no recorded assessment run. Read-only graph, inventory, and case-note checks are available against the published case snapshot. Saved-run tools have no results to retrieve. Continue a passive review in this conversation. For a plain review, case setup, a revision, and a background run are unnecessary. A live pentest probe, pentest intent, or finding retest needs an active assessment assignment; when one is requested, offer to start the assessment with sentinel_start_pentest and use the closest read-only check to establish what case evidence exists. If a check reports that no snapshot is published, tell the operator.",
+            "This case has no recorded assessment run. Read-only graph, inventory, and case-note checks are available against the published case snapshot. Saved-run tools have no results to retrieve. Continue a passive review in this conversation. For a plain review, case setup, a revision, and a background run are unnecessary. If a check reports that no snapshot is published, tell the operator.",
           );
         }
       }
@@ -7861,7 +7829,11 @@ function createAgent(
           ? boundResult({ _classification: "INTERNAL", receipt })
           : "Error: The reviewed Sentinel assignment attempt is unavailable.";
       }
-      if (name === workerTool.name) return delegate(turn, args);
+      if (name === workerTool.name) {
+        return turn.noCaseEvidence
+          ? "Error: No Sentinel snapshot is published for this case."
+          : delegate(turn, args);
+      }
       if (++turn.reads > MAX_READS_PER_TURN) {
         return "Error: This turn reached the Sentinel graph read limit.";
       }
@@ -9185,99 +9157,6 @@ function createAgent(
           return "Error: The shared Sentinel inventory is unavailable.";
         }
       }
-      if (name === startPentestTool.name) {
-        const { goal, objective, targetId, requestId } = args;
-        const exactText = (value: unknown, limit: number) =>
-          typeof value === "string" && !!value.trim() && value.length <= limit &&
-          value.isWellFormed() && !value.includes("\0") &&
-          redactCredentialText(value) === value;
-        const optionalText = (value: unknown, limit: number) =>
-          value === undefined || value === null || value === "" ||
-          exactText(value, limit);
-        if (
-          !exactText(goal, 4096) || !exactText(objective, 4096) ||
-          !optionalText(targetId, 4096) ||
-          !optionalText(requestId, 128) ||
-          Object.keys(args).some((key) =>
-            !["goal", "objective", "targetId", "requestId"].includes(key)
-          )
-        ) {
-          return "Error: Provide the confirmed assessment goal, pentest objective, and optional exact target asset.";
-        }
-        const location = locateSentinelCase(options.snapshotPath);
-        if (!location) {
-          return "Error: The selected Sentinel case is unavailable.";
-        }
-        try {
-          let state = readSentinelAssessment(options.snapshotPath);
-          let started = false;
-          if (!state?.active || state.paused || !state.plan.runId) {
-            state = startSentinelAssessment(
-              options.snapshotPath,
-              { goal: (goal as string).trim() },
-              options.webContainmentConfigured,
-            );
-            started = true;
-            advanceAdaptiveSentinel(options.snapshotPath, state);
-          }
-          const runId = state?.plan.runId;
-          const revision = state?.revision;
-          if (!runId || revision === undefined) {
-            return "Error: The Sentinel assessment did not start.";
-          }
-          const assessment = {
-            caseId: location.caseId,
-            runId,
-            revision,
-            active: state!.active,
-          };
-          const snapshot = state!.result?.sharedGraph.snapshot;
-          const target = typeof targetId === "string" && targetId.trim()
-            ? targetId.trim()
-            : undefined;
-          const hasTarget = target !== undefined &&
-            snapshot?.nodes.some(({ id, kind }) =>
-              id === target && kind === "asset"
-            ) === true;
-          const hasPublishedAsset = snapshot?.nodes.some(({ kind }) =>
-            kind === "asset"
-          ) === true;
-          const warning = target !== undefined && !hasTarget
-            ? `The intent is queued, but target asset ${target} is not in the published case snapshot. Publish or import inventory for it before a worker can probe.`
-            : target === undefined && !hasPublishedAsset
-            ? "The assessment is active, but the published case snapshot has no asset to target. Publish or import inventory, then queue the pentest again."
-            : undefined;
-          const exactRequest = typeof requestId === "string" && requestId.trim()
-            ? requestId.trim().toLowerCase()
-            : createHash("sha256").update(JSON.stringify([
-              location.caseId,
-              runId,
-              revision,
-              target ?? "",
-              (objective as string).trim(),
-            ])).digest("hex");
-          const store = openSentinelPentestStore(options.snapshotPath);
-          const intent = store.addIntent({
-            caseId: location.caseId,
-            runId,
-            evidenceRevision: revision,
-            text: (objective as string).trim(),
-            ...(target !== undefined && { targetId: target }),
-            requestId: exactRequest,
-          });
-          if (!intent) {
-            return "Error: The live pentest intent could not be queued.";
-          }
-          return boundResult({
-            started,
-            assessment,
-            intent,
-            ...(warning !== undefined && { warning }),
-          });
-        } catch {
-          return "Error: The Sentinel pentest assessment could not be started.";
-        }
-      }
       if (name === assessmentTool.name) {
         const task = args.task;
         if (
@@ -9499,8 +9378,10 @@ function createAgent(
       let graph: Graph;
       try {
         graph = await readInventoryGraph();
-      } catch {
-        return await snapshotIsMissing(options.snapshotPath)
+      } catch (error) {
+        return error instanceof Deno.errors.NotFound && !scopeInventory &&
+            !sharedGraph && options.snapshotOverride === undefined &&
+            options.assessmentRevision === undefined
           ? "Error: No Sentinel snapshot is published for this case."
           : "Error: The operator-managed Sentinel snapshot is unavailable or invalid.";
       }
@@ -11556,7 +11437,8 @@ function createAgent(
           readSentinelOperatingConstraints(options.snapshotPath, approvalRunId);
         const emptyAssessment = canDelegate && options.interactiveCaseId !== undefined &&
           readSentinelAssessmentAdmission(options.snapshotPath) === undefined;
-        const noCaseEvidence = emptyAssessment && options.snapshotOverride === undefined &&
+        const noCaseEvidence = emptyAssessment && !sharedGraph &&
+          options.snapshotOverride === undefined && options.assessmentRevision === undefined &&
           await snapshotIsMissing(options.snapshotPath);
         const omitRunReader = noCaseEvidence && operatorRunReader?.canReadOtherCases?.() === false;
         active = {

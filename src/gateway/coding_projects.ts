@@ -1,8 +1,9 @@
 import type { StorageProvider } from "../core/storage/provider.ts";
 import { createMessageStore } from "../core/conversation/mod.ts";
-import { handleProjectTranscript } from "./project_transcripts.ts";
+import { handleProjectTranscript, publishedProjectSession, recoverProjectTranscripts } from "./project_transcripts.ts";
 import {
   applyProjectEdits,
+  listProjectSnapshots,
   projectChangeJournal,
   restoreProjectSnapshot,
 } from "./project_snapshots.ts";
@@ -63,9 +64,14 @@ async function runGit(args: string[], cwd: string, signal?: AbortSignal) {
       ...args,
     ],
     cwd,
+    clearEnv: true,
     env: {
+      ...Object.fromEntries(["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG"].flatMap(key => {
+        const value = Deno.env.get(key);
+        return value ? [[key, value]] : [];
+      })),
       GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_GLOBAL: Deno.build.os === "windows" ? "NUL" : "/dev/null",
       GIT_TERMINAL_PROMPT: "0",
     },
     stdout: "piped",
@@ -102,6 +108,7 @@ export function createCodingProjects(
     >;
   }>();
   const messages = createMessageStore(storage);
+  void recoverProjectTranscripts(storage, messages);
 
   async function execute(
     input: unknown,
@@ -307,21 +314,7 @@ export function createCodingProjects(
         classificationDir,
       );
       if (request.action === "snapshots") {
-        const snapshots: string[] = [];
-        try {
-          if (await Deno.realPath(snapshotDir) !== snapshotDir) {
-            throw new Error("Invalid snapshot directory.");
-          }
-          for await (const item of Deno.readDir(snapshotDir)) {
-            const id = item.name.slice(0, -5);
-            if (item.isFile && item.name.endsWith(".json") && uuid.test(id)) {
-              snapshots.push(id);
-            }
-            if (snapshots.length >= 100) break;
-          }
-        } catch (error) {
-          if (!(error instanceof Deno.errors.NotFound)) throw error;
-        }
+        const snapshots = (await listProjectSnapshots(snapshotDir)).slice(0, 100);
         checked();
         send({
           type: "coding_result",
@@ -609,7 +602,7 @@ export function createCodingProjects(
       const channel = channelPrefix + session;
       if (
         request.session !== undefined &&
-        !await storage.get("session-id:" + channel)
+        !await publishedProjectSession(storage, "session-id:" + channel)
       ) {
         throw new Error("The coding session was not found.");
       }
@@ -695,6 +688,7 @@ export function createCodingProjects(
       checked();
       send({ type: "coding_started", project, session });
       let snapshot: string | undefined;
+      let snapshotFailed = false;
       const guidance: string[] = [];
       if (endpoint) turns.set(endpoint, { key, session, guidance });
       const started = performance.now();
@@ -708,7 +702,11 @@ export function createCodingProjects(
           ...(phase !== "before_tool" && { instructions: guidance.splice(0) }),
         }),
       }).finally(async () => {
-        snapshot = await journal?.save();
+        try {
+          snapshot = await journal?.save();
+        } catch {
+          snapshotFailed = true;
+        }
       });
       checked();
       if (!result.ok) throw new Error(result.error);
@@ -736,7 +734,9 @@ export function createCodingProjects(
         snapshot,
         usage,
         elapsedMs,
-        text: result.value.response,
+        text: snapshotFailed
+          ? result.value.response + "\n\nThe turn completed, but its undo snapshot could not be saved. Applied edits remain in the checkout."
+          : result.value.response,
       });
     } catch {
       if (current() && !signal?.aborted) {

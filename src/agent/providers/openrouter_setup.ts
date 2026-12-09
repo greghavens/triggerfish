@@ -1,3 +1,4 @@
+import { listGatewayModels } from "./gateway_inventory.ts";
 import { validModelId } from "../../core/model_connection_config.ts";
 
 const origin = "https://openrouter.ai";
@@ -19,32 +20,7 @@ export async function listOpenRouterSetupModels(
   key: string,
   signal: AbortSignal,
 ) {
-  const response = await fetch(api + "/models/user", {
-    headers: { authorization: "Bearer " + key },
-    redirect: "error",
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-  });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(
-      "OpenRouter could not list the models available to this account.",
-    );
-  }
-  const { data } = await response.json();
-  if (!Array.isArray(data)) {
-    throw new Error("OpenRouter returned an invalid model catalog.");
-  }
-  return data.flatMap((entry) => {
-    if (
-      !validModelId(entry?.id) ||
-      (Array.isArray(entry.architecture?.output_modalities) &&
-        !entry.architecture.output_modalities.includes("text"))
-    ) return [];
-    return [{
-      id: entry.id,
-      label: validModelId(entry.name) ? entry.name : entry.id,
-    }];
-  }).slice(0, 1500);
+  return await listGatewayModels(new URL(api + "/models/user"), key, signal);
 }
 
 /** Exchange a short-lived, single-use loopback authorization code for an API key. */

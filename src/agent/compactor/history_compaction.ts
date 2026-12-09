@@ -2,8 +2,10 @@ import {
   pruneToolHistory,
   selectCheckpointText,
 } from "./system_one_compaction.ts";
-import { sessionSystemOne } from "../providers/system_one.ts";
-import type { AskSystemOne } from "../../core/types/system_one.ts";
+import { authorizedSystemOne } from "../dispatch/system_one.ts";
+import type { OrchestratorConfig } from "../orchestrator/orchestrator_types.ts";
+import type { LlmMessage } from "../../core/types/llm.ts";
+import type { SessionState } from "../../core/types/session.ts";
 /**
  * Session history compaction strategies.
  *
@@ -22,6 +24,39 @@ import type { HistoryEntry } from "../orchestrator/orchestrator_types.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 
 const log = createLogger("agent.compactor.history-compaction");
+
+export function compactionPolicy(
+  config: Pick<
+    OrchestratorConfig,
+    "providerRegistry" | "hookRunner" | "getSessionTaint"
+  >,
+  session: SessionState,
+  signal: AbortSignal,
+  current: () => boolean,
+) {
+  const available = () =>
+    !signal.aborted && current() &&
+    (config.getSessionTaint?.() ?? session.taint) === session.taint;
+  return {
+    ask: authorizedSystemOne(config, session, signal, available),
+    async maySummarize(provider: LlmProvider, messages: readonly LlmMessage[]) {
+      if (!available()) return false;
+      const destination = {
+        operation: "compact_history",
+        destination: provider.name,
+        model: provider.model,
+        target_classification: session.taint,
+      };
+      const verdict = await config.hookRunner.evaluateHook("PRE_OUTPUT", {
+        session,
+        input: { ...destination, content: JSON.stringify(messages) },
+        auditInput: destination,
+      });
+      return verdict.allowed && verdict.action === "ALLOW" && available();
+    },
+    available,
+  };
+}
 
 /** Compact history using sliding-window strategy (no LLM). */
 function compactHistoryWithSlidingWindow(
@@ -94,6 +129,7 @@ export async function compactSessionHistory(
   compactor: Compactor,
   taint: ClassificationLevel,
   signal?: AbortSignal,
+  policy?: ReturnType<typeof compactionPolicy>,
 ): Promise<CompactResult> {
   const history = histories.get(sessionId as string) ?? [];
   if (history.length === 0) return EMPTY_COMPACT_RESULT;
@@ -108,11 +144,44 @@ export async function compactSessionHistory(
       ? providerRegistry.getPublicCompactionModel?.()
       : undefined;
   const provider = utility ?? ordinary;
-  const systemOne = sessionSystemOne(providerRegistry, taint);
-  if (systemOne && history.length > 2) {
+  // A manual checkpoint may summarize a text prefix only. Retain mixed-media turns and
+  // all following exchanges together so a later turn can still use the original bytes.
+  const firstMedia = history.findIndex((entry) =>
+    typeof entry.content !== "string" &&
+    entry.content.some((block) => block.type !== "text")
+  );
+  if (firstMedia >= 0) {
     const prior = [...history];
-    const ask: AskSystemOne = (state, questions) =>
-      systemOne.ask(state, questions, signal, sessionId);
+    const prefix = prior.slice(0, firstMedia);
+    if (
+      prefix.length > 2 &&
+      !prefix.some((entry) => entry.tool_calls?.length || entry.tool_call_id)
+    ) {
+      await compactSessionHistory(
+        sessionId,
+        new Map([[sessionId, prefix]]),
+        providerRegistry,
+        compactor,
+        taint,
+        signal,
+        policy,
+      );
+      if (
+        prior.length !== history.length ||
+        prior.some((entry, i) => entry !== history[i])
+      ) throw Error("History changed during compaction");
+      history.splice(0, firstMedia, ...prefix);
+    }
+    return {
+      messagesBefore,
+      messagesAfter: history.length,
+      tokensBefore,
+      tokensAfter: estimateHistoryTokens(history),
+    };
+  }
+  const ask = policy?.ask;
+  if (ask && history.length > 2) {
+    const prior = [...history];
     let compacted: readonly HistoryEntry[] | undefined;
     try {
       if (history.some((entry) => entry.tool_calls?.length)) {
@@ -126,7 +195,10 @@ export async function compactSessionHistory(
       log.debug("System One compaction unavailable");
     }
     signal?.throwIfAborted();
-    if (prior.length !== history.length || prior.some((entry, i) => history[i] !== entry)) {
+    if (
+      prior.length !== history.length ||
+      prior.some((entry, i) => history[i] !== entry)
+    ) {
       throw new Error("History changed during compaction");
     }
     if (compacted && estimateHistoryTokens(compacted) < tokensBefore) {
@@ -140,7 +212,7 @@ export async function compactSessionHistory(
     }
   }
 
-  if (!provider) {
+  if (!provider || !policy) {
     log.debug(
       "No classification-specific provider found, falling back to sliding-window compaction",
       {
@@ -169,12 +241,36 @@ export async function compactSessionHistory(
     utility && ordinary ? ordinary : provider,
     100_000,
   );
-  return await compactHistoryWithSummarization(
-    history,
-    compactor,
-    provider,
-    messagesBefore,
-    tokensBefore,
-    signal,
-  );
+  const denied = new Error("Compaction delivery denied");
+  const guarded = {
+    ...provider,
+    async complete(
+      messages: readonly LlmMessage[],
+      tools: readonly unknown[],
+      options: Record<string, unknown>,
+    ) {
+      if (!await policy.maySummarize(provider, messages)) throw denied;
+      const reply = await provider.complete(messages, tools, options);
+      if (!policy.available()) throw denied;
+      return reply;
+    },
+  };
+  try {
+    return await compactHistoryWithSummarization(
+      history,
+      compactor,
+      guarded,
+      messagesBefore,
+      tokensBefore,
+      signal,
+    );
+  } catch (error) {
+    if (error !== denied) throw error;
+    return {
+      messagesBefore,
+      messagesAfter: history.length,
+      tokensBefore,
+      tokensAfter: estimateHistoryTokens(history),
+    };
+  }
 }

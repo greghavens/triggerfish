@@ -31,7 +31,6 @@
 
     async function meshBuffer() {
       if (!reference) {
-        loaded();
         return meshBytes(inlineData ?? "").buffer;
       }
       const key = tidepoolSessionKey();
@@ -51,7 +50,7 @@
       dispose = showMesh(canvas, buffer, controller.signal,
         () => {
           status = "ready";
-          if (reference) loaded();
+          loaded();
         },
         () => { status = "unavailable"; }, { format: meshType }).dispose;
     }).catch(() => {

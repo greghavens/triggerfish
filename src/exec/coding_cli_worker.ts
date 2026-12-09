@@ -37,17 +37,15 @@ const cliHostVariables = [
   "XDG_CACHE_HOME",
   "XDG_RUNTIME_DIR",
   "DBUS_SESSION_BUS_ADDRESS",
+  "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
+  "https_proxy", "http_proxy", "all_proxy", "no_proxy",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE",
+  "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
 ];
 
 const cliAccountVariables = {
-  "claude-code": [
-    "CLAUDE_CONFIG_DIR",
-    "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-  ],
-  "codex-cli": ["CODEX_HOME", "OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"],
+  "claude-code": ["CLAUDE_CONFIG_DIR"],
+  "codex-cli": ["CODEX_HOME"],
   opencode: ["OPENCODE_DISABLE_FREE_MODELS"],
 } satisfies Record<CodingCliSelection["agent"], readonly string[]>;
 
@@ -154,24 +152,68 @@ function openCodeText(stdout: string): string {
   return text.join("\n");
 }
 
-async function readAnswer(child: Deno.ChildProcess): Promise<string> {
+async function readAnswer(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
   const text: string[] = [];
   let bytes = 0;
-  for await (const chunk of child.stdout) {
+  while (true) {
+    const { value: chunk, done } = await reader.read();
+    if (done) break;
     bytes += chunk.byteLength;
-    if (bytes > maxAnswerBytes) {
-      try {
-        child.kill();
-      } catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) throw error;
-      }
-      throw new Error("Coding CLI answer exceeded its size limit");
-    }
+    if (bytes > maxAnswerBytes) throw new Error("Coding CLI answer exceeded its size limit");
     text.push(decoder.decode(chunk, { stream: true }));
   }
   text.push(decoder.decode());
   return text.join("");
+}
+
+async function runCommand(
+  executable: string, args: string[], dir: string, env: Record<string, string>,
+  signal: AbortSignal, input = "",
+) {
+  signal.throwIfAborted();
+  const child = new Deno.Command(executable, {
+    args, cwd: dir, env, clearEnv: true, detached: Deno.build.os !== "windows",
+    stdin: "piped", stdout: "piped", stderr: "null",
+  }).spawn();
+  const writer = child.stdin.getWriter();
+  const reader = child.stdout.getReader();
+  const interrupted = Promise.withResolvers<never>();
+  const onAbort = () => interrupted.reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  const status = child.status;
+  try {
+    if (signal.aborted) onAbort();
+    const [, stdout, output] = await Promise.race([
+      Promise.all([
+        writer.write(new TextEncoder().encode(input)).then(() => writer.close())
+          .catch((err) => { if (!(err instanceof Deno.errors.BrokenPipe)) throw err; }),
+        readAnswer(reader),
+        status,
+      ]),
+      interrupted.promise,
+    ]);
+    return { stdout, output };
+  } catch (error) {
+    // Stop the process group even if the CLI has exited and a child still
+    // holds a pipe. Bound reaping before removing the temporary workspace.
+    try {
+      Deno.kill(Deno.build.os === "windows" ? child.pid : -child.pid, "SIGKILL");
+    } catch (err) {
+      if (!(err instanceof Deno.errors.NotFound)) log.warn("Could not stop the coding CLI", { err });
+    }
+    void reader.cancel().catch(() => {});
+    void writer.abort().catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([status, new Promise<void>((resolve) => { timer = setTimeout(resolve, 2000); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+    throw error;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 async function prepareOpenCode(
@@ -180,20 +222,10 @@ async function prepareOpenCode(
   env: Record<string, string>,
 ) {
   await Deno.writeTextFile(`${dir}/opencode.json`, openCodePolicy);
-  const version = await new Deno.Command("opencode", {
-    args: ["--version"],
-    cwd: dir,
-    clearEnv: true,
-    env,
-    signal,
-    stdout: "piped",
-    stderr: "null",
-  }).output();
+  const { stdout, output } = await runCommand("opencode", ["--version"], dir, env, signal);
   signal.throwIfAborted();
-  const match = /^(?:opencode v)?2\.(\d+)\.(\d+)/.exec(
-    new TextDecoder().decode(version.stdout).trim(),
-  );
-  return version.success && !!match &&
+  const match = /^(?:opencode v)?2\.(\d+)\.(\d+)/.exec(stdout.trim());
+  return output.success && !!match &&
     (Number(match[1]) > 2 || (Number(match[1]) === 2 && Number(match[2]) >= 3));
 }
 
@@ -227,25 +259,7 @@ export async function runCodingCliWorker(
     if (!selection.isCurrent() || signal.aborted) {
       return "Error: The coding assignment is no longer authorized.";
     }
-    const child = new Deno.Command(executable, {
-      args: spec.args,
-      clearEnv: true,
-      env,
-      cwd: dir,
-      signal,
-      stdin: "piped",
-      stdout: "piped",
-      stderr: "null",
-    }).spawn();
-    const writer = child.stdin.getWriter();
-    const [, stdout, output] = await Promise.all([
-      writer.write(new TextEncoder().encode(task)).then(() => writer.close())
-        .catch((err) => {
-          if (!(err instanceof Deno.errors.BrokenPipe)) throw err;
-        }),
-      readAnswer(child),
-      child.status,
-    ]);
+    const { stdout, output } = await runCommand(executable, spec.args, dir, env, signal, task);
     if (!selection.isCurrent() || parentSignal?.aborted) {
       return "Error: The coding assignment is no longer authorized.";
     }

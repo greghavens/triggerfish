@@ -28,6 +28,7 @@ export async function selectSentinelStatus(
   request: string,
   offered: readonly ToolDefinition[],
   ask: AskSystemOne,
+  onHandoffUsage?: (usage: import("../core/types/llm.ts").LlmUsage) => void,
 ) {
   const candidates = offered.filter((tool) =>
     statusTools.has(tool.name) &&
@@ -50,10 +51,17 @@ export async function selectSentinelStatus(
     },
   }).catch(() => undefined);
   const answer = result?.answers.status;
+  const usage = {
+    inputTokens: result?.usage?.input_tokens ?? 0,
+    outputTokens: result?.usage?.output_tokens ?? 0,
+  };
   if (
     !answer || answer.type !== "choice" || !(answer.confidence >= 0.7) ||
     !candidates.some((tool) => tool.name === answer.choice)
-  ) return;
+  ) {
+    if (result?.usage) onHandoffUsage?.(usage);
+    return;
+  }
   return {
     content: "",
     finishReason: "tool_calls",
@@ -62,9 +70,6 @@ export async function selectSentinelStatus(
       id: crypto.randomUUID(),
       function: { name: answer.choice, arguments: "{}" },
     }],
-    usage: {
-      inputTokens: result?.usage?.input_tokens ?? 0,
-      outputTokens: result?.usage?.output_tokens ?? 0,
-    },
+    usage,
   };
 }

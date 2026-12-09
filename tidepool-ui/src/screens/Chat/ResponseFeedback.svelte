@@ -4,76 +4,69 @@
 
   type ResponseVote = "up" | "down";
 
-  let { chatId, messageId, feedbackId }: {
-    chatId: string; messageId: string; feedbackId: string;
+  let { chatId, messageId, feedbackId, sequence }: {
+    chatId: string; messageId: string; feedbackId: string; sequence?: number;
   } = $props();
 
-  const storageKey = $derived("triggerfish.response-feedback." + feedbackId);
   let vote = $state<ResponseVote>();
   let pending = $state(false);
+  let unavailable = $state(false);
   let status = $state("");
   let failed = $state(false);
+  let requestId: string | undefined;
+  let timeout: ReturnType<typeof setTimeout>;
+
+  function request(action: "response_feedback" | "response_feedback_status", next?: ResponseVote) {
+    clearTimeout(timeout);
+    requestId = crypto.randomUUID();
+    pending = true;
+    failed = false;
+    status = "";
+    send({ topic: "chats", action, chatId, messageId, sequence, requestId, ...(next && { vote: next }) });
+    timeout = setTimeout(() => {
+      pending = false;
+      requestId = undefined;
+      if (next && isConnected()) return request("response_feedback_status");
+      failed = true;
+      status = "Could not confirm feedback. Try again.";
+    }, 10000);
+  }
 
   $effect(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      vote = saved === "up" || saved === "down" ? saved : undefined;
-    } catch {
-      vote = undefined;
+    const chat = chatId, message = messageId, feedback = feedbackId;
+    vote = undefined;
+    unavailable = false;
+    pending = false;
+    status = "";
+    if (!isConnected()) return;
+    function receive(event: Record<string, unknown>) {
+      const own = !!requestId && event.requestId === requestId;
+      const broadcast = event.type === "response_feedback_saved" && event.chatId === chat &&
+        event.messageId === message && event.feedbackId === feedback;
+      if (!own && !broadcast) return;
+      if (own) { clearTimeout(timeout); pending = false; requestId = undefined; }
+      if (event.type === "response_feedback_error") {
+        unavailable = event.permanent === true;
+        failed = true;
+        status = unavailable ? "Feedback is unavailable for this response." : "Could not save feedback. Try again.";
+      } else if (event.feedbackId === feedback) {
+        vote = event.vote === "up" || event.vote === "down" ? event.vote : undefined;
+        failed = false;
+        status = vote ? "Feedback saved" : "";
+      }
     }
-  });
-
-  let cleanup: (() => void) | undefined;
-  let resetStatus: ReturnType<typeof setTimeout>;
-  $effect(() => () => {
-    cleanup?.();
-    clearTimeout(resetStatus);
+    onTopic("chats", receive);
+    request("response_feedback_status");
+    return () => { offTopic("chats", receive); clearTimeout(timeout); requestId = undefined; };
   });
 
   function submit(next: ResponseVote) {
-    if (pending || !isConnected() || vote === next) return;
-    const requestId = crypto.randomUUID();
-    pending = true;
-    clearTimeout(resetStatus);
-    status = "";
-    failed = false;
-    const timeout = setTimeout(() => finish(false), 10000);
-    function dispose() {
-      clearTimeout(timeout);
-      offTopic("chats", receive);
-      offTopic("shell", disconnect);
-    }
-    cleanup = dispose;
-    function finish(saved: boolean) {
-      dispose();
-      cleanup = undefined;
-      pending = false;
-      if (!saved) {
-        failed = true;
-        status = "Could not save feedback. Try again.";
-        resetStatus = setTimeout(() => { status = ""; failed = false; }, 4000);
-        return;
-      }
-      vote = next;
-      status = "Feedback saved";
-      try { localStorage.setItem(storageKey, next); } catch { /* The gateway already saved the vote. */ }
-    }
-    function receive(event: Record<string, unknown>) {
-      if (event.requestId === requestId) {
-        finish(event.type === "response_feedback_saved" && event.feedbackId === feedbackId);
-      }
-    }
-    function disconnect(event: Record<string, unknown>) {
-      if (event.type === "ws_disconnected") finish(false);
-    }
-    onTopic("chats", receive);
-    onTopic("shell", disconnect);
-    send({ topic: "chats", action: "response_feedback", chatId, messageId, requestId, vote: next });
+    if (!pending && !unavailable && isConnected() && vote !== next) request("response_feedback", next);
   }
 </script>
 
 <ChatIconButton icon="thumb-up" label="Rate response thumbs up" onclick={() => submit("up")}
-  disabled={!isConnected()} ariaDisabled={pending || vote === "up"} pressed={vote === "up"} />
+  disabled={unavailable || !isConnected()} ariaDisabled={pending || vote === "up"} pressed={vote === "up"} />
 <ChatIconButton icon="thumb-down" label="Rate response thumbs down" onclick={() => submit("down")}
-  disabled={!isConnected()} ariaDisabled={pending || vote === "down"} pressed={vote === "down"} />
+  disabled={unavailable || !isConnected()} ariaDisabled={pending || vote === "down"} pressed={vote === "down"} />
 <span role="status" class:sr-only={!failed}>{status}</span>

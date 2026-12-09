@@ -18,7 +18,7 @@ import {
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
-import { isEmbeddedGlbRaster } from "../../../../../src/core/image/embedded_glb_raster.ts";
+import { isEmbeddedGlbImage, isEmbeddedGlbRaster } from "../../../../../src/core/image/embedded_glb_raster.ts";
 import { MAX_CANVAS_MESH_BYTES } from "../../../../../src/tools/tidepool/canvas_protocol.ts";
 
 export type MeshFormat = "glb" | "stl";
@@ -53,11 +53,7 @@ function checkGlb(buffer: ArrayBuffer) {
   const model = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(json));
   if (
     model.buffers?.some((buffer: { uri?: unknown }) => buffer.uri !== undefined) ||
-    model.images?.some((image: { uri?: unknown; mimeType?: unknown }) =>
-      image.uri !== undefined
-        ? !isEmbeddedGlbRaster(image.uri)
-        : !["image/png", "image/jpeg", "image/webp"].includes(String(image.mimeType))
-    )
+    model.images?.some((image: unknown) => !isEmbeddedGlbImage(image))
   ) throw new Error("A mesh preview requires embedded geometry and raster textures.");
   return Array.isArray(model.materials) && model.materials.length > 0;
 }

@@ -65,10 +65,10 @@ function readBundle(path: string) {
   const result = new Map<string, Entry>();
   try {
     const named = Deno.lstatSync(path);
-    assertOperatorSourceSnapshotInfo(named);
+    assertOperatorSourceSnapshotInfo(named, path);
     using file = Deno.openSync(path);
     const info = file.statSync();
-    assertOperatorSourceSnapshotInfo(info);
+    assertOperatorSourceSnapshotInfo(info, path);
     if (
       info.dev !== named.dev || info.ino !== named.ino ||
       ((info.mode ?? 0) & 0o077) || info.size > maxBytes

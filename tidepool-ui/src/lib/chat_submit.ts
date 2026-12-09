@@ -24,7 +24,7 @@ export function submitChatInput(input: string, chatId?: string, pasted=false,cli
     if (!chatId) sendMessage(input,pasted,clipboardTicket);
     else if (getThread(chatId)?.loaded) {
       const content = buildChatContent(input, getDraftAttachments(chatId));
-      sendThreadMessage(chatId, pasted?markClipboardText(content,clipboardTicket):content);
+      if (!sendThreadMessage(chatId, pasted?markClipboardText(content,clipboardTicket):content)) return false;
       setDraftAttachments(chatId, []);
     }
     else return false;

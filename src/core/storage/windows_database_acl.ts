@@ -1,5 +1,6 @@
+import { trustedWindowsPath } from "./windows_path_acl.ts";
 /** Validate the Windows DACLs protecting private SQLite databases. */
-import { join } from "@std/path";
+import { dirname, join } from "@std/path";
 
 const inspect = `
 $ErrorActionPreference = 'Stop'
@@ -47,6 +48,15 @@ Assert-Private $env:TF_PRIVATE_DATABASE $false
 
 /** Require private file access and an operator-controlled parent directory. */
 export function verifyWindowsDatabaseAcl(path: string) {
+  if (!trustedWindowsPath(dirname(path), true, true)) throw Error("Invalid private database directory permissions.");
+  try {
+    Deno.lstatSync(path);
+    if (!trustedWindowsPath(path, false, true)) throw Error("Invalid private database permissions.");
+    return;
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+  // Only first creation needs an explicit, protected DACL.
   const shell = join(
     Deno.env.get("SystemRoot") ?? "C:\\Windows",
     "System32",

@@ -63,12 +63,15 @@ export function netnsSealAvailable(): Promise<boolean> {
 
 /** Create a uniquely-named /30 veth pair inside the gateway netns. */
 export async function createNetnsSeal(): Promise<NetnsSeal | null> {
-  const n = ++sealSeq;
+  // The interface name identifies the /30. The kernel's exclusive link
+  // creation also reserves the subnet across concurrent gateway processes.
+  const n = ++sealSeq & 0x3fffff;
   const host = `tfv${n}`;
   const child = `tfp${n}`;
-  const subnet = `10.${(n >> 16) & 0xff}.${(n >> 8) & 0xff}.${n & 0xff}`;
-  const hostIp = `${subnet.slice(0, subnet.lastIndexOf("."))}.1`;
-  const childIp = `${subnet.slice(0, subnet.lastIndexOf("."))}.2`;
+  const network = n * 4;
+  const prefix = `10.${(network >> 16) & 255}.${(network >> 8) & 255}.`;
+  const hostIp = prefix + ((network & 255) + 1);
+  const childIp = prefix + ((network & 255) + 2);
   const created = await runIp([
     "link",
     "add",
@@ -80,8 +83,13 @@ export async function createNetnsSeal(): Promise<NetnsSeal | null> {
     child,
   ]);
   if (!created) return null;
-  await runIp(["addr", "add", `${hostIp}/30`, "dev", host]);
-  await runIp(["link", "set", host, "up"]);
+  if (
+    !await runIp(["addr", "add", `${hostIp}/30`, "dev", host]) ||
+    !await runIp(["link", "set", host, "up"])
+  ) {
+    await deleteNetnsSeal(host);
+    return null;
+  }
   // Accept loopback destinations (127.0.0.2) arriving on the veth and the
   // loopback-sourced replies leaving it; without this the kernel drops both
   // as martians. The sysctl file is root-owned 0644, so this needs
@@ -131,8 +139,8 @@ export async function configureNetnsSeal(
   pid: number,
 ): Promise<boolean> {
   const script = [
-    "ip link set lo up 2>/dev/null",
-    "ip addr add 127.0.0.1/8 dev lo 2>/dev/null",
+    "ip link set lo up 2>/dev/null;",
+    "ip addr add 127.0.0.1/8 dev lo 2>/dev/null;",
     `ip link set ${seal.child} up &&`,
     `ip addr add ${seal.childIp}/30 dev ${seal.child} &&`,
     `echo 1 > /proc/sys/net/ipv4/conf/${seal.child}/route_localnet &&`,

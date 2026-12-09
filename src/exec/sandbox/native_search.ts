@@ -4,20 +4,27 @@ import { RE2JS } from "re2js";
 import { toRelativePath } from "./worker_paths.ts";
 import { filenameMatcher } from "./workspace_glob.ts";
 
+function inaccessible(error: unknown) {
+  return error instanceof Deno.errors.PermissionDenied ||
+    error instanceof Deno.errors.NotFound ||
+    error instanceof Deno.errors.Busy ||
+    error instanceof Deno.errors.NotADirectory;
+}
+
 async function* files(root: string): AsyncGenerator<string> {
-  const pending = [root];
-  while (pending.length) {
-    const path = pending.pop()!;
-    const info = await Deno.lstat(path);
-    if (info.isSymlink || await Deno.realPath(path) !== path) continue;
-    if (info.isFile) yield path;
+  try {
+    const info = await Deno.lstat(root);
+    if (info.isSymlink || await Deno.realPath(root) !== root) return;
+    if (info.isFile) yield root;
     if (info.isDirectory) {
-      for await (const entry of Deno.readDir(path)) {
+      for await (const entry of Deno.readDir(root)) {
         if (entry.isFile || entry.isDirectory) {
-          pending.push(join(path, entry.name));
+          yield* files(join(root, entry.name));
         }
       }
     }
+  } catch (error) {
+    if (!inaccessible(error)) throw error;
   }
 }
 
@@ -58,9 +65,8 @@ function basicExpression(pattern: string) {
   return expression;
 }
 
-export async function searchNativeContent(
-  workspace: string,
-  root: string,
+/** Shared matcher for a single file in a native or RAM-backed workspace. */
+export function nativeContentMatcher(
   input: Readonly<Record<string, unknown>>,
   pattern: string,
 ) {
@@ -68,18 +74,12 @@ export async function searchNativeContent(
     basicExpression(pattern),
     input.ignore_case === true ? RE2JS.CASE_INSENSITIVE : 0,
   );
-  const matchesName = typeof input.file_glob === "string"
-    ? filenameMatcher(input.file_glob)
-    : undefined;
-  const output: string[] = [];
-  for await (const path of files(root)) {
-    if (matchesName && !matchesName(basename(path))) continue;
-    const label = toRelativePath(path, workspace);
-    const text = await Deno.readTextFile(path);
+  return (label: string, text: string): string[] => {
+    const output: string[] = [];
     const lines = text.split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
     const hits = lines.map((line) => regex.test(line));
-    if (!hits.includes(true)) continue;
+    if (!hits.includes(true)) return [];
     if (input.output_mode === "count") {
       output.push(label + ":" + hits.filter(Boolean).length);
     } else if (input.output_mode !== "content") {
@@ -103,6 +103,116 @@ export async function searchNativeContent(
         previous = i;
       }
     }
+    return output;
+  };
+}
+
+export async function searchNativeContent(
+  workspace: string,
+  root: string,
+  input: Readonly<Record<string, unknown>>,
+  pattern: string,
+) {
+  const regex = RE2JS.compile(
+    basicExpression(pattern),
+    input.ignore_case === true ? RE2JS.CASE_INSENSITIVE : 0,
+  );
+  const matchesName = typeof input.file_glob === "string"
+    ? filenameMatcher(input.file_glob)
+    : undefined;
+  const limit = 512 * 1024;
+  const before = Number(input.context ?? input.before ?? 0);
+  const after = Number(input.context ?? input.after ?? 0);
+  if (
+    ![before, after].every((n) => Number.isInteger(n) && n >= 0 && n <= 1000)
+  ) throw Error("Invalid search context.");
+  const output: string[] = [];
+  let size = 0;
+  function append(line: string) {
+    size += line.length + 1;
+    if (size > limit || output.length >= 2000) {
+      throw Error("Content search matched too much output.");
+    }
+    output.push(line);
+  }
+  for await (const path of files(root)) {
+    if (matchesName && !matchesName(basename(path))) continue;
+    const label = toRelativePath(path, workspace);
+    const start = output.length, startSize = size;
+    let hits = 0, number = 0, lastHit = -Infinity, emitted = 0, contextSize = 0;
+    let binary = false;
+    const previous: { number: number; line: string }[] = [];
+    function emit(n: number, line: string, hit: boolean) {
+      if (n <= emitted) return;
+      if ((before || after) && emitted > 0 && emitted + 1 !== n) append("--");
+      const separator = hit ? ":" : "-";
+      append(
+        label + separator +
+          (input.line_numbers === false ? "" : n + separator) + line,
+      );
+      emitted = n;
+    }
+    function inspect(line: string) {
+      number++;
+      const hit = regex.test(line);
+      if (hit) {
+        hits++;
+        lastHit = number;
+      }
+      if (input.output_mode !== "content" || binary) return;
+      if (hit) {
+        for (const item of previous) emit(item.number, item.line, false);
+      }
+      if (number <= lastHit + after) emit(number, line, hit);
+      if (before) {
+        previous.push({ number, line });
+        contextSize += line.length;
+        if (previous.length > before) {
+          contextSize -= previous.shift()!.line.length;
+        }
+        if (contextSize > limit) {
+          throw Error("Search context exceeds the size limit.");
+        }
+      }
+    }
+    try {
+      using file = await Deno.open(path);
+      const chunk = new Uint8Array(32 * 1024);
+      const decoder = new TextDecoder();
+      let pending = "";
+      let n;
+      while ((n = await file.read(chunk)) !== null) {
+        const part = decoder.decode(chunk.subarray(0, n), { stream: true });
+        if (!binary && part.includes("\0")) {
+          binary = true;
+          output.length = start;
+          size = startSize;
+        }
+        const lines = (pending + part).split("\n");
+        pending = lines.pop()!;
+        if (pending.length > limit) {
+          throw Error("Search line exceeds the size limit.");
+        }
+        for (const line of lines) {
+          inspect(line.endsWith("\r") ? line.slice(0, -1) : line);
+        }
+        if (
+          hits && input.output_mode !== "count" &&
+          (input.output_mode !== "content" || binary)
+        ) break;
+      }
+      pending += decoder.decode();
+      if (pending) inspect(pending);
+    } catch (error) {
+      if (!inaccessible(error)) throw error;
+      output.length = start;
+      size = startSize;
+      continue;
+    }
+    if (!hits) continue;
+    if (input.output_mode === "count") append(label + ":" + hits);
+    else if (input.output_mode !== "content") append(label);
+    else if (binary) append("Binary file " + label + " matches");
   }
   return output.join("\n") || "No matches found.";
 }

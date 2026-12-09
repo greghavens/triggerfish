@@ -177,6 +177,11 @@ export function createOrchestratorFactory(
       const isTrigger = options?.isTrigger ?? false;
       const ownerChat = options?.ownerChat;
       const chatWorker = options?.chatWorker;
+      const storageScope = ownerChat ?? chatWorker;
+      const jailed = storageScope?.jailed === true;
+      if (jailed && (!storageScope.jail || !storageScope.jailMessages || !storageScope.jailedStorage)) {
+        throw Error("Chat memory storage is unavailable.");
+      }
       if (chatWorker && (!isValidSessionId(chatWorker.contextId) || ownerChat || isTrigger ||
         options?.delegatedKind !== "subagent" || !options.ceiling || !options.recoverySessionId ||
         options.ceiling !== options.recoverySessionTaint)) throw Error("Invalid chat worker scope.");
@@ -265,7 +270,7 @@ export function createOrchestratorFactory(
         agentId,
         basePath: join(baseDir, "workspaces"),
       });
-      if (!options?.workspace) {
+      if (!options?.workspace && !jailed) {
         await symlinkSpineToWorkspace(infra.spinePath, workspace.path);
       }
 
@@ -344,9 +349,8 @@ export function createOrchestratorFactory(
       // A jailed chat keeps its session log in RAM only: the chat service
       // hands over a memory-backed store and nothing reaches disk. Lineage
       // tracking is disk state, so it is omitted for jailed chats.
-      const jailed = ownerChat?.jailed === true;
       const factoryMessageStore = jailed
-        ? ownerChat?.jailMessages
+        ? storageScope.jailMessages
         : storage && !teamObservation && !teamChecklistRunId
         ? createMessageStore(storage)
         : undefined;
@@ -384,9 +388,11 @@ export function createOrchestratorFactory(
           triggerConfig: resolveSchedulerTriggerConfig(config),
           triggerStore,
           memoryStore: ownerMemory,
+          getSessionId: () => session.id,
           agentId: OWNER_MEMORY_AGENT_ID,
           getSessionTaint: () => session.taint,
           ownerMessage: ownerChat.message,
+          readOnly: jailed,
         })
         : undefined;
       const toolExecutor = assembleSchedulerToolExecutor({
@@ -412,8 +418,8 @@ export function createOrchestratorFactory(
         getSessionTaint: () => session.taint,
         restrictCommandPaths: ownerChat?.bumpersEnabled,
         jailed,
-        jail: ownerChat?.jail,
-        jailedStorage: ownerChat?.jailedStorage,
+        jail: storageScope?.jail,
+        jailedStorage: storageScope?.jailedStorage,
         memoryAgentId: isTrigger ? OWNER_MEMORY_AGENT_ID : undefined,
         lineageStore: factoryLineageStore,
         activeTodosOnly: ownerChat !== undefined,
@@ -784,8 +790,10 @@ export function createOrchestratorFactory(
         integrationClassifications: infra.integrationClassifications,
         classifyGitHubRepo: infra.classifyGitHubRepo,
         getSessionTaint: () => session.taint,
+        recordToolAccess: ownerChat?.recordToolAccess,
         escalateTaint: (level: ClassificationLevel, reason: string) => {
           session = updateTaint(session, level, reason);
+          ownerChat?.recordToolAccess?.(session.taint);
         },
         pathClassifier: buildSchedulerPathClassifier(
           fsPathMap ?? (ownerChat?.bumpersEnabled ? new Map() : undefined),
@@ -796,6 +804,7 @@ export function createOrchestratorFactory(
               resolveWorkspacePathForTaint(session.taint, workspacePaths),
           },
         ),
+        getWorkingDirectory: toolExecutor.getWorkingDirectory,
         getWorkspacePath: () =>
           resolveWorkspacePathForTaint(session.taint, workspacePaths),
         domainClassifier: infra.domainClassifier,

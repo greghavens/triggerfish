@@ -35,17 +35,42 @@ export async function actOnDescribedControl(
       ).slice(0, 63),
     selector,
   ).finally(() => doc.dispose());
-  const label = (el: HTMLElement) => {
-    const field = el instanceof HTMLInputElement ||
-      el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
-    const isButton = el instanceof HTMLInputElement &&
-      ["button", "submit"].includes(el.type);
-    return (el.getAttribute("aria-label") ||
-      (field && el.labels?.[0]?.innerText) ||
-      (isButton && el.value) ||
-      (!field && !el.isContentEditable && el.innerText) ||
-      el.getAttribute("placeholder") || el.getAttribute("title") || "").trim()
-      .slice(0, 160);
+  const describe = (el: HTMLElement, selector: string, unique: boolean) => {
+    function active(item: HTMLElement) {
+      return item.isConnected && item.matches(selector) &&
+        !item.matches(":disabled") &&
+        !item.closest('[inert],[aria-hidden="true"],[aria-disabled="true"]') &&
+        (!(item instanceof HTMLInputElement ||
+          item instanceof HTMLTextAreaElement) || !item.readOnly) &&
+        item.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+    }
+    function label(item: HTMLElement) {
+      const field = item instanceof HTMLInputElement ||
+        item instanceof HTMLTextAreaElement ||
+        item instanceof HTMLSelectElement;
+      const button = item instanceof HTMLInputElement &&
+        ["button", "submit"].includes(item.type);
+      return (item.getAttribute("aria-label") ||
+        (field && item.labels?.[0]?.innerText) ||
+        (button && item.value) ||
+        (!field && !item.isContentEditable && item.innerText) ||
+        item.getAttribute("placeholder") || item.getAttribute("title") || "")
+        .trim().slice(0, 160);
+    }
+    if (!active(el)) return "";
+    const text = label(el);
+    if (unique) {
+      const all = el.ownerDocument.querySelectorAll<HTMLElement>(selector);
+      if (all.length > 4096) return "";
+      const normalized = text.replace(/\s+/g, " ").toLowerCase();
+      for (const other of all) {
+        if (
+          other !== el && active(other) &&
+          label(other).replace(/\s+/g, " ").toLowerCase() === normalized
+        ) return "";
+      }
+    }
+    return text;
   };
   const handles = await elements.getProperties();
   try {
@@ -56,7 +81,7 @@ export async function actOnDescribedControl(
     await Promise.all([...handles].map(async ([id, handle]) => {
       const element = handle.asElement() as ElementHandle<HTMLElement> | null;
       if (!element) return;
-      const text = await element.evaluate(label);
+      const text = await element.evaluate(describe, selector, false);
       if (text) candidates.set("e" + id, { label: text, element });
     }));
     if (!current() || !candidates.size) {
@@ -81,7 +106,8 @@ export async function actOnDescribedControl(
       : undefined;
     if (
       !match || !current() ||
-      await match.element.evaluate(label) !== match.label || !current()
+      await match.element.evaluate(describe, selector, true) !== match.label ||
+      !current()
     ) {
       throw new BrowserCommandRefused(
         "No current, unambiguous browser target.",

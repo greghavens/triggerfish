@@ -8,18 +8,21 @@
   import type { ToolCall } from "../../lib/types.js";
   import type { ProjectReference } from "../../../../src/tools/tidepool/project_protocol.ts";
 
-  let { chatId }: { chatId: string } = $props();
+  let { chatId, cursor }: { chatId: string; cursor?: string } = $props();
   let adding = $state<{ reference: ProjectReference; label: string }>();
   const owner = $derived(chatId === OWNER_CHAT);
   const thread = $derived(owner ? undefined : getThread(chatId));
   const sentinel = $derived(owner ? getSentinelMode() : thread?.sentinel);
   const canvas = $derived(chatCanvas(chatId));
-  const outputs = $derived(sentinel ? [] : canvas.renders);
-  const messages = $derived(owner ? getMessages() : (sentinel ? thread?.sentinelMessages : thread?.messages) ?? []);
+  const allMessages = $derived(owner ? getMessages() : (sentinel ? thread?.sentinelMessages : thread?.messages) ?? []);
+  const boundary = $derived(cursor ? allMessages.findIndex(row => row.id === cursor) : -1);
+  const historical = $derived(boundary >= 0 && boundary < allMessages.length - 1);
+  const outputs = $derived(sentinel || historical ? [] : canvas.renders);
+  const messages = $derived(historical ? allMessages.slice(0, boundary + 1) : allMessages);
   const images = $derived(messages.filter(message => message.generatedImageId));
   const triggers = $derived(messages.filter(message => message.triggerSource));
-  const tools = $derived(owner ? getToolCalls() : thread?.tools ?? []);
-  const jailEntries = $derived(thread?.jailed ? thread.jailEntries : []);
+  const tools = $derived(historical ? [] : owner ? getToolCalls() : thread?.tools ?? []);
+  const jailEntries = $derived((!historical && thread?.jailed) ? thread.jailEntries : []);
   const files = $derived.by(() => {
     const latest = new Map<string, ChatFileChange & { anchor: string }>();
     function add(change: ChatFileChange, anchor: string) {
@@ -41,32 +44,12 @@
     return Array.from(latest.values());
   });
 
-  const empty = $derived(!outputs.length && !images.length && !files.length && !triggers.length && !thread?.jailed);
+  const empty = $derived(!outputs.length && !images.length && !files.length && !triggers.length && !(!historical && thread?.jailed));
 
   function formatBytes(bytes: number) {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
     return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  }
-
-  /** Save As: native selector on desktop, path prompt on the web client. */
-  async function saveEntry(path: string) {
-    const name = path.split("/").filter(Boolean).pop() ?? path;
-    const tauri = (globalThis as typeof globalThis & {
-      __TAURI__?: { core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> } };
-    }).__TAURI__;
-    let diskPath: string | null = null;
-    if (tauri) {
-      try {
-        diskPath = await tauri.core.invoke<string>("pick_save_location", { suggestedName: name });
-      } catch {
-        return; // Cancelled or denied — nothing was written.
-      }
-    } else {
-      diskPath = window.prompt("Save to an absolute path:", name);
-      if (!diskPath) return;
-    }
-    saveJailEntry(chatId, path, diskPath);
   }
 
   function showGeneratedImage(id: string, messageId: string) {
@@ -77,7 +60,9 @@
   }
 
   function jumpToTurn(anchor: string) {
-    document.getElementById(anchor)?.scrollIntoView({ block: "center" });
+    const target = document.getElementById(anchor);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
   }
 </script>
 
@@ -114,13 +99,13 @@
       {/each}
     </section>
   {/if}
-  {#if thread?.jailed}
+  {#if (!historical && thread?.jailed)}
     <section>
       <h2>Memory jail</h2>
       <p class="jail-note">This chat writes to memory only. Save As is the only route to disk.</p>
       {#if jailEntries.length}
         {#each jailEntries as entry (entry.path)}
-          <button title={`Save ${entry.path} to disk`} onclick={() => saveEntry(entry.path)}>
+          <button title={`Save ${entry.path} to disk`} onclick={() => saveJailEntry(chatId, entry.path)}>
             <span>{entry.path}</span>
             <small>Save As · {formatBytes(entry.bytes)}</small>
           </button>

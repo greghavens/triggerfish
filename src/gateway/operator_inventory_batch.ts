@@ -266,7 +266,7 @@ export async function executeOperatorInventoryBatch(
         ) return false;
         if (!isDeepStrictEqual(affected, impacts())) return false;
         const file = Deno.lstatSync(path);
-        assertOperatorSourceSnapshotInfo(file);
+        assertOperatorSourceSnapshotInfo(file, path);
         if (file.size > MAX_SNAPSHOT_BYTES) return false;
         const graph = loadSentinelGraph(
           JSON.parse(Deno.readTextFileSync(path)),

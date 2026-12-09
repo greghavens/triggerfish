@@ -66,6 +66,7 @@ export async function executeNamedRecordAction(
   args: Record<string, unknown>,
   context: OperatorRunToolContext | undefined,
   confirm: (message: string) => Promise<boolean>,
+  readJailedConversationIds?: () => Promise<readonly string[]>,
 ): Promise<string> {
   const owner = context?.authenticatedOwnerSessionId;
   const authorize = context?.authorizeOwnerRunCall;
@@ -87,7 +88,8 @@ export async function executeNamedRecordAction(
         !version(limit) || limit < 1 || limit > 30 || !version(offset) ||
         !await authorize(args)
       ) return unavailable;
-      const records = namedConversations(baseDir).list(limit + 1, offset);
+      const excluded = await readJailedConversationIds?.() ?? [];
+      const records = namedConversations(baseDir).list(limit + 1, offset, false, excluded);
       return output({
         conversations: records.slice(0, limit),
         nextOffset: records.length > limit ? offset + limit : null,
@@ -142,6 +144,11 @@ export async function executeNamedRecordAction(
       !await authorize(args)
     ) return unavailable;
     const store = namedConversations(baseDir);
+    const visible = async () => {
+      const jailed = await readJailedConversationIds?.() ?? [];
+      return changes.every(change => !jailed.includes(change.id));
+    };
+    if (!await visible()) return unavailable;
     const saved = store.receipt(requestId, changes);
     const profilesCurrent = () =>
       changes.every(({ agentProfile }) =>
@@ -161,7 +168,7 @@ export async function executeNamedRecordAction(
       );
       if (!reviewed) return "Error: The operator declined the run action.";
     }
-    if (!await authorize(args) || (!saved && !profilesCurrent())) {
+    if (!await authorize(args) || (!saved && !profilesCurrent()) || !await visible()) {
       return unavailable;
     }
     const records = saved ?? store.apply(requestId, changes);

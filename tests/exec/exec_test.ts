@@ -731,3 +731,17 @@ Deno.test("Workspace.resolveClassifiedPath: read through an outside-pointing sym
     await Deno.remove(outside, { recursive: true });
   }
 });
+
+Deno.test("ExecTools identifies a missing workspace root and its recovery action", async () => {
+  const basePath = await Deno.makeTempDir();
+  const ws = await createWorkspace({ agentId: "missing-root", basePath });
+  try {
+    await Deno.remove(ws.publicPath, {recursive: true});
+    const result = await createExecTools(ws, {cwdOverride: ws.publicPath}).runCommand("pwd");
+    assert(!result.ok);
+    assertStringIncludes(result.error, ws.publicPath);
+    assertStringIncludes(result.error, "Restore this directory");
+  } finally {
+    await Deno.remove(basePath, {recursive: true});
+  }
+});

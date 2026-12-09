@@ -15,66 +15,13 @@ import type {
 import type { MessageContent } from "../../core/image/content.ts";
 import { hasImages, normalizeContent } from "../../core/image/content.ts";
 import { fileContextText, modelChatContent } from "../../core/image/chat_file_text.ts";
-import type { LlmMessage, LlmProvider } from "../llm.ts";
+import { describeAuthorizedPage } from "../dispatch/authorized_vision.ts";
+import type { SessionState } from "../../core/types/session.ts";
 import type { HistoryEntry } from "./orchestrator_types.ts";
 import type { OrchestratorState } from "./orchestrator.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 
 const log = createLogger("agent.vision");
-
-/** Build a vision description request message for a single image. */
-function buildImageDescriptionMessage(
-  image: ImageContentBlock,
-): LlmMessage {
-  return {
-    role: "user",
-    content: [
-      { type: "image", source: image.source },
-      {
-        type: "text",
-        text: "Describe this image in detail. Transcribe visible document text, tables and labels accurately.",
-      },
-    ],
-  };
-}
-
-/** Describe a single image using the vision provider. */
-async function describeImageWithVisionProvider(
-  image: ImageContentBlock,
-  visionProvider: LlmProvider,
-  signal?: AbortSignal,
-): Promise<string> {
-  try {
-    const result = await visionProvider.complete(
-      [buildImageDescriptionMessage(image)],
-      [],
-      { ...(signal ? { signal } : {}) },
-    );
-    return result.content;
-  } catch (err) {
-    log.debug("Vision image description unavailable", {
-      operation: "describeImageWithVisionProvider",
-      err,
-    });
-    const msg = err instanceof Error ? err.message : String(err);
-    return `[Image description unavailable: ${msg}]`;
-  }
-}
-
-/** Describe multiple images using the vision provider. */
-async function transcribeImagesForNonVisionModel(
-  images: readonly ImageContentBlock[],
-  visionProvider: LlmProvider,
-  signal?: AbortSignal,
-): Promise<readonly string[]> {
-  const descriptions: string[] = [];
-  for (const image of images) {
-    descriptions.push(
-      await describeImageWithVisionProvider(image, visionProvider, signal),
-    );
-  }
-  return descriptions;
-}
 
 /** Build text-only message by inlining vision descriptions where images were. */
 function buildTextOnlyFromImageDescriptions(
@@ -112,8 +59,9 @@ export async function orchestrateVisionFallback(
   message: MessageContent,
   history: HistoryEntry[],
   signal: AbortSignal | undefined,
+  session?: SessionState,
 ): Promise<string> {
-  if (!state.visionProvider || typeof message === "string") return "";
+  if (!state.visionProvider || !session || typeof message === "string") return "";
   const blocks = normalizeContent(modelChatContent(message));
   if (!hasImages(blocks)) return "";
   const images = blocks.filter(
@@ -121,11 +69,23 @@ export async function orchestrateVisionFallback(
   );
 
   state.emit({ type: "vision_start", imageCount: images.length });
-  const descriptions = await transcribeImagesForNonVisionModel(
-    images,
-    state.visionProvider,
-    signal,
-  );
+  const stop = signal ?? new AbortController().signal;
+  const current = () => !stop.aborted && (state.config.isToolSessionCurrent?.(session.id) ?? true);
+  const descriptions: string[] = [];
+  for (const image of images) {
+    stop.throwIfAborted();
+    try {
+      descriptions.push(await describeAuthorizedPage(
+        state.config, session,
+        "Describe this image in detail. Transcribe visible document text, tables and labels accurately.",
+        image.source.data, stop, current, image.source.media_type, "describe_attachment",
+      ) ?? "[Image description unavailable under the session’s output policy.]");
+    } catch (error) {
+      stop.throwIfAborted();
+      log.debug("Vision image description unavailable", { error });
+      descriptions.push("[Image description unavailable]");
+    }
+  }
   state.emit({ type: "vision_complete", imageCount: images.length });
 
   const textOnly = buildTextOnlyFromImageDescriptions(blocks, descriptions);

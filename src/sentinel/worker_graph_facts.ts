@@ -299,7 +299,7 @@ function openFacts(snapshotPath: string, writable: boolean, now: () => number) {
     throw new Error("Sentinel worker facts require an exact case path");
   }
   const parent = dirname(snapshot);
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent), parent);
   const path = join(parent, journalName);
   if (writable) {
     try {

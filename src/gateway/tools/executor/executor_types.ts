@@ -95,5 +95,6 @@ export interface ToolExecutorOptions {
    * content is held in RAM instead of disk, read_file prefers jail content,
    * and only a user-initiated Save As can flush an entry to disk.
    */
-  readonly jail?: import("../../../exec/memory_jail.ts").MemoryJail;
+  readonly jail?: import("../../../exec/memory_jail.ts").MemoryJail | (() => import("../../../exec/memory_jail.ts").MemoryJail);
+  readonly jailWorkspacePath?: () => string;
 }

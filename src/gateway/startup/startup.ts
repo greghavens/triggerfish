@@ -21,13 +21,6 @@ import { startGatewayConfigReload } from "./services/config_reload.ts";
 export async function startGatewayServer(): Promise<void> {
   const bootstrap = await bootstrapConfigAndLogging();
   const coreInfra = await initializeCoreInfrastructure(bootstrap);
-  const toolInfra = await initializeToolInfrastructure(bootstrap, coreInfra);
-  coreInfra.deferredMemoryCheck.bind(toolInfra.memoryStore);
-  const shutdownDeps = await startServicesAndChannels(
-    bootstrap,
-    coreInfra,
-    toolInfra,
-  );
   const torNetwork = coreInfra.torNetworkRef.value;
   if (torNetwork) {
     // Best-effort background bring-up: status events notify clients while
@@ -35,8 +28,15 @@ export async function startGatewayServer(): Promise<void> {
     void torNetwork.applyConfig().catch(() => {
       /* Controller logs failures; fail-closed blocks outbound. */
     });
-    shutdownDeps.torNetwork = torNetwork;
   }
+  const toolInfra = await initializeToolInfrastructure(bootstrap, coreInfra);
+  coreInfra.deferredMemoryCheck.bind(toolInfra.memoryStore);
+  const shutdownDeps = await startServicesAndChannels(
+    bootstrap,
+    coreInfra,
+    toolInfra,
+  );
+  if (torNetwork) shutdownDeps.torNetwork = torNetwork;
   registerShutdownHandlers({
     ...shutdownDeps,
     stopConfigReload: startGatewayConfigReload(

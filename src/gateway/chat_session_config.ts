@@ -214,6 +214,7 @@ export interface ChatSessionConfig {
   /** Workspace directory path for display in client banners. */
   readonly workspacePath?: string;
   /** Returns the taint-aware workspace path for shell command classification. */
+  readonly getWorkingDirectory?: () => string;
   readonly getWorkspacePath?: () => string | null;
   /**
    * Mutable ref toggled by non-owner turn wrappers.

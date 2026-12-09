@@ -16,6 +16,8 @@
 import type { Result } from "../types/classification.ts";
 import { createLogger } from "../logger/logger.ts";
 
+import { getEgressResolver, getEgressUpstream } from "./egress_upstream.ts";
+
 const log = createLogger("security");
 
 // --- SSRF Denylist (hardcoded, non-overridable) ---
@@ -347,7 +349,20 @@ export async function resolveAndCheck(
   // Onion labels are self-authenticating Tor identities: regular DNS cannot
   // resolve them and the IP denylist does not apply, so they resolve to
   // themselves and the pinned transport hands them to the Tor upstream.
-  if (isOnionHostname(hostname)) return { ok: true, value: hostname };
+  if (isOnionHostname(hostname)) {
+    return getEgressUpstream()
+      ? { ok: true, value: hostname }
+      : { ok: false, error: "Onion addresses require protected egress." };
+  }
+  if (getEgressUpstream()) {
+    const resolve = getEgressResolver();
+    if (!resolve) return { ok: false, error: "Protected DNS resolution is unavailable." };
+    try {
+      return enforceIpListForSsrf(hostname, [await resolve(hostname)]);
+    } catch {
+      return { ok: false, error: "Protected DNS resolution failed." };
+    }
+  }
   const resolved = await resolveDnsHostname(hostname);
   if (!resolved.ok) return resolved;
   return enforceIpListForSsrf(hostname, resolved.value);

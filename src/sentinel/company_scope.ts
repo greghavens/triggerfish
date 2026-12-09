@@ -71,19 +71,19 @@ function open(baseDir: string, write = false) {
   const directory = join(baseDir, "data");
   const path = join(directory, "sentinel-company-scope.db");
   try {
-    assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory));
-    assertOperatorSourceSnapshotInfo(Deno.lstatSync(path));
+    assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory), directory);
+    assertOperatorSourceSnapshotInfo(Deno.lstatSync(path), path);
   } catch (error) {
     if (!(error instanceof Deno.errors.NotFound)) throw error;
     if (!write) return;
     Deno.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory));
+    assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory), directory);
     try {
       Deno.openSync(path, { createNew: true, write: true, mode: 0o600 })
         .close();
     } catch (cause) {
       if (!(cause instanceof Deno.errors.AlreadyExists)) throw cause;
-      assertOperatorSourceSnapshotInfo(Deno.lstatSync(path));
+      assertOperatorSourceSnapshotInfo(Deno.lstatSync(path), path);
     }
   }
   const db = new DatabaseSync(path, { readOnly: !write });

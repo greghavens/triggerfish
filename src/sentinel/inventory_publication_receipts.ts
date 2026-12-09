@@ -48,7 +48,7 @@ function privateDatabase(
 ) {
   const directory = join(resolve(baseDir), "data");
   Deno.mkdirSync(directory, { mode: 0o700, recursive: true });
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory), directory);
   const path = join(directory, `sentinel-inventory-${namespace}-receipts.db`);
   try {
     Deno.openSync(path, { createNew: true, write: true, mode: 0o600 }).close();

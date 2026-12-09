@@ -27,10 +27,12 @@ export interface TriggerManageContext {
   readonly memoryStore: MemoryStore;
   /** Agent ID for memory operations. */
   readonly agentId: string;
+  readonly getSessionId: () => import("../../../core/types/session.ts").SessionId;
   /** Current session taint getter. */
   readonly getSessionTaint: () => ClassificationLevel;
   /** The exact input from the authenticated owner for this turn. */
   readonly ownerMessage?: string;
+  readonly readOnly?: boolean;
 }
 
 /** Older versions could store instructions outside TRIGGER.md. */
@@ -51,11 +53,11 @@ async function executeView(ctx: TriggerManageContext): Promise<string> {
   const legacyOverride = (await loadMemoryInstructions(
     ctx.memoryStore,
     ctx.agentId,
-  )) !== null;
+  ));
   return JSON.stringify({
-    source: instructions?.trim() ? "file" : "none",
-    instructions: instructions?.trim() ? instructions : null,
-    legacyOverride,
+    source: legacyOverride ? "memory" : instructions?.trim() ? "file" : "none",
+    instructions: legacyOverride ?? (instructions?.trim() ? instructions : null),
+    legacyOverride: legacyOverride !== null,
   });
 }
 
@@ -132,11 +134,13 @@ async function executeEdit(
     ctx.triggerMdPath,
     action,
     instructions.trim(),
+    legacyOverride ?? undefined,
   );
-  return legacyOverride && !result.startsWith("Error:")
-    ? result +
-      " A legacy memory override is still the active instruction source."
-    : result;
+  if (legacyOverride && !result.startsWith("Error:")) {
+    const removed = await ctx.memoryStore.delete({ key: TRIGGER_INSTRUCTIONS_MEMORY_KEY, agentId: ctx.agentId, sessionTaint: "PUBLIC", sourceSessionId: ctx.getSessionId() });
+    if (!removed.ok) return "Error: TRIGGER.md was saved, but the legacy instructions are still active.";
+  }
+  return result;
 }
 
 /** Create the trigger management executor. */
@@ -154,6 +158,7 @@ export function createTriggerManageExecutor(
         case "create":
         case "remove":
         case "update":
+          if (ctx.readOnly) return "Error: Trigger instructions are read-only in a jailed chat.";
           return await executeEdit(ctx, input.action, input);
         default:
           return "Error: Choose view, status, create, remove, or update.";

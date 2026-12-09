@@ -11,10 +11,9 @@
   import { getConnectionState } from "../../lib/stores/websocket.svelte.js";
   import { tick, type Snippet } from "svelte";
   import ChatIconButton from "../../lib/components/ChatIconButton.svelte";
-  let { chatId, composer }: { chatId?: string; composer: Snippet<[boolean]> } = $props();
+  let { chatId, cursor = $bindable(), composer }: { chatId?: string; cursor?: string; composer: Snippet<[boolean]> } = $props();
   const thread = $derived(chatId ? getThread(chatId) : undefined);
   const messages = $derived(chatId ? (thread?.sentinel ? thread.sentinelMessages : thread?.messages ?? []) : getMessages());
-  let cursor = $state<string>();
   const index = $derived(cursor ? messages.findIndex(message => message.id === cursor) : -1);
   const historical = $derived(index >= 0 && index < messages.length - 1);
   const visible = $derived(historical ? messages.slice(0, index + 1) : messages);
@@ -74,7 +73,7 @@
   <div class="message-list" bind:this={viewport} use:autoScroll onscroll={updatePosition}>
     <div class="chat-column message-column" bind:this={column}>
       {#each visible as msg, i (msg.id)}
-        {@const rewound = historical && i === index && !!msg.messageId && !msg.toolProgress}
+        {@const rewound = historical && i === index && !!msg.messageId && !msg.toolProgress && !msg.reviewRedirected}
         {@const unanswered = !historical && chatId && !thread?.sentinel && msg === head && msg.role === "user" && !thinking}
         <Message message={msg} {chatId} {editDisabled} canBranch={rewound}
           resume={rewound ? () => trim("resume", msg.messageId)
@@ -85,7 +84,7 @@
 
       {#if !historical}
       {#if tools.length > 0}
-        <div class="tool-section" id="active-chat-tools">
+        <div class="tool-section" id="active-chat-tools" tabindex="-1">
           <ToolCalls {tools} />
         </div>
       {/if}

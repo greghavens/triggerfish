@@ -6,6 +6,7 @@
  */
 
 import {
+  assert,
   assertEquals,
   assertExists,
   assertMatch,
@@ -186,6 +187,40 @@ Deno.test("watcher keeps its accepted config across invalid saves and stale appl
   }
 });
 
+Deno.test("watcher reopens after its stream closes and reads changes missed during recovery", async () => {
+  const dir = await Deno.makeTempDir();
+  const path = join(dir, "config.yaml");
+  const watchFs = Deno.watchFs;
+  let stream: Deno.FsWatcher | undefined;
+  let watchErrors = 0;
+  const watcher = createConfigWatcher(path, {
+    onError: (phase) => {
+      if (phase === "watch") watchErrors++;
+    },
+  });
+  try {
+    Deno.watchFs = (...args) => stream = watchFs(...args);
+    await replaceYaml(path, "value: initial");
+    watcher.start();
+    await until(() => watcher.getConfig()?.value === "initial");
+    stream!.close();
+    await until(() => watchErrors === 1);
+    await replaceYaml(path, "value: recovered");
+    await until(() => watcher.getConfig()?.value === "recovered");
+    stream!.close();
+    await until(() => watchErrors === 2);
+    watcher.stop();
+    // A pending retry cannot revive the stopped watcher.
+    await replaceYaml(path, "value: stopped");
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    assertEquals(watcher.getConfig()?.value, "recovered");
+  } finally {
+    watcher.stop();
+    Deno.watchFs = watchFs;
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 async function until(predicate: () => boolean) {
   const deadline = Date.now() + 8_000;
   while (!predicate()) {
@@ -200,7 +235,7 @@ async function replaceYaml(path: string, content: string) {
   await Deno.rename(staged, path);
 }
 
-Deno.test("gateway restores the working YAML when parsing, secrets or plugin load fails", async () => {
+Deno.test("gateway preserves valid YAML during hot reload, restart deferral and keychain recovery", async () => {
   const home = Deno.env.get("HOME");
   const dir = await Deno.makeTempDir();
   const path = join(dir, "triggerfish.yaml");
@@ -329,16 +364,32 @@ Deno.test("gateway restores the working YAML when parsing, secrets or plugin loa
 
     const brokenSecret = pluginSettings("    label: secret:missing\n");
     await replaceYaml(path, brokenSecret);
-    await until(() => errors.length === 3);
-    assertEquals(await Deno.readTextFile(path), working);
-    assertEquals(await Deno.readTextFile(path + ".rejected"), brokenSecret);
+    await until(() =>
+      warnings.some((message) => message.includes("secret lookup"))
+    );
+    assertEquals(await Deno.readTextFile(path), brokenSecret);
+    assertEquals(await Deno.readTextFile(path + ".rejected"), brokenPlugin);
     assertStrictEquals(registry.getPlugin("sample"), first);
+    await keychain.setSecret("missing", "keychain-recovered");
+    await until(() => registry.getPlugin("sample") !== first);
+    const recovered = registry.getPlugin("sample");
+    assertExists(recovered);
+    assertEquals(await recovered.executor("sample", {}), "keychain-recovered");
 
     const startupOnly = pluginSettings("    label: second\n") + "debug: true\n";
     await replaceYaml(path, startupOnly);
-    await until(() => warnings.length > 0);
+    await until(() =>
+      warnings.some((message) => message.includes("requires a restart"))
+    );
     assertEquals(await Deno.readTextFile(path), startupOnly);
-    assertStrictEquals(registry.getPlugin("sample"), first);
+    assertStrictEquals(registry.getPlugin("sample"), recovered);
+
+    const malformed = "channels: [";
+    await replaceYaml(path, malformed);
+    await until(() => errors.length === 3);
+    assertEquals(await Deno.readTextFile(path), startupOnly);
+    assertEquals(await Deno.readTextFile(path + ".rejected"), malformed);
+    assertStrictEquals(registry.getPlugin("sample"), recovered);
 
     await replaceYaml(
       path,
@@ -352,9 +403,9 @@ Deno.test("gateway restores the working YAML when parsing, secrets or plugin loa
     );
     await replaceYaml(path, latest);
     finishLookup.resolve();
-    await until(() => registry.getPlugin("sample") !== first);
+    await until(() => registry.getPlugin("sample") !== recovered);
     assertEquals(await Deno.readTextFile(path), latest);
-    assertEquals(await Deno.readTextFile(path + ".rejected"), brokenSecret);
+    assertEquals(await Deno.readTextFile(path + ".rejected"), malformed);
     assertEquals(
       await registry.getPlugin("sample")?.executor("sample", {}),
       "second",
@@ -393,8 +444,9 @@ Deno.test("gateway restores the working YAML when parsing, secrets or plugin loa
     );
     await until(() => errors.length === 4);
     assertEquals(await Deno.readTextFile(path), generation);
+    assert(config.models.mesh_generation?.protocol === "glb");
     assertEquals(
-      config.models.mesh_generation?.endpoint,
+      config.models.mesh_generation.endpoint,
       "http://127.0.0.1:8092/mesh",
     );
   } finally {

@@ -4,6 +4,8 @@ import puppeteer from "puppeteer-core";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { requestGeneratedMesh } from "../../src/agent/providers/generation.ts";
 import { HUNYUAN3D_MODEL } from "../../src/core/generation_config.ts";
+import { createMemorySecretStore } from "../../src/core/secrets/keychain/keychain.ts";
+import { saveGenerationConnection } from "../../src/gateway/startup/services/generation_connection_setup.ts";
 import { createMessageStore } from "../../src/core/conversation/mod.ts";
 import { isGeneratedImage } from "../../src/core/image/generated_image.ts";
 import { createPolicyEngine } from "../../src/core/policy/engine.ts";
@@ -31,6 +33,7 @@ const referenceRaster =
 function triangleGlb(
   baseColor?: readonly [number, number, number, number],
   textureUri?: string,
+  bufferImageMime?: string,
 ): Uint8Array<ArrayBuffer> {
   const document = JSON.stringify({
     asset: { version: "2.0" },
@@ -53,6 +56,7 @@ function triangleGlb(
     }),
     ...(textureUri &&
       { textures: [{ source: 0 }], images: [{ uri: textureUri }] }),
+    ...(bufferImageMime && { images: [{ bufferView: 0, mimeType: bufferImageMime }] }),
     accessors: [{
       bufferView: 0,
       componentType: 5126,
@@ -116,6 +120,8 @@ Deno.test("Local Hunyuan requests textures and accepts embedded raster texture d
       data: textured.toBase64(),
       colorSources: ["base-color textures"],
     });
+    mesh = triangleGlb(undefined, undefined, "image/svg+xml");
+    await assertRejects(generate, Error, "requires embedded binary geometry and raster textures");
     mesh = triangleGlb(undefined, "https://texture.invalid/example.png");
     await assertRejects(
       generate,
@@ -818,4 +824,64 @@ Deno.test({
       await Deno.remove(root, { recursive: true });
     }
   },
+});
+
+Deno.test("successful image credential rotation retires only the previous owned key", async () => {
+  const dir = await Deno.makeTempDir();
+  const path = join(dir, "triggerfish.yaml");
+  const secrets = createMemorySecretStore();
+  const update = (apiKey: string) => saveGenerationConnection(path, {
+    purpose: "image_generation", provider: "openai", model: "fixture", apiKey,
+  }, secrets, () => true);
+  try {
+    await Deno.writeTextFile(path, JSON.stringify({
+      models: { primary: { provider: "ollama", model: "fixture" } }, channels: {},
+    }));
+    assert((await update("first")).ok);
+    const first = await secrets.listSecrets();
+    assert(first.ok && first.value.length === 1);
+    assert((await update("second")).ok);
+    const second = await secrets.listSecrets();
+    assert(second.ok && second.value.length === 1);
+    assert(first.value[0] !== second.value[0]);
+    assertEquals(await secrets.getSecret(second.value[0]), { ok: true, value: "second" });
+  } finally { await Deno.remove(dir, { recursive: true }); }
+});
+
+Deno.test("STL cleanup preserves live, restorable and project snapshots", async () => {
+  const dir = await Deno.makeTempDir();
+  const storage = createMemoryStorage();
+  try {
+    const ids = Array.from({ length: 5 }, () => crypto.randomUUID());
+    for (const id of ids) await Deno.writeTextFile(join(dir, id), "snapshot");
+    const output = (fileId: string) => ({ type: "canvas_render_file", fileId });
+    const item = (id: string) => ({ message: output(id) });
+    await storage.set(
+      "tidepool:canvas:live",
+      JSON.stringify({ active: [item(ids[0])], history: [] }),
+    );
+    await storage.set(
+      "tidepool:owner-canvas:owner",
+      JSON.stringify({ active: [], history: [item(ids[1])] }),
+    );
+    await storage.set(
+      "tidepool:project-output:P:R",
+      JSON.stringify(output(ids[2])),
+    );
+    await storage.set(
+      "tidepool:canvas:deleted",
+      JSON.stringify({ active: [item(ids[3])], history: [] }),
+    );
+    const stls = createCanvasStlStore(dir);
+    await stls.collectOrphans(
+      storage,
+      () => Promise.resolve(new Set(["live"])),
+    );
+    const remaining = [];
+    for await (const entry of Deno.readDir(dir)) remaining.push(entry.name);
+    assertEquals(remaining.sort(), ids.slice(0, 3).sort());
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+    await storage.close();
+  }
 });

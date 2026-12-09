@@ -114,6 +114,12 @@ Deno.test({
       models: {
         primary: { provider: "openai", model: "fixture" },
         providers: { openai: { apiKey: "fixture" } },
+        // The stored INTERNAL row must leave the authorized chat-route image
+        // tool available even though the dedicated endpoint accepts PUBLIC only.
+        image_generation: {
+          model: "public-only", endpoint: "http://127.0.0.1:1/v1/images/generations",
+          classification: "PUBLIC" as const,
+        },
       },
       channels: {},
       classification: { mode: "personal" },
@@ -498,8 +504,9 @@ Deno.test({
       await page.reload();
       const resumePrompt = '.message-wrap:last-child.user-wrap button[aria-label="Resume chat at this point"]';
       await page.waitForSelector(resumePrompt, { visible: true });
-      const ownerBranch = '#nav-children-chat [title="Owner chat"] + ul.branches [data-chat-id="' + branchId + '"] > .destination';
-      assertEquals(await page.$eval(ownerBranch, el => el.getAttribute("title")), "Branched at Owner marker");
+      const ownerBranch = '#nav-children-chat .chat-row:has(> [title="Owner chat"]) + ul.branches [data-chat-id="' + branchId + '"] > .destination';
+      const ownerBranchButton = await page.waitForSelector(ownerBranch);
+      assertEquals(await ownerBranchButton!.evaluate(el => el.getAttribute("title")), "Branched at Owner marker");
       assertEquals(await page.$(branchButton), null);
       await press(resumePrompt);
       await page.waitForFunction(() => document.querySelector(".message.assistant")?.textContent?.includes("Saved owner reply."));

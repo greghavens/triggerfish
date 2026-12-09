@@ -11,8 +11,8 @@ import {
   parseClassification,
 } from "../types/classification.ts";
 import { HARDCODED_TOOL_FLOORS } from "./constants.ts";
-import { sourceSettings, validateSources } from "./intake_settings.ts";
-import type { TriggerFishConfig } from "../config_types.ts";
+
+
 
 type Config = Record<string, unknown>;
 export interface ClassificationInventory {
@@ -133,7 +133,7 @@ function bindings(
     "",
     ["web", "domains", "classifications"],
     "Host or address",
-    { live: true, list: ["pattern", "classification"] },
+    { live: true, valid: (key) => key.length <= 255 && /^(?:\*\.)?[a-z0-9][a-z0-9.-]*$|^\[[a-f0-9:]+\]$/i.test(key), list: ["pattern", "classification"] },
   );
   for (const name of keys(config, ["channels"])) {
     if (!object(at(config, ["channels", name]))) continue;
@@ -327,13 +327,19 @@ export function classificationEditor(
   inventory: ClassificationInventory = {},
 ) {
   const definitions = bindings(config, inventory);
-  const { clipboard, uploads } = sourceSettings(config);
+  // Preserve invalid stored values in the editor so an operator can repair them.
+  const storedLevel = (value: unknown) => {
+    const parsed = parseClassification(String(value));
+    return parsed.ok ? parsed.value : String(value);
+  };
+  const clipboard = storedLevel(at(config, ["filesystem", "clipboard"]) ?? "INTERNAL");
+  const uploads = storedLevel(at(config, ["filesystem", "uploads"]) ?? at(config, ["filesystem", "default"]) ?? "CONFIDENTIAL");
   const rules = definitions.flatMap((b) =>
     entries(config, b).map(([target, value]) => ({
       kind: b.kind,
       scope: b.scope,
       target,
-      level: level(value),
+      level: storedLevel(value),
     }))
   );
   const selectors: RuleSelector[] = definitions.map((
@@ -424,6 +430,12 @@ export function applyClassificationSettings(
       b.kind === row.kind && b.scope === row.scope
     );
     if (!b) throw Error("Select an available classification source.");
+    const original = identity(row);
+    if (oldById.get(original)?.level === row.level) {
+      if (done.has(original)) throw Error("This classification rule is listed twice.");
+      done.add(original);
+      continue;
+    }
     const key = b.normalize
       ? b.normalize(row.target.trim())
       : row.target.trim();
@@ -460,12 +472,13 @@ export function applyClassificationSettings(
     storeRule(next, b, row.target);
     if (!b.live) restart = true;
   }
-  if (level(input.clipboard) !== old.clipboard) {
-    write(next, ["filesystem", "clipboard"], input.clipboard);
+  if (input.clipboard !== old.clipboard) {
+    write(next, ["filesystem", "clipboard"], level(input.clipboard));
   }
-  if (level(input.uploads) !== old.uploads) {
-    write(next, ["filesystem", "uploads"], input.uploads);
+  if (input.uploads !== old.uploads) {
+    write(next, ["filesystem", "uploads"], level(input.uploads));
   }
-  validateSources(sourceSettings(next as unknown as TriggerFishConfig));
+  const intakeRule = (row: ClassificationRule) => row.kind === sourceKinds.directory || row.kind === sourceKinds.file || row.kind === sourceKinds.networkAddress;
+  if (input.rules.filter(intakeRule).length > Math.max(512, old.rules.filter(intakeRule).length)) throw Error("Too many classification source rules.");
   return { config: next, restart };
 }

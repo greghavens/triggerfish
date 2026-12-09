@@ -104,6 +104,8 @@ export interface ChatEvent {
 
 /** A chat message for display. */
 export interface ChatMessage {
+  sequence?: number;
+  reviewRedirected?: true;
   toolProgress?: true;
   messageId?: string;
   feedbackId?: string;

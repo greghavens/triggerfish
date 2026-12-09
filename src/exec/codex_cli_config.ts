@@ -2,14 +2,6 @@ import { join } from "@std/path";
 import { parse } from "@std/toml";
 import type { CodingCliSelection } from "../core/coding_cli_selection.ts";
 
-const providerCredentialVariables = new Set([
-  "OPENAI_API_KEY",
-  "AZURE_OPENAI_API_KEY",
-  "OPENROUTER_API_KEY",
-  "DEEPSEEK_API_KEY",
-  "CODEX_API_KEY",
-]);
-
 export class CodexCliConfigError extends Error {}
 
 function table(value: unknown): Record<string, unknown> {
@@ -54,14 +46,15 @@ function inlineTable(entries: Record<string, string>): string {
 function forwardCredential(
   env: Record<string, string>,
   variable: unknown,
-): boolean {
-  if (
-    typeof variable !== "string" || !providerCredentialVariables.has(variable)
-  ) return false;
+) {
+  if (typeof variable !== "string" || !/^[a-z_][a-z_0-9]*$/i.test(variable)) return;
   const value = Deno.env.get(variable);
-  if (!value) return false;
-  env[variable] = value;
-  return true;
+  if (!value) return;
+  // The selected provider names its credential. Give the CLI a private alias
+  // so the original variable cannot also change CLI startup or account selection.
+  const alias = `TRIGGERFISH_CODEX_CREDENTIAL_${Object.keys(env).length}`;
+  env[alias] = value;
+  return alias;
 }
 
 function providerOverride(
@@ -103,14 +96,16 @@ function providerOverride(
       );
     }
   }
-  if (hasEnvironmentKey) values.env_key = JSON.stringify(provider.env_key);
+  if (hasEnvironmentKey) values.env_key = JSON.stringify(hasEnvironmentKey);
   const headers: Record<string, string> = Object.create(null);
   for (
     const [name, value] of Object.entries(table(provider.env_http_headers))
   ) {
-    if (typeof value === "string" && forwardCredential(env, value)) {
-      headers[name] = JSON.stringify(value);
+    const alias = forwardCredential(env, value);
+    if (!alias) {
+      throw new CodexCliConfigError("A configured Codex provider header is unavailable.");
     }
+    headers[name] = JSON.stringify(alias);
   }
   for (const [name, value] of Object.entries(table(provider.http_headers))) {
     if (typeof value !== "string" || headers[name]) continue;

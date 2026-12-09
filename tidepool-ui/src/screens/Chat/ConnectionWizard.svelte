@@ -50,6 +50,7 @@
   let problem = $state("");
   let authLink = $state("");
   let waitingForEmail = $state(false);
+  let deviceCode = $state("");
   let requestId = "";
   let initialized = false;
   const providerChoices = $derived(purpose === "chat" ? choices : generationPresets[purpose]);
@@ -73,6 +74,7 @@
     problem = "";
     authLink = "";
     waitingForEmail = false;
+    deviceCode = "";
     send({ topic: "models", action, requestId, ...args });
   }
   function enterCredentials() {
@@ -155,6 +157,11 @@
   }
   function receive(event: Record<string, unknown>) {
     if (event.requestId !== requestId) return;
+    if (event.type === "setup_device_code") {
+      authLink = String(event.url);
+      deviceCode = String(event.code);
+      return;
+    }
     if (event.type === "setup_login") {
       authLink = String(event.url);
       return;
@@ -166,6 +173,7 @@
     busy = "";
     authLink = "";
     waitingForEmail = false;
+    deviceCode = "";
     if (event.type === "setup_catalog") {
       choices = [
         ...(event.presets as Preset[]),
@@ -215,11 +223,12 @@
     const handleSocket = (event: Record<string, unknown>) => {
       if (event.type === "ws_connected") request("setup_catalog");
       if (event.type === "ws_disconnected") {
-        busy = ""; authLink = ""; waitingForEmail = false; credential = ""; models = [];
+        const interruptedSignup = provider === "triggerfish" && busy === "setup_triggerfish_account" && !!authLink && !deviceCode;
+        busy = ""; authLink = ""; waitingForEmail = false; deviceCode = ""; credential = ""; models = [];
         clearTencentCredentials();
         generationSaved = false;
         if (provider === "openrouter") step = "credentials";
-        problem = "The gateway disconnected during setup.";
+        problem = interruptedSignup ? "The gateway disconnected during checkout. If you completed payment, sign in to your existing account." : "The gateway disconnected during setup.";
       }
     };
     onTopic("models", receive);
@@ -286,7 +295,10 @@
         </label>
         <button class="primary" type="submit" disabled={!!busy}>Send sign-in link</button>
       </form>
-      {#if authLink}
+      <button type="button" disabled={!!busy} onclick={() => request("setup_triggerfish_account", { method: "device" })}>Sign in on another device</button>
+      {#if deviceCode}
+        <p>Open <a href={authLink} target="_blank" rel="noopener noreferrer">{authLink}</a> on your device and enter <strong>{deviceCode}</strong>.</p>
+      {:else if authLink}
         <a href={authLink} target="_blank" rel="noopener noreferrer">Continue to Triggerfish signup</a>
       {:else}
         <button type="button" disabled={!!busy} onclick={() => request("setup_triggerfish_account", { method: "signup" })}>Create a Triggerfish account</button>
@@ -403,8 +415,9 @@
   {/if}
   {#if busy}
     <p role="status">
-      {#if waitingForEmail}Check your email for the Triggerfish sign-in link.
-      {:else if authLink && provider === "triggerfish"}Finish signing up in your browser.
+      {#if waitingForEmail}Open the emailed sign-in link on the computer running the Triggerfish gateway.
+      {:else if deviceCode}Waiting for device sign-in…
+      {:else if authLink && provider === "triggerfish"}Finish checkout on the computer running the Triggerfish gateway. If payment is complete, you can close setup and sign in to your existing account.
       {:else if authLink}Waiting for OpenRouter authorization…
       {:else}Working…
       {/if}
@@ -427,5 +440,6 @@
   .wizard :is(select, input) { background-color: var(--bg3); padding-block: .55rem; }
   .wizard :is(select, input):focus { border-color: var(--accent); }
   a { color: var(--accent); }
+  .wizard p { overflow-wrap: anywhere; }
   [role=alert] { color: var(--status-red); }
 </style>

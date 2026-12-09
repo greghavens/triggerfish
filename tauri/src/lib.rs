@@ -52,7 +52,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             notifications::show_native_notification,
             file_drop::pick_chat_files,
-            jail_save::pick_save_location,
+            jail_save::save_jail_entry,
             #[cfg(target_os = "linux")]
             chat_clipboard::copy_chat_response,
         ])

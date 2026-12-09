@@ -33,10 +33,10 @@ export interface ConfigWatcherOptions {
     config: Record<string, unknown>,
     isCurrent: () => boolean,
     source: string,
-  ) => Promise<boolean>;
+  ) => Promise<boolean | "retry-secrets">;
   /** Failure messages deliberately omit raw config and exception text. */
   readonly onError?: (
-    phase: "watch" | "load" | "apply",
+    phase: "watch" | "load" | "secrets" | "apply",
     candidate?: ConfigCandidate,
   ) => void;
 }
@@ -55,6 +55,12 @@ export function createConfigWatcher(
   let currentConfig: Record<string, unknown> | undefined;
   let watcher: Deno.FsWatcher | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const initialRetryMs = 250;
+  const maxRetryMs = 30_000;
+  let running = false;
+  let watchRetry: ReturnType<typeof setTimeout> | undefined;
+  let watchDelay = initialRetryMs;
+  let loadDelay = initialRetryMs;
   let revision = 0;
   let pending = Promise.resolve();
 
@@ -65,7 +71,7 @@ export function createConfigWatcher(
     try {
       content = read();
     } catch {
-      if (active()) settings.onError?.("load");
+      if (active()) retryLoad("load", notify);
       return;
     }
 
@@ -87,22 +93,38 @@ export function createConfigWatcher(
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         throw new Error("Expected a configuration mapping");
       }
-      const resolved = settings.secretStore
-        ? await resolveConfigSecrets(parsed, settings.secretStore)
-        : { ok: true, value: parsed };
-      if (!resolved.ok) throw new Error("Could not resolve configuration");
-      config = resolved.value as Record<string, unknown>;
+      config = parsed as Record<string, unknown>;
     } catch {
       if (candidate.isCurrent()) settings.onError?.("load", candidate);
       return;
     }
 
+    if (settings.secretStore) {
+      try {
+        const resolved = await resolveConfigSecrets(
+          config,
+          settings.secretStore,
+        );
+        if (!resolved.ok) throw new Error();
+        config = resolved.value as Record<string, unknown>;
+      } catch {
+        if (candidate.isCurrent()) retryLoad("secrets", notify);
+        return;
+      }
+    }
+
     try {
       if (!candidate.isCurrent()) return;
-      if (
-        settings.apply &&
-        !await settings.apply(config, candidate.isCurrent, content)
-      ) return;
+      const applied = await settings.apply?.(
+        config,
+        candidate.isCurrent,
+        content,
+      );
+      if (applied === "retry-secrets") {
+        if (candidate.isCurrent()) retryLoad("secrets", notify);
+        return;
+      }
+      if (applied === false) return;
       if (!active()) return;
       currentConfig = config;
     } catch {
@@ -120,6 +142,12 @@ export function createConfigWatcher(
     }
   }
 
+  function retryLoad(phase: "load" | "secrets", notify: boolean) {
+    settings.onError?.(phase);
+    schedule(notify, loadDelay);
+    loadDelay = Math.min(loadDelay * 2, maxRetryMs);
+  }
+
   function schedule(notify: boolean, delay: number) {
     const version = ++revision;
     clearTimeout(timer);
@@ -133,37 +161,71 @@ export function createConfigWatcher(
     try {
       for await (const event of source) {
         if (watcher !== source) return;
+        watchDelay = initialRetryMs;
         if (
           event.kind !== "access" && (
             event.flag === "rescan" ||
             event.paths.some((p) => resolve(p) === path)
           )
-        ) schedule(true, settings.debounceMs ?? 500);
+        ) {
+          loadDelay = initialRetryMs;
+          schedule(true, settings.debounceMs ?? 500);
+        }
       }
     } catch {
-      if (watcher === source) settings.onError?.("watch");
+      // Re-open after either a failed or unexpectedly closed event stream.
     } finally {
-      if (watcher === source) watcher = undefined;
+      if (watcher === source) {
+        watcher = undefined;
+        closeWatch(source);
+        reconnect();
+      }
     }
+  }
+
+  function closeWatch(source?: Deno.FsWatcher) {
+    try {
+      source?.close();
+    } catch (err) {
+      if (!(err instanceof Deno.errors.BadResource)) throw err;
+    }
+  }
+
+  function reconnect() {
+    if (!running) return;
+    settings.onError?.("watch");
+    watchRetry = setTimeout(() => openWatch(true), watchDelay);
+    watchDelay = Math.min(watchDelay * 2, maxRetryMs);
+  }
+
+  function openWatch(notify: boolean) {
+    if (!running) return;
+    try {
+      watcher = Deno.watchFs(dirname(path), { recursive: false });
+    } catch {
+      reconnect();
+      return;
+    }
+    // On reconnection, reconcile any changes made while events were lost.
+    schedule(notify, 0);
+    void watch(watcher);
   }
 
   return {
     start() {
-      if (watcher) return;
-      try {
-        watcher = Deno.watchFs(dirname(path), { recursive: false });
-        void watch(watcher);
-        schedule(false, 0);
-      } catch {
-        settings.onError?.("watch");
-      }
+      if (running) return;
+      running = true;
+      watchDelay = loadDelay = initialRetryMs;
+      openWatch(false);
     },
     stop() {
+      running = false;
       const source = watcher;
       watcher = undefined;
       ++revision;
       clearTimeout(timer);
-      source?.close();
+      clearTimeout(watchRetry);
+      closeWatch(source);
     },
     onChange(callback) {
       callbacks.add(callback);

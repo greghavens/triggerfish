@@ -61,7 +61,7 @@ async function readWindow(
     NonNullable<ReturnType<typeof nativeObservation>>
   >();
   try {
-    assertOperatorSourceSnapshotInfo(await Deno.lstat(path));
+    assertOperatorSourceSnapshotInfo(await Deno.lstat(path), path);
   } catch (error) {
     if (error instanceof Deno.errors.NotFound) return window;
     throw error;
@@ -95,13 +95,13 @@ export async function publishSentinelWebCapture(
   }
   const directory = dirname(path);
   await Deno.mkdir(directory, { mode: 0o700, recursive: true });
-  assertOperatorSourceDirectoryInfo(await Deno.lstat(directory));
+  assertOperatorSourceDirectoryInfo(await Deno.lstat(directory), directory);
   using lock = await Deno.open(path + ".lock", {
     create: true,
     write: true,
     mode: 0o600,
   });
-  assertOperatorSourceSnapshotInfo(await Deno.lstat(path + ".lock"));
+  assertOperatorSourceSnapshotInfo(await Deno.lstat(path + ".lock"), path + ".lock");
   const deadline = performance.now() + 5_000;
   while (!await lock.tryLock(true)) {
     if (performance.now() >= deadline || (isCurrent && !isCurrent())) {

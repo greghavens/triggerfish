@@ -71,65 +71,116 @@ async function readExact(
   return bytes;
 }
 
-/** Perform a SOCKSv5 CONNECT and return the established tunnel. */
+/** Check the external SOCKS listener without opening an outbound connection. */
+export async function checkSocksProxy(
+  proxy: { hostname: string; port: number },
+): Promise<void> {
+  const signal = AbortSignal.timeout(3000);
+  const conn = await Deno.connect({ ...proxy, signal });
+  const close = () => {
+    try {
+      conn.close();
+    } catch { /* already closed */ }
+  };
+  signal.addEventListener("abort", close, { once: true });
+  try {
+    signal.throwIfAborted();
+    await greet(conn);
+  } finally {
+    signal.removeEventListener("abort", close);
+    close();
+  }
+}
+
+async function greet(conn: Deno.TcpConn): Promise<void> {
+  await writeEgressFrame(conn, new Uint8Array([5, 1, 0]));
+  const greeting = await readExact(conn, 2);
+  if (greeting[0] !== 5 || greeting[1] !== 0) {
+    throw Error("SOCKSv5 greeting rejected");
+  }
+}
+
+/** Exchange one request with the configured SOCKS service, including its bound address. */
+async function socksRequest(
+  operation: 1 | 0xf0,
+  address: string,
+  port: number,
+  proxy: { readonly hostname: string; readonly port: number },
+  signal?: AbortSignal,
+): Promise<{ conn: Deno.TcpConn; boundAddress?: string }> {
+  const conn = await Deno.connect({ ...proxy, signal });
+  const close = () => {
+    try {
+      conn.close();
+    } catch { /* already closed */ }
+  };
+  signal?.addEventListener("abort", close, { once: true });
+  try {
+    signal?.throwIfAborted();
+    await greet(conn);
+    const target = encodeSocksAddress(address);
+    if (!target) throw Error("Cannot encode SOCKS target");
+    await writeEgressFrame(
+      conn,
+      new Uint8Array([5, operation, 0, ...target, port >> 8, port & 255]),
+    );
+    const header = await readExact(conn, 4);
+    if (header[0] !== 5 || header[1] !== 0 || header[2] !== 0) {
+      throw Error(`SOCKSv5 request failed with code ${header[1]}`);
+    }
+    let boundAddress: string | undefined;
+    if (header[3] === 1) {
+      boundAddress = (await readExact(conn, 4)).join(".");
+    } else if (header[3] === 4) {
+      const bytes = await readExact(conn, 16);
+      const view = new DataView(
+        bytes.buffer,
+        bytes.byteOffset,
+        bytes.byteLength,
+      );
+      boundAddress = Array.from(
+        { length: 8 },
+        (_, i) => view.getUint16(i * 2).toString(16),
+      ).join(":");
+    } else if (header[3] === 3) {
+      const length = await readExact(conn, 1);
+      await readExact(conn, length[0]);
+    } else throw Error("Unexpected SOCKSv5 address type");
+    await readExact(conn, 2);
+    return { conn, boundAddress };
+  } catch (err) {
+    close();
+    throw err;
+  } finally {
+    signal?.removeEventListener("abort", close);
+  }
+}
+
+/** Connect to a policy-approved destination. */
 export async function socks5Connect(
   address: string,
   port: number,
   proxy: { readonly hostname: string; readonly port: number },
   signal?: AbortSignal,
 ): Promise<Deno.TcpConn> {
-  const conn = await Deno.connect(
-    { hostname: proxy.hostname, port: proxy.port, signal },
+  return (await socksRequest(1, address, port, proxy, signal)).conn;
+}
+
+/** Ask the configured Tor service for the exact address that will be checked and pinned. */
+export async function resolveSocksAddress(
+  hostname: string,
+  proxy: { hostname: string; port: number },
+): Promise<string> {
+  const { conn, boundAddress } = await socksRequest(
+    0xf0,
+    hostname,
+    0,
+    proxy,
+    AbortSignal.timeout(15_000),
   );
-  try {
-    // Greeting: no authentication.
-    await writeEgressFrame(conn, new Uint8Array([5, 1, 0]));
-    const greeting = await readExact(conn, 2);
-    if (greeting[0] !== 5) {
-      throw new Error("SOCKSv5 greeting rejected");
-    }
-    const target = encodeSocksAddress(address);
-    if (!target) throw new Error(`Cannot encode SOCKS target: ${address}`);
-    // CONNECT with the approved target: literal IPs skip DNS entirely,
-    // domain names (e.g. .onion) are resolved by the upstream proxy.
-    await writeEgressFrame(
-      conn,
-      new Uint8Array([
-        5,
-        1,
-        0,
-        ...target,
-        (port >> 8) & 0xff,
-        port & 0xff,
-      ]),
-    );
-    const header = await readExact(conn, 4);
-    if (header[1] !== 0) {
-      throw new Error(`SOCKSv5 CONNECT failed with code ${header[1]}`);
-    }
-    // Drain the bound-address field so the stream starts aligned.
-    let remaining = 0;
-    if (header[3] === 1) remaining = 4;
-    else if (header[3] === 3) {
-      const length = await readExact(conn, 1);
-      remaining = length[0];
-    } else if (header[3] === 4) remaining = 16;
-    else throw new Error(`Unknown SOCKSv5 ATYPE ${header[3]}`);
-    await readExact(conn, 2); // bound port
-    if (remaining > 0) {
-      const drain = new Uint8Array(remaining);
-      let offset = 0;
-      while (offset < remaining) {
-        const count = await conn.read(drain.subarray(offset));
-        if (count === null) break;
-        offset += count;
-      }
-    }
-    return conn;
-  } catch (err) {
-    try {
-      conn.close();
-    } catch { /* connection already closed */ }
-    throw err;
+  conn.close();
+  if (!boundAddress) {
+    throw Error("Protected resolver returned no literal address.");
   }
+  return boundAddress;
 }

@@ -72,3 +72,56 @@ Deno.test({
     }
   },
 });
+
+Deno.test("missing archive directories and unsafe existing directories give distinct results", async () => {
+  const {operatorSourceDirectoryExists} = await import("../../src/sentinel/source_snapshot_lock.ts");
+  const {assertEquals,assertRejects} = await import("@std/assert");
+  const dir = await Deno.makeTempDir();
+  try {
+    const name = dir+"/archive";
+    assertEquals(await operatorSourceDirectoryExists(name), false);
+    await Deno.writeTextFile(name, "fixture");
+    await assertRejects(()=>operatorSourceDirectoryExists(name),Error,"operator-controlled directory");
+    if (Deno.build.os !== "windows") {
+      await Deno.remove(name);
+      await Deno.mkdir(name);
+      await Deno.chmod(name,0o777);
+      await assertRejects(()=>operatorSourceDirectoryExists(name),Error,"operator-controlled directory");
+    }
+  } finally {await Deno.remove(dir,{recursive:true});}
+});
+
+Deno.test({
+  name: "Windows source permission checks immediately observe changed DACLs",
+  ignore: Deno.build.os !== "windows",
+  async fn() {
+    const {assertEquals,assertRejects} = await import("@std/assert");
+    const {operatorSourceDirectoryExists} = await import("../../src/sentinel/source_snapshot_lock.ts");
+    const dir = await Deno.makeTempDir();
+    const apply = async (allowOthers: boolean) => {
+      const shell = join(Deno.env.get("SystemRoot") ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const result = await new Deno.Command(shell, {args: ["-NoProfile", "-NonInteractive", "-Command", `
+        $ErrorActionPreference = 'Stop'
+        $acl = New-Object Security.AccessControl.DirectorySecurity
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $acl.SetOwner($sid)
+        $acl.SetAccessRuleProtection($true, $false)
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid, 'FullControl', 'Allow'))
+        if ($env:TF_TEST_GRANT -eq '1') {
+          $everyone = [Security.Principal.SecurityIdentifier]::new('S-1-1-0')
+          $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($everyone, 'Write', 'Allow'))
+        }
+        [IO.Directory]::SetAccessControl($env:TF_TEST_SOURCE_DIR, $acl)
+      `],env:{TF_TEST_SOURCE_DIR:dir,TF_TEST_GRANT:allowOthers?"1":"0"}}).output();
+      assertEquals(result.success,true);
+    };
+    try {
+      await apply(false);
+      assertEquals(await operatorSourceDirectoryExists(dir),true);
+      await apply(true);
+      await assertRejects(()=>operatorSourceDirectoryExists(dir),Error,"operator-controlled");
+      await apply(false);
+      assertEquals(await operatorSourceDirectoryExists(dir),true);
+    } finally {await Deno.remove(dir,{recursive:true});}
+  },
+});

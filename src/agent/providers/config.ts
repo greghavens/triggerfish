@@ -206,6 +206,9 @@ export function createProviderByName(
   providerConfig: ProviderConnectionConfig,
   model?: string,
 ): LlmProvider | undefined {
+  if (providerConfig.account === "copilot") {
+    return createGatewayProvider(providerName, model ?? "copilot", providerConfig);
+  }
   const { apiKey, endpoint } = providerConfig;
   if (providerName === "triggerfish") {
     return createTriggerfishProvider(providerConfig);

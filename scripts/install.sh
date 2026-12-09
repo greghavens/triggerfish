@@ -120,10 +120,44 @@ echo "[ok] Installed to ${INSTALL_DIR}/${INSTALL_NAME}"
 TAURI_BINARY_NAME="triggerfish-tidepool-${PLATFORM}-${ARCH_SUFFIX}"
 TAURI_INSTALLED=""
 
-install_macos_tidepool_app() {
+# The standalone installers and CLI emit this exact Info.plist, including on legacy installs.
+owned_macos_tidepool_app() {
+  local app="$1" plist="$1/Contents/Info.plist" link="$1/Contents/MacOS/triggerfish-tidepool"
+  local digest target dir
+  for dir in "${app}" "${app}/Contents" "${app}/Contents/MacOS"; do
+    [ -d "${dir}" ] && [ ! -L "${dir}" ] || return 1
+  done
+  [ -f "${plist}" ] && [ ! -L "${plist}" ] && [ -L "${link}" ] || return 1
+  target="$(readlink "${link}")" || return 1
+  case "${target}" in
+    "${HOME}/.local/bin/triggerfish-tidepool"|/usr/local/bin/triggerfish-tidepool) ;;
+    *) return 1 ;;
+  esac
+  digest="$(shasum -a 256 < "${plist}")" || return 1
+  [ "${digest%% *}" = "3f9f0c068924a296051443a33b828e6416283242a254a887dcccdc6ee225c51d" ]
+}
+
+install_macos_tidepool_app() (
   local app="${HOME}/Applications/Triggerfish Tidepool.app"
-  mkdir -p "${app}/Contents/MacOS" || return 1
-  cat > "${app}/Contents/Info.plist" <<'PLIST' || return 1
+  local target="${INSTALL_DIR}/triggerfish-tidepool"
+  local stage
+  local link="${app}/Contents/MacOS/triggerfish-tidepool"
+
+  if [ -e "${app}" ] || [ -L "${app}" ]; then
+    if ! owned_macos_tidepool_app "${app}"; then
+      echo "[warn] Preserving existing app at ${app}"
+      return 0
+    fi
+    [ "$(readlink "${link}")" = "${target}" ] || ln -sfn "${target}" "${link}"
+    return $?
+  fi
+
+  mkdir -p "${HOME}/Applications" || return 1
+  stage="$(mktemp -d "${HOME}/Applications/.tidepool.XXXXXXXX")" || return 1
+  trap 'rm -rf "${stage}"' EXIT
+  mkdir -p "${stage}/Contents/MacOS" || return 1
+  ln -s "${target}" "${stage}/Contents/MacOS/triggerfish-tidepool" || return 1
+  cat > "${stage}/Contents/Info.plist" <<'PLIST' || return 1
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -141,8 +175,12 @@ install_macos_tidepool_app() {
 </dict>
 </plist>
 PLIST
-  ln -sfn "${INSTALL_DIR}/triggerfish-tidepool" "${app}/Contents/MacOS/triggerfish-tidepool"
-}
+  mkdir "${app}" || return 1
+  if ! mv "${stage}/Contents" "${app}/"; then
+    rmdir "${app}" 2>/dev/null || true
+    return 1
+  fi
+)
 
 install_tauri_binary() {
   echo ""

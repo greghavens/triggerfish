@@ -1,3 +1,4 @@
+import { retireCopilotAccounts } from "./retired_copilot.ts";
 import {configureChatIntake} from "../../core/security/chat_intake.ts";
 /**
  * Configuration bootstrap phase for gateway startup.
@@ -131,9 +132,15 @@ export async function loadAndValidateConfig(
   configPath: string,
   log: ReturnType<typeof createLogger>,
 ): Promise<{ config: TriggerFishConfig; source: string }> {
+  const secrets = createKeychain();
+  try {
+    await retireCopilotAccounts(configPath, secrets);
+  } catch {
+    log.warn("Retired Copilot account cleanup will retry on the next gateway startup.");
+  }
   const configResult = await loadConfigSnapshotWithSecrets(
     configPath,
-    createKeychain(),
+    secrets,
   );
   if (!configResult.ok) {
     log.error("Failed to load configuration:", configResult.error);
@@ -307,21 +314,26 @@ export async function bootstrapConfigAndLogging(): Promise<BootstrapResult> {
     loadProvidersFromConfig(config.models, registry);
     const selected = findChatModel(registry.listModels?.() ?? [], previous);
     if (selected) {
-      const primary = await saveActiveChatModel(
-        configPath,
-        registry,
-        selected,
-        () => true,
-      );
-      config = { ...config, models: { ...config.models, primary } };
-      const saved = await loadConfigSnapshotWithSecrets(
-        configPath,
-        createKeychain(),
-      );
-      if (saved.ok && isDeepStrictEqual(saved.value.config, config)) {
-        configSource = saved.value.source;
+      try {
+        const primary = await saveActiveChatModel(
+          configPath,
+          registry,
+          selected,
+          () => Deno.readTextFileSync(configPath) === configSource,
+        );
+        const migrated = { ...config, models: { ...config.models, primary } };
+        const saved = await loadConfigSnapshotWithSecrets(
+          configPath,
+          createKeychain(),
+        );
+        if (saved.ok && isDeepStrictEqual(saved.value.config, migrated)) {
+          configSource = saved.value.source;
+          config = saved.value.config;
+          preferences.saveModel("owner", "default");
+        }
+      } catch {
+        log.warn("The previous chat model could not be migrated. Startup will use the configured primary model.");
       }
-      preferences.saveModel("owner", "default");
     } else {
       log.warn(
         "The previous chat model is unavailable. Choose a configured connection with /model.",

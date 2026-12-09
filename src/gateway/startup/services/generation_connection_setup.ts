@@ -327,19 +327,18 @@ export async function saveGenerationConnection(
       stagedKeys.push(key);
       connection[field] = `secret:${key}`;
     }
+    const next = {
+      ...raw.value,
+      models: {
+        ...raw.value.models as Record<string, unknown>,
+        [purpose]: Object.fromEntries(
+          Object.entries(connection).filter(([, value]) => value !== undefined),
+        ),
+      },
+    };
     const written = await writeConfigYaml(
       path,
-      {
-        ...raw.value,
-        models: {
-          ...raw.value.models as Record<string, unknown>,
-          [purpose]: Object.fromEntries(
-            Object.entries(connection).filter(([, value]) =>
-              value !== undefined
-            ),
-          ),
-        },
-      },
+      next,
       () => current() && snapshot.value.source === configSource(path),
     );
     if (!written.ok) {
@@ -350,6 +349,31 @@ export async function saveGenerationConnection(
       };
     }
     committed = true;
+    const retained = JSON.stringify(next);
+    for (
+      const reference of new Set([
+        saved?.apiKey,
+        saved?.secretKey,
+        saved?.secretId,
+      ])
+    ) {
+      if (
+        typeof reference === "string" &&
+        reference.startsWith(`secret:generation:${purpose}:`) &&
+        !retained.includes(JSON.stringify(reference))
+      ) {
+        const removed = await secrets.deleteSecret(
+          reference.slice("secret:".length),
+        );
+        if (!removed.ok) {
+          return {
+            ok: false as const,
+            error:
+              "The connection was saved, but the previous credential could not be removed.",
+          };
+        }
+      }
+    }
     return {
       ok: true as const,
       value: { purpose, connection: publicConnection(connection) },

@@ -25,20 +25,22 @@ import {
   parseCompletionResponse,
 } from "./triggerfish_request.ts";
 
+import { ResponseFeedbackUnavailable } from "../../core/types/llm.ts";
+
 const log = createLogger("triggerfish-cloud");
 const defaultGatewayUrl = "https://api.trigger.fish";
 const responseUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-async function gatewayFingerprint(url: string): Promise<string> {
-  const bytes = new TextEncoder().encode(new URL(url).href);
+async function gatewayFingerprint(url: string, licenseKey: string): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify([new URL(url).href, licenseKey]));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return new Uint8Array(digest).toHex();
 }
 
-async function responseFeedback(headers: Headers, gatewayUrl: string): Promise<ResponseFeedbackRef | undefined> {
+async function responseFeedback(headers: Headers, gatewayUrl: string, licenseKey: string): Promise<ResponseFeedbackRef | undefined> {
   const id = headers.get("X-Response-Id");
   if (id && responseUuid.test(id) && headers.get("X-Triggerfish-Feedback") === "1") {
-    return { id, gateway: await gatewayFingerprint(gatewayUrl) };
+    return { id, gateway: await gatewayFingerprint(gatewayUrl, licenseKey) };
   }
 }
 
@@ -168,10 +170,13 @@ export function createTriggerfishProvider(
       if (!isGeneratedImage(image)) throw new Error("The image provider returned an invalid raster image.");
       return image;
     },
+    async canRateResponse(reference) {
+      return responseUuid.test(reference.id) && reference.gateway === await gatewayFingerprint(chatUrl, licenseKey);
+    },
     async submitResponseFeedback(reference, vote) {
       const { id } = reference;
-      if (!responseUuid.test(id) || reference.gateway !== await gatewayFingerprint(chatUrl)) {
-        throw new Error("The original gateway for this response is unavailable.");
+      if (!responseUuid.test(id) || reference.gateway !== await gatewayFingerprint(chatUrl, licenseKey)) {
+        throw new ResponseFeedbackUnavailable("The original gateway or account for this response is unavailable.");
       }
       try {
         const response = await fetch(`${gatewayUrl}/v1/llm/responses/${id}/feedback`, {
@@ -183,8 +188,12 @@ export function createTriggerfishProvider(
         });
         await response.body?.cancel();
         if (response.status === 204) return;
+        if ([400, 403, 404, 410, 422].includes(response.status)) {
+          throw new ResponseFeedbackUnavailable("Feedback is unavailable for this response.");
+        }
         log.warn("Gateway rejected response feedback", { status: response.status });
       } catch (error) {
+        if (error instanceof ResponseFeedbackUnavailable) throw error;
         log.warn("Gateway feedback request failed", { errorType: error instanceof Error ? error.name : "unknown" });
       }
       throw new Error("Could not save feedback. Try again.");
@@ -230,7 +239,7 @@ export function createTriggerfishProvider(
       logBudgetHeaders(response.headers);
       if (!response.ok) throw await gatewayResponseError(response);
 
-      const feedback = await responseFeedback(response.headers, chatUrl);
+      const feedback = await responseFeedback(response.headers, chatUrl, licenseKey);
       const metadata = feedback ? { responseFeedback: feedback } : {};
       if (response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
         return { ...await collectGatewayCompletion(response.body), ...metadata };
@@ -279,7 +288,7 @@ export function createTriggerfishProvider(
         throw new Error("No response body for streaming");
       }
 
-      const feedback = await responseFeedback(response.headers, chatUrl);
+      const feedback = await responseFeedback(response.headers, chatUrl, licenseKey);
       for await (const chunk of parseSseStream(response.body, { requireCompletion: true })) {
         yield chunk.done && feedback ? { ...chunk, responseFeedback: feedback } : chunk;
       }

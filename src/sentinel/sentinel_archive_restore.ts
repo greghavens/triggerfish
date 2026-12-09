@@ -1915,7 +1915,7 @@ function matchesPublishedRestore(
       digests[snapshotFile] !== snapshotDigest
     ) return false;
     try {
-      assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory));
+      assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory), directory);
       return files.every(({ name }) => {
         const path = join(directory, name);
         const info = Deno.lstatSync(path);
@@ -1974,7 +1974,7 @@ function install(
   const directory = dirname(destination);
   const parent = dirname(directory);
   Deno.mkdirSync(parent, { mode: 0o700, recursive: true });
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent), parent);
   const installed: string[] = [];
   let reserved = false;
   const snapshot = files.find(({ name }) => name === snapshotFile);

@@ -86,15 +86,14 @@ export function createPlanManager(options: PlanManagerOptions): PlanManager {
   return assembleManagerMethods({
     states,
     pending,
-    plansDir: options.plansDir,
+    ...options,
   });
 }
 
 /** Internal config for the manager assembly. */
-interface ManagerConfig {
+interface ManagerConfig extends PlanManagerOptions {
   readonly states: Map<string, PlanModeState>;
   readonly pending: Map<string, PendingPlan>;
-  readonly plansDir: string;
 }
 
 /** Resolve session state, falling back to default. */
@@ -135,6 +134,7 @@ function assembleManagerMethods(cfg: ManagerConfig): PlanManager {
       exitPlanMode({
         ctx: buildTxCtx(cfg, sid),
         plansDir: cfg.plansDir,
+        saveMarkdown: cfg.saveMarkdown,
         current: gs(sid),
         plan,
       }),

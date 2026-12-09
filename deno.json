@@ -21,6 +21,7 @@
     "@resvg/resvg-wasm":"npm:@resvg/resvg-wasm@2.6.2",
     "officeparser/slim":"npm:officeparser@8.9.0/slim",
     "reamkit": "npm:reamkit@1.37.0",
+    "fflate": "npm:fflate@0.8.3",
     "jpeg-js": "npm:jpeg-js@0.4.4",
     "fast-jev-compaction": "npm:fast-jev-compaction@0.4.1",
     "@std/assert": "jsr:@std/assert@^1",

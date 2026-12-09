@@ -143,9 +143,10 @@ export async function applyProjectEdits(
     if (!version) throw new Error("Patch targets an unavailable file.");
     const changes = parseFileEdits(edit);
     if (!changes.ok) throw new Error(changes.error);
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
-      Uint8Array.fromBase64(version.content),
-    );
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+      .decode(
+        Uint8Array.fromBase64(version.content),
+      );
     const updated = applyFileEdits(text, changes.value);
     if (!updated.ok) throw new Error(updated.error);
     const content = new TextEncoder().encode(updated.value).toBase64();
@@ -164,6 +165,35 @@ export async function applyProjectEdits(
     ...await restoreProjectSnapshot(repo, storage, id, "redo", true, authorize),
     snapshot: id,
   };
+}
+
+/** Return published snapshots by modification time, with stable ordering for ties. */
+export async function listProjectSnapshots(directory: string) {
+  const rows: { id: string; time: number }[] = [];
+  try {
+    if (await Deno.realPath(directory) !== directory) {
+      throw Error("Invalid snapshot directory.");
+    }
+    for await (const item of Deno.readDir(directory)) {
+      const id = item.name.slice(0, -5);
+      if (
+        !item.isFile || !item.name.endsWith(".json") || !snapshotId.test(id)
+      ) continue;
+      try {
+        const stat = await Deno.lstat(join(directory, item.name));
+        if (stat.isFile && !stat.isSymlink) {
+          rows.push({ id, time: stat.mtime?.valueOf() ?? 0 });
+        }
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+  return rows.sort((a, b) => b.time - a.time || a.id.localeCompare(b.id)).map(
+    (row) => row.id,
+  );
 }
 
 export async function saveProjectSnapshot(
@@ -186,6 +216,17 @@ export async function saveProjectSnapshot(
   const staged = await Deno.makeTempFile({ dir: storageDir });
   try {
     await Deno.writeTextFile(staged, JSON.stringify(changes), { mode: 0o600 });
+    using lock = await Deno.open(join(storageDir, ".retention.lock"), {
+      read: true,
+      write: true,
+      create: true,
+      mode: 0o600,
+    });
+    await lock.lock(true);
+    // Prune oldest published snapshots before admitting another.
+    for (const obsolete of (await listProjectSnapshots(storageDir)).slice(99)) {
+      await Deno.remove(join(storageDir, obsolete + ".json"));
+    }
     await Deno.rename(staged, join(storageDir, id + ".json"));
   } finally {
     await Deno.remove(staged).catch(() => {});

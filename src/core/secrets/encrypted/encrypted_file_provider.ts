@@ -63,8 +63,9 @@ async function loadSecretsFile(
   getKey: () => Promise<Result<CryptoKey, string>>,
 ): Promise<Result<EncryptedSecretsFile, string>> {
   const rawResult = await readSecretsFileRaw(secretsPath);
-  if (!rawResult.ok) {
-    return { ok: true, value: rawResult.error };
+  if (!rawResult.ok) return rawResult;
+  if (rawResult.value === null) {
+    return { ok: true, value: { v: 1, entries: {} } };
   }
   const jsonResult = parseSecretsJson(rawResult.value, secretsPath);
   if (!jsonResult.ok) return jsonResult;

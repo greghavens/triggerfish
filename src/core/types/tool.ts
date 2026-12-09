@@ -132,8 +132,8 @@ export interface ToolExecutionContext {
 }
 
 /** Handler that executes a tool call and returns the result text. */
-export type ToolExecutor = (
+export type ToolExecutor = ((
   name: string,
   input: Record<string, unknown>,
   context?: ToolExecutionContext,
-) => Promise<string>;
+) => Promise<string>) & { readonly getWorkingDirectory?: () => string };

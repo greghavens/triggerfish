@@ -39,15 +39,15 @@ function paths(baseDir: string, caseId: string, approvalDigest: string) {
   const live = resolveSentinelCasePath(baseDir, caseId);
   const stagingRoot = join(baseDir, "data", "sentinel-linked-staging");
   const info = exists(stagingRoot);
-  if (info) assertOperatorSourceDirectoryInfo(info);
+  if (info) assertOperatorSourceDirectoryInfo(info, stagingRoot);
   const staged = join(stagingRoot, approvalDigest);
   return { live, staged, snapshot: join(staged, "sentinel.json") };
 }
 
 function exactStagedGraph(staged: string, snapshot: string) {
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(staged));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(staged), staged);
   const info = Deno.lstatSync(snapshot);
-  assertOperatorSourceSnapshotInfo(info);
+  assertOperatorSourceSnapshotInfo(info, snapshot);
   if (
     info.size !== emptyGraph.length ||
     Deno.readTextFileSync(snapshot) !== emptyGraph
@@ -68,9 +68,9 @@ export function stageEmptyLinkedSentinelCase(
   }
   Deno.mkdirSync(dirname(dirname(live)), { mode: 0o700, recursive: true });
   Deno.mkdirSync(dirname(staged), { mode: 0o700, recursive: true });
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(dirname(staged)));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(dirname(staged)), dirname(staged));
   if (!exists(staged)) Deno.mkdirSync(staged, { mode: 0o700 });
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(staged));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(staged), staged);
   if (!exists(snapshot)) {
     Deno.writeTextFileSync(snapshot, emptyGraph, {
       createNew: true,

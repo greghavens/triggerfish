@@ -42,6 +42,7 @@ export function resolveSystemOne(
   return {
     name,
     model,
+    allowedClassifications: config?.provider ? [...(config.allowed_classifications ?? [])] : [],
     async ask(state, questions, signal, sessionId, current) {
       const entries = Object.entries(questions);
       if (!entries.length) {
@@ -122,7 +123,7 @@ export function resolveSystemOne(
   };
 }
 
-/** A configured decision backend is available at every level unless a route is pinned. */
+/** Higher-classification decisions require a matching pinned route or an explicit level grant. */
 export function sessionSystemOne(
   registry: LlmProviderRegistry,
   taint: ClassificationLevel,
@@ -135,5 +136,6 @@ export function sessionSystemOne(
     (pinned?.name !== provider.name || pinned.model !== provider.model)
   ) return;
   if (pinned && pinned.name !== provider.name) return;
+  if (taint !== "PUBLIC" && !pinned && !provider.allowedClassifications?.includes(taint)) return;
   return provider;
 }

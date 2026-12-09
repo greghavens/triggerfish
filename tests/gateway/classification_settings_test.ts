@@ -293,3 +293,15 @@ Deno.test({
     }
   },
 });
+
+Deno.test("classification editor retains invalid stored values for repair and accepts unrelated edits", () => {
+  const config = { filesystem: { paths: {relative: "legacy", "/valid": "PUBLIC"}, clipboard: "obsolete" } };
+  const old = classificationEditor(config).settings;
+  assertEquals(old.clipboard, "obsolete");
+  const changed = applyClassificationSettings(config, {...old, uploads:"RESTRICTED"}, old);
+  assertEquals((changed.config.filesystem as typeof config.filesystem).paths.relative, "legacy");
+  const repaired = {...old, clipboard:"INTERNAL", rules: old.rules.map(row => row.target === "relative"
+    ? {...row, target:"/repaired", level:"INTERNAL"} : row)};
+  const result = applyClassificationSettings(config, repaired, old);
+  assertEquals((result.config.filesystem as { paths: Record<string,string> }).paths, {"/repaired":"INTERNAL","/valid":"PUBLIC"});
+});

@@ -12,6 +12,7 @@ import { validateGenerationConnections } from "./generation_config.ts";
 import { validPlannerHeartbeatSeconds } from "./evidence_task_progression.ts";
 import {
   isProviderOAuthConfig,
+  retiredCopilotConnection,
   modelInventoryURL,
   validModelId,
 } from "./model_connection_config.ts";
@@ -118,6 +119,14 @@ export function enforceConfig(
     return {ok: false, error: "Invalid models.system_one provider, model or enabled setting"};
   }
 
+  if (modelRecord(systemOne) && systemOne.allowed_classifications !== undefined) {
+    const levels = systemOne.allowed_classifications;
+    if (!Array.isArray(levels) || levels.length > 4 || new Set(levels).size !== levels.length ||
+      !levels.every(level => ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"].includes(level)) ||
+      (levels.some(level => level !== "PUBLIC") && !systemOne.provider)) {
+      return { ok: false, error: "System One classification grants require an explicit provider and valid, distinct levels." };
+    }
+  }
   const compaction = models.public_compaction_model;
   if (
     compaction !== undefined && (!modelRecord(compaction) ||
@@ -415,14 +424,25 @@ function validateModelConnections(providers: unknown): string | undefined {
     if (!isModelProfileName(provider) || !modelRecord(entry)) {
       return `Invalid provider entry: ${path}`;
     }
+    if (entry.catalogProvider !== undefined && !isModelProfileName(entry.catalogProvider)) {
+      return `${path}.catalogProvider must be a provider ID`;
+    }
     if (entry.oauth !== undefined && !isProviderOAuthConfig(entry.oauth)) {
       return `${path}.oauth must describe a registered HTTPS device application`;
     }
-    if (entry.account !== undefined && entry.account !== "chatgpt") {
+    if (entry.account !== undefined && entry.account !== "chatgpt" && entry.account !== "copilot") {
       return `${path}.account must select a supported account connection`;
     }
     if (entry.account === "chatgpt" && entry.oauth !== undefined) {
       return `${path}.account uses the built-in ChatGPT authorization flow`;
+    }
+    if (
+      entry.account === "copilot" && isProviderOAuthConfig(entry.oauth) &&
+      (entry.oauth.deviceUrl !== "https://github.com/login/device/code" ||
+        entry.oauth.tokenUrl !== "https://github.com/login/oauth/access_token" ||
+        entry.oauth.audience !== "https://api.github.com")
+    ) {
+      return `${path}.oauth must point to the legacy GitHub authorization endpoints`;
     }
     if (entry.modelsURL !== undefined && !modelInventoryURL(entry.modelsURL)) {
       return `${path}.modelsURL must be an HTTPS or loopback HTTP URL`;
@@ -622,7 +642,14 @@ export async function loadConfigSnapshotWithSecrets(
     return raw;
   }
 
-  const resolved = await resolveConfigSecrets(raw.value, store);
+  const providers = raw.value.models.providers;
+  const config = providers && Object.values(providers).some(entry => entry.account === "copilot")
+    ? { ...raw.value, models: { ...raw.value.models, providers: Object.fromEntries(
+      Object.entries(providers).map(([name, entry]) =>
+        [name, entry.account === "copilot" ? retiredCopilotConnection(entry) : entry]),
+    ) } }
+    : raw.value;
+  const resolved = await resolveConfigSecrets(config, store);
   if (!resolved.ok) {
     return { ok: false, error: resolved.error };
   }

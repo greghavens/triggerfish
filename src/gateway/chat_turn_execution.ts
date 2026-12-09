@@ -144,6 +144,7 @@ export function assembleOrchestratorConfig(
     pathClassifier: config.pathClassifier,
     domainClassifier: config.domainClassifier,
     toolFloorRegistry: config.toolFloorRegistry,
+    getWorkingDirectory: config.getWorkingDirectory,
     getWorkspacePath: config.getWorkspacePath,
     secretStore: config.secretStore,
     getActiveSkillContext: config.getActiveSkillContext,

@@ -3357,6 +3357,7 @@ async function authorizeRetainedNarrativeSource(
 
 export function createOperatorRunToolExecutor(options: {
   readonly baseDir: string;
+  readonly readJailedConversationIds?: () => Promise<readonly string[]>;
   readonly confirm: (message: string) => Promise<boolean>;
   readonly workflows?: OperatorWorkflowRuns;
   readonly scopeSentryConnector?: ScopeSentryConnector;
@@ -3663,6 +3664,7 @@ export function createOperatorRunToolExecutor(options: {
         args,
         context,
         options.confirm,
+        options.readJailedConversationIds,
       );
     }
     if (

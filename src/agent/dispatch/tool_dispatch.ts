@@ -145,7 +145,6 @@ async function executeAndFormatToolCall(
   offeredTools?: readonly ToolDefinition[],
   workerBoundary?: WorkerBoundary,
   deferredDiscovery?: boolean,
-  reportWhen?: Promise<void>,
 ): Promise<FormattedToolCallResult> {
   call = prepareConfiguredToolCall(orchestratorState.config, call);
   const configured = call.configurationIsCurrent;
@@ -222,18 +221,13 @@ async function executeAndFormatToolCall(
       ) && (!prior?.active || await prior.authorize())
       ? safeArgs
       : {};
-  const reportStart = () => {
-    if (!signal?.aborted) {
+  if (!signal?.aborted) {
       orchestratorState.emit({
         type: "tool_call",
         name: call.name,
         args: outboundArgs,
       });
-    }
-  };
-  const started = reportWhen?.then(reportStart);
-  if (started) void started.catch(() => {});
-  else reportStart();
+  }
   if (call.argsParseError) {
     traceOutcome("failed");
     const errorText = persistence || prior?.active
@@ -286,10 +280,6 @@ async function executeAndFormatToolCall(
       throw error;
     })
     : { resultText: "Error: Tool is unavailable in this role.", blocked: true };
-  if (started) {
-    await started;
-    signal?.throwIfAborted();
-  }
   const live = orchestratorState.sourceBoundTurn;
   const verify = reauthorizeSources && !dispatch.blocked
     ? async () =>
@@ -414,7 +404,6 @@ export async function orchestrateToolCallBatch(
   trace?: (entry: ToolDispatchOutcome) => void,
   offeredTools?: readonly ToolDefinition[],
   modelOffer?: ReadonlySet<string>,
-  reportWhen?: Promise<void>,
 ): Promise<Result<ToolCallBatchResult, string>> {
   const results: ToolCallResult[] = [];
   let bumpersBlocked = false;
@@ -450,7 +439,6 @@ export async function orchestrateToolCallBatch(
       modelOffer && !modelOffer.has(call.name) ? [] : offeredTools,
       workerBoundary,
       modelOffer !== undefined,
-      reportWhen,
     );
     if (signal?.aborted) {
       return { ok: false, error: "Operation cancelled by user" };

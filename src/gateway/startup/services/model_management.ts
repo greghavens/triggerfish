@@ -46,13 +46,14 @@ import { validModelId } from "../../../core/model_connection_config.ts";
 import { openAgentProfiles } from "../../../core/agent_profiles.ts";
 import { createModelConnectionSetup } from "./model_connection_setup.ts";
 import { checkChatModelAvailability } from "./chat_model_availability.ts";
+import { retireCopilotAccounts } from "../retired_copilot.ts";
 import { chatModelName } from "../../chat_models.ts";
 
 function discoveryEndpoint(
   name: string,
   connection?: ProviderConnectionConfig,
 ) {
-  if (!connection || name === "triggerfish") return;
+  if (!connection || connection.account === "copilot" || name === "triggerfish") return;
   if (connection.account === "chatgpt") {
     return { url: new URL(chatGptAPI + "/models"), format: "chatgpt" as const };
   }
@@ -222,6 +223,13 @@ export function createModelManagement(
       if (!current() || !registry.replaceConfiguration) {
         throw new Error("Model change unavailable.");
       }
+      if (request.action === "disconnect" && typeof request.provider === "string") {
+        const config = readConfigYaml(path);
+        const models = config.ok ? config.value.models as TriggerFishConfig["models"] | undefined : undefined;
+        if (models?.providers?.[request.provider]?.account === "copilot") {
+          await retireCopilotAccounts(path, secrets, current);
+        }
+      }
       const before = Deno.readTextFileSync(path);
       if (request.action === "reload") {
         const loaded = await loadConfigWithSecrets(path, secrets);
@@ -251,6 +259,9 @@ export function createModelManagement(
         ...rawModels.providers as Record<string, Record<string, unknown>>,
       };
       const connections = { ...loaded.value.models.providers };
+      if (connections[name].account === "copilot") {
+        if (request.action !== "disconnect") throw new Error("Replace this retired connection using model setup.");
+      }
       let secretName: string | undefined;
       if (request.action === "disconnect") {
         delete providers[name];
@@ -399,17 +410,14 @@ export function createModelManagement(
               (value.model ?? "") === request.model)
           );
           const raw = readConfigYaml(path);
-          const config = raw.ok
-            ? raw.value.models as TriggerFishConfig["models"] | undefined
-            : undefined;
-          const connection = provider
-            ? config?.providers?.[provider.name]
-            : undefined;
+          const models = raw.ok ? raw.value.models as TriggerFishConfig["models"] | undefined : undefined;
+          const connection = provider ? models?.providers?.[provider.name] : undefined;
           const availability = provider
             ? await checkChatModelAvailability(
               provider,
               connection,
               lastCall(provider),
+              secrets,
             )
             : "unknown";
           send({
@@ -439,6 +447,7 @@ export function createModelManagement(
           }
           const name = request.provider;
           const connection = config.value.models.providers[name];
+          if (connection.account === "copilot") throw new Error("Replace this retired connection using model setup.");
           const task = new AbortController();
           const chatGpt = connection.account === "chatgpt";
           probes.set(socket, task);

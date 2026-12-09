@@ -1,5 +1,15 @@
+import {
+  MAX_INVENTORY_PAGE_BYTES,
+  readInventoryJson,
+} from "../../../agent/providers/inventory_json.ts";
 import { gatewayPresets } from "../../../agent/providers/gateway_presets.ts";
-import type { ProviderConnectionConfig } from "../../../core/model_connection_config.ts";
+import { providerOAuthAccess } from "../../../agent/providers/gateway_oauth.ts";
+import { resolveSecretRef } from "../../../core/secrets/resolver.ts";
+import type { SecretStore } from "../../../core/secrets/keychain/keychain.ts";
+import {
+  hasOAuthAudience,
+  type ProviderConnectionConfig,
+} from "../../../core/model_connection_config.ts";
 import type { LlmProvider } from "../../../core/types/llm.ts";
 
 export type ChatModelAvailability =
@@ -17,6 +27,7 @@ export async function checkChatModelAvailability(
   target: LlmProvider,
   connection: ProviderConnectionConfig | undefined,
   last?: { outcome: unknown; at: unknown },
+  secrets?: SecretStore,
 ): Promise<ChatModelAvailability> {
   const { name: provider, model = "" } = target;
   const recent = typeof last?.at === "number" &&
@@ -31,33 +42,76 @@ export async function checkChatModelAvailability(
     const health = await target.checkConnection();
     return health === "authenticated" && recent !== "unknown" ? recent : health;
   }
-  const preset = gatewayPresets.get(provider);
+  const preset = gatewayPresets.get(connection?.catalogProvider ?? provider);
   if (!preset?.local) return recent;
   if (!connection) return "unknown";
   const entry = Object.hasOwn(connection.models ?? {}, model)
     ? connection.models?.[model]
     : undefined;
-  const base = entry?.settings?.baseURL ?? connection.settings?.baseURL ??
-    connection.endpoint ?? preset.baseURL;
+  const configuredBase = connection.settings?.baseURL ?? connection.endpoint ??
+    preset.baseURL;
+  const base = entry?.settings?.baseURL ?? configuredBase;
   const endpoint = typeof base === "string" ? URL.parse(base) : null;
   if (
     !endpoint || !["http:", "https:"].includes(endpoint.protocol) ||
     endpoint.username || endpoint.password || endpoint.search || endpoint.hash
   ) return "unknown";
-  const prefix = endpoint.pathname.replace(/\/$/, "") || "/v1";
+  const configuredOrigin = typeof configuredBase === "string"
+    ? URL.parse(configuredBase)?.origin
+    : undefined;
+  const sharedKey = endpoint.origin === configuredOrigin
+    ? connection.settings?.apiKey ?? connection.apiKey ??
+      connection.env?.map((name) => Deno.env.get(name)).find(Boolean)
+    : undefined;
+  const credential = entry?.settings?.apiKey ?? sharedKey;
+  const path = endpoint.pathname.replace(/\/$/, "");
+  const prefix =
+    connection.endpoint === base && ["ollama", "lmstudio"].includes(provider) &&
+      !path.endsWith("/v1")
+      ? path + "/v1"
+      : path || "/v1";
   endpoint.pathname = prefix + "/models";
   try {
+    let key: string | undefined;
+    if (connection.oauth) {
+      if (
+        !secrets || !hasOAuthAudience(endpoint.href, connection.oauth.audience)
+      ) return "unauthorized";
+      const client = await resolveSecretRef(
+        connection.oauth.clientSecret,
+        secrets,
+      );
+      if (
+        !client.ok ||
+        (client.value !== undefined && typeof client.value !== "string")
+      ) return "unauthorized";
+      key = await providerOAuthAccess(provider, {
+        ...connection.oauth,
+        clientSecret: client.value,
+      }, secrets);
+    } else if (typeof credential === "string") {
+      if (credential.startsWith("secret:")) {
+        const secret = secrets && await resolveSecretRef(credential, secrets);
+        if (!secret?.ok || typeof secret.value !== "string") {
+          return "unauthorized";
+        }
+        key = secret.value;
+      } else key = credential;
+    }
     const result = await fetch(endpoint, {
+      headers: typeof key === "string" && key
+        ? { authorization: "Bearer " + key }
+        : undefined,
       redirect: "error",
       signal: AbortSignal.timeout(2500),
     });
     if (!result.ok) {
       await result.body?.cancel();
       return result.status === 401 || result.status === 403
-        ? recent
+        ? "unauthorized"
         : "offline";
     }
-    const payload = await result.json();
+    const payload = await readInventoryJson(result, MAX_INVENTORY_PAGE_BYTES);
     if (!Array.isArray(payload?.data)) return "unknown";
     if (
       !payload.data.some((item: { id?: unknown } | null) =>

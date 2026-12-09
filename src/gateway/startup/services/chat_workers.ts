@@ -34,6 +34,7 @@ export const backgroundAgent: ToolDefinition = {
 
 export interface WorkerScope {
   chatId: string;
+  jailed?: true;
   contextId: string;
   anchor: string;
   classification: ClassificationLevel;
@@ -89,15 +90,21 @@ export function createChatWorkers(
   storage: StorageProvider,
   execute: Execute,
   deliver: (job: ChatWorker) => Promise<void>,
+  jailStorage?: (chatId: string) => StorageProvider,
 ) {
   const live = new Map<
     string,
     { anchor: string; controller: AbortController; notes: string[]; done: Promise<void> }
   >();
   const key = (job: ChatWorker) => prefix + job.contextId + ":" + job.id;
-  const save = (job: ChatWorker) => storage.set(key(job), JSON.stringify(job));
-  async function readJob(k: string): Promise<ChatWorker | undefined> {
-    const raw = await storage.get(k);
+  function storeFor(scope: WorkerScope) {
+    if (!scope.jailed) return storage;
+    if (!jailStorage) throw Error("Worker memory storage is unavailable.");
+    return jailStorage(scope.chatId);
+  }
+  const save = (store: StorageProvider, job: ChatWorker) => store.set(key(job), JSON.stringify(job));
+  async function readJob(k: string, store: StorageProvider): Promise<ChatWorker | undefined> {
+    const raw = await store.get(k);
     if (raw === null) return;
     try {
       const job = JSON.parse(raw);
@@ -133,11 +140,29 @@ export function createChatWorkers(
         job.changes.map((change) => "- " + change).join("\n");
     }
   }
-  async function notify(job: ChatWorker) {
-    await deliver(job);
-    await save({ ...job, delivered: true });
+  async function retry<T>(operation: string, action: () => Promise<T>) {
+    let delay = 250;
+    for (;;) {
+      try {
+        return await action();
+      } catch (error) {
+        log.warn("Worker operation will retry", { operation, error });
+        await new Promise(resolve => setTimeout(resolve, delay));
+        delay = Math.min(delay * 2, 30000);
+      }
+    }
+  }
+  async function notify(store: StorageProvider, job: ChatWorker) {
+    await retry("deliver_result", async () => {
+      if (!await store.get(key(job))) return;
+      await deliver(job);
+      await navigator.locks.request(key(job), async () => {
+        if (await store.get(key(job))) await save(store, { ...job, delivered: true });
+      });
+    });
   }
   async function finish(
+    store: StorageProvider,
     job: ChatWorker,
     controller: AbortController,
     notes: string[],
@@ -150,7 +175,7 @@ export function createChatWorkers(
           : notes.splice(0),
       }), async (description) => {
         (job.changes ??= []).push(description);
-        await save(job);
+        await save(store, job);
       });
       job.status = "completed";
     } catch {
@@ -166,21 +191,22 @@ export function createChatWorkers(
         notes.map((note) => "- " + note).join("\n");
     }
     if (job.status !== "completed") appendChanges(job);
-    live.delete(key(job));
-    await save(job);
-    await notify(job);
+    // Retry the terminal write before notifying the parent. The running marker
+    // remains recoverable across process restarts until this succeeds.
+    await retry("persist_result", () => save(store, job));
   }
   async function recover() {
-    for (const k of await storage.list(prefix)) {
-      const job = await readJob(k);
+    const store = storage;
+    for (const k of await retry("list_workers", () => store.list(prefix))) {
+      const job = await retry("read_worker", () => readJob(k, storage));
       if (!job || job.delivered) continue;
       if (job.status === "running") {
         job.status = "failed";
         job.result = "The gateway restarted before the worker finished.";
         appendChanges(job);
-        await save(job);
+        await retry("persist_restart", () => save(store, job));
       }
-      void notify(job).catch((err) =>
+      void notify(store, job).catch((err) =>
         log.error("Worker result recovery failed", err)
       );
     }
@@ -197,6 +223,7 @@ export function createChatWorkers(
       await ready;
       if (!current()) return "Error: Chat changed.";
       const { action, id, task, note } = args;
+      const store = storeFor(scope);
       const base = prefix + scope.contextId + ":";
       if (action === "start") {
         if (typeof task !== "string" || !task.trim() || task.length > 16000) {
@@ -208,18 +235,20 @@ export function createChatWorkers(
           task,
           status: "running",
         };
-        await save(job);
+        await save(store, job);
         const controller = new AbortController();
         if (!current()) controller.abort();
         const notes: string[] = [];
-        const done = Promise.resolve().then(() => finish(job, controller, notes)).catch((err) =>
-          log.error("Worker result delivery failed", err)
-        );
+        // stopContext waits for all side effects of execution, including the
+        // final job write. Delivery may itself be waiting on the parent lock.
+        const done = Promise.resolve().then(() => finish(store, job, controller, notes))
+          .finally(() => live.delete(key(job)));
+        void done.then(() => notify(store, job)).catch((err) => log.error("Worker result delivery failed", err));
         live.set(key(job), { anchor: job.anchor, controller, notes, done });
         return JSON.stringify({ id: job.id, status: job.status });
       }
       const read = async (k: string): Promise<ChatWorker | undefined> => {
-        const job = await readJob(k);
+        const job = await readJob(k, store);
         return job?.chatId === scope.chatId &&
             job.profile?.id === scope.profile?.id &&
             job.profile?.version === scope.profile?.version &&
@@ -229,7 +258,7 @@ export function createChatWorkers(
           : undefined;
       };
       if (action === "status" && !id) {
-        const jobs = await Promise.all((await storage.list(base)).map(read));
+        const jobs = await Promise.all((await store.list(base)).map(read));
         if (!current()) return "Error: Chat changed.";
         return JSON.stringify(
           jobs.flatMap((j) =>
@@ -266,6 +295,38 @@ export function createChatWorkers(
       }
       running.notes.push(note);
       return "Steering note queued for the next worker decision.";
+    },
+    async completionMatches(store: StorageProvider, id: string, contextId: string, chatId: string,
+      anchorIds: ReadonlySet<string>) {
+      const job = await readJob(prefix + contextId + ":" + id, store);
+      return job?.id === id && job.contextId === contextId && job.chatId === chatId &&
+        job.status !== "running" && anchorIds.has(job.anchor);
+    },
+    async deleteContext(contextId: string, removeTranscript: (id: string) => Promise<void>) {
+      await this.stopContext(contextId);
+      const base = prefix + contextId + ":";
+      for (const k of await storage.list(base)) {
+        await navigator.locks.request(k, async () => {
+          const id = k.slice(base.length);
+          if (/^[0-9a-f-]{36}$/.test(id)) await removeTranscript(id);
+          await storage.delete(k);
+        });
+      }
+    },
+    async drainContext(contextId: string, timeoutMs = 5000) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          this.stopContext(contextId),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error(
+              "A chat worker is still stopping. Try changing the chat context again after it exits.",
+            )), timeoutMs);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     },
     stopContext(contextId: string, retained?: ReadonlySet<string>) {
       const stopped: Promise<void>[] = [];

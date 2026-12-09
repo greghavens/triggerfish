@@ -1,4 +1,4 @@
-import { assertEquals, assertNotEquals, assertRejects } from "@std/assert";
+import { assert, assertEquals, assertNotEquals, assertRejects } from "@std/assert";
 import { branchConversation } from "../../src/core/conversation/branch.ts";
 import { createMessageStore } from "../../src/core/conversation/mod.ts";
 import { createMemoryStorage } from "../../src/core/storage/memory.ts";
@@ -261,4 +261,118 @@ Deno.test("an edit-only workspace receipt can carry the unchanged file at the br
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+});
+
+Deno.test("a branch verifies the exact RAM revision of an edited command-created file", async () => {
+  const { createMemoryJail, scopedMemoryJail } = await import("../../src/exec/memory_jail.ts");
+  const { createJailFilesystemSandbox } = await import("../../src/exec/sandbox/jail_filesystem.ts");
+  const { branchFiles } = await import("../../src/gateway/startup/services/branch_files.ts");
+  const root = Deno.cwd();
+  const source = createMemoryJail();
+  const jail = scopedMemoryJail(source, "internal");
+  assert(jail.commit({
+    ...jail.snapshot(), files: [{ path: "sample", data: new TextEncoder().encode("initial"), mode: 0o600 }],
+  }).ok);
+  const sandbox = createJailFilesystemSandbox(jail, undefined, () => root + "/internal");
+  const args = { path: "sample", old_text: "initial", new_text: "edited" };
+  const receipt = await sandbox.request({ op: "edit", id: "edit", args });
+  assert(receipt.ok && receipt.result);
+  const store = createMessageStore(createMemoryStorage());
+  const edit = await store.append({
+    session_id: "source", role: "tool_call", tool_name: "edit_file", tool_args: args,
+    content: receipt.result, classification: "INTERNAL",
+  });
+  // Use the same clock tick for the receipt and replacement: only the version
+  // in the source message can distinguish the two.
+  const boundary = { ...edit, timestamp: new Date(0).toISOString() };
+  const files = await branchFiles([edit], boundary, root, source);
+  assertEquals(files.contents.get("internal/sample"), "edited");
+  assertEquals(files.floor, "INTERNAL");
+  assert(jail.write("sample", "later").ok);
+  await assertRejects(() => branchFiles([edit], boundary, root, source), Error, "unavailable at this message");
+});
+
+Deno.test("a named Canvas can reload and publish another output before an earlier display ACK", async () => {
+  const { namedChatCanvas } = await import("../../src/gateway/startup/services/tidepool_chat_canvas.ts");
+  const published = Promise.withResolvers<void>();
+  const ack = Promise.withResolvers<boolean>();
+  const ids: string[] = [];
+  const canvas = namedChatCanvas(createMemoryStorage(), crypto.randomUUID(), (event) => {
+    if ("id" in event) ids.push(event.id);
+    published.resolve();
+  }, () => ids.length ? Promise.resolve(false) : ack.promise);
+  const render = (name: string) => canvas.execute("tidepool_render_file", {
+    label: name, filename: name, mime: "text/plain", data: "YQ==",
+  }, () => true);
+  const first = render("first.txt");
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await published.promise;
+    // Release after a deadline so a regression fails cleanly and frees the lock.
+    watchdog = setTimeout(() => ack.resolve(false), 2000);
+    assertEquals((await canvas.read("PUBLIC")).length, 1);
+    assert((await render("second.txt")).includes("unconfirmed"));
+    assertEquals(ids.length, 2);
+    ack.resolve(true);
+    assert((await first).includes("acknowledged"));
+  } finally {
+    clearTimeout(watchdog);
+    ack.resolve(false);
+    await first;
+  }
+});
+
+Deno.test("Restored file receipts follow the assistant response and deleting a correction removes its rejected draft", async () => {
+  const { chatHistoryEntries, truncateChatHistory } = await import("../../src/gateway/chat_history.ts");
+  const store = createMessageStore(createMemoryStorage());
+  const session_id = "receipt-test";
+  const user = await store.append({ session_id, role: "user", content: "Edit the file", classification: "PUBLIC" });
+  await store.append({ session_id, role: "tool_call", tool_name: "write_file", content: "Wrote 1 bytes to x.txt", classification: "INTERNAL" });
+  const draft = await store.append({ session_id, role: "assistant", content: "First draft", reviewRedirected: true, classification: "PUBLIC" });
+  const corrected = await store.append({ session_id, role: "assistant", content: "Corrected", classification: "INTERNAL" });
+  const entries = chatHistoryEntries(await store.loadSession(session_id));
+  assertEquals(entries[0].fileChanges, undefined);
+  assertEquals(entries[0].taint, "PUBLIC");
+  assertEquals(entries[1].reviewRedirected, true);
+  assertEquals(entries[1].taint, "INTERNAL");
+  assertEquals(entries[1].fileChanges?.[0].path, "x.txt");
+  await assertRejects(() => truncateChatHistory(store, session_id,
+    { action: "resume", headId: corrected.message_id, messageId: draft.message_id }, () => true));
+  await truncateChatHistory(store, session_id,
+    { action: "delete_response", headId: corrected.message_id, messageId: corrected.message_id }, () => true);
+  assertEquals((await store.loadSession(session_id)).map(row => row.message_id), [user.message_id]);
+});
+
+Deno.test("An inline image fetch checks the exact active sequence and reads only its record", async () => {
+  const { loadChatPreviewSource } = await import("../../src/gateway/chat_history.ts");
+  const backing = createMemoryStorage();
+  let reads = 0;
+  const store = createMessageStore({ ...backing, get(key) { reads++; return backing.get(key); } });
+  const session_id = "image-lookup";
+  const image = { media_type: "image/png" as const, data: "AAAA" };
+  for (let i = 0; i < 20; i++) await store.append({ session_id, role: "assistant", content: "", generatedImage: image, classification: "PUBLIC" });
+  const row = (await store.loadSession(session_id)).at(-1)!;
+  reads = 0;
+  assertEquals(await loadChatPreviewSource(store, session_id, row.message_id, 0, row.sequence), { ...image, type: "base64" });
+  assertEquals(reads, 1);
+  assertEquals(await loadChatPreviewSource(store, session_id, row.message_id, 0, row.sequence - 1), undefined);
+  await store.markCompacted(session_id, row.sequence, row.sequence);
+  assertEquals(await loadChatPreviewSource(store, session_id, row.message_id, 0, row.sequence), undefined);
+});
+
+Deno.test("Trailing legacy receipts stay on their assistant response at the next turn and at end of history", async () => {
+  const { chatHistoryEntries } = await import("../../src/gateway/chat_history.ts");
+  const store = createMessageStore(createMemoryStorage());
+  const session_id = "legacy-receipts";
+  for (const file of ["first.ts", "last.ts"]) {
+    await store.append({ session_id, role: "user", content: "Update the file", classification: "PUBLIC" });
+    await store.append({ session_id, role: "assistant", content: "Updated", classification: "PUBLIC" });
+    await store.append({ session_id, role: "tool_call", tool_name: "edit_file",
+      content: `Edited ${file} (20 bytes written)`, classification: "INTERNAL" });
+  }
+  const entries = chatHistoryEntries(await store.loadSession(session_id));
+  assertEquals(entries.map(entry => [entry.role, entry.taint, entry.fileChanges?.[0].path]), [
+    ["user", "PUBLIC", undefined], ["assistant", "INTERNAL", "first.ts"],
+    ["user", "PUBLIC", undefined], ["assistant", "INTERNAL", "last.ts"],
+  ]);
 });

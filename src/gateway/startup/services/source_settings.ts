@@ -12,7 +12,7 @@ import {
 } from "../../../core/security/classification_settings.ts";
 import type { ClassificationSettings } from "../../../core/types/classification_settings.ts";
 import type { TriggerFishConfig } from "../../../core/config_types.ts";
-import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import { parseClassification, type ClassificationLevel } from "../../../core/types/classification.ts";
 import type { TidepoolConfigHandler } from "../../../tools/tidepool/host/host_config.ts";
 import { isDeepStrictEqual } from "node:util";
 import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
@@ -86,13 +86,19 @@ export function editableSourceSettings(
         throw Error("Owner connection required.");
       }
       const stored = read();
-      return {
-        editor: classificationEditor(stored, catalog),
-        sourceSettings: sourceSettings(stored),
-      };
+      const editor = classificationEditor(stored, catalog);
+      try {
+        return { editor, sourceSettings: sourceSettings(stored) };
+      } catch {
+        // Older clients cannot express a malformed value. The editor retains it for repair.
+        return { editor };
+      }
     },
     async updateSection(section, values) {
-      if (section === "general" && values && "honestyReviewEnabled" in values) {
+      if (typeof values !== "object" || values === null || Array.isArray(values)) {
+        return { valid: false, errors: [{ field: "_", message: "Settings values must be an object." }] };
+      }
+      if (section === "general" && Object.hasOwn(values, "honestyReviewEnabled")) {
         return await updateHonestyReview(values);
       }
       if (
@@ -164,8 +170,11 @@ export function editableSourceSettings(
         });
         paths.clear();
         for (
-          const [path, v] of Object.entries(sourceSettings(next).directories)
-        ) paths.set(path, v);
+          const [path, v] of Object.entries(next.filesystem?.paths ?? {})
+        ) {
+          const level = parseClassification(String(v));
+          paths.set(path, level.ok ? level.value : "RESTRICTED");
+        }
         return {
           valid: true,
           errors: [],

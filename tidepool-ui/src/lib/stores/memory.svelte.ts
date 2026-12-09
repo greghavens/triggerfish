@@ -79,10 +79,13 @@ export function setTagFilter(t: string): void {
   _tagFilter = t;
 }
 
+let pendingConnection = false;
+
 /** Search memories. */
 export function searchMemories(): void {
-  if (!isConnected()) { searchState = "error"; return; }
   searchState = "loading";
+  pendingConnection = !isConnected();
+  if (pendingConnection) return;
   const payload: Record<string, unknown> = {};
   if (_searchQuery) payload.query = _searchQuery;
   if (_classificationFilter) payload.classification = _classificationFilter;
@@ -132,6 +135,7 @@ function handleMessage(msg: Record<string, unknown>): void {
 }
 
 onTopic("shell", (msg) => {
-  if (msg.type === "ws_disconnected" && searchState === "loading") searchState = "error";
+  if (msg.type === "ws_disconnected" && searchState === "loading") pendingConnection = true;
+  if (msg.type === "ws_connected" && pendingConnection) searchMemories();
 });
 onTopic("memory", handleMessage);

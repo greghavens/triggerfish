@@ -20,6 +20,7 @@ Deno.test("Named conversations retain isolated turns and reviewed lifecycle acro
   let args: Record<string, unknown> | undefined;
   let toolResult = "";
   let allow = true;
+  let jailedIds: readonly string[] = [];
   let reviews = 0;
   const started = Promise.withResolvers<AbortSignal>();
   let interruptions = 0;
@@ -111,6 +112,7 @@ Deno.test("Named conversations retain isolated turns and reviewed lifecycle acro
         },
         operatorRunExecutor: createOperatorRunToolExecutor({
           baseDir,
+          readJailedConversationIds: () => Promise.resolve(jailedIds),
           liveModelRoutes: liveProviderRouteSettings(
             registry,
             baseDir,
@@ -243,6 +245,13 @@ Deno.test("Named conversations retain isolated turns and reviewed lifecycle acro
     });
 
     await withGateway(async (turn, manage) => {
+      jailedIds = [first];
+      assertEquals(JSON.parse(await manage({ action: "named_conversations", limit: 1 }))
+        .conversations.map((record: {id: string}) => record.id), [second]);
+      assertStringIncludes(await manage({
+        ...create(first, "Private title"), expectedVersion: 2,
+      }), "unavailable");
+      jailedIds = [];
       const { conversations } = JSON.parse(
         await manage({ action: "named_conversations" }),
       );

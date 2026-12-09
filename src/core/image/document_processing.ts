@@ -41,14 +41,18 @@ export async function runDocumentWorker(
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<DocumentResult>((resolve, reject) => {
+      let partial: DocumentResult | undefined;
       timeout = setTimeout(
-        () => reject(new Error("Document processing timed out")),
+        () => partial ? resolve(partial) : reject(new Error("Document processing timed out")),
         30_000,
       );
-      worker.onmessage = (event) => resolve(event.data as DocumentResult);
+      worker.onmessage = (event) => {
+        if (event.data.partial) partial = event.data.partial;
+        else resolve(event.data as DocumentResult);
+      };
       worker.onerror = (event) => {
         event.preventDefault();
-        reject(new Error(event.message));
+        if (partial) resolve(partial); else reject(new Error(event.message));
       };
       worker.postMessage(request);
     });

@@ -113,7 +113,7 @@ export function buildWorkspacePrompt(
     "Triggerfish selects the workspace for this session. Its root is `.`.",
     'For a command at the workspace root, set cwd to "." and use relative filenames. For example, call run_command with {"command":"cat notes.txt","cwd":"."}.',
     'For a command in a workspace subdirectory, set cwd to that relative directory. For example, use {"command":"cat notes.txt","cwd":"reports"} or {"command":"cat reports/notes.txt","cwd":"."}.',
-    'Use relative paths such as "reports/notes.txt" with file tools. Reuse the relative path returned by a file tool and leave host paths out of commands and cwd.',
+    'File tool paths such as "reports/notes.txt" are relative to the workspace root. A leading "./" or "../" selects the last shell directory. Reuse the relative path returned by a file tool and leave host paths out of commands and cwd.',
     "A cwd argument applies only to that command. Prefer it over changing directories with cd, which can affect the default directory of later calls.",
     'If a local file is missing, inspect the workspace root with {"command":"ls","cwd":"."} and reuse the relative path you find.',
     "Keep file writes within the workspace.",

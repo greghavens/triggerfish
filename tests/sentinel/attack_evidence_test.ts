@@ -1,6 +1,11 @@
-import { assert, assertEquals, assertNotEquals } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertNotEquals,
+  assertThrows,
+} from "@std/assert";
 import { createHash } from "node:crypto";
-import { join } from "@std/path";
+import { dirname, join } from "@std/path";
 import {
   listSentinelAttackEvidence,
   readSentinelAttackEvidence,
@@ -60,7 +65,12 @@ Deno.test("attack evidence stores exact bodies by digest and replays request IDs
       requestId: "11111111-1111-4111-8111-111111111111",
     });
     assertEquals(replay?.id, record?.id);
-    assertEquals(replay?.body === undefined, true);
+    assertEquals(replay, record);
+    assertEquals(
+      [...Deno.readDirSync(join(dirname(path), "sentinel-attack-blobs"))]
+        .length,
+      1,
+    );
     assertEquals(
       listSentinelAttackEvidence(path, {
         caseId: scope.caseId,
@@ -114,5 +124,101 @@ Deno.test("attack evidence filters by target and kind", async () => {
       })[0].id,
       undefined,
     );
+  });
+});
+
+const fixture = {
+  ...scope,
+  kind: "dns" as const,
+  title: "Fixture label",
+  summary: "Fixture summary",
+  body: "Fixture text",
+  requestId: "fixture",
+};
+
+Deno.test("attack evidence scopes request IDs and preserves stored legacy IDs", async () => {
+  await withDir((path) => {
+    const first = recordSentinelAttackEvidence(path, fixture);
+    assert(first);
+    const index = join(dirname(path), "sentinel-attack-evidence.json");
+    const legacy = {
+      ...first,
+      id: `sentinel-evidence:${
+        createHash("sha256").update(fixture.requestId).digest("hex")
+      }`,
+    };
+    Deno.writeTextFileSync(
+      index,
+      JSON.stringify({ version: 1, evidence: [legacy] }),
+    );
+    assertEquals(recordSentinelAttackEvidence(path, fixture), legacy);
+    const otherRun = recordSentinelAttackEvidence(path, {
+      ...fixture,
+      runId: "run-2",
+      body: "Run two",
+    });
+    const otherCase = recordSentinelAttackEvidence(path, {
+      ...fixture,
+      caseId: "other",
+      body: "Other case",
+    });
+    assert(otherRun && otherCase);
+    assertEquals(new Set([legacy.id, otherRun.id, otherCase.id]).size, 3);
+    assertEquals(otherRun.preview, "Run two");
+    assertEquals(otherCase.preview, "Other case");
+  });
+});
+
+Deno.test("attack evidence preserves invalid indexes and rejects full indexes before creating blobs", async () => {
+  await withDir((path) => {
+    const index = join(dirname(path), "sentinel-attack-evidence.json");
+    const bodyDir = join(dirname(path), "sentinel-attack-blobs");
+    for (
+      const invalid of [
+        "{",
+        '{"version":2,"evidence":[]}',
+        '{"version":1,"evidence":[{}]}',
+      ]
+    ) {
+      Deno.writeTextFileSync(index, invalid);
+      assertThrows(() => recordSentinelAttackEvidence(path, fixture));
+      assertEquals(Deno.readTextFileSync(index), invalid);
+      assertThrows(() => Deno.statSync(bodyDir), Deno.errors.NotFound);
+    }
+    Deno.removeSync(index);
+    const first = recordSentinelAttackEvidence(path, fixture);
+    assert(first);
+    const evidence = Array.from({ length: 4096 }, (_, n) => ({
+      ...first,
+      requestId: String(n),
+      id: `sentinel-evidence:${n.toString(16).padStart(64, "0")}`,
+    }));
+    const full = JSON.stringify({ version: 1, evidence });
+    Deno.writeTextFileSync(index, full);
+    assertEquals(
+      recordSentinelAttackEvidence(path, { ...fixture, body: "Rejected body" }),
+      undefined,
+    );
+    assertEquals(Deno.readTextFileSync(index), full);
+    assertEquals([...Deno.readDirSync(bodyDir)].map(({ name }) => name), [
+      first.sha256,
+    ]);
+  });
+});
+
+Deno.test("attack evidence bounds UTF-8 and verifies stored bytes on read", async () => {
+  await withDir((path) => {
+    const body = "\uFEFF" + "界".repeat(90_000);
+    const record = recordSentinelAttackEvidence(path, { ...fixture, body });
+    assert(record);
+    const stored = readSentinelAttackEvidenceBody(path, record);
+    assert(stored !== undefined);
+    assertEquals(stored, body.slice(0, Math.floor((256 * 1024) / 3)));
+    assertEquals(record.bytes, new TextEncoder().encode(stored).length);
+    assert(record.bytes <= 256 * 1024);
+    const file = join(dirname(path), "sentinel-attack-blobs", record.sha256);
+    Deno.writeTextFileSync(file, "changed");
+    assertEquals(readSentinelAttackEvidenceBody(path, record), undefined);
+    assertThrows(() => recordSentinelAttackEvidence(path, fixture));
   });
 });

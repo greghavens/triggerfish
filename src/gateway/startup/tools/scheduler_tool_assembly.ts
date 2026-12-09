@@ -16,6 +16,7 @@ import type { createProviderRegistry } from "../../../agent/llm.ts";
 import type { resolveVisionProvider } from "../../../agent/providers/config.ts";
 import type { createWorkspace } from "../../../exec/workspace.ts";
 import { createExecTools } from "../../../exec/tools.ts";
+import { scopedMemoryJail } from "../../../exec/memory_jail.ts";
 import { createFilesystemSandbox } from "../../../exec/sandbox/mod.ts";
 import { createPathClassifier } from "../../../core/security/path_classification.ts";
 import {
@@ -201,9 +202,10 @@ export function assembleSchedulerToolExecutor(opts: {
 }) {
   const { infra, session, workspace, agentId, storage } = opts;
 
-  const memoryExecutor = opts.jailedStorage ?? storage
+  const sessionStorage = opts.jailedStorage ?? storage;
+  const memoryExecutor = sessionStorage
     ? buildSchedulerMemoryExecutor({
-      storage: opts.jailedStorage ?? storage!,
+      storage: sessionStorage,
       agentId: opts.memoryAgentId ?? agentId,
       sessionTaint: session.taint,
       sourceSessionId: session.id,
@@ -226,17 +228,17 @@ export function assembleSchedulerToolExecutor(opts: {
     restrictedPath: workspace.restrictedPath,
   };
   const getTaint = opts.getSessionTaint ?? (() => session.taint);
-  const filesystemSandbox = createFilesystemSandbox({
-    resolveWorkspacePath: () =>
-      resolveWorkspacePathForTaint(getTaint(), workspacePaths),
-  });
+  const workspacePath = () => resolveWorkspacePathForTaint(getTaint(), workspacePaths);
+  const filesystemSandbox = createFilesystemSandbox({ resolveWorkspacePath: workspacePath });
+  const jail = opts.jail;
+  const activeJail = jail ? () => scopedMemoryJail(jail, getTaint().toLowerCase()) : undefined;
 
-  const workflowExecutor = storage
+  const workflowExecutor = sessionStorage
     ? createWorkflowToolExecutor({
-      store: createWorkflowStore(storage),
+      store: createWorkflowStore(sessionStorage),
       getSessionTaint: getTaint,
       allowShellExecution: false,
-      registry: opts.workflowRunRegistry,
+      registry: opts.jailed ? undefined : opts.workflowRunRegistry,
       allowRunControl: false,
     })
     : undefined;
@@ -248,18 +250,19 @@ export function assembleSchedulerToolExecutor(opts: {
 
   const toolExecutor = createToolExecutor({
     execTools: createExecTools(workspace, {
-      cwdOverride: () =>
-        resolveWorkspacePathForTaint(getTaint(), workspacePaths),
+      cwdOverride: workspacePath,
       restrictCommandPaths: opts.restrictCommandPaths,
       jailed: opts.jailed,
+      jail: activeJail,
     }),
     filesystemSandbox,
-    jail: opts.jail,
+    jail: activeJail,
+    jailWorkspacePath: workspacePath,
     cronManager: opts.cronManager,
     triggerManageExecutor: opts.triggerManageExecutor,
     // Scope lists to the trusted session identity retained in run traces.
     // Preserve the namespace already used by recoverable sessions.
-    todoManager: storage
+    todoManager: sessionStorage
       ? createTodoManager({
         storage: opts.executionChecklist && checklistScope
           ? scopedExecutionChecklistStorage(
@@ -269,7 +272,7 @@ export function assembleSchedulerToolExecutor(opts: {
               ? storage
               : undefined,
           )
-          : storage,
+          : sessionStorage,
         agentId: `recovery-${session.id}`,
         activeOnly: opts.activeTodosOnly,
         getClassification: getTaint,
@@ -283,7 +286,15 @@ export function assembleSchedulerToolExecutor(opts: {
     webFetcher: infra.webFetcher,
     memoryExecutor,
     planExecutor: createPlanToolExecutor(
-      createPlanManager({ plansDir: `${workspace.path}/plans` }),
+      createPlanManager({
+        plansDir: `${workspace.path}/plans`,
+        ...(activeJail && {
+          saveMarkdown(id, markdown) {
+            const result = activeJail().write(`plans/${id}.md`, markdown);
+            if (!result.ok) throw Error(result.error);
+          },
+        }),
+      }),
       session.id,
     ),
     sessionExecutor,

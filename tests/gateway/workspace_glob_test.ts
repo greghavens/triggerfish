@@ -279,8 +279,49 @@ Deno.test("Only an external location requested by the user becomes a shell searc
     assert(workspaceSearchError(search,root,scope("I attached a file from "+sibling)));
     assert(workspaceSearchError(search,root,scope("Do not search "+sibling)));
     assertEquals(workspaceSearchError(search,root,scope("Search "+sibling+" for notes.txt")),undefined);
+    assertEquals(scope('Search "C:\\Work space\\notes" for the document'), ["C:\\Work space\\notes"]);
+    await Deno.mkdir(join(root, "sub"));
+    const recursive = { name: "run_command", args: { command: "ls -R ../" } };
+    assertEquals(workspaceSearchError(recursive, root, [], "sub"), undefined);
+    assert(workspaceSearchError(recursive, root, [], "."));
+    assert(workspaceSearchError({name:"run_command", args:{command:"ls -RL ../"}}, root, [], "sub"));
     const wider = {name:"run_command",args:{command:"rg --files "+parent}};
     assert(workspaceSearchError(wider,root,scope("Search "+sibling)));
     assertEquals(workspaceSearchError({name:"glob_files",args:{path:"."}},root,[]),undefined);
   } finally {await Deno.remove(parent,{recursive:true});}
+});
+
+
+Deno.test("workspace paths returned by a file tool survive a shell directory change", async () => {
+  const basePath = await Deno.makeTempDir();
+  const workspace = await createWorkspace({ agentId: "relative-files", basePath });
+  const root = workspace.publicPath;
+  const sandbox = createFilesystemSandbox({ resolveWorkspacePath: () => root });
+  const execute = createToolExecutor({
+    execTools: createExecTools(workspace, { cwdOverride: root }), filesystemSandbox: sandbox,
+  });
+  try {
+    await Deno.mkdir(join(root, "reports"));
+    await execute("run_command", { command: "cd reports" });
+    await execute("write_file", { path: "./memo.txt", content: "memo" });
+    const listed = await execute("list_directory", { path: "reports" });
+    assertStringIncludes(listed!, "reports/memo.txt");
+    assertStringIncludes((await execute("read_file", { path: "reports/memo.txt" }))!, "memo");
+    assertEquals(await Deno.readTextFile(join(root, "reports", "memo.txt")), "memo");
+  } finally {
+    sandbox.shutdown();
+    await Deno.remove(basePath, { recursive: true });
+  }
+});
+
+
+Deno.test("native file search streams large files and bounds retained output", async () => {
+  const {searchNativeContent} = await import("../../src/exec/sandbox/native_search.ts");
+  const root = await Deno.realPath(await Deno.makeTempDir());
+  try {
+    await Deno.writeTextFile(join(root, "log.txt"), "ordinary line\n".repeat(120000) + "needle\n");
+    assertEquals(await searchNativeContent(root, root, {output_mode:"count"}, "needle"), "log.txt:1");
+    const {assertRejects} = await import("@std/assert");
+    await assertRejects(() => searchNativeContent(root, root, {output_mode:"content"}, "ordinary"), Error, "too much output");
+  } finally { await Deno.remove(root, {recursive:true}); }
 });

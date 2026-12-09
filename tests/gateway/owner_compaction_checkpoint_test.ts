@@ -289,3 +289,25 @@ Deno.test("owner gateway compaction checkpoints exact sources and restores the s
     await Deno.remove(directory, { recursive: true });
   }
 });
+
+Deno.test("manual checkpoint applies output policy to both decision and ordinary summarizers", async () => {
+  const {compactionPolicy, compactSessionHistory} = await import("../../src/agent/compactor/history_compaction.ts");
+  const {createCompactor} = await import("../../src/agent/compactor/compactor.ts");
+  const registry = createProviderRegistry();
+  registry.register({name:"normal",supportsStreaming:false,complete:async ()=>{ throw Error("A denied summarizer received a request"); }});
+  registry.setDefault("normal");
+  registry.setSystemOne!({name:"decision",model:"fixture",ask:async ()=>{throw Error("A denied decision provider received a request");}});
+  const session = createSession({userId:"owner" as UserId,channelId:"fixture" as ChannelId});
+  const attempted: string[] = [];
+  const policy = compactionPolicy({providerRegistry:registry,hookRunner:{
+    ...createHookRunner(createPolicyEngine()), evaluateHook(_hook,context) {
+      attempted.push(String(context.input.operation));
+      return Promise.resolve({allowed:false,action:"BLOCK",ruleId:"fixture",duration:0});
+    },
+  }}, session, new AbortController().signal, ()=>true);
+  const history = ["first", "second", "third"].map(content=>({role:"user",content}));
+  const result = await compactSessionHistory(session.id,new Map([[session.id,history]]),registry,createCompactor(),"PUBLIC",undefined,policy);
+  assertEquals(attempted,["system_one","compact_history"]);
+  assertEquals(result.messagesAfter,3);
+  assertEquals(history.map(entry=>entry.content),["first","second","third"]);
+});

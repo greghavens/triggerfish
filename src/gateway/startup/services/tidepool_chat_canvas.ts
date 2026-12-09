@@ -32,22 +32,27 @@ export function namedChatCanvas(
             canFlowTo(item.taint ?? "PUBLIC", taint)
           ).map((item) => item.message),
       ),
-    execute(
+    async execute(
       name: string,
       input: Record<string, unknown>,
       current: () => boolean,
       taint: ClassificationLevel = "PUBLIC",
       saveStl?: TidePoolTools["saveStl"],
     ) {
-      return navigator.locks.request(key, async () => {
+      const { result } = await navigator.locks.request(key, async () => {
         const workspace = await load();
-        if (!current()) return "Error: Chat closed.";
+        if (!current()) return { result: "Error: Chat closed." };
+        const published = Promise.withResolvers<void>();
         async function deliver(event: CanvasMessage) {
-          await storage.set(key, JSON.stringify(workspace));
-          if (!current()) return false;
-          const displayed = "id" in event ? confirm(event.id) : false;
-          publish(event);
-          return displayed;
+          try {
+            await storage.set(key, JSON.stringify(workspace));
+            if (!current()) return false;
+            const displayed = "id" in event ? confirm(event.id) : false;
+            publish(event);
+            return displayed;
+          } finally {
+            published.resolve();
+          }
         }
         const component = workspace.active.findLast((item) =>
           item.message.type === "canvas_render_component"
@@ -74,13 +79,18 @@ export function namedChatCanvas(
           component?.type === "canvas_render_component" ? component.tree : null,
           saveStl,
         );
-        const result = await createTidepoolToolExecutor(() => tools)(
-          name,
-          input,
-        );
-        await delivery;
-        return result ?? "Error: Unknown Canvas tool.";
+        const result = createTidepoolToolExecutor(() => tools)(name, input)
+          .then(async (message) => {
+            await delivery;
+            return message ?? "Error: Unknown Canvas tool.";
+          });
+        // Tools without an event finish under the lock. Render tools release
+        // it after persistence and ordered publication, while the client ACK
+        // continues to determine their eventual tool result.
+        await Promise.race([published.promise, result]);
+        return { result };
       });
+      return result;
     },
   };
 }

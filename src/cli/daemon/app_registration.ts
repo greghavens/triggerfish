@@ -78,33 +78,80 @@ export function unregisterTidepoolApp(): Promise<AppRegistrationResult> {
 
 // ─── macOS ──────────────────────────────────────────────────────
 
-const MACOS_APP_DIR = `${
-  Deno.env.get("HOME") ?? ""
-}/Applications/Triggerfish Tidepool.app`;
-
-/** Create a minimal macOS .app bundle with an Info.plist and binary symlink. */
-async function registerMacOsApp(
+/** Identify installer-created bundles, including the original unmarked layout. */
+async function ownedMacOsTarget(
+  app: string,
+  home: string,
   binaryPath: string,
-): Promise<AppRegistrationResult> {
-  const contentsDir = `${MACOS_APP_DIR}/Contents/MacOS`;
-  await Deno.mkdir(contentsDir, { recursive: true });
-
-  const plist = buildMacOsInfoPlist();
-  await Deno.writeTextFile(`${MACOS_APP_DIR}/Contents/Info.plist`, plist);
-
-  const linkPath = `${contentsDir}/triggerfish-tidepool`;
+): Promise<string | undefined> {
   try {
-    await Deno.remove(linkPath);
-  } catch (err: unknown) {
-    log.debug("Symlink removal skipped", {
-      operation: "registerMacOsApp",
-      linkPath,
-      err,
-    });
+    for (
+      const dir of [app, join(app, "Contents"), join(app, "Contents/MacOS")]
+    ) {
+      if (!(await Deno.lstat(dir)).isDirectory) return;
+    }
+    const plist = join(app, "Contents/Info.plist");
+    const link = join(app, "Contents/MacOS/triggerfish-tidepool");
+    if (
+      !(await Deno.lstat(plist)).isFile ||
+      !(await Deno.lstat(link)).isSymlink ||
+      await Deno.readTextFile(plist) !== buildMacOsInfoPlist()
+    ) return;
+    const target = await Deno.readLink(link);
+    if (
+      [
+        binaryPath,
+        join(home, ".local/bin/triggerfish-tidepool"),
+        "/usr/local/bin/triggerfish-tidepool",
+      ].includes(target)
+    ) return target;
+  } catch (err) {
+    if (!(err instanceof Deno.errors.NotFound)) throw err;
   }
-  await Deno.symlink(binaryPath, linkPath);
+}
 
-  return { ok: true, message: "macOS app bundle created" };
+/** Create or update the installer-owned launcher in the user's Applications folder. */
+export async function registerMacOsApp(
+  binaryPath: string,
+  home = Deno.env.get("HOME") ?? "",
+): Promise<AppRegistrationResult> {
+  const applications = join(home, "Applications");
+  const app = join(applications, "Triggerfish Tidepool.app");
+  await Deno.mkdir(applications, { recursive: true });
+  const stage = await Deno.makeTempDir({ dir: applications });
+  try {
+    const contents = join(stage, "Contents");
+    await Deno.mkdir(join(contents, "MacOS"), { recursive: true });
+    const link = "Contents/MacOS/triggerfish-tidepool";
+    await Deno.symlink(binaryPath, join(stage, link));
+    await Deno.writeTextFile(
+      join(contents, "Info.plist"),
+      buildMacOsInfoPlist(),
+    );
+
+    try {
+      await Deno.mkdir(app);
+    } catch (err) {
+      if (!(err instanceof Deno.errors.AlreadyExists)) throw err;
+      const target = await ownedMacOsTarget(app, home, binaryPath);
+      if (!target) {
+        return { ok: false, message: `Preserved existing app at ${app}` };
+      }
+      if (target !== binaryPath) {
+        await Deno.rename(join(stage, link), join(app, link));
+      }
+      return { ok: true, message: "macOS app bundle updated" };
+    }
+    try {
+      await Deno.rename(contents, join(app, "Contents"));
+    } catch (err) {
+      await Deno.remove(app);
+      throw err;
+    }
+    return { ok: true, message: "macOS app bundle created" };
+  } finally {
+    await Deno.remove(stage, { recursive: true });
+  }
 }
 
 /** Build the Info.plist XML for the macOS .app bundle. */
@@ -128,15 +175,34 @@ function buildMacOsInfoPlist(): string {
 `;
 }
 
-/** Remove the macOS .app bundle. */
-async function unregisterMacOsApp(): Promise<AppRegistrationResult> {
+/** Remove the installer-owned launcher files, preserving extra bundle contents. */
+export async function unregisterMacOsApp(
+  home = Deno.env.get("HOME") ?? "",
+): Promise<AppRegistrationResult> {
+  const app = join(home, "Applications/Triggerfish Tidepool.app");
   try {
-    await Deno.remove(MACOS_APP_DIR, { recursive: true });
-  } catch (err: unknown) {
-    log.debug("macOS app bundle removal skipped", {
-      operation: "unregisterMacOsApp",
-      err,
-    });
+    await Deno.lstat(app);
+  } catch (err) {
+    if (!(err instanceof Deno.errors.NotFound)) throw err;
+    return { ok: true, message: "macOS app bundle already absent" };
+  }
+  const sibling = join(dirname(Deno.execPath()), "triggerfish-tidepool");
+  if (!await ownedMacOsTarget(app, home, sibling)) {
+    return { ok: false, message: `Preserved existing app at ${app}` };
+  }
+  const contents = join(app, "Contents");
+  const macos = join(contents, "MacOS");
+  await Deno.remove(join(macos, "triggerfish-tidepool"));
+  await Deno.remove(join(contents, "Info.plist"));
+  for (const dir of [macos, contents, app]) {
+    for await (const _entry of Deno.readDir(dir)) {
+      return {
+        ok: true,
+        message:
+          "Removed macOS launcher files and preserved extra bundle contents",
+      };
+    }
+    await Deno.remove(dir);
   }
   return { ok: true, message: "macOS app bundle removed" };
 }

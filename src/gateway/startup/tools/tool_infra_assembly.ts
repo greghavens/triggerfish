@@ -79,6 +79,7 @@ export function buildCompositeToolExecutor(
     triggerConfig: resolveSchedulerTriggerConfig(bootstrap.config),
     triggerStore: coreInfra.triggerStore,
     memoryStore: sessionExecs.memoryStore,
+    getSessionId: () => baseDeps.state.session.id,
     agentId: "main-session",
     getSessionTaint: () => baseDeps.state.session.taint,
   });

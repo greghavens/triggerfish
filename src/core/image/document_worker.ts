@@ -1,4 +1,5 @@
 /// <reference lib="deno.worker" />
+import { checkDocumentArchive } from "./document_archive.ts";
 import {visualAttachment,resizePixels} from "./visual_attachment.ts";
 import { PDFiumLibrary, type PDFiumPage } from "@hyzyla/pdfium/inline";
 import {OfficeParser} from "officeparser/slim";
@@ -40,15 +41,15 @@ async function processDocument(
   request: DocumentRequest,
 ): Promise<DocumentResult> {
   const result: DocumentResult = { reading: { status: "read", pages: [] } };
-  let data: Uint8Array = Uint8Array.from(
-    atob(request.data),
-    (c) => c.charCodeAt(0),
-  );
+  if (request.data.length > Math.ceil(10 * 1024 * 1024 / 3) * 4) throw Error("Document exceeds upload limit.");
+  let data: Uint8Array = Uint8Array.fromBase64(request.data);
+  checkDocumentArchive(data);
   const extension=request.name?.split(".").at(-1)?.toLowerCase();
   if(extension==="rtf" || extension==="odt" || extension==="ods" || extension==="odp"){
     const ast=await OfficeParser.parseOffice(data,{fileType:extension,ocr:false,extractAttachments:true});
     const converted=await ast.to(extension==="ods"?"xlsx":extension==="odp"?"pptx":"docx");
-    const value:unknown=converted.value; if(!(value instanceof Uint8Array))throw Error("Document conversion failed"); data=value;
+    const value:unknown=converted.value; if(!(value instanceof Uint8Array))throw Error("Document conversion failed"); if (value.length > 32 * 1024 * 1024) throw Error("Converted document exceeds limit");
+    data=value; checkDocumentArchive(data);
   }
   if(/\.(heic|heif|svg)$/i.test(request.name??"")){
     const pixels=await visualAttachment(data,request);
@@ -98,7 +99,17 @@ async function processDocument(
     try {
       let text = "", imageBudget = request.imageLimit;
       if(request.page && request.page>pdf.getPageCount()) throw Error("Page exceeds document length");
-      for (let i = (request.page??1)-1; i < (request.page??pdf.getPageCount()); i++) {
+      const last = request.page ?? pdf.getPageCount();
+      let checkpoint = 0;
+      for (let i = (request.page??1)-1; i < last; i++) {
+        if (request.mode === "read" && (i >= 256 && !request.page || text.length >= request.textLimit && text.length > 0)) {
+          result.reading.status = "limited";
+          break;
+        }
+        if (request.mode === "read" && (text || result.reading.pages.length) && performance.now() >= checkpoint) {
+          self.postMessage({partial: {...result, excerpt: text.trim(), reading: {...result.reading, status: "limited"}}});
+          checkpoint = performance.now() + 750;
+        }
         const page = pdf.getPage(i);
         try {
           if (request.mode === "thumbnail") {
@@ -112,7 +123,9 @@ async function processDocument(
             text += entry.slice(0, space);
             if (entry.length > space) result.reading.status = "limited";
           }
-          if (!words || request.visual) {
+          const overlay = words.length > 0 && words.length < 256 &&
+            (page.getObjectCount() > 2048 || Array.from(page.objects()).some(object => object.type === "image" || object.type === "form"));
+          if (!words || overlay || request.visual) {
             if (result.reading.pages.length < 8 && imageBudget > 0) {
               const image = base64(
                 jpeg.encode(await renderPage(page, false), 80).data,
@@ -127,6 +140,10 @@ async function processDocument(
               1;
             result.reading.status = "limited";
           }
+        } catch (error) {
+          if (!text && !result.reading.pages.length) throw error;
+          result.reading.status = "limited";
+          break;
         } finally {
           page.close();
         }

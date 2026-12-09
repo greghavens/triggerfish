@@ -129,7 +129,7 @@ export async function resolveCliChatContent(
     const path = pathAtHome(unquote(match[2]));
     if (
       !path ||
-      (!/[./\\]/.test(path) &&
+      (!/^["']/.test(match[2]) && !isAbsolute(path) && !/^\.{1,2}[\\/]/.test(path) &&
         !(await Deno.stat(path).catch(() => undefined))?.isFile)
     ) continue;
     paths.push(path);

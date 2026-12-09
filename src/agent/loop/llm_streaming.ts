@@ -30,6 +30,7 @@ import { MAX_TOOL_ITERATIONS } from "../orchestrator/orchestrator_types.ts";
 import type { AgentLoopContext, LlmCallOutcome } from "./loop_types.ts";
 import {
   buildLlmMessages,
+  historyForRevision,
   CANCELLED_RESULT,
   logFirstIterationDetails,
   resolveActiveToolList,
@@ -221,7 +222,7 @@ async function runLlmProviderCall(
     : new Set(offer.map((tool) => tool.name));
   if (iterations === 1 && interactiveOwner && !ctx.state.sourceBoundTurn?.active &&
     provider.selectOperatorStatusTool) {
-    const completion = await provider.selectOperatorStatusTool(offer, ctx.signal);
+    const completion = await provider.selectOperatorStatusTool(offer, ctx.signal, usage => addModelUsage(ctx.tokens, usage));
     ctx.signal?.throwIfAborted();
     if (completion) return { completion, tools };
   }
@@ -229,7 +230,7 @@ async function runLlmProviderCall(
     ctx.discovery.offered ?? new Set(offer.map((tool) => tool.name)),
   );
   const systemPrompt = instructions ? ctx.systemPrompt + "\n\n" + instructions : ctx.systemPrompt;
-  const messages = buildLlmMessages(systemPrompt, ctx.history, provider, ctx.activeUser, await ctx.state.config.readChatResults?.(), !!ctx.state.config.readChatResults);
+  const messages = buildLlmMessages(systemPrompt, historyForRevision(ctx), provider, ctx.activeUser, await ctx.state.config.readChatResults?.(), !!ctx.state.config.readChatResults);
   traceLog(
     ctx.state,
     `iter${iterations} sending`,

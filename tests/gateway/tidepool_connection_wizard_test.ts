@@ -186,6 +186,16 @@ Deno.test({
         });
       }
       if (address.hostname === "api.trigger.fish") {
+        if (address.pathname === "/v1/device/request") {
+          return Response.json({
+            code: "FIXTURE-CODE",
+            verification_url: "https://site.example.test/device",
+            expires_in: 300,
+          });
+        }
+        if (address.pathname === "/v1/device/poll") {
+          return Response.json({ status: "pending" });
+        }
         gatewayChecks.push(address.pathname);
         assertEquals(request.method, "GET");
         assertEquals(address.pathname, "/v1/license/validate");
@@ -730,6 +740,32 @@ Deno.test({
       await page.reload();
       await page.waitForSelector('.wizard input[type="password"]');
       await page.goto(`http://127.0.0.1:${host.port}/?key=${sessionKey}`);
+      for (const width of [390, 1600]) {
+        await page.setViewport({ width, height: 900 });
+        await command("/connect triggerfish");
+        const device = await page.waitForSelector(
+          ".wizard button::-p-text(Sign in on another device)",
+        );
+        assert(device);
+        await device.focus();
+        await page.keyboard.press("Enter");
+        await page.waitForSelector(".wizard strong::-p-text(FIXTURE-CODE)");
+        assertEquals(
+          await page.$eval(
+            ".wizard p a",
+            (link) => (link as HTMLAnchorElement).href,
+          ),
+          "https://site.example.test/device",
+        );
+        assert(
+          await page.$eval(
+            ".connection-picker",
+            (el) => el.scrollWidth <= el.clientWidth,
+          ),
+        );
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(".wizard", { hidden: true });
+      }
       await command("/connect triggerfish");
       await page.locator(".wizard ::-p-text(Enter a license key)").click();
       await page.type(

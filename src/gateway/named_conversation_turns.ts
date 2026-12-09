@@ -1,12 +1,54 @@
 import { resolve } from "@std/path";
 import type { SessionId } from "../core/types/session.ts";
 import type { StorageProvider } from "../core/storage/provider.ts";
-import { parseClassification } from "../core/types/classification.ts";
+import { type ClassificationLevel, maxClassification, parseClassification } from "../core/types/classification.ts";
 
 const idle = new Map<string, PromiseWithResolvers<void>>();
 const active = new Map<string, Set<AbortController>>();
 const contextPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const previousContexts = (id: string) => "tidepool:previous-contexts:" + id;
+const jailPrefix = "tidepool:jail:";
+export const namedConversationJailKey = (id: string) => jailPrefix + id;
+
+export async function readJailedConversationIds(storage: StorageProvider): Promise<string[]> {
+  const keys = await storage.list(jailPrefix);
+  const values = await Promise.all(keys.map(async key =>
+    (await storage.get(key)) === "true" ? key.slice(jailPrefix.length) : undefined
+  ));
+  return values.filter(id => id !== undefined);
+}
+// A watchdog may release the turn while its floor write is still in flight.
+// Every reader of the named context must wait for that write, including the
+// owner CLI. A failed write stays pending and is retried before the next read.
+type PendingFloor = { level: ClassificationLevel; write?: Promise<void> };
+const pendingFloors = new WeakMap<StorageProvider, Map<string, PendingFloor>>();
+
+export function persistNamedTurnFloor(storage: StorageProvider, key: string, level: ClassificationLevel): Promise<void> {
+  const floors = pendingFloors.get(storage) ?? new Map<string, PendingFloor>();
+  pendingFloors.set(storage, floors);
+  const pending = floors.get(key) ?? { level };
+  pending.level = maxClassification(pending.level, level);
+  floors.set(key, pending);
+  pending.write ??= Promise.resolve().then(async () => {
+    try {
+      for (;;) {
+        const raw = await storage.get(key);
+        const parsed = parseClassification(raw ?? "PUBLIC");
+        const floor = maxClassification(pending.level, parsed.ok ? parsed.value : "RESTRICTED");
+        if (raw !== floor) {
+          if (storage.compareAndSet) {
+            if (!await storage.compareAndSet(key, raw, floor)) continue;
+          } else await storage.set(key, floor);
+        }
+        if (maxClassification(floor, pending.level) === floor) break;
+      }
+      floors.delete(key);
+    } finally {
+      pending.write = undefined;
+    }
+  });
+  return pending.write;
+}
 
 export function namedConversationSessionId(id: string): SessionId {
   return `named-conversation-${id}` as SessionId;
@@ -43,6 +85,8 @@ export async function readNamedConversationContext(storage: StorageProvider, id:
     throw new Error("The chat context could not be loaded.");
   }
   const floorKey = "tidepool:context-floor:" + (contextId ?? id);
+  const pending = pendingFloors.get(storage)?.get(floorKey);
+  if (pending) await persistNamedTurnFloor(storage, floorKey, pending.level);
   const floor = parseClassification(
     await storage.get(floorKey) ?? (contextId ? "PUBLIC" : "INTERNAL"),
   );

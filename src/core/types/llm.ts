@@ -31,6 +31,8 @@ export interface LlmUsage {
 /** The operator's rating of a gateway-backed assistant reply. */
 export type ResponseVote = "up" | "down";
 
+export class ResponseFeedbackUnavailable extends Error {}
+
 export interface ResponseFeedbackRef {
   readonly id: string;
   /** Fingerprint of the trusted endpoint which issued the response ID. */
@@ -101,6 +103,7 @@ export interface LlmStreamChunk {
  * Implementations exist per provider (Anthropic, OpenAI, Google, Local, OpenRouter, ZenMux).
  */
 export interface LlmProvider {
+  canRateResponse?(reference: ResponseFeedbackRef): Promise<boolean>;
   submitResponseFeedback?(response: ResponseFeedbackRef, vote: ResponseVote): Promise<void>;
   generateImage?(prompt: string, sessionId: string, signal?: AbortSignal): Promise<import("../image/generated_image.ts").GeneratedImage>;
   /** Provider name identifier. */
@@ -124,6 +127,7 @@ export interface LlmProvider {
   selectOperatorStatusTool?(
     offered: readonly import("./tool.ts").ToolDefinition[],
     signal?: AbortSignal,
+    onHandoffUsage?: (usage: LlmUsage) => void,
   ): Promise<(LlmCompletionResult & { provider: string; model: string }) | undefined>;
   /** Send messages to the LLM and receive a completion response. */
   complete(

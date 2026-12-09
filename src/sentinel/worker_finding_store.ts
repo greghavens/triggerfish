@@ -534,7 +534,7 @@ function transaction<T>(db: DatabaseSync, operation: () => T): T {
 
 function openDatabase(snapshotPath: string, readOnly: boolean) {
   const parent = dirname(resolve(snapshotPath));
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent), parent);
   const path = join(parent, "sentinel-worker-findings.db");
   if (!readOnly) {
     try {

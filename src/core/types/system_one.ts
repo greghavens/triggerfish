@@ -7,6 +7,7 @@ export type AskSystemOne = (
 ) => Promise<JevResponse>;
 
 export interface SystemOneProvider {
+  readonly allowedClassifications?: readonly import("./classification.ts").ClassificationLevel[];
   readonly name: string;
   readonly model: string;
   ask(

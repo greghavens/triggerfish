@@ -13,6 +13,7 @@ import type { ImplementationPlan, PlanModeState } from "./types.ts";
 export interface PlanManagerOptions {
   /** Base path for plan file persistence (e.g., workspace/plans). */
   readonly plansDir: string;
+  readonly saveMarkdown?: (id: string, markdown: string) => void | Promise<void>;
 }
 
 /** Manager for plan mode state and persistence. */

@@ -1,4 +1,4 @@
 [[permission]]
 identifier = "allow-save-jail-entry"
 description = "Choose a Save As destination for jailed chat content."
-commands.allow = ["pick_save_location"]
+commands.allow = ["save_jail_entry"]

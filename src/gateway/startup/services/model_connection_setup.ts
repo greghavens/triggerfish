@@ -2,6 +2,7 @@ import { gatewayPresets } from "../../../agent/providers/gateway_presets.ts";
 import { gatewayPackage } from "../../../agent/providers/gateway_packages.ts";
 import {
   catalogConnection,
+  catalogIdentity,
   catalogDeploymentFields,
   loadGatewayCatalog,
 } from "../../../agent/providers/gateway_catalog.ts";
@@ -21,7 +22,9 @@ import { loadConfigWithSecrets } from "../../../core/config.ts";
 import type { SecretStore } from "../../../core/secrets/keychain/keychain.ts";
 import type { LlmProviderRegistry, LlmUsage } from "../../../core/types/llm.ts";
 import {
+  pollDeviceCodeLoop,
   PRODUCTION_GATEWAY_URL,
+  requestDeviceCode,
   sendMagicLink,
   startCallbackServer,
   triggerfishCheckoutUrl,
@@ -61,18 +64,41 @@ async function authorizeTriggerfishAccount(
 ): Promise<string> {
   const email = typeof emailInput === "string" ? emailInput.trim() : "";
   if (
-    method !== "signup" &&
+    method !== "signup" && method !== "device" &&
     (method !== "magic_link" || email.length > 254 ||
       !/^[^\s@]+@[^\s@]+$/.test(email))
   ) throw new Error("Invalid Triggerfish account setup request.");
 
   const deadline = AbortSignal.any([
     signal,
-    AbortSignal.timeout(CLOUD_ACCOUNT_SETUP_TIMEOUT_MS),
+    AbortSignal.timeout(method === "signup" ? 60 * 60_000 : CLOUD_ACCOUNT_SETUP_TIMEOUT_MS),
   ]);
   deadline.throwIfAborted();
   const gatewayUrl = Deno.env.get("TRIGGERFISH_GATEWAY_URL") ??
     PRODUCTION_GATEWAY_URL;
+  if (method === "device") {
+    const fetcher: typeof fetch = (input, init) => fetch(input, {
+      ...init,
+      redirect: "error",
+      signal: init?.signal ? AbortSignal.any([deadline, init.signal]) : deadline,
+    });
+    const grant = await requestDeviceCode(gatewayUrl, fetcher);
+    deadline.throwIfAborted();
+    if (!grant.ok) throw new Error("Device sign-in is unavailable.");
+    const { code, expires_in, verification_url } = grant.value;
+    const url = typeof verification_url === "string" && verification_url.length <= 2048
+      ? URL.parse(verification_url)
+      : null;
+    if (!url || url.username || url.password || url.protocol !== "https:" ||
+        !validModelId(code) || !Number.isSafeInteger(expires_in) || expires_in <= 0) {
+      throw new Error("Invalid device sign-in response.");
+    }
+    send({ type: "setup_device_code", url: url.href, code });
+    const result = await pollDeviceCodeLoop(gatewayUrl, code, expires_in, fetcher, undefined, deadline);
+    deadline.throwIfAborted();
+    if (!result.ok) throw new Error("Device sign-in expired.");
+    return result.value;
+  }
   const flowId = crypto.randomUUID();
   const callback = startCallbackServer(deadline, flowId);
   try {
@@ -272,15 +298,17 @@ export function createModelConnectionSetup(
               Object.hasOwn(config.value.models.providers, name)
             ? config.value.models.providers[name]
             : undefined;
-          const savedBaseURL = saved?.settings?.baseURL ?? saved?.endpoint;
+          const savedBaseURL = (saved?.model ? saved.models?.[saved.model]?.settings?.baseURL : undefined) ??
+            saved?.settings?.baseURL ?? saved?.endpoint;
           const savedURL = gatewayInventoryURL(
             source,
             savedBaseURL === preset?.baseURL ? undefined : savedBaseURL,
           );
           if (savedURL?.href === url.href) {
-            key = saved?.apiKey ??
-              saved?.env?.map((variable) => Deno.env.get(variable))
-                .find(Boolean);
+            const legacyCatalog = saved && catalogIdentity(saved, name, saved.model ?? "");
+            key = saved?.apiKey ?? (!legacyCatalog
+              ? saved?.env?.map(variable => Deno.env.get(variable)).find(Boolean)
+              : undefined);
           }
           if (!key && gatewayInventoryURL(source)?.href === url.href) {
             key = source.env?.map((variable) => Deno.env.get(variable))
@@ -328,7 +356,9 @@ export function createModelConnectionSetup(
         throw new Error("Credential expired.");
       }
       if (cloudAccount) {
-        error = "Triggerfish sign-in could not be completed. Try again.";
+        error = request.method === "signup"
+          ? "Checkout did not connect to this gateway. If you completed payment, use a sign-in link or device code to connect your existing account."
+          : "Sign-in did not connect to this gateway. Request a new sign-in link on the gateway computer or use a device code.";
         key = await authorizeTriggerfishAccount(
           request.method,
           request.email,

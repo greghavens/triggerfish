@@ -1,4 +1,4 @@
-import { isAbsolute, join } from "@std/path";
+import { isAbsolute, join, relative, SEPARATOR } from "@std/path";
 import { authenticatedChatEndpoint } from "../owner_socket.ts";
 import {
   canFlowTo,
@@ -147,7 +147,7 @@ export function classifyChatInput(
   const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE");
   const physicalHome = expandTilde("~");
   const homePath = (path: string) =>
-    home && (path === home || path.startsWith(home + "/"))
+    home && (path === home || path.startsWith(home + SEPARATOR))
       ? join(physicalHome, path.slice(home.length))
       : expandTilde(path);
   const directories = new Map<string, ClassificationLevel>();
@@ -182,14 +182,20 @@ export function classifyChatInput(
       block.type !== "text" && block.origin && isAbsolute(block.origin)
     ) {
       const path = block.origin;
-      const real = Deno.realPathSync(path);
-      level = maxClassification(
-        classifier.classifyRealPath(homePath(path)).classification,
-        classifier.classifyRealPath(real).classification,
-      );
-      if (
-        [path, real].some((p) => p.startsWith(expandTilde("~/Downloads") + "/"))
-      ) level = maxClassification(level, "INTERNAL");
+      const paths = [homePath(path)];
+      try {
+        paths.push(Deno.realPathSync(path));
+      } catch {
+        // Remote and removed selections still contain uploaded bytes.
+      }
+      for (const location of paths) {
+        // A client-supplied path can raise the upload floor, never lower it.
+        level = maxClassification(level, classifier.classifyRealPath(location).classification);
+        const within = relative(expandTilde("~/Downloads"), location);
+        if (within && within !== ".." && !within.startsWith(".." + SEPARATOR) && !isAbsolute(within)) {
+          level = maxClassification(level, "INTERNAL");
+        }
+      }
       source = block.name ?? "Selected file";
     }
     if (!canFlowTo(level, floor)) {
@@ -272,7 +278,9 @@ export async function approveChatIntake(
     const nonce = crypto.randomUUID();
     const answer = await new Promise<Answer>((resolve, reject) => {
       const close = () => finish({ choice: "cancel", remember: false });
+      const deadline = setTimeout(close, 120_000);
       function finish(answer: Answer) {
+        clearTimeout(deadline);
         pending.delete(nonce);
         socket.removeEventListener("close", close);
         signal?.removeEventListener("abort", close);
@@ -306,7 +314,7 @@ export async function approveChatIntake(
       );
     }
     choice = answer.choice;
-    if (answer.remember && (choice !== "ignore" || floor === "INTERNAL")) {
+    if (answer.remember && choice !== "cancel" && (choice !== "ignore" || floor === "INTERNAL")) {
       choices.set(key, choice);
     }
   }

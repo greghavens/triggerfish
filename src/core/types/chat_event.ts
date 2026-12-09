@@ -234,6 +234,8 @@ export type ChatEvent =
 
 /** Single entry in the chat_history wire event. */
 export interface ChatHistoryWireEntry {
+  readonly sequence?: number;
+  readonly reviewRedirected?: true;
   readonly toolProgress?: true;
   readonly feedbackId?: string;
   readonly generatedImageId?: string;

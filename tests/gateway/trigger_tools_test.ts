@@ -237,3 +237,24 @@ Deno.test("trigger executor: returns error when context is undefined", async () 
   const result = await exec("trigger_add_to_context", {});
   assertStringIncludes(result as string, "not available");
 });
+
+Deno.test("editing an active legacy trigger preserves its other entries and retires the override", async () => {
+  const {createMemoryStore} = await import("../../src/tools/memory/store.ts");
+  const {createTriggerManageExecutor} = await import("../../src/gateway/tools/trigger/trigger_manage_executor.ts");
+  const {TRIGGER_INSTRUCTIONS_MEMORY_KEY} = await import("../../src/core/security/constants.ts");
+  const store = createMemoryStore({storage:createMemoryStorage()});
+  const id = "fixture" as import("../../src/core/types/session.ts").SessionId;
+  const key = {key:TRIGGER_INSTRUCTIONS_MEMORY_KEY,agentId:"owner",sessionTaint:"PUBLIC" as const,sourceSessionId:id};
+  await store.save({...key,content:"first\nsecond"});
+  const dir = await Deno.makeTempDir();
+  try {
+    const file = dir+"/TRIGGER.md";
+    const execute = createTriggerManageExecutor({triggerMdPath:file,triggerConfig:{enabled:true,classificationCeiling:"PUBLIC",intervalMinutes:30},
+      memoryStore:store,agentId:"owner",getSessionTaint:()=>"PUBLIC",getSessionId:()=>id});
+    assertEquals(JSON.parse((await execute("trigger_manage",{action:"view"}))!).source, "memory");
+    await execute("trigger_manage",{action:"remove",instructions:"second"});
+    assertEquals((await Deno.readTextFile(file)).trim(),"first");
+    assertEquals(await store.get(key),null);
+    assertEquals(JSON.parse((await execute("trigger_manage",{action:"view"}))!).source, "file");
+  } finally {await Deno.remove(dir,{recursive:true});}
+});

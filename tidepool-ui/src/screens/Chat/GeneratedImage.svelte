@@ -2,7 +2,7 @@
   import { getConnectionState, offTopic, onTopic, send } from "../../lib/stores/websocket.svelte.js";
   import { isGeneratedImage } from "../../../../src/core/image/generated_image.ts";
 
-  let { chatId, messageId }: {chatId: string; messageId: string} = $props();
+  let { chatId, messageId, sequence }: {chatId: string; messageId: string; sequence?: number} = $props();
   let src = $state<string>();
   $effect(() => {
     const id = chatId;
@@ -16,7 +16,7 @@
       if (isGeneratedImage(reply.source)) src = "data:" + reply.source.media_type + ";base64," + reply.source.data;
     }
     onTopic("chats", receive);
-    send({topic:"chats", action:"attachment_preview", chatId:id, messageId:message, index:0, requestId});
+    send({topic:"chats", action:"attachment_preview", chatId:id, messageId:message, index:0, sequence, requestId});
     return () => offTopic("chats", receive);
   });
 </script>

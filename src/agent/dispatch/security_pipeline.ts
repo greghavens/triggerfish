@@ -254,9 +254,11 @@ function recursiveSearchExecutor(
           policyInput,
           toolAuditInput(policyInput, exact, {}),
         );
-        return isCurrent() && result.allowed && result.action === "ALLOW"
-          ? { path, classification: level }
-          : null;
+        if (!isCurrent() || !result.allowed || result.action !== "ALLOW") return null;
+        // The executor may wait on many further files before it reports the
+        // final response classification. Record this admission first.
+        config.recordToolAccess?.(level);
+        return { path, classification: level };
       },
     });
 }
@@ -473,7 +475,7 @@ export async function dispatchSecurityEnforcedToolCall(
     };
   }
   const workspace = config.getWorkspacePath?.();
-  const scopeError = workspace && workspaceSearchError(call, workspace, config.requestedSearchLocations);
+  const scopeError = workspace && workspaceSearchError(call, workspace, config.requestedSearchLocations, config.getWorkingDirectory?.());
   if (scopeError) return { resultText: scopeError, blocked: true };
   const { input: secInput, ctx: secCtx } = assembleSecurityContext(
     call,

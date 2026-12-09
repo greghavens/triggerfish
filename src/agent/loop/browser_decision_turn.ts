@@ -174,13 +174,18 @@ export async function tryBrowserDecisionTurn(
     );
   if (navigate && !names.has("browser_navigate")) return;
   try {
-    if (single) return await finish(await call(single.tool, single.args));
+    if (single) {
+      const result = await call(single.tool, single.args);
+      return await finish(/^(Clicked:|Typed into |Selected |Scrolled |Done\.)/.test(result)
+        ? "Completed the requested browser action."
+        : "The browser action did not complete.");
+    }
     if (navigate) {
       const receipt = await call("browser_navigate", { url: navigate[1] });
-      if (!receipt.startsWith("{")) return await finish(receipt);
+      if (!receipt.startsWith("{")) return await finish("The browser could not open the requested page.");
       const landed = JSON.parse(receipt).url;
-      if (typeof landed !== "string") return await finish(receipt);
-      previous.push("Opened " + landed);
+      if (typeof landed !== "string") return await finish("The browser could not confirm navigation.");
+      previous.push("Opened the requested page.");
       if (!navigate[2].trim()) return await finish(previous[0]);
     }
     for (let step = 0; step < Math.min(limit, 16); step++) {
@@ -250,9 +255,12 @@ export async function tryBrowserDecisionTurn(
       executed.add(identity);
       const receipt = await call(action.tool, action.args);
       if (!/^(Clicked:|Typed into |Selected |Scrolled |Done\.)/.test(receipt)) {
-        return await finish(receipt);
+        return await finish("The browser action did not complete.");
       }
-      previous.push(action.label);
+      // Keep page-authored labels in tool observations, outside assistant history.
+      const outcome = { browser_click: "Clicked a page control.", browser_type: "Typed into a page field.",
+        browser_select: "Selected a page option.", browser_scroll: "Scrolled the page." };
+      previous.push(outcome[action.tool as keyof typeof outcome]);
     }
     return await finish(previous.join("\n") || "No browser action completed.");
   } catch {

@@ -10,7 +10,10 @@ import { createSentinelEgressChecker } from "../../../sentinel/egress.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 import { canFlowTo } from "../../../core/types/classification.ts";
 import { readTorSection } from "../../../core/network/tor_transport.ts";
-import { getToolEgressProxyUrl } from "../../../core/security/tool_egress_proxy.ts";
+import {
+  getToolEgressProxyUrl,
+  toolIsolationRequired,
+} from "../../../core/security/tool_egress_proxy.ts";
 import {
   publishSentinelWebCapture,
   sentinelCaptureOrigins,
@@ -76,7 +79,7 @@ function buildConfiguredSearchProvider(
 ): SearchProvider | undefined {
   const searchConfig = config.web?.search;
 
-  // Gateway sign-in can enable cloud search while the tool executor is running.
+  // Honor an explicit cloud search selection made while the executor is running.
   if (
     searchConfig?.provider === "cloud" ||
     (!searchConfig?.provider && !searchConfig?.api_key)
@@ -135,7 +138,7 @@ function buildSearchProvider(
     name: "Web search",
 
     async search(query, options) {
-      if (getToolEgressProxyUrl() !== undefined) {
+      if (toolIsolationRequired() || getToolEgressProxyUrl() !== undefined) {
         return await duckDuckGo.search(query, options);
       }
       // No published proxy: distinguish "Tor mode on but proxy down" (fail

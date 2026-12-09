@@ -1781,7 +1781,6 @@ digest-addressed evidence record, and spends from a case-run request budget.
 | `sentinel_identity_check` | Query LDAP root DSE, an LDAP bind, an SMB null session, or a Kerberos KDC. |
 | `sentinel_email_posture` | Read SPF, DKIM, DMARC, SMTP banner, relay, and VRFY behavior. |
 | `sentinel_plugin_list` | List enabled plugin tools, classifications, and endpoint declarations. |
-| `sentinel_plugin_call` | Run one enabled framework plugin tool under the exact assignment. |
 
 Each tool has a capability tier: `observe`, `active-safe`, `state-changing`,
 `credential`, or `destructive`. New case runs allow `observe` and
@@ -1801,13 +1800,7 @@ exact tool name, a published target asset ID, the tool arguments, and a request
 UUID. It still checks the case-run tier grant and budget.
 
 `sentinel_plugin_list` returns the enabled plugin tools for the current
-assignment. `sentinel_plugin_call` bridges one of them into an assessment. It
-accepts the exact namespaced plugin tool name and its arguments. The adapter
-checks the plugin's classification, declared endpoints against the assigned
-host, the case-run tier grant, the request budget, and the abort signal, then
-stores the exact result as a `plugin` attack evidence record. The plugin still
-runs through its normal trusted or sandboxed executor. Operator approval for the
-`state-changing` tier is required because a plugin may change state. See
+assignment. Plugin execution is disabled because the gateway cannot enforce per-call destination and cancellation constraints. See
 [Sentinel attack plugins](/sentinel-attack-plugins) for the core-versus-plugin
 boundary and the current engine plugins.
 

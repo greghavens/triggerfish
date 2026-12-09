@@ -1,3 +1,4 @@
+import { describeAuthorizedPage } from "./authorized_vision.ts";
 import { imageGenerationHandler, meshGenerationHandler } from "./image_generation.ts";
 import { renderMeshInspection } from "../../tools/tidepool/mesh_inspection.ts";
 import { authorizedSystemOne } from "./system_one.ts";
@@ -429,89 +430,6 @@ async function commitSentinelCapture(
   }
 }
 
-/** Apply output policy at the screenshot's external destination, before transmission. */
-async function describeAuthorizedPage(
-  config: OrchestratorConfig,
-  session: SessionState,
-  prompt: string,
-  screenshot: string,
-  signal: AbortSignal,
-  isCurrent: () => boolean,
-  mediaType = "image/png",
-  operation = "browser_describe",
-): Promise<string | undefined> {
-  const taint = config.getSessionTaint?.() ?? session.taint;
-  const configured = config.providerRegistry;
-  const snapshot = configured.modelRouteIdentity !== undefined
-    ? configured
-    : configured.snapshotForTurn?.();
-  // Reviewed routes validate their pinned grants. Plain registries must be
-  // consulted live again after output policy authorizes the image.
-  const registry = snapshot?.modelRouteIdentity !== undefined
-    ? snapshot
-    : configured;
-  const select = () => {
-    const explicit = (level: ClassificationLevel) =>
-      registry.requireExactClassification
-        ? registry.getForClassification(level)
-        : registry.getClassificationOverride?.(level);
-    const provider = explicit(taint) ?? (
-      taint === "PUBLIC" && !registry.requireExactClassification
-        ? config.visionProvider ?? registry.getDefault()
-        : undefined
-    );
-    if (!provider) return;
-    const levels = [
-      "RESTRICTED",
-      "CONFIDENTIAL",
-      "INTERNAL",
-      "PUBLIC",
-    ] as const;
-    const clearance = levels.find((level) => explicit(level) === provider) ??
-      "PUBLIC";
-    return { provider, clearance };
-  };
-  const selected = select();
-  if (!selected || !canFlowTo(taint, selected.clearance)) return;
-  const { provider, clearance } = selected;
-  const current = () => {
-    if (
-      !isCurrent() || (config.getSessionTaint?.() ?? session.taint) !== taint
-    ) return false;
-    const live = select();
-    return live?.provider === provider && live.clearance === clearance;
-  };
-  if (!current()) return;
-  const messages = [{
-    role: "user",
-    content: [
-      {
-        type: "image",
-        source: { type: "base64", media_type: mediaType, data: screenshot },
-      },
-      { type: "text", text: prompt },
-    ],
-  }];
-  const metadata = {
-    operation,
-    destination: provider.name,
-    model: provider.model,
-    target_classification: clearance,
-    content_digest: fingerprintToolJson(messages),
-  };
-  const verdict = await config.hookRunner.evaluateHook("PRE_OUTPUT", {
-    session: { ...session, taint },
-    input: { ...metadata, content: JSON.stringify(messages) },
-    auditInput: metadata,
-  });
-  if (!verdict.allowed || verdict.action !== "ALLOW" || !current()) return;
-  const response = await provider.complete(messages, [], {
-    signal,
-    modelUsageClassification: taint,
-  });
-  return current() ? response.content : undefined;
-}
-
 function sessionToolHandler(
   name: string,
   ctx: ToolRegistryContext,
@@ -573,7 +491,7 @@ function sessionToolHandler(
         const file=entry.content.find(b=>b.type==="file" && b.name===args.name);
         if(file?.type!=="file")continue;
         try{
-          const text=await inspectFile(file,args,(image,question)=>describeAuthorizedPage(state.config,ctx.session,question,image.source.data,ctx.signal??new AbortController().signal,current,image.source.media_type));
+          const text=await inspectFile(file,args,(image,question)=>describeAuthorizedPage(state.config,ctx.session,question,image.source.data,ctx.signal??new AbortController().signal,current,image.source.media_type),ctx.signal);
           return current()?text:"Attachment unavailable.";
         }catch{return "The requested attachment selection could not be read.";}
       }

@@ -216,6 +216,7 @@ export function createTorTransport(
 
   let proc: Deno.ChildProcess | null = null;
   let desiredRunning = false;
+  let starting: Promise<void> | undefined;
   let backoffMs = MIN_RESTART_BACKOFF_MS;
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<(status: TorStatus) => void>();
@@ -290,14 +291,19 @@ export function createTorTransport(
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
-          for (const line of lines) handleLogLine(line);
+          if (process === proc) {
+            for (const line of lines) handleLogLine(line);
+          }
         }
       } catch {
         // Reader closed with the process.
+      } finally {
+        stderr.releaseLock();
       }
     })();
 
     void process.status.then(({ code, signal }) => {
+      if (proc !== process) return;
       proc = null;
       if (!desiredRunning) {
         setState("disabled");
@@ -307,7 +313,7 @@ export function createTorTransport(
         signal ?? "null"
       })`;
       setState("degraded");
-      scheduleRestart();
+      if (!starting) scheduleRestart();
     });
   }
 
@@ -342,18 +348,16 @@ export function createTorTransport(
     if (restartTimer !== undefined || !desiredRunning) return;
     restartTimer = setTimeout(() => {
       restartTimer = undefined;
-      void startInternal().catch((err) => {
-        log.warn("Tor respawn failed", { err: String(err) });
-        setState("degraded");
-        backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
-        scheduleRestart();
-      });
+      void start().catch((err) =>
+        log.warn("Tor respawn failed", { err: String(err) })
+      );
     }, backoffMs);
     backoffMs = Math.min(backoffMs * 2, maxBackoffMs);
   }
 
   async function startInternal(): Promise<void> {
     await ensureDataDir();
+    if (!desiredRunning) throw Error("Tor startup stopped.");
     const command = new Deno.Command(torPath, {
       args: [
         "--SocksPort",
@@ -369,7 +373,7 @@ export function createTorTransport(
         "--Log",
         "notice stderr",
       ],
-      stdout: "piped",
+      stdout: "null",
       stderr: "piped",
     });
     const spawned = command.spawn();
@@ -378,33 +382,45 @@ export function createTorTransport(
     setState("starting");
     monitorProcess(spawned);
 
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        cleanup();
-        reject(
-          new Error(`tor bootstrap timeout after ${bootstrapTimeoutMs}ms`),
-        );
-      }, bootstrapTimeoutMs);
-      const listener = (status: TorStatus): void => {
-        if (status.state === "connected") {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
           cleanup();
-          resolve();
-        } else if (status.state === "failed" || status.state === "degraded") {
-          cleanup();
-          reject(new Error(status.error ?? `tor ${status.state}`));
-        }
-      };
-      const cleanup = () => {
-        clearTimeout(timeout);
-        listeners.delete(listener);
-      };
-      listeners.add(listener);
-    });
+          reject(
+            new Error(`tor bootstrap timeout after ${bootstrapTimeoutMs}ms`),
+          );
+        }, bootstrapTimeoutMs);
+        const listener = (status: TorStatus): void => {
+          if (status.state === "connected") {
+            cleanup();
+            resolve();
+          } else if (
+            status.state === "failed" || status.state === "degraded" ||
+            status.state === "disabled"
+          ) {
+            cleanup();
+            reject(new Error(status.error ?? `tor ${status.state}`));
+          }
+        };
+        const cleanup = () => {
+          clearTimeout(timeout);
+          listeners.delete(listener);
+        };
+        listeners.add(listener);
+      });
+    } catch (error) {
+      if (proc === spawned) {
+        proc = null;
+        await reap(spawned);
+      }
+      throw error;
+    }
     backoffMs = MIN_RESTART_BACKOFF_MS;
   }
 
   async function start(): Promise<void> {
-    if (state === "connected" || state === "bootstrapping") return;
+    if (starting) return await starting;
+    if (proc) return;
     desiredRunning = true;
     if (restartTimer !== undefined) {
       clearTimeout(restartTimer);
@@ -412,8 +428,10 @@ export function createTorTransport(
     }
     lastError = undefined;
     try {
-      await startInternal();
+      starting = startInternal();
+      await starting;
     } catch (err) {
+      if (!desiredRunning) throw err;
       const message = err instanceof Error ? err.message : String(err);
       // A missing binary is terminal; timeouts and crashes retry via
       // scheduleRestart so the tunnel recovers without user action.
@@ -427,6 +445,24 @@ export function createTorTransport(
       setState("degraded");
       scheduleRestart();
       throw err;
+    } finally {
+      starting = undefined;
+    }
+  }
+
+  async function reap(child: Deno.ChildProcess): Promise<void> {
+    try {
+      child.kill("SIGTERM");
+    } catch { /* already exited */ }
+    const timeout = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch { /* already exited */ }
+    }, 5000);
+    try {
+      await child.status;
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
@@ -438,32 +474,9 @@ export function createTorTransport(
     }
     const current = proc;
     proc = null;
-    if (!current) {
-      setState("disabled");
-      return;
-    }
-    try {
-      current.kill("SIGTERM");
-    } catch {
-      // Already exited.
-    }
-    const exited = Promise.race([
-      current.status.then(() => true),
-      new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => {
-          try {
-            current.kill("SIGKILL");
-          } catch { /* already exited */ }
-          resolve(true);
-        }, 5_000);
-        void current.status.then(() => {
-          clearTimeout(timer);
-          resolve(true);
-        });
-      }),
-    ]);
-    await exited;
     setState("disabled");
+    if (current) await reap(current);
+    await starting?.catch(() => {});
     log.info("Tor transport stopped");
   }
 

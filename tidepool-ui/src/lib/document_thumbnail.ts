@@ -9,8 +9,10 @@ let pending = Promise.resolve();
 export function documentThumbnail(data: string,name?:string): Promise<string | undefined> {
   const work = pending.then(async () => {
     const font = data.startsWith("JVBERi0") ? undefined : new Uint8Array(await (await fetch(fontUrl)).arrayBuffer());
+    const svgWasm = name?.toLowerCase().endsWith(".svg")
+      ? new Uint8Array(await (await fetch(svgWasmUrl)).arrayBuffer()) : undefined;
     const result = await runDocumentWorker(new DocumentWorker(), {
-      svgWasm:name?.toLowerCase().endsWith(".svg")?new Uint8Array(await (await fetch(svgWasmUrl)).arrayBuffer()):undefined,
+      svgWasm,
       name,data, font, mode: "thumbnail", textLimit: 0, imageLimit: 0,
     });
     if (!result.thumbnail) return undefined;

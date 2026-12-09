@@ -19,7 +19,9 @@ import {
 } from "../../../tools/tidepool/project_protocol.ts";
 import { loadChatPreviewSource } from "../../chat_history.ts";
 import {
+  namedConversationJailKey,
   namedConversationSessionId,
+  readJailedConversationIds,
   readNamedConversationContext,
 } from "../../named_conversation_turns.ts";
 import { isValidSessionId } from "../tools/tool_infra_session.ts";
@@ -49,6 +51,12 @@ export function registerTidepoolProjects(
   },
 ) {
   const records = namedConversations(baseDir);
+  const visibleProject = (project: TidepoolProject, jailedIds: Set<string>) => ({
+    ...project, items: project.items.filter(item => item.kind !== "chat" || !jailedIds.has(item.chatId)),
+  });
+  async function projectResponse(project: TidepoolProject) {
+    return json(visibleProject(project, new Set(await readJailedConversationIds(storage))));
+  }
   const outputKey = (projectId: string, id: string) =>
     "tidepool:project-output:" + projectId + ":" + id;
   const fileDir = (projectId: string) =>
@@ -68,7 +76,7 @@ export function registerTidepoolProjects(
       return error("Choose a chat.");
     }
     const record = chatId === "owner" ? undefined : records.read(chatId);
-    if (chatId !== "owner" && (!record || record.deleted)) {
+    if (chatId !== "owner" && (!record || record.deleted || await storage.get(namedConversationJailKey(chatId)) === "true")) {
       return error("This chat is unavailable.", 404);
     }
     if (kind === "chat") {
@@ -85,7 +93,7 @@ export function registerTidepoolProjects(
         });
         await storage.set(prefix + project.id, JSON.stringify(project));
       }
-      return json(project);
+      return projectResponse(project);
     }
     const contextId = chatId === "owner"
       ? ownerContextId()
@@ -102,7 +110,7 @@ export function registerTidepoolProjects(
           item.kind === "canvas" && item.chatId === chatId &&
           item.outputId === outputId
         )
-      ) return json(project);
+      ) return projectResponse(project);
       const saved = chatId === "owner"
         ? host.ownerCanvasSnapshot?.(contextId) ?? null
         : await storage.get("tidepool:canvas:" + contextId);
@@ -119,7 +127,7 @@ export function registerTidepoolProjects(
           item.kind === "image" && item.chatId === chatId &&
           item.messageId === messageId
         )
-      ) return json(project);
+      ) return projectResponse(project);
       const sessionId = chatId === "owner"
         ? contextId
         : namedConversationSessionId(contextId);
@@ -153,7 +161,7 @@ export function registerTidepoolProjects(
       await storage.delete(outputKey(project.id, id));
       throw err;
     }
-    return json(project);
+    return projectResponse(project);
   }
 
   async function upload(
@@ -198,7 +206,7 @@ export function registerTidepoolProjects(
       }
       throw err;
     }
-    return json(project);
+    return projectResponse(project);
   }
 
   async function getItem(project: TidepoolProject, item: ProjectItem) {
@@ -233,7 +241,9 @@ export function registerTidepoolProjects(
       const projects = await Promise.all(
         (await storage.list(prefix)).map(load),
       );
-      return json(projects.filter(Boolean));
+      const jailedIds = new Set(await readJailedConversationIds(storage));
+      return json(projects.filter(project => project !== undefined && project !== null)
+        .map(project => visibleProject(project, jailedIds)));
     }
     if (!route && request.method === "POST") {
       const input = await request.json().catch(() => null);

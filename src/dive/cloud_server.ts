@@ -23,7 +23,9 @@ export function triggerfishCheckoutUrl(
 ): string {
   const siteUrl = Deno.env.get("TRIGGERFISH_SITE_URL") ??
     "https://trigger.fish";
-  const url = new URL("/setup/checkout", siteUrl);
+  const url = new URL(siteUrl);
+  url.pathname = url.pathname.replace(/\/+$/, "") + "/setup/checkout";
+  url.hash = "";
   url.search = new URLSearchParams({
     flow_id: flowId,
     port: String(port),

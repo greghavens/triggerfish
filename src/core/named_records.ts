@@ -123,17 +123,18 @@ export function namedConversations(baseDir: string) {
     read(id: string) {
       return use((db) => load(db, id), undefined);
     },
-    list(limit: number, offset: number, includeArchived = false) {
+    list(limit: number, offset: number, includeArchived = false, excludedIds: readonly string[] = []) {
       return use(
         (db) =>
           db.prepare(`
           SELECT data FROM named_records WHERE collection=?
             AND json_extract(data,'$.deleted')=0
             AND (? OR COALESCE(json_extract(data,'$.archived'),0)=0)
+            AND id NOT IN (SELECT value FROM json_each(?))
             ORDER BY json_extract(data,'$.pinnedAt') DESC NULLS LAST,
               json_extract(data,'$.updatedAt') DESC, id ASC
             LIMIT ? OFFSET ?
-        `).all(collection, Number(includeArchived), limit, offset)
+        `).all(collection, Number(includeArchived), JSON.stringify(excludedIds), limit, offset)
             .map((row) => JSON.parse(String(row.data)) as NamedRecord),
         [],
       );

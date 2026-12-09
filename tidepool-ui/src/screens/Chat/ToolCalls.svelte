@@ -3,7 +3,7 @@
   import ToolCall from "./ToolCall.svelte";
 
   let { tools }: { tools: readonly ToolCallType[] } = $props();
-  const current = $derived(tools.findLast(tool => tool.state === "running") ?? tools.at(-1));
+  const current = $derived(tools.findLast(tool => tool.state === "running") ?? tools.findLast(tool => tool.state === "error") ?? tools.at(-1));
 </script>
 
 {#snippet history()}

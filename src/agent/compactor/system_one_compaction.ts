@@ -1,3 +1,4 @@
+import { formEvidenceRedactor, isFormInput } from "./form_evidence.ts";
 import {
   collectToolCalls,
   compact,
@@ -19,7 +20,11 @@ function nativeCall(value: unknown): ToolUse {
   return {
     tool_use_id: call.id,
     tool: call.function.name,
-    input: { arguments: call.function.arguments ?? "" },
+    input: {
+      arguments: isFormInput(call.function.name)
+        ? "[form input redacted]"
+        : call.function.arguments ?? "",
+    },
   };
 }
 
@@ -28,15 +33,29 @@ export async function pruneToolHistory(
   history: readonly HistoryEntry[],
   ask: AskSystemOne,
 ) {
+  const redact = formEvidenceRedactor(history);
+  const formCalls = new Set(
+    history.flatMap((entry) =>
+      (entry.tool_calls ?? []).map(nativeCall)
+        .filter((call) => isFormInput(call.tool)).map((call) =>
+          call.tool_use_id
+        )
+    ),
+  );
   const messages: Message[] = history.map((entry) => ({
     role: entry.role === "assistant" ? "assistant" : "user",
-    text: entry.role === "tool" ? "" : extractText(entry.content),
-    toolUses: (entry.tool_calls ?? []).map(nativeCall),
+    text: entry.role === "tool" ? "" : redact(extractText(entry.content)),
+    toolUses: (entry.tool_calls ?? []).map(nativeCall).map((call) => ({
+      ...call,
+      input: { arguments: redact(String(call.input.arguments)) },
+    })),
     ...(entry.tool_call_id &&
       {
         toolResults: [{
           tool_use_id: entry.tool_call_id,
-          text: extractText(entry.content),
+          text: formCalls.has(entry.tool_call_id)
+            ? "[form result redacted]"
+            : redact(extractText(entry.content)),
         }],
       }),
   }));
@@ -97,8 +116,9 @@ export async function selectCheckpointText(
   history: readonly HistoryEntry[],
   ask: AskSystemOne,
 ) {
+  const redact = formEvidenceRedactor(history);
   const passages = history.map(({ role, content }) =>
-    role + ": " + extractText(content)
+    role + ": " + redact(extractText(content))
   );
   // Oversized projections go to the existing summarizer, which budgets its own digest.
   if (passages.length < 3 || passages.join("\n").length > 64000) return;

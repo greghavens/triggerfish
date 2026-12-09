@@ -191,7 +191,7 @@ export const executionEvidenceDigest = (
 async function readBundle(path: string) {
   try {
     const info = await Deno.lstat(path);
-    assertOperatorSourceSnapshotInfo(info);
+    assertOperatorSourceSnapshotInfo(info, path);
     if ((info.mode ?? 0) & 0o077) {
       throw new Error("Sentinel execution evidence must be private");
     }
@@ -214,7 +214,7 @@ function readBundleSync(path: string) {
     }
     throw error;
   }
-  assertOperatorSourceSnapshotInfo(info);
+  assertOperatorSourceSnapshotInfo(info, path);
   if ((info.mode ?? 0) & 0o077 || info.size > MAX_SNAPSHOT_BYTES) {
     throw new Error("Invalid private Sentinel execution evidence");
   }
@@ -355,11 +355,11 @@ export function retainedControlSources(path: string) {
   try {
     const bundle = join(dirname(path), sentinelExecutionEvidenceFile);
     const info = Deno.lstatSync(bundle);
-    assertOperatorSourceSnapshotInfo(info);
+    assertOperatorSourceSnapshotInfo(info, bundle);
     if ((info.mode ?? 0) & 0o077 || info.size > MAX_SNAPSHOT_BYTES) return;
     using file = Deno.openSync(bundle, { read: true });
     const opened = file.statSync();
-    assertOperatorSourceSnapshotInfo(opened);
+    assertOperatorSourceSnapshotInfo(opened, bundle);
     if (
       (opened.mode ?? 0) & 0o077 || opened.size > MAX_SNAPSHOT_BYTES ||
       info.dev !== opened.dev || info.ino !== opened.ino

@@ -1,6 +1,9 @@
 /** Create a durable summary from the owner conversation's safe text projection. */
 import { createCompactor } from "../agent/compactor/compactor.ts";
-import { compactSessionHistory } from "../agent/compactor/history_compaction.ts";
+import {
+  compactionPolicy,
+  compactSessionHistory,
+} from "../agent/compactor/history_compaction.ts";
 import type { HistoryEntry } from "../agent/orchestrator/orchestrator_types.ts";
 import type { ToolDefinition } from "../core/types/tool.ts";
 import type { SessionState } from "../core/types/session.ts";
@@ -24,9 +27,14 @@ export async function checkpointOwnerCompaction(
   session: SessionState,
   taint: ClassificationLevel,
   store: NonNullable<ChatSessionConfig["messageStore"]>,
-  options?: { readonly signal?: AbortSignal; readonly duringTurn?: boolean },
+  options?: {
+    readonly signal?: AbortSignal;
+    readonly duringTurn?: boolean;
+    readonly getTaint?: () => ClassificationLevel;
+    readonly current?: () => boolean;
+  },
 ) {
-  const signal = options?.signal;
+  const signal = options?.signal ?? new AbortController().signal;
   const records = (await store.loadActive(session.id))
     .sort((left, right) => left.sequence - right.sequence);
   const last = records.findLast((record) =>
@@ -39,9 +47,17 @@ export async function checkpointOwnerCompaction(
   const candidates = records.filter((record) =>
     record.sequence > through && record.sequence < activeSequence &&
     (record.role === "user" ||
-      (record.role === "assistant" && !record.tool_calls?.length))
+      (record.role === "assistant" && !record.reviewRedirected && !record.tool_calls?.length))
   );
-  const messages = candidates.slice(0, 128);
+  // A through-sequence checkpoint must never hide an attachment or generated image.
+  const firstMedia = records.find((record) =>
+    record.sequence > through &&
+    (record.multimodal_content?.some((block) => block.type !== "text") ||
+      record.generatedImage)
+  );
+  const messages = candidates.filter((record) =>
+    !firstMedia || record.sequence < firstMedia.sequence
+  ).slice(0, 128);
   const source = last ? [last, ...messages] : messages;
   const empty = {
     messagesBefore: source.length,
@@ -78,6 +94,15 @@ export async function checkpointOwnerCompaction(
     createCompactor(),
     taint,
     signal,
+    compactionPolicy(
+      {
+        ...config,
+        getSessionTaint: options?.getTaint ?? (() => taint),
+      },
+      { ...session, taint },
+      signal,
+      options?.current ?? (() => true),
+    ),
   );
   const summary = projection[0]?.content;
   if (
@@ -104,9 +129,12 @@ export async function checkpointOwnerCompaction(
     },
     ...candidates.slice(messages.length)
       .filter(({ classification }) => canFlowTo(classification, taint))
-      .map(({ role, content }): HistoryEntry => ({
+      .map((
+        { role, content, multimodal_content, image_model_route },
+      ): HistoryEntry => ({
         role: role === "assistant" ? "assistant" : "user",
-        content,
+        content: multimodal_content ?? content,
+        ...(image_model_route && { imageModelRoute: image_model_route }),
       })),
   ];
   return { result, saved: true, replacement };

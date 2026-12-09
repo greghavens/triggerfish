@@ -82,7 +82,10 @@ export function chatResults(
   const files = new Map<string, ChatFileChange>();
   const generatedImages: string[] = [];
   for (const entry of history) {
-    if (entry.generatedImageId) generatedImages.push(entry.generatedImageId);
+    if (entry.generatedImageId && entry.generatedImageId.length <= 128) {
+      generatedImages.push(entry.generatedImageId);
+      if (generatedImages.length > 32) generatedImages.shift();
+    }
     for (const file of entry.fileChanges ?? []) files.set(file.path, file);
   }
   if (!renders.length && !generatedImages.length && !files.size) return;
@@ -153,14 +156,14 @@ export function chatResults(
           output.type === "canvas_render_html" &&
           "html" in input && input.html === output.html
         ) {
-          return { label: output.label, html: output.html };
+          return { id, label: output.label };
         }
         if (
           name === "tidepool_render_component" &&
           output.type === "canvas_render_component" &&
           "tree" in input && JSON.stringify(input.tree) === sources.get(id)
         ) {
-          return { label: output.label, tree: output.tree };
+          return { id, label: output.label };
         }
         return {};
       },
@@ -184,15 +187,10 @@ export function chatResults(
           "new_text" in args && typeof args.new_text === "string"
             ? args.new_text
             : undefined;
-        const html = savedId === args.id && inline.has(args.id) &&
-            "html" in args && args.html === sources.get(args.id)
-          ? args.html
-          : undefined;
         return {
           action: "update",
           id: args.id,
-          ...(html !== undefined && { html }),
-          ...(replacement && replacement.length <= 8192 &&
+          ...(savedId === args.id && !inline.has(args.id) && replacement && replacement.length <= 8192 &&
             sources.get(args.id)!.includes(replacement) &&
             { new_text: replacement }),
         };

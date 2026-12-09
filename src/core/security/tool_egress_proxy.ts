@@ -11,13 +11,26 @@
  */
 
 let url: string | undefined;
+let isolationRequired = false;
 
 /** Publish (or clear, with undefined) the tool egress proxy URL. */
-export function setToolEgressProxyUrl(next: string | undefined): void {
+export function setToolEgressProxyUrl(
+  next: string | undefined,
+  required = false,
+): void {
   url = next;
+  isolationRequired = required;
 }
 
 /** The published tool egress proxy URL, if any. */
 export function getToolEgressProxyUrl(): string | undefined {
+  if (isolationRequired && !url) {
+    throw new Error("Protected tool egress is unavailable.");
+  }
   return url;
+}
+
+/** Whether tool execution must prove network isolation before launch. */
+export function toolIsolationRequired(): boolean {
+  return isolationRequired;
 }

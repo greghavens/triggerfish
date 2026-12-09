@@ -69,15 +69,10 @@ interface IterationData {
   readonly streamedShell?: StreamedShellCall;
 }
 
-interface StreamedShellCall {
-  readonly original: ParsedToolCall;
-  readonly prepared: ParsedToolCall;
-  publish(): Promise<Result<ToolCallBatchResult, string>>;
-  cancel(): Promise<void>;
-}
+type StreamedShellCall = ParsedToolCall;
 
-/** Overlap the leading shell call with the rest of an interactive response. */
-export function startStreamedShellCall(
+/** Retain the streamed identity so a changed final call cannot be executed. */
+export function captureStreamedShellCall(
   ctx: AgentLoopContext,
   tools: readonly ToolDefinition[],
   raw: unknown,
@@ -96,41 +91,7 @@ export function startStreamedShellCall(
     !tools.some((tool) => tool.name === original.name) ||
     ctx.discovery.offered?.has(original.name) === false
   ) return;
-  const prepared = prepareConfiguredToolCall(state.config, original);
-  const controller = new AbortController();
-  const signal = AbortSignal.any([ctx.signal, controller.signal]);
-  const readyToReport = Promise.withResolvers<void>();
-  let published = false;
-  const result = orchestrateToolCallBatch(
-    [prepared],
-    state,
-    ctx.session,
-    ctx.sessionKey,
-    ctx.targetClassification,
-    signal,
-    undefined,
-    undefined,
-    ctx.onToolDispatchOutcome,
-    tools,
-    ctx.discovery.offered,
-    readyToReport.promise,
-  );
-  void result.catch(() => {});
-  return {
-    original,
-    prepared,
-    publish() {
-      published = true;
-      readyToReport.resolve();
-      return result;
-    },
-    async cancel() {
-      if (published) return;
-      controller.abort();
-      readyToReport.resolve();
-      await result.catch(() => {});
-    },
-  };
+  return original;
 }
 
 // ─── Tool call parsing ──────────────────────────────────────────────────────
@@ -297,10 +258,7 @@ async function handleNoToolCallsIteration(
 
   const feedback = await reviewReply(ctx, finalText, iter.completion);
   if (feedback) {
-    ctx.history.push({ role: "assistant", content: finalText }, {
-      role: "user",
-      content: feedback,
-    });
+    ctx.nudge.revision = { at: ctx.history.length, callId: crypto.randomUUID(), draft: finalText, feedback };
     return { action: "continue" };
   }
   const result = await deliverFinalResponse(
@@ -430,6 +388,7 @@ async function persistAssistantToolCallTurn(
       entry: {
         role: "assistant",
         messageId: record.message_id,
+        sequence: record.sequence,
         text: record.content,
         taint: record.classification,
         timestamp: Date.parse(record.timestamp),
@@ -448,10 +407,8 @@ async function handleToolCallsIteration(
   if (ctx.state.config.configureToolCall) {
     iter = {
       ...iter,
-      parsedCalls: iter.parsedCalls.map((call, index) => {
-        const prepared = index === 0 && iter.streamedShell
-          ? iter.streamedShell.prepared
-          : prepareConfiguredToolCall(ctx.state.config, call);
+      parsedCalls: iter.parsedCalls.map((call) => {
+        const prepared = prepareConfiguredToolCall(ctx.state.config, call);
         if (call.id && prepared.args !== call.args) {
           configuredArgs.set(call.id, prepared.args);
         }
@@ -547,33 +504,11 @@ async function handleToolCallsIteration(
   let batchResult: Result<ToolCallBatchResult, string>;
   try {
     await persistAssistantToolCallTurn(ctx, iter, assistantContent);
-    const head = await iter.streamedShell?.publish();
-    if (head && (!head.ok || head.value.bumpersBlocked)) {
-      batchResult = head;
-    } else {
-      batchResult = await orchestrateToolCallBatch(
-        head ? iter.parsedCalls.slice(1) : iter.parsedCalls,
-        ctx.state,
-        ctx.session,
-        ctx.sessionKey,
-        ctx.targetClassification,
-        ctx.signal,
-        ctx.toolPersistence,
-        ctx.workerBoundary,
-        ctx.onToolDispatchOutcome,
-        iter.tools,
-        ctx.discovery.offered,
-      );
-      if (head?.ok && batchResult.ok) {
-        batchResult = {
-          ok: true,
-          value: {
-            ...batchResult.value,
-            results: [...head.value.results, ...batchResult.value.results],
-          },
-        };
-      }
-    }
+    batchResult = await orchestrateToolCallBatch(
+      iter.parsedCalls, ctx.state, ctx.session, ctx.sessionKey,
+      ctx.targetClassification, ctx.signal, ctx.toolPersistence,
+      ctx.workerBoundary, ctx.onToolDispatchOutcome, iter.tools, ctx.discovery.offered,
+    );
   } catch (error) {
     if (!ctx.toolPersistence) throw error;
     return { ok: false, error: "The protected tool batch failed." };
@@ -753,7 +688,7 @@ export async function dispatchIterationOutcome(
   );
   if (iter.streamedShell) {
     const first = parsedCalls[0];
-    const original = iter.streamedShell.original;
+    const original = iter.streamedShell;
     if (
       !first || first.id !== original.id || first.name !== original.name ||
       first.argsParseError || !isDeepStrictEqual(first.args, original.args) ||

@@ -67,7 +67,7 @@ Deno.test("The next request in the same chat contains the workbook previously re
           assert(render && "tool_calls" in render && Array.isArray(render.tool_calls));
           assertEquals(JSON.parse(render.tool_calls[0].function.arguments), {
             label: "Workbook",
-            html: workbook,
+            id: selected,
           });
         }
         if (
@@ -82,7 +82,6 @@ Deno.test("The next request in the same chat contains the workbook previously re
             assertEquals(JSON.parse(edit.function.arguments), {
               action: "update",
               id,
-              html: replacement,
             });
             const context = messages.find((message) =>
               String(message.content).startsWith("Saved results from this conversation.")
@@ -93,7 +92,6 @@ Deno.test("The next request in the same chat contains the workbook previously re
           assertEquals(JSON.parse(edit.function.arguments), {
             action: "update",
             id,
-            new_text: "() => Number(postvalue.value) === 0.8",
           });
           return Promise.resolve({
             content: "",
@@ -181,7 +179,7 @@ Deno.test("The next request in the same chat contains the workbook previously re
       );
       const render = (tools as { function: { name: string; description: string } }[])
         .find(({ function: fn }) => fn.name === "tidepool_render_html");
-      assert(render?.function.description.includes("opaque origin"));
+      assert(render && render.function.description.includes("opaque origin"));
       assert(render.function.description.includes("keep interaction state in memory"));
       assert(render.function.description.includes("sessionStorage"));
       return Promise.resolve({
@@ -539,4 +537,22 @@ Deno.test("Owner Canvas can restore the same deleted output after the host resta
     await reopened.stop();
     await storage.close();
   }
+});
+
+Deno.test("Chat results retain bounded image references and stable Canvas revision numbers", async () => {
+  const { applyCanvasMessage, changeCanvasOutput, loadCanvasWorkspace } = await import("../../src/tools/tidepool/canvas_workspace.ts");
+  const workspace = loadCanvasWorkspace(null);
+  const id = crypto.randomUUID();
+  applyCanvasMessage(workspace, { type: "canvas_render_html", id, label: "Document", html: "initial" });
+  for (let i = 0; i < 105; i++) {
+    changeCanvasOutput(workspace, { action: "update", id, html: "revision " + i }, "PUBLIC");
+  }
+  const listing = JSON.parse(changeCanvasOutput(workspace, { action: "list" }, "PUBLIC").result);
+  assertEquals(listing[0].versions[0], 6);
+  assertEquals(listing[0].versions.at(-1), 105);
+  assertEquals(listing[0].currentVersion, 106);
+  changeCanvasOutput(workspace, { action: "restore", id, version: 6 }, "PUBLIC");
+  assertEquals(workspace.active[0].message.type === "canvas_render_html" && workspace.active[0].message.html, "revision 4");
+  const images = Array.from({ length: 100 }, () => ({ generatedImageId: crypto.randomUUID() }));
+  assertEquals(JSON.parse(chatResults([], images)!.content.split("\n")[1]).generatedImages, images.slice(-32).map(i => i.generatedImageId));
 });

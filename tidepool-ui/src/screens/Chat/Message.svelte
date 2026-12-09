@@ -53,7 +53,7 @@
         <ChatIconButton icon={copyStatus === "Copied" ? "check" : "copy"} label="Copy response" onclick={copy} />
       {/if}
       {#if message.role === "assistant" && message.feedbackId && message.messageId}
-        <ResponseFeedback {chatId} messageId={message.messageId} feedbackId={message.feedbackId} />
+        <ResponseFeedback {chatId} messageId={message.messageId} feedbackId={message.feedbackId} sequence={message.sequence} />
       {/if}
       {#if rewind}<ChatIconButton icon="rewind" label="Rewind to this message" onclick={rewind} />{/if}
       {#if resume}<ChatIconButton icon="play" label="Resume chat at this point" disabled={editDisabled} onclick={resume} />{/if}
@@ -67,7 +67,7 @@
   </div>
 {/snippet}
 
-<div id={"message-" + message.id} class="message-wrap" class:user-wrap={message.role === "user"} class:with-attachments={!!message.attachments?.length}>
+<div tabindex="-1" id={"message-" + message.id} class="message-wrap" class:user-wrap={message.role === "user"} class:with-attachments={!!message.attachments?.length}>
   {#if message.toolCalls && message.toolCalls.length > 0}
     <div class="tool-section">
       <ToolCalls tools={message.toolCalls} />
@@ -88,7 +88,7 @@
         {#if message.text}<div class="message-content plain-text">{message.text}</div>{/if}
       {:else}
         <div class="message-content" bind:this={contentElement}>
-          {#if message.generatedImageId}<GeneratedImage {chatId} messageId={message.generatedImageId} />{/if}
+          {#if message.generatedImageId}<GeneratedImage {chatId} messageId={message.generatedImageId} sequence={message.sequence} />{/if}
           {@html html}
         </div>
       {/if}

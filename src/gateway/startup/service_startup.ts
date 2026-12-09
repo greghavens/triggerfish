@@ -1,3 +1,5 @@
+import { namedConversations } from "../../core/named_records.ts";
+import { readJailedConversationIds, readNamedConversationContext } from "../named_conversation_turns.ts";
 import { createCodingProjects } from "../coding_projects.ts";
 import { createModelManagement } from "./services/model_management.ts";
 import {
@@ -253,6 +255,7 @@ export function buildMainChatSession(
       coreInfra.enhancedSessionManager.get(id as SessionId),
     operatorRunExecutor: createOperatorRunToolExecutor({
       baseDir: bootstrap.baseDir,
+      readJailedConversationIds: () => readJailedConversationIds(coreInfra.storage),
       notificationChannels: configuredNotificationChannels(
         bootstrap,
         coreInfra,
@@ -508,6 +511,19 @@ export async function launchTidepoolService(
     toolInfra.cliConfirmPrompt,
   );
   const canvasStls = createCanvasStlStore(join(bootstrap.baseDir, "canvas-stl"));
+  try {
+    await canvasStls.collectOrphans(coreInfra.storage, async () => {
+      const chats = namedConversations(bootstrap.baseDir).list(Number.MAX_SAFE_INTEGER, 0, true);
+      const liveContexts = new Set<string>();
+      for (const chat of chats) {
+        const context = await readNamedConversationContext(coreInfra.storage, chat.id);
+        liveContexts.add(context.contextId);
+      }
+      return liveContexts;
+    });
+  } catch (err) {
+    bootstrap.log.warn("Canvas STL cleanup deferred until next startup", { err });
+  }
   const tidepoolHost = await startTidepoolHost(
     tidepoolChatSession,
     notificationService,

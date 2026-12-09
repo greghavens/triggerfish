@@ -16,6 +16,7 @@ const truncatedExcerpt = "\n[Excerpt truncated]";
 /** Prepare a bounded text excerpt while retaining the exact original bytes. */
 export async function prepareChatFiles(
   content: MessageContent,
+  signal?: AbortSignal,
 ): Promise<MessageContent> {
   if (typeof content === "string") return content;
   let remaining = MAX_EXCERPT_CHARS;
@@ -35,7 +36,7 @@ export async function prepareChatFiles(
         : await readDocument(
           block,
           limit,
-          Math.floor(imageBudget / documentsLeft),
+          Math.floor(imageBudget / documentsLeft), {}, signal,
         );
       prepared.push({
         ...block,

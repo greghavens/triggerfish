@@ -22,9 +22,17 @@ import {
   type TorStatus,
   type TorTransport,
 } from "../../../core/network/tor_transport.ts";
-import { createEgressProxy, type EgressProxy } from "../../../core/security/egress_proxy.ts";
+import {
+  createEgressProxy,
+  type EgressProxy,
+} from "../../../core/security/egress_proxy.ts";
+import { isPrivateIp } from "../../../core/security/ssrf.ts";
 import { setEgressUpstream } from "../../../core/security/egress_upstream.ts";
-import { socks5Connect } from "../../../core/security/socks5_client.ts";
+import {
+  checkSocksProxy,
+  resolveSocksAddress,
+  socks5Connect,
+} from "../../../core/security/socks5_client.ts";
 import { setToolEgressProxyUrl } from "../../../core/security/tool_egress_proxy.ts";
 
 const log = createLogger("tor-network");
@@ -79,7 +87,9 @@ export function createTorNetworkController(
 ): TorNetworkController {
   let transport: TorTransport | null = null;
   let unsubscribe: (() => void) | null = null;
-  let starting: Promise<void> | null = null;
+  let generation = 0;
+  let managedConfig = "";
+  let externalState: TorStatus["state"] = "starting";
   /** Shared egress proxy exported to tool subprocesses while Tor is on. */
   let toolProxy: EgressProxy | null = null;
 
@@ -94,7 +104,9 @@ export function createTorNetworkController(
       topic: "network",
       type: "tor_status",
       enabled: mode === "tor",
-      state: status?.state ?? "disabled",
+      state: mode === "tor" && !section().managed
+        ? externalState
+        : status?.state ?? "disabled",
       bootstrapPercent: status?.bootstrapPercent,
       exitFingerprint: status?.exitFingerprint,
       circuitId: status?.circuitId,
@@ -112,25 +124,19 @@ export function createTorNetworkController(
       setEgressUpstream(null);
       return;
     }
-    const port = socksPort ?? 9050;
+    const endpoint = { hostname: "127.0.0.1", port: socksPort ?? 9050 };
+    const available = () => !section().managed || transport?.isReady() === true;
     setEgressUpstream(async (hostname, connectPort, signal) => {
-      if (transport?.isReady() === true) {
-        return await socks5Connect(
-          hostname,
-          connectPort,
-          { hostname: "127.0.0.1", port },
-          signal,
-        );
+      if (available()) {
+        return await socks5Connect(hostname, connectPort, endpoint, signal);
       }
-      if (!failClosed) {
-        // Direct fallback keeps the tunnel available while Tor recovers.
-        return await Deno.connect({
-          hostname,
-          port: connectPort,
-          signal,
-        });
+      if (!failClosed && !isPrivateIp(hostname)) {
+        return await Deno.connect({ hostname, port: connectPort, signal });
       }
-      throw new Error("Tor egress unavailable: fail-closed");
+      throw new Error("Tor egress unavailable");
+    }, async (hostname) => {
+      if (!available()) throw Error("Protected DNS resolution is unavailable.");
+      return await resolveSocksAddress(hostname, endpoint);
     });
   }
 
@@ -170,6 +176,7 @@ export function createTorNetworkController(
   function reconcileToolProxy(): void {
     const { mode } = section();
     if (mode === "tor") {
+      setToolEgressProxyUrl(toolProxy?.url, section().failClosed);
       if (toolProxy) return;
       const created = createEgressProxy(undefined, undefined, {
         bindHostname: "127.0.0.2",
@@ -182,12 +189,13 @@ export function createTorNetworkController(
         return;
       }
       toolProxy = created.value;
-      setToolEgressProxyUrl(toolProxy.url);
+      setToolEgressProxyUrl(toolProxy.url, section().failClosed);
       log.info("Tool egress proxy active", { url: toolProxy.url });
-    } else if (toolProxy) {
+    } else {
+      setToolEgressProxyUrl(undefined);
+      if (!toolProxy) return;
       const closing = toolProxy;
       toolProxy = null;
-      setToolEgressProxyUrl(undefined);
       void closing.close().catch((err: unknown) =>
         log.warn("Tool egress proxy close failed", { err })
       );
@@ -195,29 +203,43 @@ export function createTorNetworkController(
   }
 
   async function applyConfig(): Promise<void> {
-    const { mode } = section();
-    const running = transport !== null;
-    if (mode === "tor" && !running) {
-      if (starting) return await starting;
-      starting = startTransport().finally(() => {
-        starting = null;
-      });
-      try {
-        await starting;
-      } catch (err) {
-        // Fail-closed mode blocks outbound; the indicator names recovery.
-        log.error("Tor egress failed to start; outbound stays blocked", {
-          err: err instanceof Error ? err.message : String(err),
-        });
-        throw err;
-      }
-    } else if (mode !== "tor" && running) {
-      await stopTransport();
-      log.info("Tor egress disabled");
-    }
+    const epoch = ++generation;
+    const config = section();
+    // Set the policy before any await, including bootstrap and old-child teardown.
     installUpstream();
     reconcileToolProxy();
-    publish();
+    const nextManagedConfig = config.mode === "tor" && config.managed
+      ? JSON.stringify([
+        config.binary,
+        config.socksPort,
+        config.controlPort,
+        config.bootstrapTimeoutMs,
+      ])
+      : "";
+    if (transport && nextManagedConfig !== managedConfig) await stopTransport();
+    if (epoch !== generation) return;
+    managedConfig = nextManagedConfig;
+    if (config.mode === "tor" && !config.managed) {
+      externalState = "starting";
+      publish();
+      try {
+        await checkSocksProxy({
+          hostname: "127.0.0.1",
+          port: config.socksPort ?? 9050,
+        });
+        if (epoch === generation) externalState = "connected";
+      } catch {
+        if (epoch === generation) externalState = "degraded";
+      }
+    } else if (nextManagedConfig && !transport) {
+      try {
+        await startTransport();
+      } catch (err) {
+        log.error("Tor egress failed to start", { err });
+        throw err;
+      }
+    }
+    if (epoch === generation) publish();
   }
 
   /** Best-effort binary check so the UI gets an error before persisting. */
@@ -242,7 +264,7 @@ export function createTorNetworkController(
   }
 
   async function enable(): Promise<Result<void, string>> {
-    const missing = await verifyBinary();
+    const missing = section().managed ? await verifyBinary() : undefined;
     if (missing) return { ok: false, error: missing };
     const written = await writeConfigValue(
       deps.configPath,
@@ -263,10 +285,7 @@ export function createTorNetworkController(
       "direct",
     );
     if (!written.ok) return written;
-    await stopTransport();
-    installUpstream();
-    reconcileToolProxy();
-    publish();
+    // The watcher applies the persisted mode and switches policy atomically.
     return { ok: true, value: undefined };
   }
 
@@ -291,15 +310,21 @@ export function createTorNetworkController(
   }
 
   async function shutdown(): Promise<void> {
-    // Remove the upstream first so no new tunnels are attempted.
-    setEgressUpstream(null);
+    ++generation;
+    if (section().mode === "tor") {
+      setEgressUpstream(() =>
+        Promise.reject(Error("Gateway is shutting down."))
+      );
+      setToolEgressProxyUrl(undefined, true);
+    }
     if (toolProxy) {
       const closing = toolProxy;
       toolProxy = null;
-      setToolEgressProxyUrl(undefined);
       await closing.close().catch(() => {});
     }
     await stopTransport();
+    setEgressUpstream(null);
+    setToolEgressProxyUrl(undefined);
   }
 
   return {

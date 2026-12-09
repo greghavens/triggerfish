@@ -14,7 +14,7 @@ import {
   type GeneratedImage,
   isGeneratedImage,
 } from "../../core/image/generated_image.ts";
-import { isEmbeddedGlbRaster } from "../../core/image/embedded_glb_raster.ts";
+import { isEmbeddedGlbImage } from "../../core/image/embedded_glb_raster.ts";
 import { validModelId } from "../../core/model_connection_config.ts";
 import { MAX_IMAGE_BYTES } from "../../core/image/content.ts";
 import { safeFetchWithRedirects } from "../../core/security/safe_fetch.ts";
@@ -439,10 +439,7 @@ function inspectGlb(data: Uint8Array<ArrayBuffer>): readonly string[] {
   if (
     (Array.isArray(document?.buffers) &&
       document.buffers.some((item) => record(item)?.uri !== undefined)) ||
-    (Array.isArray(document?.images) && document.images.some((item) => {
-      const uri = record(item)?.uri;
-      return uri !== undefined && !isEmbeddedGlbRaster(uri);
-    }))
+    (Array.isArray(document?.images) && document.images.some((item) => !isEmbeddedGlbImage(item)))
   ) {
     throw new Error(
       "The GLB requires embedded binary geometry and raster textures.",

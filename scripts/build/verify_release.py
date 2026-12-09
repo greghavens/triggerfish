@@ -133,6 +133,27 @@ def verify_graph_tools(gateway, data, env):
     print("Installed Sentinel passed report, coverage, trace, path, and compare.", flush=True)
 
 
+def launched_windows_desktop(launcher_pid, launcher_started, desktop):
+    # Windows keeps the creator PID for detached children. Retaining the launcher's
+    # process handle prevents its PID from being reused while we identify the child.
+    for proc in psutil.process_iter(["exe", "ppid", "create_time"]):
+        info = proc.info
+        if (info["ppid"] == launcher_pid and info["create_time"] is not None
+                and info["create_time"] >= launcher_started
+                and info["exe"] and Path(info["exe"]) == desktop):
+            return proc
+    return None
+
+
+def require_live_desktop(app):
+    if isinstance(app, psutil.Popen):
+        code = app.poll()  # Reap a POSIX child that exited before its webview connected.
+        if code is not None:
+            raise RuntimeError(f"Tidepool exited with {code} while connecting to the gateway")
+    elif not app.is_running():
+        raise RuntimeError("Tidepool exited while connecting to the gateway")
+
+
 def main():
     windows = os.name == "nt"
     bindir = Path(os.environ["LOCALAPPDATA"]) / "Triggerfish" if windows else Path.home() / ".local/bin"
@@ -180,23 +201,31 @@ def main():
         assert Path(psutil.Process(service.pid).exe()).samefile(gateway)
         if windows:
             # Tidepool must survive the exit of the short-lived Windows CLI.
-            subprocess.run([str(gateway), "tidepool"], check=True, env=env, timeout=60)
+            with psutil.Popen([str(gateway), "tidepool"], env=env) as launcher:
+                launcher_started = launcher.create_time()
+                try:
+                    launcher.communicate(timeout=60)
+                except subprocess.TimeoutExpired:
+                    launcher.kill()
+                    launcher.communicate()
+                    raise
+                if launcher.returncode:
+                    raise subprocess.CalledProcessError(launcher.returncode, launcher.args)
 
-            def desktop_started():
-                nonlocal app
-                app = next((proc for proc in psutil.process_iter(["exe"])
-                            if proc.info["exe"] and Path(proc.info["exe"]) == desktop), None)
-                return app is not None
+                def desktop_started():
+                    nonlocal app
+                    app = launched_windows_desktop(launcher.pid, launcher_started, desktop)
+                    return app is not None
 
-            wait_until(desktop_started, service)
+                wait_until(desktop_started, service)
         else:
             app = psutil.Popen([str(desktop)], env=env)
+        require_live_desktop(app)
         assert Path(app.exe()).samefile(desktop)
 
         def desktop_connected():
             # The fresh runner has only the launched webview connecting to this port.
-            if not app.is_running():
-                raise RuntimeError("Tidepool exited while connecting to the gateway")
+            require_live_desktop(app)
             return any(connection.laddr.port == 18790 and connection.status == psutil.CONN_ESTABLISHED
                        for connection in psutil.Process(service.pid).net_connections(kind="tcp"))
 

@@ -129,7 +129,7 @@ function recordToHistoryEntry(
       // only. Their paired tool results are dropped on restore (see below),
       // so replaying the call would leave the model holding an unanswered
       // tool_calls block — which providers reject.
-      if (record.tool_calls && record.tool_calls.length > 0) return null;
+      if (record.reviewRedirected || (record.tool_calls && record.tool_calls.length > 0)) return null;
       return { role: "assistant", content: record.content };
     case "compaction_summary":
       return {
@@ -153,6 +153,7 @@ export async function restoreSessionHistoryIfEmpty(
   sessionTaint: ClassificationLevel,
   savedUserMessageId?: string,
   workerResultId?: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   if (!config.messageStore) {
     if (savedUserMessageId) throw Error("Saved conversation unavailable.");
@@ -209,7 +210,9 @@ export async function restoreSessionHistoryIfEmpty(
     const entry = recordToHistoryEntry(record);
     if (entry && Array.isArray(entry.content) && entry.content.some(block =>
       block.type === "file" && previewableDocument(block) && !block.documentReading)) {
-      entries.push({...entry, content: await prepareChatFiles(entry.content)});
+      const prepared = await prepareChatFiles(entry.content, signal);
+      if (typeof prepared !== "string") await config.messageStore.savePreparedContent?.(record, prepared);
+      entries.push({...entry, content: prepared});
     } else if (entry) entries.push(entry);
   }
 
@@ -375,6 +378,7 @@ async function prepareAgentTurnContext(
     sessionTaint,
     savedUserMessageId,
     workerResultId,
+    signal,
   );
 
   let systemPrompt = await buildFullSystemPrompt(state, sessionKey);
@@ -429,6 +433,7 @@ async function prepareAgentTurnContext(
     message,
     history,
     signal,
+    session,
   );
   const projected = visionAddendum ? history.at(-1)?.content : undefined;
   if (saved && typeof projected === "string") {
@@ -502,7 +507,7 @@ export async function orchestrateAgentTurn(
     refreshCommittedHistory,
     onToolBatchCheckpoint,
   } = options;
-  const message = await prepareChatFiles(originalMessage);
+  const message = await prepareChatFiles(originalMessage, signal);
   const snapshot = state.config.providerRegistry.snapshotForTurn;
   if (resume?.modelRouteIdentity !== undefined && !snapshot) {
     return {
@@ -747,9 +752,9 @@ export async function orchestrateAgentTurn(
     const owner = config.isOwnerSession?.() === true;
     const image = connections?.image_generation;
     const mesh = connections?.mesh_generation;
-    const canGenerateImage = !!config.messageStore && (image
-      ? owner && maySendGenerationPrompt(image, level)
-      : !!imageGenerationProvider(config.providerRegistry, level)?.generateImage);
+    const canGenerateImage = !!config.messageStore && (
+      (image && owner && maySendGenerationPrompt(image, level)) ||
+      !!imageGenerationProvider(config.providerRegistry, level)?.generateImage);
     const canGenerateMesh = owner && !!config.publishGeneratedMesh && !!mesh &&
       maySendGenerationPrompt(mesh, level);
     turnState = {
@@ -772,6 +777,12 @@ export async function orchestrateAgentTurn(
   }
   if(!protectContext && ctx.history.some(entry=>entry.role==="user" && Array.isArray(entry.content) && entry.content.some(b=>b.type==="file"))) {
     turnState={...turnState,baseTools:[...turnState.baseTools,readAttachmentTool]};
+  }
+  if (options.workerResultId) {
+    // A worker completion may be summarized automatically. Only a new owner turn
+    // can authorize another tool call or delegated assignment.
+    turnState = { ...turnState, baseTools: [], getExtraTools: undefined, toolExecutor: undefined,
+      config: { ...turnState.config, toolExecutor: undefined, filterTools: () => [], isOwnerSession: () => false } };
   }
   return orchestrateAgentLoop({
     state: turnState,

@@ -1,5 +1,6 @@
 /** Typed decision model used by browser control, compaction and plugins. */
 export interface SystemOneConfig {
+  readonly allowed_classifications?: readonly import("./types/classification.ts").ClassificationLevel[];
   readonly enabled?: boolean;
   readonly provider?: string;
   readonly model?: string;
@@ -24,18 +25,29 @@ export interface ModelConnectionConfig {
 
 /** Connection shared by the provider's configured models. */
 export interface ProviderConnectionConfig {
+  /** Original catalog provider, independent of the local connection name. */
+  readonly catalogProvider?: string;
   readonly model?: string;
   readonly apiKey?: string;
   readonly endpoint?: string;
   readonly gatewayUrl?: string;
   readonly oauth?: ProviderOAuthConfig;
-  readonly account?: "chatgpt";
+  readonly account?: "chatgpt" | "copilot";
   readonly modelsURL?: string;
   readonly licenseKey?: string;
   readonly package?: string;
   readonly env?: readonly string[];
   readonly settings?: Readonly<Record<string, unknown>>;
   readonly models?: Readonly<Record<string, ModelConnectionConfig>>;
+}
+
+/** Preserve retired model selections without loading their former credentials or transports. */
+export function retiredCopilotConnection(connection: ProviderConnectionConfig): ProviderConnectionConfig {
+  return {
+    account: "copilot",
+    ...(connection.model && { model: connection.model }),
+    ...(connection.models && { models: Object.fromEntries(Object.keys(connection.models).map(id => [id, {}])) }),
+  };
 }
 
 export type ProviderConnections = Readonly<

@@ -6,7 +6,7 @@ import { sessionSystemOne } from "../providers/system_one.ts";
 
 /** Bind an external decision to the current invocation, output policy and session classification. */
 export function authorizedSystemOne(
-  config: OrchestratorConfig,
+  config: Pick<OrchestratorConfig, "getSessionTaint" | "providerRegistry" | "hookRunner">,
   session: SessionState,
   signal: AbortSignal,
   current: () => boolean,

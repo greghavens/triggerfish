@@ -38,6 +38,11 @@ if ! command -v git &>/dev/null; then
   exit 1
 fi
 
+if ! command -v python3 &>/dev/null; then
+  echo "[error] python3 is required to build Triggerfish. Install it and try again."
+  exit 1
+fi
+
 # --- Step 3: Clone or update source ---
 
 if [ -d "${SRC_DIR}/.git" ]; then

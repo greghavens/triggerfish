@@ -7,6 +7,7 @@
   import { closeSideQuestions, getSideQuestions, sendMessage } from "../../lib/stores/chat.svelte.js";
 
   let { chatId }: {chatId?: string} = $props();
+  let cursor = $state<string>();
   let question = $state("");
   const side = $derived(getSideQuestions());
 </script>
@@ -15,7 +16,7 @@
   <StatusBar {chatId} />
   <div class="chat-layout">
     <div class="chat-main">
-      <MessageList {chatId}>
+      <MessageList {chatId} bind:cursor>
         {#snippet composer(reviewing: boolean)}
           {#if !chatId && side.visible}
             <section class="side-questions chat-column" aria-label="Side question history">
@@ -46,7 +47,7 @@
         {/snippet}
       </MessageList>
     </div>
-    <SessionPanel chatId={chatId ?? OWNER_CHAT} />
+    <SessionPanel {cursor} chatId={chatId ?? OWNER_CHAT} />
   </div>
 </div>
 

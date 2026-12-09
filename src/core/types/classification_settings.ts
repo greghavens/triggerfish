@@ -17,11 +17,11 @@ export interface ClassificationRule {
   kind: string;
   scope: string;
   target: string;
-  level: ClassificationLevel;
+  level: string;
 }
 export interface ClassificationSettings {
-  clipboard: ClassificationLevel;
-  uploads: ClassificationLevel;
+  clipboard: string;
+  uploads: string;
   rules: ClassificationRule[];
 }
 

@@ -217,6 +217,23 @@ export function buildLlmMessages(
   return [{ role: "system", content: systemPrompt }, ...messages];
 }
 
+/** Keep rejected drafts and automated review guidance scoped to this model turn. */
+export function historyForRevision(ctx: AgentLoopContext): readonly HistoryEntry[] {
+  const revision = ctx.nudge.revision;
+  if (!revision) return ctx.history;
+  const history = [...ctx.history];
+  history.splice(revision.at, 0, {
+    role: "assistant",
+    content: revision.draft,
+    tool_calls: [{ type: "function", id: revision.callId, function: { name: "reply_review", arguments: "{}" } }],
+  }, {
+    role: "tool",
+    tool_call_id: revision.callId,
+    content: revision.feedback,
+  });
+  return history;
+}
+
 /** Resolve the live tool list for this iteration, applying skill and role filtering. */
 export function resolveActiveToolList(
   state: OrchestratorState,
@@ -328,6 +345,7 @@ export function recordToolCallsAndDetectLoop(
 /** Mutable nudge counter passed between iterations. */
 export interface NudgeState {
   reviewed?: boolean;
+  revision?: { at: number; callId: string; draft: string; feedback: string };
   count: number;
   /**
    * Number of premature-EOS retries already attempted on this turn.

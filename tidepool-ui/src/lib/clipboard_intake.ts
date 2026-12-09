@@ -6,7 +6,12 @@ export function approveDraftInput(chatId: string, files?: readonly ChatFileSourc
   if (!isConnected()) return Promise.reject(new Error("Reconnect before adding chat input."));
   const requestId = crypto.randomUUID();
   return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("Clipboard approval expired. Try again."));
+    }, 125_000);
     function cleanup() {
+      clearTimeout(timer);
       offTopic("chats", receive);
       offTopic("shell", disconnect);
     }

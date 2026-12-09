@@ -353,25 +353,15 @@ Tor, publishes the egress proxy, fails closed when the tunnel drops, and swaps
 web search to DuckDuckGo over Tor. `triggerfish tor rotate` requests a fresh
 exit circuit, and `triggerfish tor off` restores direct egress.
 
-On Linux the strictest enforcement is a kernel-level network-namespace seal:
-each sealed command runs in its own netns whose only route is the egress
-proxy, so even programs that ignore proxy environment variables cannot leak.
-The gateway probes for the required capabilities at startup and degrades
-gracefully to proxy-only enforcement when they are absent — the default for
-unprivileged installs.
-
-The systemd unit intentionally does not grant capabilities via
-`AmbientCapabilities`: some kernels reject the capset raise that unprivileged
-user services perform there, and the daemon fails to start. Grant them as file
-capabilities instead:
-
-```bash
-sudo setcap cap_net_admin,cap_dac_override+ep ~/.local/bin/triggerfish
-systemctl --user restart triggerfish.service
-```
-
-Re-apply after every reinstall — capabilities live in an xattr on the binary.
-macOS and Windows have no netns primitives and always run proxy-only.
+Linux supports a kernel-level network-namespace seal. Its only route leads
+to the egress proxy. The gateway checks whether its child `ip` process can
+create the veth pair that carries this route. With the default fail-closed
+policy, commands and network-enabled terminals require the seal and are
+refused when it is unavailable. File capabilities on the gateway executable
+do not grant the child process the privileges needed by this probe. macOS and
+Windows also lack this Linux seal. When fail-closed is explicitly disabled,
+proxy environment variables apply to commands on hosts without the seal.
+Programs that ignore those variables can connect directly.
 
 ---
 

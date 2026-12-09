@@ -22,11 +22,16 @@ Deno.test("Gateway automatically selects ARC decisions, preserves snapshots and 
   const registry = createProviderRegistry();
   loadProvidersFromConfig(models, registry);
   const live = registry.snapshotForTurn!();
-  for (
-    const level of ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const
-  ) {
-    assertEquals(sessionSystemOne(live, level)?.model, "arc-decisions-0.1");
+  assertEquals(sessionSystemOne(live, "PUBLIC")?.model, "arc-decisions-0.1");
+  for (const level of ["INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const) {
+    assertEquals(sessionSystemOne(live, level), undefined);
   }
+  const granted = createProviderRegistry();
+  loadProvidersFromConfig({ ...models, system_one: { provider: "triggerfish", allowed_classifications: ["INTERNAL"] } }, granted);
+  assertEquals(sessionSystemOne(granted, "INTERNAL")?.name, "triggerfish");
+  assertEquals(sessionSystemOne(granted, "CONFIDENTIAL"), undefined);
+  live.registerClassificationOverride("CONFIDENTIAL", live.getDefault()!);
+  assertEquals(sessionSystemOne(live, "CONFIDENTIAL")?.name, "triggerfish");
   assertEquals(
     sessionSystemOne({ ...live, requireExactClassification: true }, "PUBLIC"),
     undefined,
@@ -273,14 +278,16 @@ Deno.test("normal chat reviews replies only when explicitly enabled", async () =
     ...config,
     replyReviewer: "bundled",
   });
+  const reviewedSession = createSession(sessionOptions);
   const result = await engine.executeAgentTurn({
     ...request,
-    session: createSession(sessionOptions),
+    session: reviewedSession,
   });
   assertEquals(result.ok, true);
   assertEquals(checks, 1);
   assertEquals(completions, 2);
   assertEquals(published, [revised]);
+  assertEquals(engine.getHistory(reviewedSession.id).some(entry => JSON.stringify(entry).includes("[jev-no-bullshit]") || entry.content === draft), false);
 });
 
 Deno.test("browser decisions replace both chat planning and chat wrap-up at INTERNAL", async () => {
@@ -314,6 +321,7 @@ Deno.test("browser decisions replace both chat planning and chat wrap-up at INTE
   registry.setDefault("chat");
   registry.setSystemOne!({
     name: "decisions",
+    allowedClassifications: ["INTERNAL"],
     model: "test",
     ask(_state, qs) {
       decisions++;
@@ -392,7 +400,7 @@ Deno.test("browser decisions replace both chat planning and chat wrap-up at INTE
     message: "Use the browser to save my settings.",
     targetClassification: "INTERNAL",
   });
-  assertEquals(result.ok && result.value.response, "Click Save");
+  assertEquals(result.ok && result.value.response, "Clicked a page control.");
   assertEquals(clicks, 1);
   assertEquals(chatCalls, 0);
   assertEquals(decisions, 2);
@@ -400,9 +408,9 @@ Deno.test("browser decisions replace both chat planning and chat wrap-up at INTE
   for (
     const [message, expected, count] of [[
       "Click the Save button",
-      "Clicked: Save",
+      "Completed the requested browser action.",
       3,
-    ], ["Click #save", "Clicked: #save", 3]] as const
+    ], ["Click #save", "Completed the requested browser action.", 3]] as const
   ) {
     const reply = await agent.executeAgentTurn({
       session,
@@ -412,5 +420,50 @@ Deno.test("browser decisions replace both chat planning and chat wrap-up at INTE
     assertEquals(reply.ok && reply.value.response, expected);
     assertEquals(decisions, count);
     assertEquals(chatCalls, 0);
+  }
+});
+
+Deno.test("form values do not enter decision evidence even when repeated in another message or receipt", async () => {
+  const {formEvidenceRedactor} = await import("../../src/agent/compactor/form_evidence.ts");
+  const history: HistoryEntry[] = [{ role:"assistant",content:"",tool_calls:[{id:"one",function:{name:"browser_type",arguments:JSON.stringify({text:"sample-typed-value"})}}]},
+    {role:"tool",tool_call_id:"one",content:"entered sample-typed-value"},
+    ...Array.from({length:8},()=>({role:"user",content:"repeated sample-typed-value"}))];
+  assertEquals(formEvidenceRedactor(history)("repeated sample-typed-value"), "repeated [redacted]");
+  await pruneToolHistory(history, async (state, questions) => {
+    assertEquals(JSON.stringify({state,questions}).includes("sample-typed-value"), false);
+    return {answers:Object.fromEntries(Object.keys(questions).map(id => [id, {type:"noul",noul:0}]))};
+  });
+});
+
+Deno.test("manual compaction retains the original attachment and following exchanges", async () => {
+  const {compactSessionHistory} = await import("../../src/agent/compactor/history_compaction.ts");
+  const {createCompactor} = await import("../../src/agent/compactor/compactor.ts");
+  const id = "test" as import("../../src/core/types/session.ts").SessionId;
+  const recent: HistoryEntry[] = [{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/png",data:"AA=="}}]}, {role:"assistant",content:"reply"}];
+  const history = [...Array.from({length:4},()=>({role:"user",content:"some long text"})), ...recent];
+  await compactSessionHistory(id, new Map([[id,history]]), createProviderRegistry(), createCompactor(), "PUBLIC");
+  assertEquals(history.slice(-2), recent);
+});
+
+Deno.test({name:"described controls reject duplicate labels and a field disabled while awaiting selection",
+  ignore:!Deno.env.get("TRIGGERFISH_TEST_CHROME"),async fn() {
+    const {actOnDescribedControl} = await import("../../src/tools/browser/tools/system_one_control.ts");
+    const {default:puppeteer} = await import("puppeteer-core");
+    const {assertRejects} = await import("@std/assert");
+    const browser = await puppeteer.launch({executablePath:Deno.env.get("TRIGGERFISH_TEST_CHROME"),args:["--no-sandbox"]});
+    try {
+      const page = await browser.newPage();
+      await page.setContent('<input aria-label="Field"><input aria-label="Field">');
+      for (const disable of [false,true]) {
+        if (disable) await page.setContent('<input aria-label="Field">');
+        await assertRejects(() => actOnDescribedControl(page,{kind:"type",value:"fixture"},"Field",async (_state,questions) => {
+          if (disable) await page.evaluate(() => document.querySelector("input")!.setAttribute("aria-disabled","true"));
+          if (questions.target.type !== "choice") throw Error("Expected choice");
+          const choice = Object.keys(questions.target.criteria).find(id=>id !== "none")!;
+          return {answers:{target:{type:"choice",choice,confidence:1,probabilities:{[choice]:1}}}};
+        },()=>true), Error, "unambiguous");
+        assertEquals(await page.evaluate(() => document.querySelector("input")!.value), "");
+      }
+    } finally { await browser.close(); }
   }
 });

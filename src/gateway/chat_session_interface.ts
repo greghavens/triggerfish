@@ -279,6 +279,6 @@ export interface ChatSession {
   acceptWorkerResult?(job: import("./startup/services/chat_workers.ts").ChatWorker, send: ChatEventSender): Promise<void>;
   editHistory?(edit: import("./chat_history.ts").ChatHistoryEdit, current: () => boolean): Promise<readonly ChatHistoryEntry[]>;
   loadChatHistory(): Promise<readonly ChatHistoryEntry[]>;
-  loadChatFeedbackRef?(messageId: string): Promise<import("../core/types/llm.ts").ResponseFeedbackRef | undefined>;
-  loadChatPreviewSource?(messageId: string, index: number): Promise<ImageContentBlock["source"] | undefined>;
+  loadChatFeedbackRef?(messageId: string, sequence?: number): Promise<import("../core/types/llm.ts").ResponseFeedbackRef | undefined>;
+  loadChatPreviewSource?(messageId: string, index: number, sequence?: number): Promise<ImageContentBlock["source"] | undefined>;
 }

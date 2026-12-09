@@ -113,13 +113,14 @@
       <ul aria-label="Project items">
         {#each selected.items as item (item.id)}
           {@const activeChat = item.kind === "chat" && chats.find((chat) => chat.id === item.chatId)}
-          {@const archived = item.kind === "chat" && archivedChats.some((chat) => chat.id === item.chatId)}
+          {@const archived = item.kind === "chat" && archivedChats.find((chat) => chat.id === item.chatId)}
+          {@const label = activeChat ? activeChat.name : archived ? archived.name : item.label}
           {@const available = item.kind !== "chat" || item.chatId === OWNER_CHAT || !!activeChat}
           <li>
             <Icon name={item.kind === "chat" ? "chat" : item.kind === "file" ? "file" : "image"} size={16} />
-            <span class="item-name">{activeChat ? activeChat.name : item.label}</span>
+            <span class="item-name">{label}</span>
             {#if available}
-              <button type="button" class="btn" aria-label={`${item.kind === "file" ? "Download" : "Open"} ${item.label}`} onclick={() => openItem(item, selected!.id)}>
+              <button type="button" class="btn" aria-label={`${item.kind === "file" ? "Download" : "Open"} ${label}`} onclick={() => openItem(item, selected!.id)}>
                 {item.kind === "file" ? "Download" : "Open"}
               </button>
             {:else}

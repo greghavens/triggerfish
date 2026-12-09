@@ -60,13 +60,24 @@ function requestClipboard(rs:ChatReplState,deps:ChatReplDeps,insert:(ticket?:str
   const id=crypto.randomUUID();
   rs.editor=rs.editor.clear();
   deps.screen.redrawInput(rs.editor);
+  const expire = () => {
+    if (deps.state.clipboardRequest?.id !== id) return;
+    const request = deps.state.clipboardRequest;
+    delete deps.state.clipboardRequest;
+    delete deps.state.intakeNonce;
+    request.finish(undefined, "Clipboard approval expired. Paste again.");
+  };
+  const timer = setTimeout(expire, 125_000);
+  deps.ws.addEventListener("close", expire, { once: true });
   deps.state.clipboardRequest={id,finish(ticket,error){
+    clearTimeout(timer);
+    deps.ws.removeEventListener("close", expire);
     rs.editor=previous;
     if(!error) insert(ticket);
     else if(error!=="Input cancelled.")deps.screen.writeOutput(error);
     deps.screen.redrawInput(rs.editor);
   }};
-  deps.ws.send(JSON.stringify({type:"clipboard",requestId:id}));
+  try { deps.ws.send(JSON.stringify({type:"clipboard",requestId:id})); } catch { expire(); }
 }
 
 /** Handle Ctrl+C: cancel or exit depending on processing state. */

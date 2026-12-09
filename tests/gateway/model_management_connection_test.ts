@@ -221,3 +221,55 @@ Deno.test("model management verifies replacements and preserves frozen and revie
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test("protected local inventory probes use the configured credential only at its bound origin", async () => {
+  const target = {
+    name: "omlx",
+    model: "selected",
+    supportsStreaming: false,
+    complete: () => Promise.reject(),
+  };
+  const baseURL = "http://127.0.0.1:9876/v1";
+  const connection = {
+    settings: { baseURL },
+    apiKey: "fixture-key",
+    models: { selected: { modelID: "remote" } },
+  };
+  const original = globalThis.fetch;
+  try {
+    globalThis.fetch = (input, init) => {
+      const request = new Request(input, init);
+      const expected = request.url === baseURL + "/models"
+        ? "Bearer fixture-key"
+        : null;
+      assertEquals(request.headers.get("authorization"), expected);
+      return Promise.resolve(
+        expected
+          ? Response.json({ data: [{ id: "remote" }] })
+          : new Response(null, { status: 401 }),
+      );
+    };
+    assertEquals(
+      await checkChatModelAvailability(target, connection),
+      "reachable",
+    );
+    assertEquals(
+      await checkChatModelAvailability(
+        { ...target, model: "removed" },
+        connection,
+      ),
+      "missing",
+    );
+    assertEquals(
+      await checkChatModelAvailability(target, {
+        ...connection,
+        models: {
+          selected: { settings: { baseURL: "https://other.example.test/v1" } },
+        },
+      }),
+      "unauthorized",
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});

@@ -119,7 +119,7 @@ function idFor(
 function privateDatabase(baseDir: string) {
   const parent = join(resolve(baseDir), "data");
   Deno.mkdirSync(parent, { mode: 0o700, recursive: true });
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent), parent);
   const path = join(parent, "sentinel-evidence-digests.db");
   try {
     Deno.openSync(path, { createNew: true, write: true, mode: 0o600 }).close();

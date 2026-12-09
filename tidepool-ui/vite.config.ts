@@ -3,7 +3,7 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { viteSingleFile } from "vite-plugin-singlefile";
 
 export default defineConfig({
-  resolve: { dedupe: ["officeparser","libheif-js","@resvg/resvg-wasm","@hyzyla/pdfium", "reamkit", "jpeg-js"] },
+  resolve: { dedupe: ["officeparser","libheif-js","@resvg/resvg-wasm","@hyzyla/pdfium", "reamkit", "jpeg-js", "fflate"] },
   worker: { format: "es", rolldownOptions: { output: { codeSplitting: false } } },
   plugins: [svelte(), viteSingleFile()],
   build: {

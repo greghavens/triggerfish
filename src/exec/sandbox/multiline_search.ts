@@ -12,7 +12,22 @@ export async function searchMultilineFile(
   path: string,
   label: string,
 ): Promise<string> {
-  const validation = contentSearchArgs(input, pattern, path);
+  const raw = new Uint8Array(MAX_MULTILINE_BYTES + 1);
+  let length = 0;
+  using file = await Deno.open(path, { read: true });
+  while (length < raw.length) {
+    const count = await file.read(raw.subarray(length));
+    if (count === null) break;
+    length += count;
+  }
+  return searchMultilineBytes(input, pattern, label, raw.subarray(0, length));
+}
+
+export function searchMultilineBytes(
+  input: Readonly<Record<string, unknown>>,
+  pattern: string, label: string, bytes: Uint8Array,
+): string {
+  const validation = contentSearchArgs(input, pattern, label);
   if (!validation.ok) return `Error: ${validation.error}`;
   if (pattern.includes("\0") || pattern.length > 4096) {
     return "Error: Invalid multiline search pattern.";
@@ -32,18 +47,9 @@ export async function searchMultilineFile(
   if (regex.programSize() > MAX_REGEX_PROGRAM_SIZE) {
     return "Error: Multiline search pattern is too complex.";
   }
-  const raw = new Uint8Array(MAX_MULTILINE_BYTES + 1);
-  let length = 0;
-  using file = await Deno.open(path, { read: true });
-  while (length < raw.length) {
-    const count = await file.read(raw.subarray(length));
-    if (count === null) break;
-    length += count;
-  }
-  if (length > MAX_MULTILINE_BYTES) {
+  if (bytes.length > MAX_MULTILINE_BYTES) {
     return "Error: Multiline search requires files of at most 512 KiB.";
   }
-  const bytes = raw.subarray(0, length);
   if (bytes.includes(0)) return "No matches found.";
 
   const content = new TextDecoder().decode(bytes);

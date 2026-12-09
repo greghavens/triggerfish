@@ -41,7 +41,7 @@ import {
   ResponseCache,
 } from "../dispatch/response_cap.ts";
 import { orchestrateAgentTurn } from "../loop/agent_turn.ts";
-import { compactSessionHistory } from "../compactor/history_compaction.ts";
+import { compactionPolicy, compactSessionHistory } from "../compactor/history_compaction.ts";
 import type {
   ActiveSkillContext,
   HistoryEntry,
@@ -222,15 +222,19 @@ export function createOrchestrator(config: OrchestratorConfig) {
       state.responseCache.clearSession(id);
       histories.delete(id as string);
     },
-    compactHistory: (id) => {
-      const taint = config.getSessionTaint?.() ?? "PUBLIC";
+    compactHistory: (id, session) => {
+      const taint = config.getSessionTaint?.() ?? session?.taint ?? "PUBLIC";
       const registry = config.providerRegistry;
+      const signal = toolLifetimes.get(id)?.signal ?? new AbortController().signal;
+      const policy = session && session.id === id ? compactionPolicy(config, { ...session, taint }, signal, () => !config.isToolSessionCurrent || config.isToolSessionCurrent(id)) : undefined;
       return compactSessionHistory(
         id,
         histories,
         registry.snapshotForTurn?.() ?? registry,
         compactor,
         taint,
+        signal,
+        policy,
       );
     },
   };

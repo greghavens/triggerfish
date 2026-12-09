@@ -1,168 +1,269 @@
-/**
- * Memory-only jail for a jailed chat.
- *
- * When a chat is jailed, anything it creates must stay in RAM: no tool file
- * write and no session log reaches disk. This store is the RAM surface for
- * tool file writes (write_file/edit_file); run_command writes are contained
- * separately by a mount-namespace tmpfs (see command.ts). The only route out
- * to disk is a user-initiated Save As, which calls saveTo() with a path the
- * user picked in the native file selector.
- *
- * Nothing here is persisted. The store lives for the gateway process only and
- * is empty again after a restart — that is the point: a jailed chat leaves no
- * disk trace unless the user explicitly saves. The model has no tool or flag
- * that writes through this store to disk or disables it.
- *
- * @module
- */
-
-import { normalize } from "@std/path";
+/** RAM-only files shared by a jailed chat's tools and contained commands. */
+import { posix } from "node:path";
 import type { Result } from "../core/types/classification.ts";
 
-/** A single entry held in the jail. */
 export interface MemoryJailEntry {
-  /** Normalized jail key — the path the chat used to create it. */
   readonly path: string;
-  /** Bytes held in RAM. */
   readonly bytes: number;
-  /** Last-write timestamp (epoch ms). */
   readonly modified: number;
 }
 
-/** Options for creating a memory jail. */
 export interface MemoryJailOptions {
-  /** Maximum bytes held in RAM before further writes are rejected. */
   readonly maxBytes?: number;
 }
 
-/** A RAM-only write surface bound to a jailed chat. */
-export interface MemoryJail {
-  /** Store content under a path key. Rejects over-cap writes; fail-closed. */
-  write(path: string, content: string): Result<void, string>;
-  /** Read content back by path key. */
-  read(path: string): Result<string, string>;
-  /** Whether a path key is held. */
-  has(path: string): boolean;
-  /** Drop a path key and reclaim its bytes. */
-  remove(path: string): void;
-  /** All held entries, sorted by path. */
-  list(): readonly MemoryJailEntry[];
-  /** Total bytes currently held in RAM. */
-  readonly bytes: number;
-  /**
-   * Flush one entry to a disk path the user chose (Save As). This is the only
-   * route out of the jail and is only ever reached from a user action in the
-   * desktop client — never from a tool the model can call.
-   */
-  saveTo(path: string, diskPath: string): Promise<Result<void, string>>;
+export interface JailFile {
+  readonly path: string;
+  readonly data: Uint8Array;
+  readonly mode: number;
 }
 
-/** Default RAM budget before writes are rejected. */
+export interface JailSnapshot {
+  readonly revision: number;
+  readonly files: readonly JailFile[];
+  readonly directories: readonly string[];
+}
+
+export interface MemoryJail {
+  write(path: string, content: string): Result<string, string>;
+  read(path: string): Result<string, string>;
+  has(path: string): boolean;
+  remove(path: string): void;
+  list(): readonly MemoryJailEntry[];
+  directories(): readonly string[];
+  snapshot(): JailSnapshot;
+  /** Commit a command's entire workspace atomically if its input is still current. */
+  commit(snapshot: JailSnapshot): Result<void, string>;
+  /** A detached copy bound to the exact version a desktop can acknowledge. */
+  exportEntry(
+    path: string,
+  ): Result<{ bytes: Uint8Array; version: string; modified: number }, string>;
+  releaseExport(path: string, version: string): boolean;
+  readonly bytes: number;
+  readonly maxBytes: number;
+}
+
 export const MEMORY_JAIL_DEFAULT_MAX_BYTES = 128 * 1024 * 1024;
 
-/**
- * Normalize a chat-supplied path into a stable jail key.
- *
- * Lexical normalization only — the key never touches disk while the chat is
- * jailed, so collapsing `.`/`..`/duplicate separators is enough to keep
- * read/write parity and avoid prefix ambiguity without a filesystem base.
- */
 export function jailKey(path: string): string {
-  const cleaned = normalize(path.replace(/\\/g, "/"));
-  return cleaned.length > 0 ? cleaned : ".";
+  return posix.normalize(path.replaceAll("\\", "/")).replace(/\/$/, "") || ".";
 }
 
-/** Create a memory-only jail bound to a RAM budget. */
-export function createMemoryJail(
-  options: MemoryJailOptions = {},
-): MemoryJail {
+function validKey(path: string): boolean {
+  return path !== "." && path !== ".." && !path.startsWith("../") &&
+    !path.startsWith("/") && !/^[A-Za-z]:/.test(path) && !path.includes("\0");
+}
+
+interface HeldFile {
+  readonly data: Uint8Array;
+  readonly mode: number;
+  readonly modified: number;
+  readonly version: string;
+}
+
+function heldFile(data: Uint8Array, mode: number): HeldFile {
+  return { data, mode, modified: Date.now(), version: crypto.randomUUID() };
+}
+
+function parents(path: string): string[] {
+  const result: string[] = [];
+  for (let p = posix.dirname(path); p !== "."; p = posix.dirname(p)) {
+    result.push(p);
+  }
+  return result;
+}
+
+export function createMemoryJail(options: MemoryJailOptions = {}): MemoryJail {
   const maxBytes = options.maxBytes ?? MEMORY_JAIL_DEFAULT_MAX_BYTES;
-  const entries = new Map<
-    string,
-    { content: string; bytes: number; modified: number }
-  >();
+  let entries = new Map<string, HeldFile>();
+  let directories = new Set<string>();
   let total = 0;
+  let revision = 0;
+  const full = {
+    ok: false,
+    error: `Jail is full (${
+      Math.round(maxBytes / 1024 / 1024)
+    } MiB). Save or remove an entry before writing more.`,
+  } as const;
+  const invalid = { ok: false, error: "Invalid jail workspace path." } as const;
 
-  function write(
-    path: string,
-    content: string,
-  ): Result<void, string> {
+  function write(path: string, content: string): Result<string, string> {
     const key = jailKey(path);
-    const bytes = new TextEncoder().encode(content).byteLength;
-    const existing = entries.get(key);
-    if (total - (existing?.bytes ?? 0) + bytes > maxBytes) {
-      return {
-        ok: false,
-        error:
-          `Jail is full (${Math.round(maxBytes / 1024 / 1024)} MiB). Save or remove an entry before writing more.`,
-      };
-    }
-    total -= existing?.bytes ?? 0;
-    entries.set(key, { content, bytes, modified: Date.now() });
-    total += bytes;
-    return { ok: true, value: undefined };
-  }
-
-  function read(path: string): Result<string, string> {
-    const key = jailKey(path);
-    const entry = entries.get(key);
-    if (!entry) {
-      return { ok: false, error: `No jailed entry for "${path}".` };
-    }
-    return { ok: true, value: entry.content };
-  }
-
-  function has(path: string): boolean {
-    return entries.has(jailKey(path));
+    if (!validKey(key) || directories.has(key)) return invalid;
+    const ancestors = parents(key);
+    if (ancestors.some((p) => entries.has(p))) return invalid;
+    const data = new TextEncoder().encode(content);
+    const previous = entries.get(key);
+    const next = total - (previous?.data.length ?? 0) + data.length;
+    if (next > maxBytes) return full;
+    for (const p of ancestors) directories.add(p);
+    const entry = heldFile(data, previous?.mode ?? 0o600);
+    entries.set(key, entry);
+    total = next;
+    revision++;
+    return { ok: true, value: entry.version };
   }
 
   function remove(path: string): void {
     const key = jailKey(path);
     const entry = entries.get(key);
-    if (entry) {
-      total -= entry.bytes;
-      entries.delete(key);
-    }
-  }
-
-  function list(): readonly MemoryJailEntry[] {
-    return Array.from(entries, ([path, entry]) => ({
-      path,
-      bytes: entry.bytes,
-      modified: entry.modified,
-    })).sort((a, b) => a.path.localeCompare(b.path));
-  }
-
-  async function saveTo(
-    path: string,
-    diskPath: string,
-  ): Promise<Result<void, string>> {
-    const entry = entries.get(jailKey(path));
-    if (!entry) {
-      return { ok: false, error: `No jailed entry for "${path}".` };
-    }
-    try {
-      const parent = diskPath.slice(0, Math.max(diskPath.lastIndexOf("/"), 0));
-      if (parent) await Deno.mkdir(parent, { recursive: true });
-      await Deno.writeFile(diskPath, new TextEncoder().encode(entry.content));
-      return { ok: true, value: undefined };
-    } catch (err) {
-      return {
-        ok: false,
-        error: `Save failed: ${err instanceof Error ? err.message : String(err)}`,
-      };
-    }
+    if (!entry) return;
+    entries.delete(key);
+    total -= entry.data.length;
+    revision++;
   }
 
   return {
     write,
-    read,
-    has,
     remove,
-    list,
-    saveTo,
+    maxBytes,
+    read(path) {
+      const entry = entries.get(jailKey(path));
+      return entry
+        ? { ok: true, value: new TextDecoder("utf-8", { ignoreBOM: true }).decode(entry.data) }
+        : { ok: false, error: `No jailed entry for "${path}".` };
+    },
+    has: (path) => entries.has(jailKey(path)),
+    list() {
+      return Array.from(entries, ([path, entry]) => ({
+        path,
+        bytes: entry.data.length,
+        modified: entry.modified,
+      })).sort((a, b) => a.path.localeCompare(b.path));
+    },
+    directories: () => [...directories],
+    snapshot() {
+      return {
+        revision,
+        directories: [...directories],
+        files: Array.from(
+          entries,
+          ([path, entry]) => ({
+            path,
+            mode: entry.mode,
+            data: entry.data.slice(),
+          }),
+        ),
+      };
+    },
+    commit(snapshot) {
+      if (snapshot.revision !== revision) {
+        return {
+          ok: false,
+          error:
+            "The jail changed during the command. Its workspace changes were discarded.",
+        };
+      }
+      const next = new Map<string, HeldFile>();
+      const dirs = new Set<string>();
+      for (const dir of snapshot.directories) {
+        if (!validKey(dir) || jailKey(dir) !== dir) return invalid;
+        dirs.add(dir);
+        for (const parent of parents(dir)) dirs.add(parent);
+      }
+      let size = 0;
+      for (const file of snapshot.files) {
+        const { path, data, mode } = file;
+        if (
+          !validKey(path) || jailKey(path) !== path || next.has(path) ||
+          dirs.has(path) ||
+          !Number.isInteger(mode) || mode < 0 || mode > 0o777
+        ) return invalid;
+        for (const parent of parents(path)) {
+          if (next.has(parent)) return invalid;
+          dirs.add(parent);
+        }
+        size += data.length;
+        if (size > maxBytes) return full;
+        const old = entries.get(path);
+        const same = old && old.mode === mode &&
+          old.data.length === data.length &&
+          old.data.every((byte, i) => byte === data[i]);
+        next.set(path, same ? old : heldFile(data.slice(), mode));
+      }
+      entries = next;
+      directories = dirs;
+      total = size;
+      revision++;
+      return { ok: true, value: undefined };
+    },
+    exportEntry(path) {
+      const entry = entries.get(jailKey(path));
+      return entry
+        ? {
+          ok: true,
+          value: { bytes: entry.data.slice(), version: entry.version, modified: entry.modified },
+        }
+        : { ok: false, error: `No jailed entry for "${path}".` };
+    },
+    releaseExport(path, version) {
+      if (entries.get(jailKey(path))?.version !== version) return false;
+      remove(path);
+      return true;
+    },
     get bytes() {
       return total;
+    },
+  };
+}
+
+/** Use the same classification partitions as the on-disk workspace. */
+export function scopedMemoryJail(
+  jail: MemoryJail,
+  directory: string,
+): MemoryJail {
+  const prefix = directory + "/";
+  const scopedKey = (path: string) => {
+    const key = jailKey(path);
+    if (!validKey(key)) throw new Error("Invalid jail workspace path.");
+    return prefix + key;
+  };
+  const scopedDirs = () =>
+    jail.directories().filter((p) => p.startsWith(prefix)).map((p) =>
+      p.slice(prefix.length)
+    );
+  const scopedFiles = () =>
+    jail.list().filter((f) => f.path.startsWith(prefix)).map((f) => ({
+      ...f,
+      path: f.path.slice(prefix.length),
+    }));
+  return {
+    maxBytes: jail.maxBytes,
+    write: (path, content) => jail.write(scopedKey(path), content),
+    read: (path) => jail.read(scopedKey(path)),
+    has: (path) => path !== "." && jail.has(scopedKey(path)),
+    remove: (path) => jail.remove(scopedKey(path)),
+    list: scopedFiles,
+    directories: scopedDirs,
+    snapshot() {
+      const snapshot = jail.snapshot();
+      return {
+        revision: snapshot.revision,
+        directories: scopedDirs(),
+        files: snapshot.files.filter((f) => f.path.startsWith(prefix)).map(
+          (f) => ({ ...f, path: f.path.slice(prefix.length) }),
+        ),
+      };
+    },
+    commit(changes) {
+      const current = jail.snapshot();
+      return jail.commit({
+        revision: changes.revision,
+        directories: [
+          ...current.directories.filter((d) => !d.startsWith(prefix)),
+          ...changes.directories.map(scopedKey),
+        ],
+        files: [
+          ...current.files.filter((f) => !f.path.startsWith(prefix)),
+          ...changes.files.map((f) => ({ ...f, path: scopedKey(f.path) })),
+        ],
+      });
+    },
+    exportEntry: (path) => jail.exportEntry(scopedKey(path)),
+    releaseExport: (path, version) =>
+      jail.releaseExport(scopedKey(path), version),
+    get bytes() {
+      return scopedFiles().reduce((n, f) => n + f.bytes, 0);
     },
   };
 }

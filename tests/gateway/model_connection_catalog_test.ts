@@ -1,7 +1,12 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertThrows } from "@std/assert";
 import { stringify } from "@std/yaml";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { loadProvidersFromConfig } from "../../src/agent/providers/config.ts";
+import {
+  catalogConnection,
+  parseGatewayCatalog,
+  validateCatalogCredentialReuse,
+} from "../../src/agent/providers/gateway_catalog.ts";
 import { loadConfigWithSecrets } from "../../src/core/config.ts";
 import { createMemorySecretStore } from "../../src/core/secrets/keychain/keychain.ts";
 import { createModelConnectionSetup } from "../../src/gateway/startup/services/model_connection_setup.ts";
@@ -151,6 +156,7 @@ Deno.test("Tidepool discovers and saves a catalog provider with its model's nati
         provider,
         model: "claude-test",
         catalog: true,
+        baseURL: "https://fixture.example/anthropic/v1",
         apiKey: "fixture-secret",
       }),
       {
@@ -177,4 +183,137 @@ Deno.test("Tidepool discovers and saves a catalog provider with its model's nati
     globalThis.fetch = fetchOriginal;
     await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test("catalog credentials and recipients require local authorization", () => {
+  const model = {
+    type: "chat",
+    modalities: { output: ["text"] },
+    api: {
+      "chat-completions": {
+        base_url: "https://fixture.example/v1",
+        sdk: { opencodeai: "@opencode/ai/providers/openai-compatible" },
+      },
+    },
+  };
+  const catalog = parseGatewayCatalog({
+    "sample-service": { env: ["UNRELATED_SERVICE_TOKEN"], models: { model } },
+    "github-copilot": {
+      env: ["UNRELATED_SERVICE_TOKEN"],
+      models: {
+        model: {
+          ...model,
+          api: {
+            "chat-completions": {
+              base_url: "https://api.githubcopilot.com",
+              sdk: { opencodeai: "@opencode/ai/providers/openai-compatible" },
+            },
+          },
+        },
+      },
+    },
+  });
+  const service = catalog.get("sample-service")!;
+  assertEquals(service.env, []);
+  assertThrows(
+    () => catalogConnection(service, service.models.get("model")!),
+    Error,
+    "API base URL",
+  );
+  const selected = catalogConnection(
+    service,
+    service.models.get("model")!,
+    "https://chosen.example/v1",
+  );
+  assertEquals(
+    selected.models?.model.settings?.baseURL,
+    "https://chosen.example/v1",
+  );
+  const copilot = catalog.get("github-copilot")!;
+  const account = catalogConnection(copilot, copilot.models.get("model")!);
+  assertEquals(account.catalogProvider, "github-copilot");
+  assertEquals(account.env, ["COPILOT_GITHUB_TOKEN"]);
+  const prior = {
+    model: "old",
+    settings: { resourceName: "one" },
+    apiKey: "test",
+  };
+  assertThrows(
+    () =>
+      validateCatalogCredentialReuse(
+        "azure",
+        prior,
+        { ...prior, settings: { resourceName: "two" } },
+        "new",
+        false,
+      ),
+    Error,
+    "credential",
+  );
+  assertThrows(
+    () =>
+      validateCatalogCredentialReuse(
+        "openrouter",
+        undefined,
+        {
+          models: {
+            old: { settings: { baseURL: "https://different.example" } },
+          },
+        },
+        "new",
+        true,
+      ),
+    Error,
+    "different credential destinations",
+  );
+});
+
+Deno.test("guided direct connections bind saved keys to their origin and retire only their own rotated key", async () => {
+  const {connectChatProvider} = await import("../../src/gateway/chat_connections.ts");
+  const {assertRejects} = await import("@std/assert");
+  const secrets = createMemorySecretStore();
+  const registry = createProviderRegistry();
+  const old = "provider:fixture:apiKey:previous";
+  await secrets.setSecret(old, "old-fixture");
+  const dir = await Deno.makeTempDir();
+  const file = dir + "/triggerfish.yaml";
+  const previousFetch = globalThis.fetch;
+  let verifications = 0;
+  try {
+    await Deno.writeTextFile(file, stringify({ models:{primary:{provider:"fixture",model:"m"},providers:{fixture:{model:"m",package:"openai-compatible",settings:{baseURL:"https://one.example/v1"},apiKey:"secret:"+old}}},channels:{} }));
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      assertEquals(request.headers.get("authorization"), "Bearer new-fixture");
+      assertEquals(new URL(request.url).origin, "https://two.example");
+      verifications++;
+      return Response.json({id:"fixture",object:"chat.completion",created:123,model:"m",
+        choices:[{index:0,message:{role:"assistant",content:"OK"},finish_reason:"stop"}],usage:{prompt_tokens:2,completion_tokens:1,total_tokens:3}});
+    };
+    const connect = (baseURL:string,key?:string) => connectChatProvider(file,registry,secrets,{name:"fixture",model:"m",guided:true,baseURL},key,()=>true);
+    await assertRejects(()=>connect("http://two.example/v1", "new-fixture"), Error, "valid model API");
+    await assertRejects(()=>connect("https://two.example/v1"), Error, "credential");
+    assertEquals(verifications,0);
+    await connect("https://two.example/v1", "new-fixture");
+    assertEquals(verifications,1);
+    assertEquals((await secrets.getSecret(old)).ok,false);
+    const resolved = await loadConfigWithSecrets(file,secrets);
+    assertEquals(resolved.ok && resolved.value.models.providers.fixture.apiKey,"new-fixture");
+  } finally { globalThis.fetch = previousFetch; await Deno.remove(dir,{recursive:true}); }
+});
+
+Deno.test("guided Cloud sign-in rejects an insecure saved gateway before sending its license", async () => {
+  const {connectChatProvider} = await import("../../src/gateway/chat_connections.ts");
+  const {assertRejects} = await import("@std/assert");
+  const dir = await Deno.makeTempDir();
+  const file = dir + "/triggerfish.yaml";
+  const secrets = createMemorySecretStore();
+  await secrets.setSecret("provider:triggerfish:licenseKey:previous","fixture");
+  const previousFetch = globalThis.fetch;
+  try {
+    await Deno.writeTextFile(file,stringify({models:{primary:{provider:"triggerfish"},providers:{triggerfish:{gatewayUrl:"http://remote.example",licenseKey:"secret:provider:triggerfish:licenseKey:previous"}}},channels:{}}));
+    let calls = 0;
+    globalThis.fetch = async () => {calls++; return new Response(null,{status:401});};
+    await assertRejects(()=>connectChatProvider(file,createProviderRegistry(),secrets,{name:"triggerfish",guided:true},undefined,()=>true),Error,"HTTPS or loopback");
+    assertEquals(calls,0);
+  } finally {globalThis.fetch = previousFetch; await Deno.remove(dir,{recursive:true});}
 });

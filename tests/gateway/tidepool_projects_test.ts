@@ -212,6 +212,14 @@ Deno.test({
         saved.find((entry) => entry.name === "Another project")?.items,
         [],
       );
+      // Chat links are resolved against live jail policy, while explicitly
+      // copied Canvas and image outputs retain their independent lifecycle.
+      await storage.set("tidepool:jail:" + chatId, "true");
+      const privateView = await fetch(origin + "/projects", { headers: { Authorization: "Bearer " + key } });
+      const visible = (await privateView.json() as TidepoolProject[]).find(p => p.id === project.id)!;
+      assertEquals(visible.items.map(item => item.kind), ["canvas", "image"]);
+      assert(!JSON.stringify(visible.items).includes(name));
+      await storage.set("tidepool:jail:" + chatId, "false");
       await page.select("#active-project", project.id);
       const [chooser] = await Promise.all([
         page.waitForFileChooser(),
@@ -267,6 +275,7 @@ Deno.test({
         .click();
       await page.waitForSelector(row, { hidden: true });
       assert(reservation.signal.aborted);
+      assertEquals(await storage.get("tidepool:deleted-workspace:" + chatId), "pending");
       for (const path of workspaces) {
         assert((await Deno.stat(path)).isDirectory);
       }

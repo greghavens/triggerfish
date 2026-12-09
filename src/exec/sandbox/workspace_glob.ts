@@ -104,6 +104,17 @@ function advance(
   return next;
 }
 
+/** Use the same path-segment and dotfile rules for RAM-backed files. */
+export function workspaceGlobMatcher(pattern: string): (path: string) => boolean {
+  const segments = globSegments(pattern).map(compileSegment);
+  return (path) => {
+    let states = new Set<number>();
+    includeZeroSegments(states, segments, 0);
+    for (const part of path.split("/")) states = advance(segments, states, part);
+    return states.has(segments.length);
+  };
+}
+
 export async function enumerateWorkspaceFiles(
   workspaceRoot: string,
   root: string,

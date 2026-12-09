@@ -1,3 +1,5 @@
+import { retireCopilotAccounts } from "./startup/retired_copilot.ts";
+import { modelCredentialDestination, validateCatalogCredentialReuse } from "../agent/providers/gateway_catalog.ts";
 import { gatewayPackage } from "../agent/providers/gateway_packages.ts";
 import { gatewayPresets } from "../agent/providers/gateway_presets.ts";
 import {
@@ -7,7 +9,7 @@ import {
 import { withRetry } from "../agent/providers/retry.ts";
 import { enforceConfig, type TriggerFishConfig } from "../core/config.ts";
 import { readConfigYaml, writeConfigYaml } from "../core/config_io.ts";
-import { validModelId } from "../core/model_connection_config.ts";
+import { modelInventoryURL, validModelId } from "../core/model_connection_config.ts";
 import { readReviewedModelRetryPolicy } from "../core/model_monitor.ts";
 import { isModelProfileName } from "../core/model_profile_selection.ts";
 import type { SecretStore } from "../core/secrets/keychain/keychain.ts";
@@ -59,7 +61,7 @@ export async function connectChatProvider(
   ) {
     throw new Error("Select a provider and model.");
   }
-  const endpoint = request.baseURL ? URL.parse(request.baseURL) : null;
+  const endpoint = modelInventoryURL(request.baseURL);
   if (
     request.baseURL &&
     (!endpoint || !["http:", "https:"].includes(endpoint.protocol) ||
@@ -78,15 +80,22 @@ export async function connectChatProvider(
     }
     return parsed.value;
   };
-  const snapshot = Deno.readTextFileSync(path);
-  const config = read();
+  let snapshot = Deno.readTextFileSync(path);
+  let config = read();
+  const rawModels = config.models as TriggerFishConfig["models"];
+  if (request.guided && rawModels.providers?.[name]?.account === "copilot") {
+    await retireCopilotAccounts(path, secrets, current);
+    snapshot = Deno.readTextFileSync(path);
+    config = read();
+  }
   const models = config.models as Record<string, unknown>;
   const providers = models.providers as
     | Record<string, ProviderConnectionConfig>
     | undefined;
-  const prior = Object.hasOwn(providers ?? {}, name)
+  const savedConnection = Object.hasOwn(providers ?? {}, name)
     ? providers?.[name]
     : undefined;
+  const prior = savedConnection?.account === "copilot" ? undefined : savedConnection;
   if (!request.guided && (prior || registry.get(name))) {
     return "That provider is already configured. Use /models or update the connection in triggerfish dive.";
   }
@@ -105,17 +114,6 @@ export async function connectChatProvider(
   }
   const existing = loaded?.value.models.providers[name];
   const officialOpenRouter = name === "openrouter" && request.guided;
-  if (
-    officialOpenRouter &&
-    Object.values(prior?.models ?? {}).some((entry) =>
-      entry.package || entry.settings?.baseURL || entry.settings?.headers ||
-      entry.settings?.apiKey || entry.settings?.body
-    )
-  ) {
-    throw new Error(
-      "The existing OpenRouter entry has custom model transports.",
-    );
-  }
   const connectionSettings = (
     previous: ProviderConnectionConfig["settings"],
   ) => {
@@ -124,8 +122,10 @@ export async function connectChatProvider(
         previous ?? {};
       return { ...rest, baseURL: "https://openrouter.ai/api/v1" };
     }
+    const { apiKey: previousSettingsKey, ...rest } = previous ?? {};
     return {
-      ...previous,
+      ...rest,
+      ...(!key && previousSettingsKey !== undefined && { apiKey: previousSettingsKey }),
       ...request.catalog?.settings,
       ...(endpoint && !request.catalog && { baseURL: endpoint.href }),
     };
@@ -140,16 +140,22 @@ export async function connectChatProvider(
     ? { [prior.model]: {}, ...prior.models }
     : prior?.models;
   if (
-    !key && prior?.apiKey && request.catalog &&
-    connectionOrigin(prior, name, prior.model) !==
-      connectionOrigin(request.catalog, name, model)
+    officialOpenRouter &&
+    Object.values(connectionModels ?? {}).some((entry) =>
+      entry.package || entry.settings?.baseURL || entry.settings?.headers ||
+      entry.settings?.apiKey || entry.settings?.body
+    )
   ) {
-    throw new Error("Enter the credential for the selected model endpoint.");
+    throw Error(
+      "The selected OpenRouter entries contain custom model transports.",
+    );
   }
   const settings = connectionSettings(prior?.settings);
   const connection: ProviderConnectionConfig = {
     ...prior,
     ...(model && { model }),
+    ...(request.catalog?.catalogProvider &&
+      { catalogProvider: request.catalog.catalogProvider }),
     ...(request.catalog?.env && { env: request.catalog.env }),
     ...(connectionModels && { models: connectionModels }),
     // Explicit settings select the shared transport even for a legacy provider name.
@@ -168,6 +174,27 @@ export async function connectChatProvider(
       modelsURL: "https://openrouter.ai/api/v1/models/user",
     }),
   };
+  if (name === "triggerfish" && !modelInventoryURL(connection.gatewayUrl)) {
+    throw Error("Enter an HTTPS or loopback Triggerfish Gateway URL.");
+  }
+  if (name !== "triggerfish") {
+    validateCatalogCredentialReuse(name, prior, connection, model!, !!key);
+    const target = modelCredentialDestination(name, connection, model);
+    const changedDestination = target !== modelCredentialDestination(name, prior ?? {}, prior?.model);
+    for (const entry of [undefined, ...Object.values(connection.models ?? {})]) {
+      const base = entry?.settings?.baseURL ?? settings?.baseURL ?? connection.endpoint;
+      if (base && !modelInventoryURL(base)) throw Error("Enter an HTTPS or loopback model API URL.");
+      if (changedDestination && (prior?.oauth || entry?.settings?.apiKey || entry?.settings?.headers ||
+        entry?.settings?.body || prior?.settings?.headers || prior?.settings?.body)) {
+        throw Error("Use a separate connection for a new origin with custom authentication or headers.");
+      }
+      if (key && entry?.settings?.apiKey) throw Error("Remove model-specific credential overrides before rotating the connection key.");
+    }
+    if (changedDestination && !key && (prior?.settings?.apiKey || prior?.env?.length ||
+      (!request.catalog && gatewayPresets.get(name)?.env?.length))) {
+      throw Error("Enter a credential for the selected model endpoint.");
+    }
+  }
   const verified = {
     ...connection,
     apiKey: key ?? existing?.apiKey,
@@ -213,14 +240,8 @@ export async function connectChatProvider(
 
   const { licenseKey: _license, apiKey: _apiKey, ...configuration } =
     connection;
-  const web = config.web as TriggerFishConfig["web"];
-  const enableCloudSearch = name === "triggerfish" &&
-    !web?.search?.provider && !web?.search?.api_key;
   const next = {
     ...config,
-    ...(enableCloudSearch && {
-      web: { ...web, search: { ...web?.search, provider: "cloud" } },
-    }),
     models: {
       ...models,
       primary: { provider: name, ...(model && { model }) },
@@ -255,6 +276,14 @@ export async function connectChatProvider(
     withRetry(provider, () => readReviewedModelRetryPolicy(dirname(path))),
   );
   registry.setDefault(name, provider.model);
+  const oldRef = name === "triggerfish" ? prior?.licenseKey : prior?.apiKey;
+  const ownerPrefix = `secret:provider:${name}:${name === "triggerfish" ? "licenseKey" : "apiKey"}`;
+  if (secretName && typeof oldRef === "string" &&
+    (oldRef === ownerPrefix || oldRef.startsWith(ownerPrefix + ":")) &&
+    !JSON.stringify(read()).includes(JSON.stringify(oldRef))) {
+    const retired = await secrets.deleteSecret(oldRef.slice(7));
+    if (!retired.ok) throw Error("Connected with the new credential, but the previous credential could not be removed.");
+  }
   if (checkedUsage) {
     request.onVerified?.(checkedUsage, performance.now() - started);
   }
@@ -262,16 +291,4 @@ export async function connectChatProvider(
   return connection.account === "chatgpt"
     ? `Added ${name}/${model}. Continue with ChatGPT in Tidepool under Management → Models.`
     : `Connected ${name}/${model}.`;
-}
-
-function connectionOrigin(
-  connection: ProviderConnectionConfig,
-  name: string,
-  model?: string,
-) {
-  const endpoint =
-    (model ? connection.models?.[model]?.settings?.baseURL : undefined) ??
-      connection.settings?.baseURL ?? connection.endpoint ??
-      gatewayPresets.get(name)?.baseURL;
-  return typeof endpoint === "string" ? URL.parse(endpoint)?.origin : undefined;
 }

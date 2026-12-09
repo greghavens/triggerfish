@@ -69,25 +69,35 @@
   let liveStatus = $state<{ active: boolean; address?: string; exchangeCount: number }>();
   let liveStatusText = $state("");
   let livePending = $state<string>();
+  let timer: ReturnType<typeof setTimeout>;
+  function unavailable(message: string) {
+    clearTimeout(timer);
+    livePending = undefined;
+    liveStatus = undefined;
+    liveStatusText = message;
+  }
 
   function receiveLive(message: Record<string, unknown>) {
     if (!livePending || message.sentinelTrafficCommand !== livePending) return;
+    clearTimeout(timer);
     livePending = undefined;
     const text = String(message.type === "error" ? message.message : message.text);
     if (!text.startsWith("{")) {
-      liveStatusText = text;
+      unavailable(text);
       return;
     }
     try {
       const status = JSON.parse(text).status;
-      if (status && typeof status === "object") {
+      if (!status || typeof status.active !== "boolean" || !Number.isSafeInteger(status.exchangeCount) ||
+          status.exchangeCount < 0 || (status.address !== undefined && typeof status.address !== "string")) throw Error();
+      {
         liveStatus = status;
         liveStatusText = status.active
           ? `${status.address ?? ""} · ${status.exchangeCount ?? 0}`
           : t("Recorder stopped");
       }
     } catch {
-      liveStatusText = t("The gateway returned an invalid recorder status.");
+      unavailable(t("The gateway returned an invalid recorder status."));
     }
   }
 
@@ -96,13 +106,19 @@
     const command = `/sentinel-traffic ${caseId} ${revision} ${verb}`;
     livePending = command;
     liveStatusText = t("Checking recorder");
+    clearTimeout(timer);
+    timer = setTimeout(() => unavailable(t("Recorder status timed out.")), 8000);
     send({ type: "message", content: command });
   }
 
   onMount(() => {
     onTopic("chat", receiveLive);
     if (revision !== undefined) liveCommand("status");
-    return () => offTopic("chat", receiveLive);
+    function connection(message: Record<string, unknown>) {
+      if (message.type === "ws_disconnected") unavailable(t("Disconnected"));
+    }
+    onTopic("shell", connection);
+    return () => { clearTimeout(timer); offTopic("chat", receiveLive); offTopic("shell", connection); };
   });
 </script>
 
@@ -113,7 +129,7 @@
   </header>
   <div class="live-recorder">
     <p>
-      {t("Live proxy")} · #{liveStatus?.active ? t("Recording") : t("Stopped")}
+      {t("Live proxy")} · {liveStatus ? liveStatus.active ? t("Recording") : t("Stopped") : t("Unknown")}
       {#if liveStatus?.address} · <code>{liveStatus.address}</code>{/if}
       {#if liveStatus} · {liveStatus.exchangeCount} {t("captured exchanges")}{/if}
     </p>

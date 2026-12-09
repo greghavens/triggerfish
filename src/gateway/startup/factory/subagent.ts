@@ -82,17 +82,15 @@ export function buildSubagentFactory(
     const maxIterations = spawnOpts?.maxIterations ?? opts?.maxIterations;
     const recovery = spawnOpts?.recovery;
     const model = spawnOpts?.model;
-    if (spawnOpts?.codingCli) {
-      if (recovery || model || tools !== undefined) {
-        return "Error: Invalid coding CLI assignment.";
-      }
-      return await runCodingCliWorker(spawnOpts.codingCli, task, spawnOpts.signal);
+    const cli = spawnOpts?.codingCli;
+    if (cli && (recovery || model || tools !== undefined)) {
+      return "Error: Invalid coding CLI assignment.";
     }
     const toolNames = tools === undefined ? undefined : [
       ...new Set(tools.split(",").map((name) => name.trim()).filter(Boolean)),
     ];
     if (
-      spawnOpts?.signal?.aborted || (model && (recovery || !model.isCurrent()))
+      spawnOpts?.signal?.aborted || (cli && !cli.isCurrent()) || (model && (recovery || !model.isCurrent()))
     ) {
       return "Error: The subagent assignment is no longer authorized.";
     }
@@ -101,7 +99,7 @@ export function buildSubagentFactory(
       recovery.executionId,
     );
     const runId = identity?.executionId ?? crypto.randomUUID();
-    const { orchestrator, session, getSessionTaint } = await orchFactory.create(
+    const native = cli ? undefined : await orchFactory.create(
       identity?.channelId ?? "subagent",
       {
         delegatedKind: "subagent",
@@ -123,7 +121,7 @@ export function buildSubagentFactory(
         }),
       },
     );
-    if (identity && identity.sessionId !== session.id) {
+    if (identity && identity.sessionId !== native?.session.id) {
       return "Sub-agent error: Trusted recovery session could not be restored.";
     }
     const trace = opts?.executionTracePath
@@ -132,11 +130,12 @@ export function buildSubagentFactory(
     const traceScope: ExecutionTraceScope = {
       role: "delegated",
       runId,
-      sessionId: session.id,
+      sessionId: native?.session.id ?? runId,
+      ...(cli && { classification: cli.classification }),
       ...(recovery && { sourceId: recovery.parentSessionId }),
     };
-    const ceiling = model?.classification ?? recovery?.targetClassification ??
-      session.taint;
+    const ceiling = cli?.classification ?? model?.classification ?? recovery?.targetClassification ??
+      native!.session.taint;
     let admitted = false;
     let terminal: ExecutionTraceTerminalStatus | undefined;
     let live: ReturnType<typeof bindLiveExecution> | undefined;
@@ -160,6 +159,13 @@ export function buildSubagentFactory(
         );
       }
       admitted = trace !== undefined;
+      if (cli) {
+        const result = await runCodingCliWorker(cli, task, live?.signal ?? spawnOpts?.signal);
+        if (live?.cancelled) return "Sub-agent error: Run cancelled by operator.";
+        terminal = spawnOpts?.signal?.aborted ? "interrupted" : result.startsWith("Error:") ? "failed" : "completed";
+        return result;
+      }
+      const { orchestrator, session } = native!;
       const options = {
         session,
         message: task,
@@ -193,7 +199,7 @@ export function buildSubagentFactory(
             terminal ??= spawnOpts?.signal?.aborted ? "interrupted" : "failed";
           }
           if (admitted && terminal) {
-            trace.finish(traceScope, terminal, getSessionTaint());
+            trace.finish(traceScope, terminal, native?.getSessionTaint() ?? ceiling);
           }
         } catch {
           log.warn("Could not finalize delegated execution trace");

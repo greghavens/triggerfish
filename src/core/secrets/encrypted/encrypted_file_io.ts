@@ -51,14 +51,15 @@ export async function writeUpdatedSecretsFile(
   }
 }
 
-/** Read raw secrets file text, returning an empty v1 file if missing. */
+/** Read raw secrets file text, returning null only when the file is missing. */
 export async function readSecretsFileRaw(
   secretsPath: string,
-): Promise<Result<string, EncryptedSecretsFile>> {
+): Promise<Result<string | null, string>> {
   try {
     return { ok: true, value: await Deno.readTextFile(secretsPath) };
-  } catch {
-    return { ok: false, error: { v: 1, entries: {} } };
+  } catch (err) {
+    if (err instanceof Deno.errors.NotFound) return { ok: true, value: null };
+    return { ok: false, error: `Failed to read secrets file: ${secretsPath}` };
   }
 }
 

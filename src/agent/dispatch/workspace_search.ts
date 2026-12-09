@@ -1,3 +1,4 @@
+import { win32 } from "node:path";
 import { resolve } from "@std/path";
 import {
   extractCommandPaths,
@@ -27,12 +28,18 @@ export function requestedSearchLocations(
     ) continue;
     for (
       const match of sentence.matchAll(
-        /(?:^|\s|[=(])(?:`([~/][^`]+)`|"([~/][^"]+)"|'([~/][^']+)'|((?:~\/|\/|\.\.\/)[^\s,;)`"']*))/g,
+        /(?:^|\s|[=(])(?:`((?:[~/]|\.\.[/\\]|[A-Za-z]:[/\\])[^`]+)`|"((?:[~/]|\.\.[/\\]|[A-Za-z]:[/\\])[^"]+)"|'((?:[~/]|\.\.[/\\]|[A-Za-z]:[/\\])[^']+)'|((?:~\/|\/|\.\.[/\\]|[A-Za-z]:[/\\])[^\s,;)`"']*))/g,
       )
     ) {
       const raw = match[1] ?? match[2] ?? match[3] ??
         match[4].replace(/\.$/, "");
-      if (raw) locations.add(resolve(workspace, expandTilde(raw)));
+      if (raw) {
+        locations.add(
+          /^[A-Za-z]:[/\\]/.test(raw)
+            ? win32.normalize(raw)
+            : resolve(workspace, expandTilde(raw)),
+        );
+      }
     }
   }
   return [...locations];
@@ -46,12 +53,17 @@ export function workspaceSearchError(
   call: ParsedToolCall,
   root: string,
   locations?: readonly string[],
+  workingDirectory = ".",
 ): string | undefined {
   const native = ["glob_files", "search_files", "explore", "list_directory"]
     .includes(call.name);
+  let base = root;
   let paths: readonly string[];
   if (native) {
     if (typeof call.args.path !== "string") return;
+    if (/^\.\.?(?:\/|$)/.test(call.args.path) && call.args.path !== ".") {
+      base = resolve(root, workingDirectory);
+    }
     paths = [call.args.path];
   } else {
     if (call.name !== "run_command" || !locations) return;
@@ -66,20 +78,29 @@ export function workspaceSearchError(
       return "Use workspace file search or search a directory the user named.";
     }
     if (
-      /(?:^|\s)(?:-L|--follow|--dereference-recursive|-R)(?:\s|$)/.test(
-        command,
-      ) ||
+      splitOnShellOperators(command).some((segment) => {
+        const list = /^\s*(?:[\w./-]*\/)?ls\s/.test(segment);
+        return /(?:^|\s)(?:--follow|--dereference(?:-[a-z-]+)?|-[a-zA-Z]*L[a-zA-Z]*)(?:\s|$)/
+          .test(segment) ||
+          (list && /(?:^|\s)-[a-zA-Z]*H[a-zA-Z]*(?:\s|$)/.test(segment)) ||
+          (!list && /(?:^|\s)-[a-zA-Z]*R[a-zA-Z]*(?:\s|$)/.test(segment));
+      }) ||
       /\$[({A-Za-z_]/.test(command)
     ) {
       return "Use workspace search or give the literal directory to search without following links.";
     }
-    paths = extractCommandPaths(command);
-    if (typeof call.args.cwd === "string") paths = [call.args.cwd, ...paths];
+    base = resolve(
+      root,
+      typeof call.args.cwd === "string" && call.args.cwd
+        ? expandTilde(call.args.cwd)
+        : workingDirectory,
+    );
+    paths = [base, ...extractCommandPaths(command)];
   }
   const allowed = native ? [root] : [root, ...(locations ?? [])];
   for (const path of paths) {
     if (!native && path === "/dev/null") continue;
-    const target = resolve(root, expandTilde(path));
+    const target = resolve(base, expandTilde(path));
     if (!allowed.some((dir) => isWithinJail(target, dir))) {
       return "Error: Search target is outside the active workspace or requested search location.";
     }

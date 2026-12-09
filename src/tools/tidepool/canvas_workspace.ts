@@ -7,6 +7,7 @@ import {
 
 export interface SavedOutput {
   readonly message: CanvasOutput;
+  readonly version?: number;
   readonly taint?: ClassificationLevel;
   readonly createdAt?: number;
   readonly removedAt?: number;
@@ -17,12 +18,42 @@ export interface CanvasWorkspace {
   history: SavedOutput[];
 }
 
+// Keep version numbers stable after older payloads are evicted.
+const encodedSizes = new WeakMap<SavedOutput, number>();
+function trimHistory(history: SavedOutput[]) {
+  let bytes = 0;
+  for (let index = history.length - 1; index >= 0; index--) {
+    const item = history[index];
+    let size = encodedSizes.get(item);
+    if (size === undefined) {
+      size = new TextEncoder().encode(JSON.stringify(item)).byteLength;
+      encodedSizes.set(item, size);
+    }
+    bytes += size;
+    if (bytes > 16 * 1024 * 1024 || history.length - index > 100) {
+      history.splice(0, index + 1);
+      return;
+    }
+  }
+}
+
 export function loadCanvasWorkspace(saved: string | null): CanvasWorkspace {
   const data = saved ? JSON.parse(saved) : [];
   // The original named-chat format was an array of active renders.
-  return Array.isArray(data)
+  const workspace: CanvasWorkspace = Array.isArray(data)
     ? { active: data.map((message) => ({ message })), history: [] }
     : data;
+  const versions = new Map<string, number>();
+  for (const rows of [workspace.history, workspace.active]) {
+    rows.forEach((row, index) => {
+      const id = row.message.id;
+      const version = row.version ?? (versions.get(id) ?? 0) + 1;
+      if (!row.version) rows[index] = { ...row, version };
+      versions.set(id, version);
+    });
+  }
+  trimHistory(workspace.history);
+  return workspace;
 }
 
 export function changeCanvasOutput(
@@ -51,9 +82,9 @@ export function changeCanvasOutput(
           label: (live ?? previous)!.message.label,
           active: !!live,
           versions: versions.flatMap((item, index) =>
-            visible(item) ? [index + 1] : []
+            visible(item) ? [item.version ?? index + 1] : []
           ),
-          currentVersion: live ? versions.length + 1 : undefined,
+          currentVersion: live ? live.version ?? versions.length + 1 : undefined,
         };
       })),
     };
@@ -65,13 +96,8 @@ export function changeCanvasOutput(
   const versions = history.filter((item) => item.message.id === id);
   let next: CanvasOutput;
   if (action === "restore") {
-    const previous = versions[
-      (version === undefined
-        ? versions.length
-        : typeof version === "number" && Number.isSafeInteger(version)
-        ? version
-        : 0) - 1
-    ];
+    const previous = version === undefined ? versions.at(-1)
+      : versions.find((item, i) => (item.version ?? i + 1) === version);
     if (!previous || !visible(previous)) {
       throw Error("Canvas version unavailable.");
     }
@@ -81,6 +107,7 @@ export function changeCanvasOutput(
     if (action === "delete") {
       history.push({ ...current, removedAt: now });
       active.splice(index, 1);
+      trimHistory(history);
       return {
         event: { type: "canvas_remove", outputId: id },
         result: "Deleted Canvas output " + id,
@@ -124,10 +151,12 @@ export function changeCanvasOutput(
   ) {
     return { result: "Canvas output " + id + " already contains this change." };
   }
+  const nextVersion = (current?.version ?? versions.at(-1)?.version ?? versions.length + (current ? 1 : 0)) + 1;
   if (current) {
     history.push({ ...current, removedAt: now });
-    active[index] = { message: next, taint, createdAt: now };
-  } else active.push({ message: next, taint, createdAt: now });
+    active[index] = { message: next, version: nextVersion, taint, createdAt: now };
+  } else active.push({ message: next, version: nextVersion, taint, createdAt: now });
+  trimHistory(history);
   return {
     event: current ? { type: "canvas_replace", output: next } : next,
     result:
@@ -145,7 +174,7 @@ export function applyCanvasMessage(
   const { active, history } = workspace;
   const now = Date.now();
   if ("id" in event) {
-    active.push({ message: event, taint, createdAt: now });
+    active.push({ message: event, version: 1, taint, createdAt: now });
     if (active.length > 50) {
       history.push({ ...active.shift()!, removedAt: now });
     }
@@ -169,9 +198,11 @@ export function applyCanvasMessage(
       history.push({ ...item, removedAt: now });
       active[index] = {
         createdAt: now,
+        version: (item.version ?? 1) + 1,
         message: { ...item.message, tree: event.tree },
         taint: maxClassification(taint ?? "PUBLIC", item.taint ?? "PUBLIC"),
       };
     }
   }
+  trimHistory(history);
 }

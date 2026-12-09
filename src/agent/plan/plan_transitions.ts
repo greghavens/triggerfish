@@ -69,6 +69,7 @@ function generatePlanId(): string {
 export interface ExitPlanOptions {
   readonly ctx: TransitionContext;
   readonly plansDir: string;
+  readonly saveMarkdown?: (id: string, markdown: string) => void | Promise<void>;
   readonly current: PlanModeState;
   readonly plan: ImplementationPlan;
 }
@@ -84,7 +85,8 @@ export async function exitPlanMode(
   const goal = current.goal ?? "Unknown goal";
   const planId = generatePlanId();
   const markdown = formatPlanAsMarkdown(planId, goal, plan);
-  await persistPlanFile({ plansDir, planId, markdown });
+  if (options.saveMarkdown) await options.saveMarkdown(planId, markdown);
+  else await persistPlanFile({ plansDir, planId, markdown });
   ctx.states.set(ctx.sessionId, { mode: "awaiting_approval", goal });
   ctx.pendingPlans.set(ctx.sessionId, { goal, plan, planId });
   return { planId, markdown };

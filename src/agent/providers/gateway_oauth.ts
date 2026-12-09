@@ -22,7 +22,7 @@ interface DeviceGrant {
 
 const refreshes = new Map<string, Promise<Tokens>>();
 
-function key(provider: string, oauth: ProviderOAuthConfig) {
+export function providerOAuthSecretName(provider: string, oauth: ProviderOAuthConfig) {
   const binding = createHash("sha256").update(JSON.stringify([
     oauth.deviceUrl,
     oauth.tokenUrl,
@@ -150,7 +150,7 @@ export async function finishDeviceGrant(
     }, signal);
     if (ok && typeof data.access_token === "string") {
       signal.throwIfAborted();
-      await save(store, key(provider, oauth), token(data));
+      await save(store, providerOAuthSecretName(provider, oauth), token(data));
       return;
     }
     if (data.error === "slow_down") delay += 5000;
@@ -166,7 +166,7 @@ export async function providerOAuthAccess(
   oauth: ProviderOAuthConfig,
   store: SecretStore = createKeychain(),
 ): Promise<string> {
-  const binding = key(provider, oauth);
+  const binding = providerOAuthSecretName(provider, oauth);
   const read = await store.getSecret(binding);
   const current = read.ok ? JSON.parse(read.value) as Tokens : undefined;
   if (!current?.access || !Number.isFinite(current.expiresAt)) {
@@ -204,7 +204,7 @@ export async function forgetProviderOAuth(
   oauth: ProviderOAuthConfig,
   store: SecretStore,
 ) {
-  const binding = key(provider, oauth);
+  const binding = providerOAuthSecretName(provider, oauth);
   const pending = refreshes.get(binding);
   if (pending) await pending.catch(() => undefined);
   return await store.deleteSecret(binding);

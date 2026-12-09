@@ -105,5 +105,6 @@ export function createToolExecutor(opts: ToolExecutorOptions): ToolExecutor {
 
   const cwdTracker = createCwdTracker();
   const ctx: ToolCallContext = { chain, opts, cwdTracker };
-  return (name, input, context) => routeToolCall(ctx, name, input, context);
+  const execute: ToolExecutor = (name, input, context) => routeToolCall(ctx, name, input, context);
+  return Object.assign(execute, { getWorkingDirectory: () => cwdTracker.workingDir });
 }

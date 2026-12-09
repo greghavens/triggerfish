@@ -1,3 +1,5 @@
+import type { ClassificationLevel } from "./types/classification.ts";
+
 /** Installed coding assistants supported by Triggerfish subagents. */
 export const codingCliAgents = [
   "claude-code",
@@ -11,6 +13,7 @@ export interface CodingCliSelection {
   readonly backend?: string;
   readonly model?: string;
   readonly reasoning?: string;
+  readonly classification: ClassificationLevel;
   readonly isCurrent: () => boolean;
 }
 
@@ -29,7 +32,7 @@ export function parseCodingCliSelection(
     model?: unknown;
     reasoning?: unknown;
   },
-): Omit<CodingCliSelection, "isCurrent"> | undefined {
+): Omit<CodingCliSelection, "isCurrent" | "classification"> | undefined {
   if (
     (backend !== undefined &&
       (typeof backend !== "string" ||

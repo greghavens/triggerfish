@@ -65,7 +65,7 @@ function blobDirectory(snapshotPath: string) {
   return join(dirname(snapshotPath), "sentinel-attack-blobs");
 }
 
-function digest(value: string) {
+function digest(value: string | Uint8Array) {
   return createHash("sha256").update(value).digest("hex");
 }
 
@@ -75,62 +75,72 @@ function text(value: unknown, limit: number): value is string {
     redactCredentialText(value) === value;
 }
 
+function validRecord(record: SentinelAttackEvidence | null) {
+  return !!record && idPattern.test(record.id) &&
+    digestPattern.test(record.sha256) &&
+    [
+      record.caseId,
+      record.runId,
+      record.targetId,
+      record.title,
+      record.summary,
+      record.preview,
+      record.createdAt,
+      record.requestId,
+    ].every((field) => typeof field === "string") &&
+    Number.isSafeInteger(record.evidenceRevision) &&
+    record.evidenceRevision >= 1 &&
+    Number.isSafeInteger(record.bytes) && record.bytes >= 0 &&
+    sentinelAttackEvidenceKinds.includes(record.kind) &&
+    record.metadata !== null && typeof record.metadata === "object" &&
+    !Array.isArray(record.metadata);
+}
+
 function readState(snapshotPath: string): AttackEvidenceState {
+  let contents: string;
   try {
-    const parsed = JSON.parse(Deno.readTextFileSync(storePath(snapshotPath)));
-    if (
-      !parsed || parsed.version !== 1 || !Array.isArray(parsed.evidence)
-    ) return EMPTY;
-    return parsed as AttackEvidenceState;
-  } catch {
-    return EMPTY;
+    contents = Deno.readTextFileSync(storePath(snapshotPath));
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return EMPTY;
+    throw error;
   }
+  const parsed = JSON.parse(contents);
+  if (
+    parsed?.version !== 1 || !Array.isArray(parsed.evidence) ||
+    !parsed.evidence.every(validRecord)
+  ) throw new Error("Invalid Sentinel evidence index.");
+  return parsed;
 }
 
-function writeState(snapshotPath: string, state: AttackEvidenceState) {
-  const target = storePath(snapshotPath);
-  const temporary = `${target}.${crypto.randomUUID()}.tmp`;
-  Deno.writeTextFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
-  Deno.renameSync(temporary, target);
-}
-
-function update<T>(
-  snapshotPath: string,
-  operation: (state: AttackEvidenceState) => {
-    readonly state: AttackEvidenceState;
-    readonly value: T;
-  },
-) {
-  const next = operation(readState(snapshotPath));
-  writeState(snapshotPath, next.state);
-  return next.value;
-}
-
-function boundedBody(body: string) {
-  const bytes = new TextEncoder().encode(body);
-  if (bytes.length <= MAX_BODY_BYTES) return body;
-  return body.slice(0, MAX_BODY_BYTES);
-}
-
-function writeBlob(snapshotPath: string, body: string) {
-  const hash = digest(body);
-  const directory = blobDirectory(snapshotPath);
-  Deno.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const path = join(directory, hash);
+function atomicWrite(path: string, bytes: Uint8Array) {
+  const temporary = `${path}.${crypto.randomUUID()}.tmp`;
   try {
-    Deno.lstatSync(path);
-  } catch {
-    const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-    Deno.writeTextFileSync(temporary, body, { mode: 0o600 });
+    Deno.writeFileSync(temporary, bytes, { mode: 0o600, createNew: true });
     Deno.renameSync(temporary, path);
+  } catch (error) {
+    try {
+      Deno.removeSync(temporary);
+    } catch (cleanupError) {
+      if (!(cleanupError instanceof Deno.errors.NotFound)) throw cleanupError;
+    }
+    throw error;
   }
-  return { hash, bytes: new TextEncoder().encode(body).length };
+}
+
+function boundedBytes(body: string) {
+  const buffer = new Uint8Array(Math.min(MAX_BODY_BYTES, body.length * 3));
+  const { written } = new TextEncoder().encodeInto(body, buffer);
+  return buffer.subarray(0, written);
 }
 
 function readBlob(snapshotPath: string, hash: string) {
   if (!digestPattern.test(hash)) return;
   try {
-    return Deno.readTextFileSync(join(blobDirectory(snapshotPath), hash));
+    const bytes = Deno.readFileSync(join(blobDirectory(snapshotPath), hash));
+    if (digest(bytes) !== hash) return;
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
   } catch {
     return;
   }
@@ -173,37 +183,73 @@ export function recordSentinelAttackEvidence(
       ))
   ) return;
 
-  const body = boundedBody(input.body);
-  const stored = writeBlob(snapshotPath, body);
-  return update(snapshotPath, (state) => {
-    const existing = state.evidence.find((record) =>
-      record.requestId === input.requestId
-    );
-    if (existing) return { state, value: existing };
-    if (state.evidence.length >= MAX_RECORDS) {
-      return { state, value: undefined };
-    }
-    const record: SentinelAttackEvidence = {
-      id: `sentinel-evidence:${digest(input.requestId)}`,
-      caseId: input.caseId,
-      runId: input.runId,
-      evidenceRevision: input.evidenceRevision,
-      targetId: input.targetId,
-      kind: input.kind,
-      title: input.title,
-      summary: input.summary,
-      sha256: stored.hash,
-      bytes: stored.bytes,
-      preview: body.slice(0, MAX_PREVIEW_CHARS),
-      createdAt: new Date().toISOString(),
-      requestId: input.requestId,
-      metadata: { ...(input.metadata ?? {}) },
-    };
-    return {
-      state: { ...state, evidence: [...state.evidence, record] },
-      value: record,
-    };
+  Deno.mkdirSync(dirname(snapshotPath), { recursive: true, mode: 0o700 });
+  const index = storePath(snapshotPath);
+  using lock = Deno.openSync(`${index}.lock`, {
+    create: true,
+    write: true,
+    mode: 0o600,
   });
+  lock.lockSync(true);
+  const state = readState(snapshotPath);
+  const existing = state.evidence.find((record) =>
+    record.caseId === input.caseId && record.runId === input.runId &&
+    record.requestId === input.requestId
+  );
+  if (existing) {
+    if (readBlob(snapshotPath, existing.sha256) === undefined) {
+      throw new Error("Stored Sentinel evidence is missing or corrupt.");
+    }
+    return existing;
+  }
+  if (state.evidence.length >= MAX_RECORDS) return;
+
+  const bytes = boundedBytes(input.body);
+  const hash = digest(bytes);
+  const record: SentinelAttackEvidence = {
+    id: `sentinel-evidence:${
+      digest(JSON.stringify([input.caseId, input.runId, input.requestId]))
+    }`,
+    caseId: input.caseId,
+    runId: input.runId,
+    evidenceRevision: input.evidenceRevision,
+    targetId: input.targetId,
+    kind: input.kind,
+    title: input.title,
+    summary: input.summary,
+    sha256: hash,
+    bytes: bytes.length,
+    preview: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes).slice(
+      0,
+      MAX_PREVIEW_CHARS,
+    ),
+    createdAt: new Date().toISOString(),
+    requestId: input.requestId,
+    metadata: { ...(input.metadata ?? {}) },
+  };
+  const directory = blobDirectory(snapshotPath);
+  Deno.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const blobPath = join(directory, hash);
+  let created = false;
+  try {
+    if (digest(Deno.readFileSync(blobPath)) !== hash) {
+      throw new Error("Stored Sentinel evidence is corrupt.");
+    }
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+    atomicWrite(blobPath, bytes);
+    created = true;
+  }
+  try {
+    const next = { ...state, evidence: [...state.evidence, record] };
+    atomicWrite(index, new TextEncoder().encode(JSON.stringify(next)));
+  } catch (error) {
+    if (created && !state.evidence.some((entry) => entry.sha256 === hash)) {
+      Deno.removeSync(blobPath);
+    }
+    throw error;
+  }
+  return record;
 }
 
 export function readSentinelAttackEvidence(

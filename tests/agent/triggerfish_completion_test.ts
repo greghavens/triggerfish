@@ -131,7 +131,7 @@ Deno.test("Cloud feedback belongs to the completed stream and its original endpo
     gatewayUrl: "https://new-fixture.example.test", licenseKey: "fixture",
   });
   const id = crypto.randomUUID();
-  let responseId = id;
+  let responseId: string = id;
   let supported = true;
   let posted = 0;
   globalThis.fetch = (url, init) => {
@@ -159,6 +159,10 @@ Deno.test("Cloud feedback belongs to the completed stream and its original endpo
     const feedback = chunks.at(-1)?.responseFeedback;
     assert(feedback);
     assertEquals(feedback.id, id);
+    const rotated = createTriggerfishProvider({ gatewayUrl, licenseKey: "other-account" });
+    assertEquals(await provider.canRateResponse!(feedback), true);
+    assertEquals(await rotated.canRateResponse!(feedback), false);
+    await assertRejects(() => rotated.submitResponseFeedback!(feedback, "up"), Error, "original gateway");
     await assertRejects(() => moved.submitResponseFeedback!(feedback, "up"), Error, "original gateway");
     assertEquals(posted, 0);
     await provider.submitResponseFeedback!(feedback, "up");

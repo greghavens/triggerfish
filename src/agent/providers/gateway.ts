@@ -17,7 +17,7 @@ import { resolveModelInfo } from "../models.ts";
 import { gatewayMessages, gatewayOutput } from "./gateway_messages.ts";
 import { gatewayPackage, type TransportSettings } from "./gateway_packages.ts";
 import { gatewayPresets } from "./gateway_presets.ts";
-import { catalogDefaultSettings } from "./gateway_catalog.ts";
+import { catalogCredentialNames, catalogDefaultSettings, catalogEndpointPolicy, catalogIdentity, modelCredentialDestination, requiresGatewayBaseURL } from "./gateway_catalog.ts";
 
 const legacyProviders = new Set([
   "anthropic",
@@ -91,15 +91,19 @@ function transportFetch(
   audience?: string,
   chatGpt = false,
   copilot = false,
+  catalogOrigin?: string,
 ): typeof fetch | undefined {
   const hasBody = typeof fields === "object" && fields !== null &&
     !Array.isArray(fields);
-  if (!hasBody && !audience && !chatGpt && !copilot) return;
+  if (!hasBody && !audience && !chatGpt && !copilot && !catalogOrigin) return;
   return async (input, init) => {
     const request = new Request(
       input,
-      audience || chatGpt || copilot ? { ...init, redirect: "error" } : init,
+      audience || chatGpt || copilot || catalogOrigin ? { ...init, redirect: "error" } : init,
     );
+    if (catalogOrigin && new URL(request.url).origin !== catalogOrigin) {
+      throw Error("Model transport left its authorized API origin.");
+    }
     if (chatGpt) {
       if (
         request.url !== chatGptAPI + "/responses" || request.method !== "POST"
@@ -193,6 +197,19 @@ export function createGatewayProvider(
   config: ProviderConnectionConfig,
   variant?: string,
 ): LlmProvider {
+  if (config.account === "copilot") {
+    const retired: LlmProvider = {
+      name,
+      model,
+      supportsStreaming: false,
+      forVariant: (variant) => ({ ...retired, variant }),
+      checkConnection: () => Promise.resolve("offline"),
+      complete: () => Promise.reject(new Error(
+        "The previous Copilot connection has been retired. Connect a model from the catalog to continue.",
+      )),
+    };
+    return retired;
+  }
   const entry = Object.hasOwn(config.models ?? {}, model)
     ? config.models?.[model]
     : undefined;
@@ -203,7 +220,8 @@ export function createGatewayProvider(
     : undefined;
   const modelID = entry?.modelID ?? model;
   const chatGpt = config.account === "chatgpt";
-  const preset = gatewayPresets.get(name);
+  const catalog = catalogIdentity(config, name, model);
+  const preset = gatewayPresets.get(catalog ?? name);
   const packageName = chatGpt
     ? "openai/responses"
     : entry?.package ?? config.package ??
@@ -214,7 +232,7 @@ export function createGatewayProvider(
   }
   const load = factory;
   const settings = {
-    ...catalogDefaultSettings(name),
+    ...catalogDefaultSettings(catalog ?? name),
     ...config.settings,
     ...entry?.settings,
   };
@@ -237,10 +255,7 @@ export function createGatewayProvider(
     settings.gatewayId ??= Deno.env.get("CLOUDFLARE_GATEWAY_ID");
   }
   if (
-    (packageName === "openai-compatible" ||
-      packageName.endsWith("/openai-compatible") ||
-      packageName.includes("compatible/responses") ||
-      packageName.includes("anthropic-compatible")) &&
+    requiresGatewayBaseURL(packageName) &&
     !settings.baseURL
   ) throw new Error(`Model provider "${name}" requires settings.baseURL.`);
   if (settings.baseURL !== undefined) {
@@ -261,12 +276,20 @@ export function createGatewayProvider(
       `Model provider "${name}" requires a base URL matching its OAuth audience.`,
     );
   }
-  const env = config.env ?? preset?.env ?? [];
+  const env = catalog ? catalogCredentialNames(catalog) : config.env ?? preset?.env ?? [];
   const limits = resolveModelInfo(modelID);
   const route = {};
   let binding: Promise<LanguageModelV3> | undefined;
   let boundToken: string | undefined;
   async function loadModel() {
+    const policy = catalog ? catalogEndpointPolicy(
+      catalog, packageName, settings.baseURL, config.settings?.baseURL ?? config.endpoint,
+    ) : undefined;
+    if (catalog) modelCredentialDestination(name, config, model);
+    const allowAmbient = (policy?.ambient ?? true) && (
+      catalog !== "gitlab" || !settings.instanceUrl ||
+      settings.instanceUrl === (Deno.env.get("GITLAB_INSTANCE_URL") ?? "https://gitlab.com")
+    );
     const token = chatGpt
       ? await chatGptAccess(name)
       : config.oauth
@@ -283,17 +306,18 @@ export function createGatewayProvider(
         (typeof settings.apiKey === "string"
           ? settings.apiKey
           : config.apiKey ??
-            env.map((key) => Deno.env.get(key)).find(Boolean) ??
+            (allowAmbient ? env.map((key) => Deno.env.get(key)).find(Boolean) : undefined) ??
             (typeof settings.defaultApiKey === "string"
               ? settings.defaultApiKey
-              : undefined)),
+              : allowAmbient ? undefined : "public")),
       ...(chatGpt &&
         { headers: undefined, organization: undefined, project: undefined }),
       fetch: transportFetch(
         settings.body,
         config.oauth?.audience,
         chatGpt,
-        name === "github-copilot",
+        (catalog ?? name) === "github-copilot",
+        policy?.origin,
       ),
     } as TransportSettings).catch((error) => {
       binding = undefined;

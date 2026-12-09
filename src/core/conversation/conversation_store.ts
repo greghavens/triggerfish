@@ -164,6 +164,24 @@ export function createMessageStore(storage: StorageProvider): MessageStore {
       return record;
     },
 
+    async deleteSession(sessionId) {
+      const prefix = "conv:" + sessionId + ":";
+      if (storage.deleteRange) await storage.deleteRange(prefix, prefix + "\u{10ffff}");
+      else for (const key of await storage.list(prefix)) await storage.delete(key);
+      await storage.delete(convSessionIndexKey(sessionId));
+    },
+
+    async savePreparedContent(record, content) {
+      if (!storage.compareAndSet) return;
+      const key = convRecordKey(record.session_id, record.sequence);
+      const raw = await storage.get(key);
+      if (raw === null) return;
+      const existing = deserialiseConvRecord(raw);
+      if (existing.message_id === record.message_id && existing.role === "user") {
+        await storage.compareAndSet(key, raw, serialiseConvRecord({ ...existing, multimodal_content: content }));
+      }
+    },
+
     async truncateAfter(sessionId, sequence) {
       if (!storage.deleteRange) throw new Error("This store cannot edit chat history.");
       if (!Number.isSafeInteger(sequence) || sequence < -1) throw new Error("Invalid chat history boundary.");
@@ -193,6 +211,16 @@ export function createMessageStore(storage: StorageProvider): MessageStore {
 
     loadSession(sessionId: string): Promise<ConversationRecord[]> {
       return loadAllRecords(storage, sessionId);
+    },
+
+    async loadActiveRecord(sessionId, sequence, messageId) {
+      if (!Number.isSafeInteger(sequence) || sequence < 0) return;
+      const raw = await storage.get(convRecordKey(sessionId, sequence));
+      if (raw === null) return;
+      const row = deserialiseConvRecord(raw);
+      const now = new Date();
+      if (row.session_id === sessionId && row.message_id === messageId && !row.compacted &&
+          !isExpired(row, now) && isWithinResumeWindow(row, now, DEFAULT_RESUME_WINDOW_DAYS)) return row;
     },
 
     async loadActive(

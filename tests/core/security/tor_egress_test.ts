@@ -272,7 +272,7 @@ Deno.test("egress proxy: onion hostname reaches the upstream dialer unresolved",
     // Stand in for the tor tunnel: deliver bytes to the origin directly.
     return await Deno.connect({ hostname: "127.0.0.1", port });
   });
-  const proxy = createEgressProxy(approveLocal);
+  const proxy = createEgressProxy();
   try {
     assertEquals(proxy.ok, true);
     if (!proxy.ok) return;
@@ -295,10 +295,9 @@ Deno.test("egress proxy: onion hostname reaches the upstream dialer unresolved",
   }
 });
 
-Deno.test("resolveAndCheck: onion hostname resolves to itself without DNS", async () => {
+Deno.test("resolveAndCheck: direct egress refuses onion names before host DNS", async () => {
   const result = await resolveAndCheck("facebookcorewwwi.onion");
-  assertEquals(result.ok, true);
-  if (result.ok) assertEquals(result.value, "facebookcorewwwi.onion");
+  assertEquals(result.ok, false);
 });
 
 Deno.test("safe fetch: onion URL flows through the upstream dialer unresolved", async () => {
@@ -412,4 +411,156 @@ Deno.test("readTorSection: unknown mode values fall back to direct", () => {
   assertEquals(section.mode, "direct");
   assertEquals(section.failClosed, true);
   assertStringIncludes(JSON.stringify(section), "direct");
+});
+
+Deno.test("protected DNS pins the SOCKS resolver answer and rejects private addresses", async () => {
+  const { resolveSocksAddress } = await import(
+    "../../../src/core/security/socks5_client.ts"
+  );
+  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const names: string[] = [];
+  const serve = (async () => {
+    for (const addr of [[93, 184, 216, 34], [127, 0, 0, 1]]) {
+      using client = await listener.accept();
+      assertEquals(await readExact(client, 3), new Uint8Array([5, 1, 0]));
+      await client.write(new Uint8Array([5, 0]));
+      const header = await readExact(client, 5);
+      assertEquals(header?.slice(0, 4), new Uint8Array([5, 240, 0, 3]));
+      names.push(
+        new TextDecoder().decode(
+          (await readExact(client, header![4] + 2))!.slice(0, -2),
+        ),
+      );
+      await client.write(new Uint8Array([5, 0, 0, 1, ...addr, 0, 0]));
+    }
+  })();
+  try {
+    setEgressUpstream(
+      () => Promise.reject(Error("unused")),
+      (name) => resolveSocksAddress(name, listener.addr),
+    );
+    assertEquals(await resolveAndCheck("records.invalid"), {
+      ok: true,
+      value: "93.184.216.34",
+    });
+    assertEquals((await resolveAndCheck("private.invalid")).ok, false);
+    await serve;
+    assertEquals(names, ["records.invalid", "private.invalid"]);
+  } finally {
+    setEgressUpstream(null);
+    listener.close();
+    await serve.catch(() => {});
+  }
+});
+
+Deno.test("cold start installs fail-closed policy before managed startup and retains it on failure", async () => {
+  const { createTorNetworkController } = await import(
+    "../../../src/gateway/startup/services/tor_network.ts"
+  );
+  const { toolIsolationRequired } = await import(
+    "../../../src/core/security/tool_egress_proxy.ts"
+  );
+  const baseDir = await Deno.makeTempDir();
+  const controller = createTorNetworkController({
+    baseDir,
+    configPath: baseDir + "/config",
+    broadcast() {},
+    config: {
+      network: {
+        egress: { mode: "tor", tor: { binary: baseDir + "/missing-tor" } },
+      },
+    },
+  });
+  try {
+    const start = controller.applyConfig();
+    assertEquals(toolIsolationRequired(), true);
+    assertEquals(typeof getEgressUpstream(), "function");
+    await assertRejects(() => start);
+    await assertRejects(
+      () => getEgressUpstream()!("93.184.216.34", 443),
+      Error,
+      "unavailable",
+    );
+    assertEquals((await resolveAndCheck("records.invalid")).ok, false);
+  } finally {
+    await controller.shutdown();
+    await Deno.remove(baseDir, { recursive: true });
+  }
+});
+
+Deno.test("external Tor mode checks the configured local listener without spawning a child", async () => {
+  const { createTorNetworkController } = await import(
+    "../../../src/gateway/startup/services/tor_network.ts"
+  );
+  const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  const handshake = (async () => {
+    using conn = await listener.accept();
+    assertEquals(await readExact(conn, 3), new Uint8Array([5, 1, 0]));
+    await conn.write(new Uint8Array([5, 0]));
+  })();
+  const baseDir = await Deno.makeTempDir();
+  const controller = createTorNetworkController({
+    baseDir,
+    configPath: baseDir + "/config",
+    config: {
+      network: {
+        egress: {
+          mode: "tor",
+          tor: {
+            managed: false,
+            binary: baseDir + "/absent",
+            socks_port: listener.addr.port,
+          },
+        },
+      },
+    },
+    broadcast() {},
+  });
+  try {
+    await controller.applyConfig();
+    await handshake;
+    assertEquals(controller.statusView().state, "connected");
+    await assertRejects(
+      () => Deno.stat(baseDir + "/tor-data"),
+      Deno.errors.NotFound,
+    );
+  } finally {
+    listener.close();
+    await controller.shutdown();
+    await Deno.remove(baseDir, { recursive: true });
+  }
+});
+
+Deno.test({
+  name: "bootstrap timeout reaps the managed process before returning",
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    const { createTorTransport } = await import(
+      "../../../src/core/network/tor_transport.ts"
+    );
+    const dir = await Deno.makeTempDir();
+    const command = dir + "/managed-fixture";
+    const pidFile = command + ".pid";
+    await Deno.writeTextFile(
+      command,
+      '#!/bin/sh\nprintf "%s" "$$" > "$0.pid"\nexec sleep 60\n',
+      { mode: 0o700 },
+    );
+    const transport = createTorTransport({
+      torPath: command,
+      dataDir: dir,
+      bootstrapTimeoutMs: 100,
+    });
+    try {
+      await assertRejects(() => transport.start(), Error, "bootstrap timeout");
+      const pid = (await Deno.readTextFile(pidFile)).trim();
+      await assertRejects(
+        () => Deno.stat("/proc/" + pid),
+        Deno.errors.NotFound,
+      );
+    } finally {
+      await transport.stop();
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
 });

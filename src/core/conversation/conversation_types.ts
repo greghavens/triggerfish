@@ -101,6 +101,8 @@ export interface MessageRetentionConfig {
 export interface MessageStore {
   /** Append a new conversation record. Assigns message_id, timestamp, and sequence. */
   append(input: ConversationAppendInput): Promise<ConversationRecord>;
+  deleteSession?(sessionId: string): Promise<void>;
+  savePreparedContent?(record: ConversationRecord, content: NonNullable<ConversationRecord["multimodal_content"]>): Promise<void>;
   setVisionText?(sessionId: string, sequence: number, text: string): Promise<void>;
 
   /** Remove the suffix of a locked session in one storage operation. Keep the sequence counter monotonic. */
@@ -113,6 +115,7 @@ export interface MessageStore {
    * Load active records for session restoration.
    * Filters by: not compacted, not expired, within resume window.
    */
+  loadActiveRecord?(sessionId: string, sequence: number, messageId: string): Promise<ConversationRecord | undefined>;
   loadActive(
     sessionId: string,
     options?: LoadActiveOptions,

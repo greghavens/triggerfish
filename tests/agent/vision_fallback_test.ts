@@ -429,7 +429,7 @@ Deno.test("a scanned attachment reaches the separate vision provider and its tra
       ...vision,
       complete(messages, tools, options) {
         const input = messages[0].content;
-        receivedPage = typeof input !== "string" && input.some(block =>
+        receivedPage = Array.isArray(input) && input.some(block =>
           block.type === "image" && block.source.media_type === "image/jpeg" &&
           block.source.data.startsWith("/9j/"));
         return vision.complete(messages, tools, options);
@@ -445,4 +445,24 @@ Deno.test("a scanned attachment reaches the separate vision provider and its tra
   assert(result.ok);
   assert(receivedPage);
   assert(receivedText.includes("Transcribed sample") && receivedText.includes("worksheet.pdf"));
+});
+
+Deno.test("a classified scan never reaches the public fallback vision provider", async () => {
+  const registry = createProviderRegistry();
+  const provider = createMockProvider("primary");
+  registry.register(provider);
+  registry.setDefault(provider.name);
+  let calls = 0;
+  const orchestrator = createOrchestrator({
+    hookRunner: makeHookRunner(), providerRegistry:registry,
+    getSessionTaint:() => "CONFIDENTIAL",
+    visionProvider:{...createMockProvider("external"),complete() { calls++; throw Error("Should stay local"); }},
+  });
+  const result = await orchestrator.executeAgentTurn({
+    session:{...makeSession(), taint:"CONFIDENTIAL"},
+    message:[{type:"file",name:"scan.pdf",data:btoa("fixture"),documentReading:{status:"read",pages:[{number:1,jpeg:btoa("fixture")}]}}],
+    targetClassification:"CONFIDENTIAL",
+  });
+  assert(result.ok);
+  assertEquals(calls,0);
 });

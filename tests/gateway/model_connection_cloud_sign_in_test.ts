@@ -1,3 +1,4 @@
+import { triggerfishCheckoutUrl } from "../../src/dive/cloud_server.ts";
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { stringify } from "@std/yaml";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
@@ -64,22 +65,6 @@ Deno.test("Tidepool connects a Triggerfish account after an email sign-in callba
             `Bearer ${license}`,
           );
           return Response.json({ valid: true });
-        case "/v1/search/web":
-          assertEquals(request.method, "POST");
-          assertEquals(
-            request.headers.get("authorization"),
-            `Bearer ${license}`,
-          );
-          assertEquals(await request.json(), { q: query, count: 1 });
-          return Response.json({
-            web: {
-              results: [{
-                title: "Fixture",
-                url: "https://example.test",
-                description: "A result from the Gateway search proxy.",
-              }],
-            },
-          });
         default:
           throw new Error("Unexpected network request from model setup");
       }
@@ -116,14 +101,8 @@ Deno.test("Tidepool connects a Triggerfish account after an email sign-in callba
     assertEquals(registry.getDefault()?.name, "triggerfish");
     const connectedConfig = loadConfig(path);
     assert(connectedConfig.ok);
-    assertEquals(connectedConfig.value.web?.search?.provider, "cloud");
-    const search = await searchProvider.search(query, { maxResults: 1 });
-    assert(search.ok);
-    assertEquals(search.value.results, [{
-      title: "Fixture",
-      url: "https://example.test",
-      snippet: "A result from the Gateway search proxy.",
-    }]);
+    assertEquals(connectedConfig.value.web?.search?.provider, undefined);
+    assertEquals((await searchProvider.search(query)).ok, false);
     const config = await Deno.readTextFile(path);
     assert(!config.includes(license));
     const names = await secrets.listSecrets();
@@ -193,5 +172,92 @@ Deno.test("Closing Tidepool account setup cancels signup and closes its callback
   } finally {
     setup.close(socket);
     await pending;
+  }
+});
+
+Deno.test("device sign-in connects an existing paid account without starting checkout and preserves explicit search settings", async () => {
+  const directory = await Deno.makeTempDir();
+  const path = resolveConfigPath(directory);
+  const fetcher = globalThis.fetch;
+  const license = "tf_test_" + crypto.randomUUID();
+  const setup = createModelConnectionSetup(
+    path,
+    createProviderRegistry(),
+    createMemorySecretStore(),
+    () => Promise.resolve(),
+    () => {},
+  );
+  const socket = {};
+  const replies: Record<string, unknown>[] = [];
+  const search = { provider: "brave", api_key: "fixture" };
+  try {
+    await Deno.writeTextFile(
+      path,
+      stringify({
+        models: { primary: { provider: "ollama", model: "fixture" } },
+        web: { search },
+        channels: {},
+      }),
+    );
+    globalThis.fetch = (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      switch (url.pathname) {
+        case "/v1/device/request":
+          return Promise.resolve(
+            Response.json({
+              code: "FIXTURE-CODE",
+              verification_url: "https://site.example.test/device",
+              expires_in: 300,
+            }),
+          );
+        case "/v1/device/poll":
+          assertEquals(url.searchParams.get("code"), "FIXTURE-CODE");
+          return Promise.resolve(
+            Response.json({ status: "complete", key: license }),
+          );
+        case "/v1/license/validate":
+          return Promise.resolve(Response.json({ valid: true }));
+        default:
+          throw new Error("Unexpected request");
+      }
+    };
+    await setup.handle(
+      { action: "setup_triggerfish_account", method: "device" },
+      socket,
+      () => true,
+      (message) => replies.push(message),
+    );
+    assertEquals(replies.map((message) => message.type), [
+      "setup_device_code",
+      "setup_connected",
+    ]);
+    assertEquals(replies[0].code, "FIXTURE-CODE");
+    const saved = loadConfig(path);
+    assert(saved.ok);
+    assertEquals(saved.value.web?.search, search);
+  } finally {
+    setup.close(socket);
+    globalThis.fetch = fetcher;
+    await Deno.remove(directory, { recursive: true });
+  }
+});
+
+Deno.test("checkout preserves a configured site deployment prefix", () => {
+  const prior = Deno.env.get("TRIGGERFISH_SITE_URL");
+  try {
+    Deno.env.set(
+      "TRIGGERFISH_SITE_URL",
+      "https://site.example.test/a/b/?unused#anchor",
+    );
+    const url = new URL(
+      triggerfishCheckoutUrl("https://gateway.example.test", "fixture", 1234),
+    );
+    assertEquals(url.pathname, "/a/b/setup/checkout");
+    assertEquals(url.hash, "");
+    assertEquals([...url.searchParams.keys()], ["flow_id", "port", "gateway"]);
+  } finally {
+    if (prior === undefined) Deno.env.delete("TRIGGERFISH_SITE_URL");
+    else Deno.env.set("TRIGGERFISH_SITE_URL", prior);
   }
 });

@@ -1,9 +1,62 @@
 import { isAbsolute, join, relative, resolve } from "@std/path";
 import type { Result } from "../../core/types/classification.ts";
-import { MAX_CANVAS_MESH_BYTES } from "./canvas_protocol.ts";
+import type { StorageProvider } from "../../core/storage/provider.ts";
+import { loadCanvasWorkspace } from "./canvas_workspace.ts";
+import { type CanvasOutput, MAX_CANVAS_MESH_BYTES } from "./canvas_protocol.ts";
+
+const snapshotId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export function createCanvasStlStore(directory: string) {
   return {
+    /** Run before accepting new renders so in-flight snapshots cannot be collected. */
+    async collectOrphans(
+      storage: StorageProvider,
+      readNamedContexts: () => Promise<ReadonlySet<string>>,
+    ): Promise<void> {
+      const files = new Set<string>();
+      try {
+        for await (const entry of Deno.readDir(directory)) {
+          if (entry.isFile && snapshotId.test(entry.name)) {
+            files.add(entry.name);
+          }
+        }
+      } catch (err) {
+        if (err instanceof Deno.errors.NotFound) return;
+        throw err;
+      }
+      if (!files.size) return;
+      const namedContexts = await readNamedContexts();
+      const keep = (output: CanvasOutput) => {
+        if (output.type === "canvas_render_file" && output.fileId) {
+          files.delete(output.fileId);
+        }
+      };
+      // Collect only after all authoritative reference stores were successfully read.
+      for (
+        const prefix of [
+          "tidepool:owner-canvas:",
+          "tidepool:canvas:",
+          "tidepool:project-output:",
+        ]
+      ) {
+        for (const key of await storage.list(prefix)) {
+          if (
+            prefix === "tidepool:canvas:" &&
+            !namedContexts.has(key.slice(prefix.length))
+          ) continue;
+          const raw = await storage.get(key);
+          if (raw === null) continue;
+          if (prefix === "tidepool:project-output:") keep(JSON.parse(raw));
+          else {
+            const workspace = loadCanvasWorkspace(raw);
+            for (const item of [...workspace.active, ...workspace.history]) {
+              keep(item.message);
+            }
+          }
+        }
+      }
+      for (const file of files) await Deno.remove(join(directory, file));
+    },
     async save(
       workspace: string | null | undefined,
       filename: string,
@@ -75,7 +128,7 @@ export function createCanvasStlStore(directory: string) {
       }
     },
     async serve(id: string): Promise<Response> {
-      if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) {
+      if (snapshotId.test(id)) {
         try {
           const file = await Deno.open(join(directory, id));
           return new Response(file.readable, {

@@ -45,6 +45,34 @@ Deno.test("setSecret and getSecret round-trip correctly", async () => {
   });
 });
 
+Deno.test("setSecret preserves existing entries when the encrypted file cannot be read", async () => {
+  await withTempDir(async (dir) => {
+    const opts = storeOpts(dir);
+    const store = createEncryptedFileSecretStore(opts);
+    assertEquals((await store.setSecret("existing", "original")).ok, true);
+    const originalRead = Deno.readTextFile;
+    const originalBytes = await Deno.readFile(opts.secretsPath);
+    try {
+      Deno.readTextFile = (path, options) =>
+        path === opts.secretsPath
+          ? Promise.reject(
+            new Deno.errors.PermissionDenied("temporarily unreadable"),
+          )
+          : originalRead(path, options);
+      assertEquals((await store.setSecret("new", "later")).ok, false);
+      assertEquals((await store.listSecrets()).ok, false);
+    } finally {
+      Deno.readTextFile = originalRead;
+    }
+    assertEquals(await Deno.readFile(opts.secretsPath), originalBytes);
+    assertEquals(await store.getSecret("existing"), {
+      ok: true,
+      value: "original",
+    });
+    assertEquals((await store.setSecret("new", "later")).ok, true);
+  });
+});
+
 Deno.test("setSecret overwrites an existing secret", async () => {
   await withTempDir(async (dir) => {
     const store = createEncryptedFileSecretStore(storeOpts(dir));

@@ -2786,9 +2786,11 @@
                 {/each}
               </section>
             {/if}
+            {#key JSON.stringify([caseId, displayedRevision])}
             <TrafficEvidence graph={displayGraph} language={workspaceLanguage} onFocus={focusDisplayedNode}
               caseId={caseId} revision={displayedRevision}
               onDownload={startTrafficDownload} onDownloadEvidence={startFindingEvidenceDownload} downloadDisabled={!online || !!pending || displayedRevision === undefined} />
+            {/key}
           {/if}
         </div>
       {/key}

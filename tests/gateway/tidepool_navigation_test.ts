@@ -171,7 +171,7 @@ Deno.test({
       for (const width of [600, 1440, 5120]) await checkChatGeometry(width);
       host.broadcastChatEvent({
         type: "chat_history",
-        messages: Array.from({length: 60}, (_, index) => ({
+        entries: Array.from({length: 60}, (_, index) => ({
           role: index % 2 ? "assistant" : "user", text: index === 1 ? "y".repeat(8000) : `Turn ${index}`, timestamp: Date.now(),
         })),
       });
@@ -219,7 +219,15 @@ Deno.test({
         await page.$eval(`${narrowChange} small`, (label) => label.textContent),
         "Written",
       );
+      await page.focus(narrowChange);
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.activeElement?.id === "active-chat-tools" ||
+        document.activeElement?.id.startsWith("message-"));
       await page.setViewport({ width: 1440, height: 900 });
+      await page.focus(wideChange);
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.activeElement?.id === "active-chat-tools" ||
+        document.activeElement?.id.startsWith("message-"));
       await page.click('.session-panel .wide button[title="Counter"]');
       await page.waitForSelector(iframe, { visible: true });
       await checkChatGeometry(1440);
@@ -250,5 +258,133 @@ Deno.test({
       await browser.close();
       await host.stop();
     }
+  },
+});
+
+Deno.test({
+  name: "Recorder status recovers keyboard controls and discards stale revision replies",
+  ignore: !executablePath,
+  async fn() {
+    const sessionKey = crypto.randomUUID();
+    const host = createA2UIHost({ sessionKey });
+    let revision = 1;
+    function status() {
+      return { topic: "sentinel", type: "sentinel_state", caseId: "main",
+        assessment: { active: false, revision, updatedAt: new Date().toISOString(), reviews: [],
+          result: { tasks: [], sharedGraph: { snapshot: { nodes: [], edges: [] }, observations: [] } } } };
+    }
+    host.registerTopicHandler("sentinel", (request, socket) => {
+      socket.send(JSON.stringify({ ...status(), requestId: request.requestId }));
+    });
+    await host.start(0);
+    const browser = await puppeteer.launch({ executablePath, args: ["--no-sandbox"] });
+    try {
+      for (const width of [390, 1600]) {
+        revision = 1;
+        const page = await browser.newPage();
+        try {
+          await page.setViewport({ width, height: 900 });
+          await page.goto(`http://127.0.0.1:${host.port}/?key=${sessionKey}`);
+          await page.locator('.nav-item[title="Sentinel"]').click();
+          await page.waitForSelector(".live-recorder button");
+          const state = () => page.$eval(".live-recorder p", node => node.textContent);
+          assert((await state())?.includes("Unknown"));
+          await page.waitForFunction(() => document.querySelector(".live-recorder [role=status]")?.textContent?.includes("timed out"));
+          await page.focus(".live-recorder button:last-of-type");
+          await page.keyboard.press("Enter");
+          await page.waitForSelector(".live-recorder button:disabled");
+          host.broadcastEvent({ type: "response", sentinelTrafficCommand: "/sentinel-traffic main 1 status",
+            text: JSON.stringify({ status: { active: true, address: "fixture.invalid", exchangeCount: 1 } }) });
+          await page.waitForFunction(() => document.querySelector(".live-recorder p")?.textContent?.includes("fixture.invalid"));
+          revision = 2;
+          host.broadcastEvent(status());
+          await page.waitForFunction(() => document.querySelector(".live-recorder p")?.textContent?.includes("Unknown"));
+          host.broadcastEvent({ type: "response", sentinelTrafficCommand: "/sentinel-traffic main 1 status",
+            text: JSON.stringify({ status: { active: true, address: "stale.invalid", exchangeCount: 1 } }) });
+          await page.waitForFunction(() => !document.querySelector(".live-recorder button:disabled"));
+          assert((await state())?.includes("Unknown"));
+          assert(!(await state())?.includes("stale.invalid"));
+        } finally { await page.close(); }
+      }
+    } finally {
+      await browser.close();
+      await host.stop();
+    }
+  },
+});
+
+Deno.test({
+  name: "Memory search waits for the socket and unknown health cards remain readable",
+  ignore: !executablePath,
+  async fn() {
+    const sessionKey = crypto.randomUUID();
+    const host = createA2UIHost({ sessionKey });
+    const queries: unknown[] = [];
+    host.registerTopicHandler("memory", (request, socket) => {
+      if (request.action === "search") {
+        queries.push((request.payload as Record<string, unknown>).query);
+        socket.send(JSON.stringify({ topic: "memory", type: "search_results", entries: [] }));
+      }
+    });
+    host.registerTopicHandler("health", (request, socket) => {
+      if (request.action === "snapshot") socket.send(JSON.stringify({
+        topic: "health", type: "snapshot", overall: "HEALTHY",
+        cards: [
+          { id: "new", label: "New monitor", status: "provider-specific", value: "7" },
+          { id: "other", label: "Connections", status: "HEALTHY", value: "2" },
+        ],
+      }));
+    });
+    await host.start(0);
+    const browser = await puppeteer.launch({ executablePath, args: ["--no-sandbox"] });
+    try {
+      const page = await browser.newPage();
+      await page.evaluateOnNewDocument(() => {
+        let handshakePending = true;
+        const release = new Promise<void>(resolve => window.addEventListener("fixture-release-open", () => {
+          handshakePending = false;
+          resolve();
+        }, { once: true }));
+        // A delayed native handshake keeps readyState CONNECTING as well as
+        // withholding the open event. The store consults both surfaces.
+        const state = Object.getOwnPropertyDescriptor(WebSocket.prototype, "readyState")!;
+        Object.defineProperty(WebSocket.prototype, "readyState", {
+          ...state,
+          get(this: WebSocket) {
+            const native = state.get!.call(this);
+            return handshakePending && native === WebSocket.OPEN ? WebSocket.CONNECTING : native;
+          },
+        });
+        const open = Object.getOwnPropertyDescriptor(WebSocket.prototype, "onopen")!;
+        Object.defineProperty(WebSocket.prototype, "onopen", {
+          ...open,
+          set(this: WebSocket, listener: (event: Event) => void) {
+            open.set!.call(this, async (event: Event) => { await release; listener.call(this, event); });
+          },
+        });
+      });
+      for (const width of [390, 1600]) {
+        const query = "receipt " + width;
+        const before = queries.length;
+        await page.setViewport({ width, height: 900 });
+        await page.goto(`http://127.0.0.1:${host.port}/?key=${sessionKey}#memory`);
+        await page.waitForSelector(".memory-search input");
+        await page.type(".memory-search input", query);
+        await page.keyboard.press("Enter");
+        await page.waitForFunction(() => document.querySelector(".memory-results [role=status]")?.textContent?.includes("Searching"));
+        assertEquals(queries.length, before);
+        await page.evaluate(() => window.dispatchEvent(new Event("fixture-release-open")));
+        await page.waitForFunction(() => document.querySelector(".memory-results [role=status]")?.textContent?.includes("No memories match"));
+        assertEquals(queries.slice(before), [query]);
+        await page.focus('.nav-item[title="Health"]');
+        await page.keyboard.press("Enter");
+        await page.waitForSelector(".metric-card .row-meta");
+        const cards = await page.$$eval(".metric-card", rows => rows.map(row =>
+          [".card-label", ".card-value", ".row-meta"].map(selector => row.querySelector(selector)?.textContent?.trim())));
+        assertEquals(cards, [["New monitor", "7", "Unknown"], ["Connections", "2", "Healthy"]]);
+        // Force a new document when the next iteration returns to the same URL.
+        await page.goto("about:blank");
+      }
+    } finally { await browser.close(); await host.stop(); }
   },
 });

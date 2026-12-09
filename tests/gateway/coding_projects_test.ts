@@ -293,3 +293,76 @@ Deno.test("project formatting preserves the old file as the edit precondition", 
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test("native transcripts can fork beyond export-import limits and failed imports purge their private rows", async () => {
+  const { handleProjectTranscript } = await import("../../src/gateway/project_transcripts.ts");
+  const { assertRejects } = await import("@std/assert");
+  const storage = createMemoryStorage(), messages = createMessageStore(storage);
+  const session = crypto.randomUUID();
+  const prefix = "test-project:";
+  await storage.set("session-id:" + prefix + session, JSON.stringify({id:"source"}));
+  for (let sequence = 0; sequence < 201; sequence++) {
+    await messages.append({session_id:"source",classification:"INTERNAL",role:"user",content:"turn " + sequence});
+  }
+  const fork = await handleProjectTranscript({action:"fork",session},prefix,"INTERNAL",storage,messages);
+  assert("imported" in fork);
+  assertEquals(fork.imported,201);
+  const keys = (await storage.list("")).sort();
+  let rows = 0;
+  await assertRejects(() => handleProjectTranscript({action:"import",transcript:{version:1,
+    entries:[{role:"user",classification:"INTERNAL",content:"one"},{role:"assistant",classification:"INTERNAL",content:"two"}]}},
+    prefix,"INTERNAL",storage,{...messages,append(input){
+      if (++rows === 2) throw Error("Injected append failure");
+      return messages.append(input);
+    }}), Error, "Injected append failure");
+  assertEquals((await storage.list("")).sort(),keys);
+  const { recoverProjectTranscripts, publishedProjectSession } = await import("../../src/gateway/project_transcripts.ts");
+  let published = "", purgeAttempts = 0;
+  const failing = {
+    ...storage,
+    async set(key: string, value: string) {
+      await storage.set(key,value);
+      if (key.startsWith("session-id:") && key !== "session-id:" + prefix + session) {
+        published = key;
+        throw Error("Publish acknowledgement lost");
+      }
+    },
+    async delete(key: string) {
+      if (key === published && ++purgeAttempts <= 4) throw Error("Pointer storage unavailable");
+      await storage.delete(key);
+    },
+  };
+  await assertRejects(() => handleProjectTranscript({action:"fork",session},prefix,"INTERNAL",failing,messages), Error);
+  assert(await storage.get(published));
+  assertEquals(await publishedProjectSession(failing,published), null);
+  const visible = await handleProjectTranscript({action:"sessions"}, prefix, "INTERNAL", failing, messages);
+  assert("sessions" in visible && visible.sessions);
+  assert(!visible.sessions.includes(published.slice(("session-id:"+prefix).length)));
+  assertEquals(purgeAttempts,4);
+  await recoverProjectTranscripts(storage,messages);
+  assertEquals((await storage.list("")).sort(),keys);
+
+});
+
+Deno.test("project patches retain the UTF-8 BOM and bound deterministically ordered undo history", async () => {
+  const {applyProjectEdits,listProjectSnapshots} = await import("../../src/gateway/project_snapshots.ts");
+  const repo = await Deno.realPath(await Deno.makeTempDir());
+  const storage = join(repo, "history");
+  try {
+    await Deno.mkdir(storage);
+    const ids = Array.from({length:101}, () => crypto.randomUUID()).sort();
+    for (const id of ids) {
+      const path = join(storage, id + ".json");
+      await Deno.writeTextFile(path,"[]");
+      await Deno.utime(path, 1, 1);
+    }
+    assertEquals(await listProjectSnapshots(storage), ids);
+    await Deno.writeTextFile(join(repo, "file.txt"), "\uFEFFbefore");
+    const result = await applyProjectEdits(repo, storage, [{path:"file.txt",old_text:"before",new_text:"after"}], true, () => {});
+    assertEquals(result.applied, true);
+    assertEquals(await Deno.readFile(join(repo, "file.txt")), new TextEncoder().encode("\uFEFFafter"));
+    const kept = await listProjectSnapshots(storage);
+    assertEquals(kept.length, 100);
+    assertEquals(kept.slice(1), ids.slice(0, 99));
+  } finally { await Deno.remove(repo, {recursive:true}); }
+});

@@ -107,6 +107,7 @@ function checkConfigTree(config: unknown) {
     if (--budget < 0 || depth > 64) {
       throw new Error("Configuration tree too large");
     }
+    if (value === "secret:") throw new Error("Empty secret reference");
     if (!value || typeof value !== "object") return;
     for (const [key, child] of Object.entries(value)) {
       if (key === "__proto__") throw new Error("Invalid configuration key");
@@ -150,21 +151,21 @@ export function startGatewayConfigReload(
 ): () => void {
   const { config, log } = bootstrap;
   const path = resolveConfigPath(bootstrap.baseDir);
-  let acceptedSource = bootstrap.configSource;
+  let validSource = bootstrap.configSource;
   let stopWatcher: (() => void) | undefined;
   try {
     const watcher = createConfigWatcher(path, {
       read: protectedConfigReader(path),
       onError(phase, candidate) {
         if (
-          candidate && acceptedSource !== undefined &&
-          candidate.source !== acceptedSource
+          candidate && validSource !== undefined &&
+          candidate.source !== validSource
         ) {
           try {
             if (
               restoreConfigFile(
                 path,
-                acceptedSource,
+                validSource,
                 candidate.source,
                 candidate.isCurrent,
               )
@@ -187,6 +188,13 @@ export function startGatewayConfigReload(
             return;
           }
         }
+        if (phase === "secrets") {
+          log.warn("Configuration secret lookup failed. Reload will retry.", {
+            operation: "configReload",
+            phase,
+          });
+          return;
+        }
         log.error(
           phase === "watch"
             ? "Could not watch gateway configuration."
@@ -199,12 +207,16 @@ export function startGatewayConfigReload(
           if (!isCurrent()) return false;
           checkConfigTree(raw);
           if (!enforceConfig(raw).ok) throw new Error("Invalid configuration");
-          const resolved = await resolveConfigSecrets(raw, tools.keychain);
-          if (
-            !resolved.ok ||
-            !enforceConfig(resolved.value as Record<string, unknown>).ok
-          ) {
-            throw new Error("Could not load configuration");
+          let resolved;
+          try {
+            resolved = await resolveConfigSecrets(raw, tools.keychain);
+          } catch {
+            return "retry-secrets" as const;
+          }
+          if (!resolved.ok) return "retry-secrets" as const;
+          if (!isCurrent()) return false;
+          if (!enforceConfig(resolved.value as Record<string, unknown>).ok) {
+            throw new Error("Invalid resolved configuration");
           }
           const { plugins, logging, models, network, ...rest } = resolved
             .value as TriggerFishConfig;
@@ -223,16 +235,22 @@ export function startGatewayConfigReload(
             ...activeStartupModels
           } = oldModels;
           if (
+            plugins !== undefined &&
+            (!plugins || typeof plugins !== "object" || Array.isArray(plugins))
+          ) throw new Error("Invalid plugin configuration");
+          const loggingChanged = !isDeepStrictEqual(logging, oldLogging);
+          const level = loggingChanged ? stageLogLevel(logging) : undefined;
+          if (
             !isDeepStrictEqual(rest, active) ||
             !isDeepStrictEqual(startupModels, activeStartupModels)
           ) {
+            validSource = source;
             log.warn(
               "Configuration reload requires a restart for startup-only settings.",
               { operation: "configReload" },
             );
             return false;
           }
-          const loggingChanged = !isDeepStrictEqual(logging, oldLogging);
           const pluginsChanged = !isDeepStrictEqual(plugins, oldPlugins);
           const networkChanged = !isDeepStrictEqual(network, oldNetwork);
           const imageChanged = !isDeepStrictEqual(image_generation, oldImage);
@@ -241,13 +259,9 @@ export function startGatewayConfigReload(
             !loggingChanged && !pluginsChanged && !networkChanged &&
             !imageChanged && !meshChanged
           ) {
-            acceptedSource = source;
+            validSource = source;
             return true;
           }
-          if (
-            plugins !== undefined &&
-            (!plugins || typeof plugins !== "object" || Array.isArray(plugins))
-          ) throw new Error("Invalid plugin configuration");
           if (
             !isDeepStrictEqual(plugins?.obsidian, oldPlugins?.obsidian) ||
             [
@@ -264,6 +278,7 @@ export function startGatewayConfigReload(
                   !isDeepStrictEqual(old, next);
               })
           ) {
+            validSource = source;
             log.warn(
               "Changes to Obsidian or trusted plugins require a gateway restart.",
               {
@@ -272,7 +287,6 @@ export function startGatewayConfigReload(
             );
             return false;
           }
-          const level = loggingChanged ? stageLogLevel(logging) : undefined;
           if (!isCurrent()) return false;
           const staged = await preparePluginChanges(
             oldPlugins,
@@ -309,7 +323,7 @@ export function startGatewayConfigReload(
               });
             }
             if (level !== undefined) bootstrap.setLogLevel?.(level);
-            acceptedSource = source;
+            validSource = source;
             log.info("Gateway configuration reloaded.", {
               operation: "configReload",
             });

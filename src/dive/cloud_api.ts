@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 /**
  * Triggerfish Gateway API client functions.
  *
@@ -267,10 +268,12 @@ export async function pollDeviceCodeLoop(
   expiresIn: number,
   fetcher: typeof fetch = fetch,
   onPoll?: () => void,
+  signal?: AbortSignal,
 ): Promise<Result<string, string>> {
   const deadline = Date.now() + expiresIn * 1000;
 
   while (Date.now() < deadline) {
+    signal?.throwIfAborted();
     onPoll?.();
 
     const result = await pollDeviceCode(gatewayUrl, code, fetcher);
@@ -287,7 +290,11 @@ export async function pollDeviceCodeLoop(
     }
 
     // Wait before next poll
-    await new Promise((r) => setTimeout(r, DEVICE_POLL_INTERVAL_MS));
+    await delay(
+      Math.min(DEVICE_POLL_INTERVAL_MS, Math.max(0, deadline - Date.now())),
+      undefined,
+      { signal },
+    );
   }
 
   return { ok: false, error: "Device code expired. Please try again." };

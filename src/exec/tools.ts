@@ -12,7 +12,7 @@
 
 import type { Result } from "../core/types/classification.ts";
 import type { Workspace } from "./workspace.ts";
-import { join, resolve } from "@std/path";
+import { join, relative, resolve } from "@std/path";
 import { isRealPathWithinJail } from "../core/security/path_jail.ts";
 import { createLogger } from "../core/logger/logger.ts";
 import { invokeShellCommand } from "./command.ts";
@@ -29,6 +29,7 @@ export interface WriteResult {
 
 /** Result of running a command. */
 export interface RunResult {
+  readonly workspaceError?: string;
   /** Standard output. */
   readonly stdout: string;
   /** Standard error. */
@@ -61,6 +62,7 @@ export interface ExecToolsOptions {
    * so nothing a command creates can reach disk.
    */
   readonly jailed?: boolean;
+  readonly jail?: import("./memory_jail.ts").MemoryJail | (() => import("./memory_jail.ts").MemoryJail);
 }
 
 /** Execution tools bound to a workspace. */
@@ -203,11 +205,43 @@ export function createExecTools(
   workspace: Workspace,
   options?: ExecToolsOptions,
 ): ExecTools {
+  const activeJail = () => typeof options?.jail === "function" ? options.jail() : options?.jail;
+  const jailKey = (path: string) => {
+    const override = options?.cwdOverride;
+    const root = (typeof override === "function" ? override() : override) ?? workspace.path;
+    const key = relative(root, resolve(root, path)).replaceAll("\\", "/");
+    return key === ".." || key.startsWith("../") ? undefined : key || ".";
+  };
+  const unavailable = { ok: false, error: "Jailed workspace path unavailable." } as const;
   return {
-    write: (path, content) => writeFile(workspace, path, content),
-    read: (path) => readFile(workspace, path),
+    write: (path, content) => {
+      if (!options?.jailed && !options?.jail) return writeFile(workspace, path, content);
+      const jail = activeJail(), key = jailKey(path);
+      if (!jail || !key || key === ".") return Promise.resolve(unavailable);
+      const stored = jail.write(key, content);
+      return Promise.resolve(stored.ok
+        ? { ok: true, value: { path: key, bytesWritten: new TextEncoder().encode(content).length } }
+        : stored);
+    },
+    read: (path) => {
+      if (!options?.jailed && !options?.jail) return readFile(workspace, path);
+      const jail = activeJail(), key = jailKey(path);
+      return Promise.resolve(jail && key && key !== "." ? jail.read(key) : unavailable);
+    },
     runCommand: (command, cwd, signal) =>
       invokeShellCommand(workspace, command, options, cwd, signal),
-    ls: (path) => listDirectory(workspace, path),
+    ls: (path = ".") => {
+      if (!options?.jailed && !options?.jail) return listDirectory(workspace, path);
+      const jail = activeJail(), key = jailKey(path);
+      if (!jail || !key || (key !== "." && !jail.directories().includes(key))) return Promise.resolve(unavailable);
+      const prefix = key === "." ? "" : key + "/";
+      const items = [
+        ...jail.directories().map(name => ({ name, size: 0, isDirectory: true })),
+        ...jail.list().map(file => ({ name: file.path, size: file.bytes, isDirectory: false })),
+      ].filter(item => item.name.startsWith(prefix))
+        .map(item => ({ ...item, name: item.name.slice(prefix.length) }))
+        .filter(item => item.name && !item.name.includes("/"));
+      return Promise.resolve({ok:true, value:items});
+    },
   };
 }

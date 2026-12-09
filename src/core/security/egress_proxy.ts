@@ -131,34 +131,32 @@ async function connectApprovedTarget(
   // network: regular DNS cannot resolve them and literal-IP pinning does
   // not apply, so the hostname goes to the upstream dialer for remote
   // (Tor) resolution instead of the local resolver.
+  const dialer = getEgressUpstream();
   const onion = isOnionHostname(target.hostname);
-  let dialTarget: string;
-  if (!onion) {
-    const resolved = await resolver(target.hostname, target.port);
-    const address = resolved.ok
-      ? normalizeLiteralAddress(resolved.value)
-      : null;
-    if (!address) {
-      log.warn("Outbound connection blocked by egress policy", {
-        operation: "connectApprovedTarget",
-        hostname: target.hostname,
-        port: target.port,
-        reason: resolved.ok
-          ? "Policy returned a non-literal address"
-          : resolved.error,
-      });
-      await replyEgressTarget(conn, false);
-      return null;
-    }
-    dialTarget = address;
-  } else {
-    dialTarget = target.hostname;
+  if (onion && !dialer) {
+    await replyEgressTarget(conn, false);
+    return null;
+  }
+  const resolved = await resolver(target.hostname, target.port);
+  const dialTarget = !resolved.ok ? null
+    : onion && resolved.value === target.hostname ? target.hostname
+    : normalizeLiteralAddress(resolved.value);
+  if (!dialTarget) {
+    log.warn("Outbound connection blocked by egress policy", {
+      operation: "connectApprovedTarget", hostname: target.hostname, port: target.port,
+      reason: resolved.ok ? "Policy returned an invalid destination" : resolved.error,
+    });
+    await replyEgressTarget(conn, false);
+    return null;
   }
   if (isCurrent && !isCurrent()) {
     await replyEgressTarget(conn, false);
     return null;
   }
-  const dialer = getEgressUpstream();
+  if (dialer !== getEgressUpstream()) {
+    await replyEgressTarget(conn, false);
+    return null;
+  }
   let socket: Deno.TcpConn;
   try {
     socket = dialer

@@ -20,7 +20,7 @@
 
 <div class="tool-call" class:done={tool.state === "done"} class:error={tool.state === "error"}>
   <button type="button" class="tool-header" aria-expanded={expanded}
-    aria-label={details ? `${expanded ? "Collapse" : "Expand"} tool calls. ${tool.name} ${preview}` : undefined}
+    aria-label={details ? `${expanded ? "Collapse" : "Expand"} tool calls. ${tool.state === "error" ? "Failed" : tool.state === "done" ? "Completed" : "Running"}. ${tool.name} ${preview}` : undefined}
     onclick={() => (expanded = !expanded)}>
     <span class="tool-left">
       {#if tool.state === "running"}

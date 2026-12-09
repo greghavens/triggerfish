@@ -7,6 +7,7 @@
  * @module
  */
 
+import { createJailFilesystemSandbox } from "../../../exec/sandbox/jail_filesystem.ts";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import { createTodoToolExecutor } from "../../../tools/mod.ts";
 import { createWebToolExecutor } from "../../../tools/web/mod.ts";
@@ -23,11 +24,8 @@ import {
   executeLogRead,
   invokeShellCommand,
   loadFileContent,
-  loadFileContentJailed,
   modifyFileContent,
-  modifyFileContentJailed,
   persistFileContent,
-  persistFileContentJailed,
   queryFilesystem,
 } from "./executor_filesystem.ts";
 import { scanNetworkTarget } from "./executor_network.ts";
@@ -157,7 +155,7 @@ export async function dispatchSubagentTask(
       signal: context?.signal,
       ...(authority && (agent === "claude" || agent === "codex") &&
         { model: { ...authority, agent } }),
-      ...(authority && cliOptions && { codingCli: { ...cliOptions, isCurrent: authority.isCurrent } }),
+      ...(authority && cliOptions && { codingCli: { ...cliOptions, ...authority } }),
     });
   } catch (err) {
     if (agent) {
@@ -208,7 +206,9 @@ function resolveFilesystemInput(
   pathKey = "path",
 ): Record<string, unknown> {
   const raw = input[pathKey];
-  if (typeof raw !== "string" || raw.length === 0) return input;
+  // File tools return workspace-relative paths. An explicit dot prefix
+  // opts into the last shell directory for callers using that convention.
+  if (typeof raw !== "string" || !(raw.startsWith("./") || raw.startsWith("../") || raw === "..")) return input;
   const resolved = resolveAgainstCwd(cwdTracker, raw);
   if (resolved === raw) return input;
   return { ...input, [pathKey]: resolved };
@@ -247,31 +247,15 @@ export function dispatchFilesystemTool(
   cwdTracker: CwdTracker,
   context?: ToolExecutionContext,
 ): Promise<string> | null {
-  const sandbox = opts.filesystemSandbox;
-  const jail = opts.jail;
+  const jail = typeof opts.jail === "function" ? opts.jail() : opts.jail;
+  const sandbox = jail
+    ? createJailFilesystemSandbox(jail, opts.filesystemSandbox, opts.jailWorkspacePath ?? Deno.cwd)
+    : opts.filesystemSandbox;
   switch (name) {
     case "read_file":
-      return jail
-        ? loadFileContentJailed(
-          resolveFilesystemInput(input, cwdTracker),
-          jail,
-          sandbox,
-        )
-        : loadFileContent(
-          resolveFilesystemInput(input, cwdTracker),
-          sandbox,
-        );
+      return loadFileContent(resolveFilesystemInput(input, cwdTracker), sandbox);
     case "write_file":
-      return jail
-        ? persistFileContentJailed(
-          resolveFilesystemInput(input, cwdTracker),
-          jail,
-        )
-        : persistFileContent(
-          resolveFilesystemInput(input, cwdTracker),
-          opts.execTools,
-          sandbox,
-        );
+      return persistFileContent(resolveFilesystemInput(input, cwdTracker), opts.execTools, sandbox);
     case "list_directory":
       return enumerateDirectoryContents(
         resolveFilesystemInput(input, cwdTracker),
@@ -289,17 +273,9 @@ export function dispatchFilesystemTool(
         context?.classifyRecursiveSearchResponse,
       );
     case "glob_files":
-      return globWorkspaceFiles(input, sandbox, context?.classifyWorkspaceRead);
+      return globWorkspaceFiles(resolveFilesystemInput(input, cwdTracker), sandbox, context?.classifyWorkspaceRead);
     case "edit_file":
-      return jail
-        ? modifyFileContentJailed(
-          resolveFilesystemInput(input, cwdTracker),
-          jail,
-        )
-        : modifyFileContent(
-          resolveFilesystemInput(input, cwdTracker),
-          sandbox,
-        );
+      return modifyFileContent(resolveFilesystemInput(input, cwdTracker), sandbox);
     case "log_read":
       return executeLogRead(name, input).then((r) =>
         r ?? "No log files found or logs are empty."

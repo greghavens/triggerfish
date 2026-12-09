@@ -1,6 +1,6 @@
 /** A disposable Linux PTY with kernel-enforced isolation and bounded I/O. */
 import { createLogger } from "../core/logger/mod.ts";
-import { getToolEgressProxyUrl } from "../core/security/tool_egress_proxy.ts";
+import { getToolEgressProxyUrl, toolIsolationRequired } from "../core/security/tool_egress_proxy.ts";
 import {
   configureNetnsSeal,
   createNetnsSeal,
@@ -91,6 +91,7 @@ export async function startTerminal(
   // proxy and the gateway can create veth pairs. Direct mode never seals.
   const sealed = network && proxy !== "" && proxy === getToolEgressProxyUrl() &&
     await netnsSealAvailable();
+  if (network && toolIsolationRequired() && !sealed) throw unavailable();
 
   // Only fixed programs and dimensions are visible to the host bootstrap.
   // User input is released over a pipe after PID 1 proves sandbox startup.
@@ -209,6 +210,7 @@ export async function startTerminal(
         });
         if (seal) await deleteNetnsSeal(seal.host);
         seal = null;
+        if (toolIsolationRequired()) throw unavailable();
       }
     }
     stage = "shell-startup";

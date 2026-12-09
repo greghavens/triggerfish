@@ -69,6 +69,7 @@ export interface OrchestratorCreateOptions {
       ]
     >;
     readonly isCurrent: () => boolean;
+    readonly recordToolAccess?: (level: ClassificationLevel) => void;
     readonly controlWorker?: (args: Record<string, unknown>) => Promise<string>;
     readonly executeCanvas?: (
       name: string,
@@ -80,7 +81,8 @@ export interface OrchestratorCreateOptions {
       | import("../core/agent_profiles.ts").AgentProfileRevision
       | null;
   };
-  readonly chatWorker?: {
+  readonly chatWorker?: Pick<NonNullable<OrchestratorCreateOptions["ownerChat"]>,
+    "jailed" | "jail" | "jailMessages" | "jailedStorage"> & {
     readonly recordChange: (description: string) => Promise<void>;
     readonly main?: boolean;
     readonly contextId: string;

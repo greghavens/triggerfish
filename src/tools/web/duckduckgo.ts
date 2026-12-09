@@ -158,7 +158,12 @@ export function createDuckDuckGoSearchProvider(): SearchProvider {
       if (query.trim().length === 0) {
         return { ok: false, error: "Search query cannot be empty" };
       }
-      const client = createToolEgressClient();
+      let client: Deno.HttpClient | undefined;
+      try {
+        client = createToolEgressClient();
+      } catch {
+        return { ok: false, error: "Protected search egress is unavailable." };
+      }
       if (!client) {
         return {
           ok: false,
@@ -189,7 +194,6 @@ export function createDuckDuckGoSearchProvider(): SearchProvider {
           log.warn("DuckDuckGo search error", {
             operation: "duckDuckGoSearch",
             status,
-            query,
           });
           return {
             ok: false,
@@ -213,7 +217,6 @@ export function createDuckDuckGoSearchProvider(): SearchProvider {
       if (isDuckDuckGoChallenge(html, status)) {
         log.warn("DuckDuckGo challenged the search", {
           operation: "duckDuckGoSearch",
-          query,
         });
         return {
           ok: false,

@@ -121,6 +121,8 @@ export interface OrchestratorConfig {
   ) => { readonly current: () => boolean; readonly scope: object } | undefined;
   /** Read current session taint for canFlowTo checks. */
   readonly getSessionTaint?: () => ClassificationLevel;
+  /** Record a named context's high-water mark before an authorized file read. */
+  readonly recordToolAccess?: (level: ClassificationLevel) => void;
   /** Escalate session taint after tool dispatch (upward only via maxClassification). */
   readonly escalateTaint?: (
     level: ClassificationLevel,
@@ -149,6 +151,7 @@ export interface OrchestratorConfig {
   readonly pathClassifier?: PathClassifier;
   /** Returns the workspace root path for shell command classification. */
   readonly requestedSearchLocations?: readonly string[];
+  readonly getWorkingDirectory?: () => string;
   readonly getWorkspacePath?: () => string | null;
   /** Domain classifier for URL-based tool security checks. Uses same infrastructure as pathClassifier. */
   readonly domainClassifier?: DomainClassifier;

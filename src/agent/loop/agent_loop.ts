@@ -34,12 +34,12 @@ import {
 import { requestedChatTools } from "../dispatch/tool_search.ts";
 import { extractText } from "../../core/image/content.ts";
 import type { AgentLoopContext } from "./loop_types.ts";
-import { buildLlmMessages, resolveActiveToolList } from "./loop_types.ts";
+import { buildLlmMessages, historyForRevision, resolveActiveToolList } from "./loop_types.ts";
 import { awaitModelCall } from "./llm_streaming.ts";
 import {
   callLlmAndRecordUsage,
   dispatchIterationOutcome,
-  startStreamedShellCall,
+  captureStreamedShellCall,
 } from "./loop_iteration.ts";
 import { SourceBoundTurn } from "../dispatch/source_bound_turn.ts";
 import { createLogger } from "../../core/logger/logger.ts";
@@ -148,12 +148,7 @@ async function executeIteration(
     await checkWorkerBoundary(ctx, "before_model") === "stopped"
   ) return { done: true, result: stoppedWorker };
   const modelContext = modelSignal ? { ...ctx, signal: modelSignal } : ctx;
-  let streamedShell: ReturnType<typeof startStreamedShellCall>;
-  await using _streamedShellCleanup = {
-    async [Symbol.asyncDispose]() {
-      await streamedShell?.cancel();
-    },
-  };
+  let streamedShell: ReturnType<typeof captureStreamedShellCall>;
   const llmResult = pending
     ? {
       ok: true as const,
@@ -175,7 +170,7 @@ async function executeIteration(
       modelContext,
       iteration,
       (call, tools) => {
-        streamedShell = startStreamedShellCall(modelContext, tools, call);
+        streamedShell = captureStreamedShellCall(modelContext, tools, call);
       },
     );
   if (ctx.signal?.aborted) return { done: true, result: stoppedWorker };
@@ -271,7 +266,7 @@ async function forceTextOnlyResponse(
       ctx.state.sourceBoundTurn?.active &&
       !await ctx.state.sourceBoundTurn.authorize()
     ) throw new Error("The current tool source is unavailable.");
-    const messages = buildLlmMessages(ctx.systemPrompt, ctx.history, provider, ctx.activeUser, await ctx.state.config.readChatResults?.(), !!ctx.state.config.readChatResults);
+    const messages = buildLlmMessages(ctx.systemPrompt, historyForRevision(ctx), provider, ctx.activeUser, await ctx.state.config.readChatResults?.(), !!ctx.state.config.readChatResults);
     return await awaitModelCall(
       () => provider.complete(messages, [], {
         sessionId: ctx.sessionKey,
@@ -322,10 +317,7 @@ async function forceTextOnlyResponse(
       const feedback = await reviewReply(ctx, completion.content, completion);
       if (feedback) {
         addModelUsage(ctx.tokens, completion.usage);
-        ctx.history.push({ role: "assistant", content: completion.content }, {
-          role: "user",
-          content: feedback,
-        });
+        ctx.nudge.revision = { at: ctx.history.length, callId: crypto.randomUUID(), draft: completion.content, feedback };
         completion = await complete();
       }
     }

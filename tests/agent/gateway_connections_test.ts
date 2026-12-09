@@ -12,11 +12,12 @@ import { createExecTools } from "../../src/exec/tools.ts";
 import { createWorkspace } from "../../src/exec/workspace.ts";
 import { invokeShellCommand } from "../../src/gateway/tools/executor/executor_filesystem.ts";
 
-Deno.test("vLLM shell calls start before the stream closes and are recorded once", async () => {
+Deno.test("vLLM shell calls wait for stream completion and are recorded before execution", async () => {
   const basePath = await Deno.makeTempDir();
   const workspace = await createWorkspace({ agentId: "early-shell", basePath });
   const storage = createMemoryStorage();
   const store = createMessageStore(storage);
+  const sentCall = Promise.withResolvers<void>();
   const commandFinished = Promise.withResolvers<string>();
   const finishStream = Promise.withResolvers<void>();
   const abort = new AbortController();
@@ -53,6 +54,7 @@ Deno.test("vLLM shell calls start before the stream closes and are recorded once
             tool_calls: [{ index: 0, function: { arguments: 'fixture","cwd":"."}' } }],
           }));
           controller.enqueue(encode({}, "tool_calls"));
+          sentCall.resolve();
           await finishStream.promise;
         } else {
           const tool = (body.messages as Record<string, unknown>[]).find(
@@ -94,6 +96,7 @@ Deno.test("vLLM shell calls start before the stream closes and are recorded once
     async toolExecutor(name, args, context) {
       assertEquals(name, "run_command");
       calls++;
+      assertEquals((await store.loadSession(session.id)).map(row => row.role), ["user", "assistant"]);
       const result = await invokeShellCommand(args, exec, context?.signal);
       commandFinished.resolve(result);
       return result;
@@ -106,18 +109,21 @@ Deno.test("vLLM shell calls start before the stream closes and are recorded once
     signal: abort.signal,
     onReplyChunk() {},
   });
-  let timeout: number | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
+    await sentCall.promise;
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assertEquals(calls, 0);
+    assertEquals((await store.loadSession(session.id)).map((row) => row.role), ["user"]);
+    finishStream.resolve();
     const output = await Promise.race([
       commandFinished.promise,
       new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error("Shell waited for EOF.")), 3000);
+        timeout = setTimeout(() => reject(new Error("Shell was not dispatched after EOF.")), 3000);
       }),
     ]);
     assert(output.startsWith("[exit code: 0,"));
     assertStringIncludes(output, "fixture");
-    assertEquals((await store.loadSession(session.id)).map((row) => row.role), ["user"]);
-    finishStream.resolve();
     assert((await turn).ok);
     assertEquals(calls, 1);
     assertEquals(requests, 2);

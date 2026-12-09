@@ -1,4 +1,4 @@
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertRejects } from "@std/assert";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { createMessageStore } from "../../src/core/conversation/mod.ts";
 import { createMemoryStorage } from "../../src/core/storage/memory.ts";
@@ -20,7 +20,7 @@ import {
   type WorkerScope,
 } from "../../src/gateway/startup/services/chat_workers.ts";
 
-Deno.test("A branched Tidepool chat steers a live worker, retains its workbook and delegates verification after receiving the report", async () => {
+Deno.test("A branched Tidepool chat steers a live worker, retains its workbook and summarizes the report without owner tools", async () => {
   const root = await Deno.makeTempDir();
   const storage = createMemoryStorage();
   const messages = createMessageStore(storage);
@@ -32,7 +32,6 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
   const foreground = Promise.withResolvers<void>();
   const workerFinished = Promise.withResolvers<void>();
   let runId = "";
-  let verificationId = "";
   const usage = { inputTokens: 2, outputTokens: 2 };
   const answer = (content: string) => ({ content, usage, toolCalls: [] });
   const call = (name: string, args: Record<string, unknown>) => ({
@@ -50,6 +49,10 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
     async complete(history, tools, opts) {
       if (opts.requestPurpose === "chat-title") return answer("Worker test");
       const last = String(history.at(-1)?.content);
+      if (last === "Keep this note in jail") {
+        return call("write_file", { path: "private.txt", content: "Only in memory." });
+      }
+      if (last.includes("Wrote ") && last.includes("private.txt")) return answer("Private note ready.");
       if (last === "Have another worker verify the fix when it is ready.") {
         foreground.resolve();
         await workerFinished.promise;
@@ -111,14 +114,6 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
       }
       if (last.includes("Steering note queued")) return answer("Redirected.");
       if (last.includes('"status":"running"')) {
-        if (
-          history.some((row) =>
-            String(row.content).includes('"source":"background_worker"')
-          )
-        ) {
-          verificationId = JSON.parse(last).id;
-          return answer("Verification started.");
-        }
         runId = JSON.parse(last).id;
         return answer("Started.");
       }
@@ -127,22 +122,12 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
           "Continue the existing assignment using the background worker report",
         )
       ) {
-        assert(JSON.stringify(tools).includes('"background_agent"'));
-        const report = history.findLast((entry) =>
-          entry.role === "assistant" &&
-          String(entry.content).includes('"source":"background_worker"')
-        );
-        if (String(report?.content).includes("Owner worker finished.")) {
-          return call("workbook_verify", {});
-        }
-        if (String(report?.content).includes("Verification passed.")) {
-          return answer("The grader fix is ready.");
-        }
+        assert(!tools?.length);
+        const report = history.findLast(entry => entry.role === "assistant" &&
+          String(entry.content).includes('"source":"background_worker"'));
+        if (String(report?.content).includes("Owner worker finished.")) return answer("Owner received completion.");
         assert(String(report?.content).includes("Worker fixed Q2(c)."));
-        return call("background_agent", {
-          action: "start",
-          task: "Verify the grader fix.",
-        });
+        return answer("The grader fix is ready.");
       }
       if (last === "Verify the grader fix.") {
         return answer("Verification passed.");
@@ -252,10 +237,10 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
       waits.push(listener);
     });
   }
-  function request(chatId: string, action: string, fields: object = {}) {
+  function request(chatId: string, action: string, fields: object = {}, replyType?: string) {
     const done = receive((e) =>
       action === "branch" ? e.type === "created" : e.chatId === chatId &&
-        e.type === (action === "open" ? "opened" : "finished")
+        e.type === (replyType ?? (action === "open" ? "opened" : "finished"))
     );
     ws.send(JSON.stringify({ topic: "chats", chatId, action, ...fields }));
     return done;
@@ -304,9 +289,9 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
     assertEquals((await busy).messages.at(-1).text, "Foreground reply.");
     const end = await completed;
     assertEquals(end.messages.at(-1).text, "The grader fix is ready.");
-    assert(verificationId && verificationId !== runId);
+    assert(runId);
     const jobs = await storage.list("tidepool:worker:" + branch + ":");
-    assertEquals(jobs.length, 2);
+    assertEquals(jobs.length, 1);
     const job: ChatWorker = JSON.parse(
       (await storage.get("tidepool:worker:" + branch + ":" + runId))!,
     );
@@ -317,7 +302,7 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
     const results = await messages.loadSession("named-conversation-" + branch);
     assertEquals(
       results.flatMap((row) => row.workerResultId ? [row.workerResultId] : []),
-      [runId, verificationId],
+      [runId],
     );
     assertEquals(
       JSON.parse((await storage.get("tidepool:canvas:" + branch))!).active[0]
@@ -331,6 +316,9 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
       ),
       "Only Q2(c) changed.",
     );
+    const afterWorker = (await request(branch, "branch", { messageId: end.messages.at(-1).messageId })).record.id;
+    assertEquals(await Deno.readTextFile(root + "/workspaces/owner-chat-" + afterWorker + "/internal/grade-note.txt"),
+      "Only Q2(c) changed.");
     assertEquals(
       await Deno.stat(
         root + "/workspaces/owner-chat-" + parent + "/internal/grade-note.txt",
@@ -351,6 +339,58 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
       ).length,
       1,
     );
+    // Branching a jailed transcript and exporting an entry never stage
+    // user content in the gateway's durable store or workspace.
+    const enabled = await request(parent, "jail", {}, "notice");
+    assertEquals(enabled.jailed, true);
+    assertEquals(enabled.canvas, []);
+    const jailedTurn = await request(parent, "message", { content: "Keep this note in jail" });
+    const boundary = jailedTurn.messages.at(-1);
+    assertEquals(boundary.text, "Private note ready.");
+    const observer = new WebSocket(`ws://127.0.0.1:${host.port}/?key=${key}`);
+    const observed: string[] = [];
+    let child: string;
+    try {
+      await new Promise<void>(resolve => observer.onopen = () => resolve());
+      observer.onmessage = event => observed.push(event.data);
+      async function observerList() {
+        const reply = Promise.withResolvers<void>();
+        function receiveList(event: MessageEvent) {
+          if (JSON.parse(event.data).type === "list") reply.resolve();
+        }
+        observer.addEventListener("message", receiveList);
+        observer.send(JSON.stringify({topic: "chats", action: "list"}));
+        try { await reply.promise; }
+        finally { observer.removeEventListener("message", receiveList); }
+      }
+      await observerList();
+      const created = (await request(parent, "branch", { messageId: boundary.messageId })).record;
+      assertEquals(created.name, "Jailed chat");
+      assertEquals(created.parentChatId, parent);
+      child = created.id;
+      await observerList();
+      const received = observed.join("\n");
+      assert(!received.includes(parent));
+      assert(!received.includes(child));
+      assert(!received.includes("Private note ready."));
+    } finally {
+      observer.close();
+    }
+    assertEquals((await request(child, "open")).jailed, true);
+    assertEquals(await messages.loadSession("named-conversation-" + child), []);
+    assertEquals(await storage.get("tidepool:branch:" + child), null);
+    const path = "internal/private.txt";
+    const exported = await request(child, "jail_export", { path }, "jail_exported");
+    assertEquals(atob(exported.data), "Only in memory.");
+    assertEquals((await request(child, "jail_release", { path, version: "stale" }, "jail_entries")).entries.length, 1);
+    assertEquals((await request(child, "jail_release", { path, version: exported.version }, "jail_entries")).entries, []);
+    const forged = root + "/forged-jail-save.txt";
+    await request(parent, "jail_save", { path, diskPath: forged }, "error");
+    assertEquals(await Deno.stat(forged).then(() => true, () => false), false);
+    assertEquals((await request(parent, "jail_list", {}, "jail_entries")).entries.length, 1);
+    const disabled = await request(parent, "jail", {}, "notice");
+    assertEquals(disabled.jailed, false);
+    assertEquals(disabled.canvas, [output]);
   } finally {
     release.resolve();
     workerFinished.resolve();
@@ -358,6 +398,36 @@ Deno.test("A branched Tidepool chat steers a live worker, retains its workbook a
     await host.stop();
     await storage.close();
     await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("Changing jail policy drains a private worker without waiting for its parent turn lock", async () => {
+  const durable = createMemoryStorage();
+  const ram = createMemoryStorage();
+  const entered = Promise.withResolvers<void>();
+  const parentLock = Promise.withResolvers<void>();
+  const scope: WorkerScope = {
+    chatId: crypto.randomUUID(), contextId: crypto.randomUUID(),
+    anchor: crypto.randomUUID(), classification: "INTERNAL", jailed: true,
+  };
+  const workers = createChatWorkers(durable, async (_job, signal, _boundary, recordChange) => {
+    await recordChange("Edited private notes");
+    entered.resolve();
+    await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    return "Private reply";
+  }, () => parentLock.promise, () => ram);
+  try {
+    const { id } = JSON.parse(await workers.control(scope, { action: "start", task: "Private assignment" }, () => true));
+    await entered.promise;
+    await workers.stopContext(scope.contextId);
+    assertEquals(await durable.list("tidepool:worker:"), []);
+    const jobs = await ram.list("tidepool:worker:");
+    assertEquals(jobs.length, 1);
+    assertEquals(JSON.parse((await ram.get(jobs[0]))!).status, "cancelled");
+    const outside = await workers.control({ ...scope, jailed: undefined }, { action: "result", id }, () => true);
+    assert(outside.includes("unavailable"));
+  } finally {
+    parentLock.resolve();
   }
 });
 
@@ -469,4 +539,38 @@ Deno.test("Damaged records are isolated and a final report identifies steering t
       "Unapplied steering notes (1):\n- Also check the footer.",
     ),
   );
+});
+
+Deno.test("a policy transition times out until an unresponsive chat worker finishes", async () => {
+  const release = Promise.withResolvers<string>();
+  const scope: WorkerScope = {
+    chatId: crypto.randomUUID(), contextId: crypto.randomUUID(),
+    anchor: crypto.randomUUID(), classification: "INTERNAL", jailed: true,
+  };
+  const workers = createChatWorkers(createMemoryStorage(), () => release.promise,
+    () => Promise.resolve(), () => createMemoryStorage());
+  try {
+    await workers.control(scope, { action: "start", task: "Wait" }, () => true);
+    await assertRejects(() => workers.drainContext(scope.contextId, 10), Error, "still stopping");
+  } finally {
+    release.resolve("done");
+    await workers.drainContext(scope.contextId);
+  }
+});
+
+Deno.test("A transient delivery failure retries without rerunning the worker", async () => {
+  const store = createMemoryStorage();
+  let executions = 0, deliveries = 0;
+  const accepted = Promise.withResolvers<void>();
+  const workers = createChatWorkers(store, async () => { executions++; return "Ready."; }, () => {
+    if (++deliveries === 1) return Promise.reject(Error("Temporary delivery error"));
+    accepted.resolve();
+    return Promise.resolve();
+  });
+  const scope = { chatId: crypto.randomUUID(), contextId: crypto.randomUUID(), anchor: crypto.randomUUID(),
+    classification: "PUBLIC" as const };
+  await workers.control(scope, { action: "start", task: "Summarize" }, () => true);
+  await accepted.promise;
+  assertEquals(executions, 1);
+  assertEquals(deliveries, 2);
 });

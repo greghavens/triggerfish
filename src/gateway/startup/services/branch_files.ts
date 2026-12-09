@@ -14,6 +14,8 @@ import {
   maxClassification,
 } from "../../../core/types/classification.ts";
 
+import type { MemoryJail } from "../../../exec/memory_jail.ts";
+
 const log = createLogger("branch-files");
 
 function workspaceRelative(path: string, root: string) {
@@ -58,18 +60,21 @@ export async function branchFiles(
   rows: readonly ConversationRecord[],
   boundary: ConversationRecord,
   sourceRoot: string,
+  sourceJail?: MemoryJail,
+  workerRows: readonly ConversationRecord[] = [],
 ) {
   const files = new Map<
     string,
-    { content?: string; level: ClassificationLevel }
+    { content?: string; level: ClassificationLevel; jailVersion?: string }
   >();
-  let calls: ReturnType<typeof parseNativeToolCalls> = [];
-  for (const row of rows) {
-    if (row.sequence > boundary.sequence) break;
+  const calls = new Map<string, ReturnType<typeof parseNativeToolCalls>>();
+  const timeline = [...rows.filter(row => row.sequence <= boundary.sequence), ...workerRows]
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  for (const row of timeline) {
     if (row.role === "assistant") {
-      calls = row.tool_calls
+      calls.set(row.session_id, row.tool_calls
         ? parseNativeToolCalls(row.tool_calls, log, true)
-        : [];
+        : []);
     }
     if (row.role !== "tool_call") continue;
     const change = recordedFileChange(row.tool_name, row.content);
@@ -82,7 +87,7 @@ export async function branchFiles(
     if (!name) continue; // External files are never imported into the chat's workspace.
     const path = join(level.toLowerCase(), name);
     const args = row.tool_args?._truncated
-      ? calls.find((call) =>
+      ? calls.get(row.session_id)?.find((call) =>
         call.id && call.id === row.tool_call_id && call.name === row.tool_name
       )?.args
       : row.tool_args;
@@ -98,17 +103,27 @@ export async function branchFiles(
         if (updated.ok) content = updated.value;
       }
     }
-    files.set(path, { content, level });
+    files.set(path, { content, level, jailVersion: change.jailVersion });
   }
   let floor: ClassificationLevel = "PUBLIC";
   const contents = new Map<string, string>();
-  for (const [path, { content, level }] of files) {
-    const text = content ??
-      await unchangedFile(
+  for (const [path, { content, level, jailVersion }] of files) {
+    const cutoff = Date.parse(boundary.timestamp);
+    let text = content;
+    if (sourceJail) {
+      const entry = sourceJail.exportEntry(path);
+      if (entry.ok && (entry.value.version === jailVersion || entry.value.modified < cutoff)) {
+        // The edit receipt disambiguates writes in the same clock tick. Older
+        // receipts can use a live entry only if it strictly predates the cutoff.
+        text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(entry.value.bytes);
+      }
+    } else if (text === undefined) {
+      text = await unchangedFile(
         join(sourceRoot, path),
         join(sourceRoot, level.toLowerCase()),
-        Date.parse(boundary.timestamp),
+        cutoff,
       );
+    }
     if (text === undefined) {
       throw Error(
         "The saved version of " + basename(path) +

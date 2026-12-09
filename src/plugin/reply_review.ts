@@ -1,8 +1,9 @@
+import { formEvidenceRedactor, isFormInput } from "../agent/compactor/form_evidence.ts";
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
 import { createThinkingFilter } from "../core/streaming/think_filter.ts";
 import { reviewedDraftText } from "../core/types/chat_event.ts";
 import { reviewerPython } from "./reviewer_runtime.ts";
-import { join } from "@std/path";
+import { isAbsolute, join } from "@std/path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { extractText } from "../core/image/content.ts";
@@ -52,13 +53,20 @@ export async function runReplyReviewer(
   const script = installed
     ? undefined
     : bundled ??= await Deno.readTextFile(bundledScript);
-  const args = installed
-    ? [
-      join(
-        Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE") ?? "",
-        ".local/libexec/jev-no-bullshit/jev-no-bullshit",
-      ),
-    ]
+  let reviewerPath: string | undefined;
+  if (installed) {
+    const home = Deno.env.get(Deno.build.os === "windows" ? "USERPROFILE" : "HOME");
+    if (!home || !isAbsolute(home)) throw Error("Trusted reviewer requires an absolute home directory.");
+    reviewerPath = join(home, ".local/libexec/jev-no-bullshit/jev-no-bullshit");
+    const root = await Deno.realPath(home);
+    if (await Deno.realPath(reviewerPath) !== join(root, ".local/libexec/jev-no-bullshit/jev-no-bullshit")) {
+      throw Error("Invalid trusted reviewer path.");
+    }
+    const stat = await Deno.lstat(reviewerPath);
+    if (!stat.isFile || stat.isSymlink || ((stat.mode ?? 0) & 0o022)) throw Error("Invalid trusted reviewer file.");
+  }
+  const args = reviewerPath
+    ? [reviewerPath]
     : [
       "-c",
       "import json,sys;exec(compile(json.loads(sys.stdin.readline()), 'jev-no-bullshit', 'exec'))",
@@ -131,10 +139,11 @@ export async function reviewReply(
     ? history.indexOf(ctx.activeUser)
     : history.findLastIndex((entry) => entry.role === "user");
   if (start < 0) return;
+  const redact = formEvidenceRedactor(history);
   const conversation = history.filter((entry) => entry.role !== "tool").map(
     (entry) => ({
       role: entry.role,
-      text: extractText(entry.content).slice(-12000),
+      text: redact(extractText(entry.content)).slice(-12000),
     }),
   ).slice(-32);
   const outputs = new Map(
@@ -151,10 +160,11 @@ export async function reviewReply(
         };
         if (!call?.function?.name) return [];
         const result = call.id ? outputs.get(call.id) : undefined;
+        const form = isFormInput(call.function.name);
         return [{
           tool: call.function.name,
-          input: call.function.arguments?.slice(0, 4096),
-          result: result?.slice(0, 12000),
+          input: form ? "[form input redacted]" : redact(call.function.arguments ?? "").slice(0, 4096),
+          result: form ? "[form result redacted]" : redact(result ?? "").slice(0, 12000),
           error: /^(error|failed|denied|blocked)\b/i.test(result ?? ""),
         }];
       })
@@ -166,8 +176,8 @@ export async function reviewReply(
         host: "triggerfish",
         session_id: ctx.session.id,
         model: completion.model,
-        last_assistant_message: summary,
-        task: extractText(history[start].content),
+        last_assistant_message: redact(summary),
+        task: redact(extractText(history[start].content)),
         conversation,
         actions: actions(history.slice(start)),
         earlier_actions: actions(history.slice(0, start)),
@@ -232,6 +242,8 @@ async function showReviewedDraft(
           text,
           taint,
           messageId: record?.message_id,
+          reviewRedirected: true,
+          sequence: record?.sequence,
           feedbackId: record?.responseFeedback?.id,
           timestamp: record ? Date.parse(record.timestamp) : Date.now(),
         },

@@ -808,16 +808,16 @@ export function decodeSentinelSourceBundleEntry(
 
 function readSentinelSourceSnapshotFileSync(path: string, digest: string) {
   for (const parent of sourceSnapshotParents(path)) {
-    assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent));
+    assertOperatorSourceDirectoryInfo(Deno.lstatSync(parent), parent);
   }
   const info = Deno.lstatSync(path);
-  assertOperatorSourceSnapshotInfo(info);
+  assertOperatorSourceSnapshotInfo(info, path);
   if (info.size > MAX_SNAPSHOT_BYTES) {
     throw new Error("Sentinel source snapshot exceeds 1 MiB");
   }
   using file = Deno.openSync(path, { read: true });
   const opened = file.statSync();
-  assertOperatorSourceSnapshotInfo(opened);
+  assertOperatorSourceSnapshotInfo(opened, path);
   if (opened.ino !== info.ino || opened.dev !== info.dev) {
     throw new Error("Sentinel source snapshot changed while opening");
   }
@@ -865,7 +865,7 @@ function readRestoredSourceSnapshot(
     ]
   ) {
     const path = join(dirname(casePath), name);
-    assertOperatorSourceDirectoryInfo(Deno.lstatSync(dirname(path)));
+    assertOperatorSourceDirectoryInfo(Deno.lstatSync(dirname(path)), dirname(path));
     let info;
     try {
       info = Deno.lstatSync(path);
@@ -873,13 +873,13 @@ function readRestoredSourceSnapshot(
       if (error instanceof Deno.errors.NotFound) continue;
       throw error;
     }
-    assertOperatorSourceSnapshotInfo(info);
+    assertOperatorSourceSnapshotInfo(info, path);
     if (info.size > maxSentinelArchivedTopologyBytes) {
       throw new Error("Invalid restored source bundle");
     }
     using file = Deno.openSync(path);
     const opened = file.statSync();
-    assertOperatorSourceSnapshotInfo(opened);
+    assertOperatorSourceSnapshotInfo(opened, path);
     if (opened.ino !== info.ino || opened.dev !== info.dev) {
       throw new Error("Invalid restored source bundle");
     }

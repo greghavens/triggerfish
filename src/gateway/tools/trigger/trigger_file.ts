@@ -55,8 +55,9 @@ export function editTriggerFile(
   path: string,
   action: "create" | "remove" | "update",
   text: string,
+  activeOverride?: string,
 ): string {
-  const current = readTriggerFile(path) ?? "";
+  const current = activeOverride ?? readTriggerFile(path) ?? "";
   const newline = current.includes("\r\n") ? "\r\n" : "\n";
   const entry = text.replaceAll(/\r?\n/g, newline);
   const matches = findTriggerEntry(current, entry);
@@ -77,7 +78,10 @@ export function editTriggerFile(
     replaceTriggerFile(path, entry + newline);
     return "Updated the instructions in TRIGGER.md.";
   }
-  if (matches.length > 0) return "That entry is already present in TRIGGER.md.";
+  if (matches.length > 0) {
+    if (activeOverride !== undefined) replaceTriggerFile(path, current);
+    return "That entry is already present in TRIGGER.md.";
+  }
   const separator = !current || current.endsWith(newline + newline)
     ? ""
     : current.endsWith(newline)

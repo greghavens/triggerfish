@@ -104,3 +104,77 @@ Deno.test("ZIP members, notebook outputs and delimited rows are accessible indep
   const result=await inspectFile(artifact,{start:1,count:1},async()=>undefined);
   assertStringIncludes(result,"print(3)\n3");
 });
+
+Deno.test("a claimed local origin and a missing selection both retain the upload floor", async () => {
+  const { classifyChatInput } = await import("../../src/core/security/chat_intake.ts");
+  const { join } = await import("@std/path");
+  const base = await Deno.makeTempDir();
+  try {
+    const path = join(base, "public.txt");
+    await Deno.writeTextFile(path, "public");
+    const config = {
+      models: { primary: {provider:"openai",model:"fixture"}, providers:{} },
+      channels:{}, classification:{mode:"personal" as const},
+      filesystem:{ default:"PUBLIC" as const, uploads:"CONFIDENTIAL" as const, paths:{[path]:"PUBLIC" as const} },
+    };
+    for (const origin of [path, join(base, "removed.txt")]) {
+      assertEquals(classifyChatInput([{type:"file", name:"attachment.txt", origin, data:btoa("private bytes")}], config, base).floor, "CONFIDENTIAL");
+    }
+  } finally { await Deno.remove(base, {recursive:true}); }
+});
+
+Deno.test("invalid notebook image payloads leave a limited reading with no persisted pages", async () => {
+  const { structuredAttachment } = await import("../../src/core/image/structured_attachment.ts");
+  const data = { "image/jpeg":"iVBORw0KGgo=", "image/png":"iVBORw0KGgo=baddata" };
+  const notebook = {cells:[{cell_type:"code",source:"text",outputs:[{data}]}]};
+  const result = await structuredAttachment({type:"file",name:"cells.ipynb",data:btoa(JSON.stringify(notebook))},1024,2048);
+  assertEquals(result?.reading.pages, []);
+  assertEquals(result?.reading.status, "limited");
+});
+
+Deno.test("document Office expansion guard checks actual deflated size", async () => {
+  const { checkDocumentArchive } = await import("../../src/core/image/document_archive.ts");
+  const { zipSync } = await import("fflate");
+  const zip = zipSync({"sheet.xml": new Uint8Array(6000)});
+  checkDocumentArchive(zip);
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  const central = view.getUint32(zip.length - 6, true);
+  view.setUint32(central + 24, 128, true);
+  let rejected = false;
+  try { checkDocumentArchive(zip); } catch { rejected = true; }
+  assert(rejected);
+});
+
+Deno.test("explicit audio inspection reads beyond a saved limited transcript without sharing credentials", {
+  ignore: Deno.build.os === "windows",
+}, async () => {
+  const { readDocument } = await import("../../src/core/image/read_document.ts");
+  const { join } = await import("@std/path");
+  const base = await Deno.makeTempDir();
+  const previous = Deno.env.get("TRIGGERFISH_DATA_DIR");
+  const credential = Deno.env.get("TRIGGERFISH_AUDIO_TEST_SECRET");
+  try {
+    const bin = join(base, "voice", "bin");
+    await Deno.mkdir(bin, {recursive:true});
+    await Deno.writeTextFile(join(bin,"python"), '#!/bin/sh\ncat >/dev/null\nif [ -n "$TRIGGERFISH_AUDIO_TEST_SECRET" ]; then exit 7; fi\nprintf "opening\\nending\\n"\n', {mode:0o700});
+    Deno.env.set("TRIGGERFISH_DATA_DIR",base);
+    Deno.env.set("TRIGGERFISH_AUDIO_TEST_SECRET","fixture");
+    const result = await readDocument({type:"file", name:"talk.wav", data:btoa("sample"),
+      excerpt:"open", documentReading:{pages:[],status:"limited"}}, 1000, 0, {start:2,count:1});
+    assertEquals(result.excerpt, "ending");
+    assertEquals(result.reading.status, "read");
+    await Deno.writeTextFile(join(bin,"python"), '#!/bin/sh\nexec sleep 45\n',{mode:0o700});
+    const reason = new Error("cancel transcription");
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(reason), 50);
+    try {
+      await readDocument({type:"file",name:"talk.wav",data:btoa("sample")},1024,0,{},stop.signal);
+      throw Error("Unexpected success");
+    } catch (error) { assertEquals(error, reason); }
+    finally { clearTimeout(timer); }
+  } finally {
+    if (previous === undefined) Deno.env.delete("TRIGGERFISH_DATA_DIR"); else Deno.env.set("TRIGGERFISH_DATA_DIR", previous);
+    if (credential === undefined) Deno.env.delete("TRIGGERFISH_AUDIO_TEST_SECRET"); else Deno.env.set("TRIGGERFISH_AUDIO_TEST_SECRET",credential);
+    await Deno.remove(base,{recursive:true});
+  }
+});

@@ -155,6 +155,16 @@ Deno.test("DuckDuckGo provider: fails closed with no published egress proxy", as
   }
 });
 
+Deno.test("DuckDuckGo provider: reports unavailable required egress before fetching", async () => {
+  setToolEgressProxyUrl(undefined, true);
+  try {
+    const result = await createDuckDuckGoSearchProvider().search("private query");
+    assertEquals(result, { ok: false, error: "Protected search egress is unavailable." });
+  } finally {
+    setToolEgressProxyUrl(undefined);
+  }
+});
+
 Deno.test("DuckDuckGo provider: parses results through the egress proxy", async () => {
   setToolEgressProxyUrl("socks5h://127.0.0.2:9050");
   const originalFetch = globalThis.fetch;

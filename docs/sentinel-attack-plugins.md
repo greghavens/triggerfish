@@ -3,8 +3,7 @@
 Sentinel separates bounded, evidence-producing assessment tools from optional
 heavy attack engines. The core tools stay small enough to run in an ordinary
 assessment worker. Anything that needs a large external binary, a long-running
-service, or host-level state changes lives in a framework plugin and is called
-through `sentinel_plugin_call`.
+service, or host-level state changes lives in a framework plugin.
 
 The engine plugins live in the separate
 [Reef registry](https://github.com/greghavens/reef-registry) under `plugins/`,
@@ -42,40 +41,8 @@ plugin flow before using `sentinel_plugin_list`.
 | Lateral movement | Plugin, not core | Protocol-specific execution and cleanup are environment-heavy. |
 | Wireless | Plugin, not core | Hardware and OS coupling. |
 
-## Using a plugin from Sentinel
+## Plugin availability in Sentinel
 
-1. Install and enable the plugin through the normal plugin flow.
-2. Grant the `state-changing` tier for the exact case run:
-
-   ```text
-   operator_runs action=set_attack_policy kind=sentinel id=CASE revision=REV
-     tiers=["observe","active-safe","state-changing"] requestId=UUID
-   ```
-
-3. Call the namespaced tool from a leased worker:
-
-   ```text
-   sentinel_plugin_call
-     tool="plugin_masscan_scan"
-     args={ "target": "192.0.2.0/24", "ports": "443", "rate": 1000 }
-     requestId=UUID
-   ```
-
-The adapter checks the plugin classification, the manifest's
-`declaredEndpoints` against the assigned host, the case-run tier grant, the
-request budget, and the abort signal. It stores the exact result as a `plugin`
-attack evidence record and returns a bounded projection.
-
-Plugins still run through their normal trusted or sandboxed executor. The
-adapter does not make a trusted plugin safe; it only makes its use reviewable,
-scoped, and evidence-backed.
-
-## Current limits
-
-- Plugin executors have no per-call `AbortSignal`. The adapter times out and
-  abandons the call, but trusted in-process code can keep running.
-- `declaredEndpoints` is not enforced for trusted in-process plugins by the
-  plugin layer itself; the Sentinel adapter enforces it for this call path.
-- A plugin that needs to reach a third-party API rather than the assigned asset
-  must declare that endpoint, and the operator must treat the assigned-host
-  check accordingly.
+`sentinel_plugin_list` shows eligible enabled plugin metadata for the assigned
+host. Plugin execution through Sentinel is disabled because the gateway cannot
+enforce the destination of a plugin operation or cancel a running executor.

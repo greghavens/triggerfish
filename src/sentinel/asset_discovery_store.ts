@@ -220,7 +220,7 @@ function transaction<T>(db: DatabaseSync, operation: () => T): T {
 function openDatabase(baseDir: string) {
   const data = join(resolve(baseDir), "data");
   Deno.mkdirSync(data, { recursive: true, mode: 0o700 });
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(data));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(data), data);
   const path = join(data, "sentinel-asset-discoveries.db");
   try {
     Deno.openSync(path, { write: true, createNew: true, mode: 0o600 }).close();

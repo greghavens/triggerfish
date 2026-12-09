@@ -228,11 +228,12 @@ async function compactChatHistory(
         session,
         getTaint(),
         config.messageStore,
+        { getTaint, current: () => getSession().id === id },
       );
       if (checkpoint.saved) orchestrator.clearHistory(id);
       result = checkpoint.result;
     } else {
-      result = await orchestrator.compactHistory(id);
+      result = await orchestrator.compactHistory(id, session);
     }
 
     sendEvent({
@@ -2510,6 +2511,9 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
           const binding = store.read(id)?.agentProfile;
           turn = startNamedConversationTurn(config.customToolsBaseDir, id);
           if (!turn) return unavailable();
+          // This CLI child writes to the durable message store. A jailed
+          // conversation can only run through its RAM-bound Tidepool runtime.
+          if (await config.namedConversationStorage?.get("tidepool:jail:" + id) === "true") return unavailable();
           const context = config.namedConversationStorage &&
             await readNamedConversationContext(config.namedConversationStorage, id);
           const sessionId = context ? context.sessionId : namedConversationSessionId(id);
@@ -3131,6 +3135,17 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         sendEvent({ type: "error", message: "Unknown chat command. Open /help to choose a command." });
         return;
       }
+      const intakeSession = state.ownerSessionId;
+      const ownerTaint = () => ownerGetTaint?.() ?? state.sessionStates.get(intakeSession)?.taint ?? "PUBLIC";
+      const initialTaint = ownerTaint();
+      let approved: ClassificationLevel;
+      try {
+        approved = await approveChatIntake(content, intakeSession, initialTaint, ownerTargetClassification,
+          level => !!config.checkBumpersBlock?.(level), signal);
+      } catch (error) {
+        if (!signal?.aborted) sendEvent({type:"error",message:error instanceof Error ? error.message : "Input approval failed."});
+        return;
+      }
       await orchestrateOwnerAgentTurn(
         state,
         orchestrator,
@@ -3156,7 +3171,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
                 getSession(),
                 taint,
                 compactionStore,
-                { signal, duringTurn: true },
+                { signal, duringTurn: true, getTaint: getSessionTaint },
               );
               return checkpoint.replacement;
             } catch {
@@ -3165,10 +3180,16 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
           }
           : undefined,
         onReplyChunk,
-        { readChatResults, admit: async () => {
-          const before = getSessionTaint();
-          const level = await approveChatIntake(content,state.ownerSessionId,before,ownerTargetClassification,l=>!!config.checkBumpersBlock?.(l),signal);
-          if(level!==before) { escalateTaint(level,"Classified chat input"); sendEvent({type:"taint_changed",level}); }
+        { readChatResults, admit: () => {
+          const current = ownerTaint();
+          if (state.ownerSessionId !== intakeSession || !canFlowTo(initialTaint, current)) {
+            throw Error("Chat context changed. Send the message again.");
+          }
+          if (!canFlowTo(approved, current)) {
+            if (config.checkBumpersBlock?.(approved)) throw Error("Session bumpers block this escalation.");
+            escalateTaint(approved,"Classified chat input");
+            sendEvent({type:"taint_changed",level:approved});
+          }
         } },
       );
     },
@@ -3313,16 +3334,20 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
     async approveInputDraft(files) {
       const owner = state.ownerSessionId;
       const signal = questionLifetime.signal;
-      const release = await acquireTurnMutex(state);
+      const before = ownerGetTaint?.() ?? state.sessionStates.get(owner)?.taint ?? "PUBLIC";
+      const decision = await approveDraftInput(owner, before, ownerTargetClassification,
+        level => !!config.checkBumpersBlock?.(level), signal, undefined, files);
+      const release = await acquireTurnMutex(state, signal);
       try {
-        if (signal.aborted || state.activeSessionId !== owner || state.ownerSessionId !== owner) throw Error("The active session changed.");
-        const decision = await approveDraftInput(owner,getSessionTaint(),ownerTargetClassification,l=>!!config.checkBumpersBlock?.(l),signal,undefined,files);
-        if(signal.aborted || !authenticatedChatEndpoint()) throw Error("Clipboard approval expired.");
-        if (decision.level !== getSessionTaint()) {
+        const current = getSessionTaint();
+        if (signal.aborted || state.activeSessionId !== owner || state.ownerSessionId !== owner ||
+          !authenticatedChatEndpoint() || !canFlowTo(before, current)) throw Error("Clipboard approval expired.");
+        if (!canFlowTo(decision.level, current)) {
+          if (config.checkBumpersBlock?.(decision.level)) throw Error("Session bumpers block this escalation.");
           escalateTaint(decision.level,files ? "File attachment approved" : "Clipboard paste approved");
           config.broadcastChatEvent?.({type:"taint_changed",level:getSessionTaint()});
         }
-        return decision;
+        return {...decision, level:getSessionTaint()};
       } finally { release(); }
     },
     bindWorkerControl(control, stop) { controlWorker = control; stopWorkers = stop; },
@@ -3379,16 +3404,16 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
       if (!config.messageStore) return Promise.resolve([]);
       return loadChatHistoryEntries(config.messageStore, state.ownerSessionId);
     },
-    async loadChatFeedbackRef(messageId) {
+    async loadChatFeedbackRef(messageId, sequence) {
       if (!config.messageStore) return;
       const sessionId = state.ownerSessionId;
-      const id = await loadChatFeedbackRef(config.messageStore, sessionId, messageId);
+      const id = await loadChatFeedbackRef(config.messageStore, sessionId, messageId, sequence);
       if (state.ownerSessionId === sessionId) return id;
     },
-    async loadChatPreviewSource(messageId, index) {
+    async loadChatPreviewSource(messageId, index, sequence) {
       if (!config.messageStore) return;
       const sessionId = state.ownerSessionId;
-      const image = await loadChatPreviewSource(config.messageStore, sessionId, messageId, index);
+      const image = await loadChatPreviewSource(config.messageStore, sessionId, messageId, index, sequence);
       if (state.ownerSessionId === sessionId) return image;
     },
   };

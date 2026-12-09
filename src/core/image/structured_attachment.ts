@@ -1,4 +1,8 @@
 import { parse } from "jsr:@std/csv@1/parse";
+import pngjs from "npm:pngjs@5.0.0";
+import jpeg from "jpeg-js";
+import { isGeneratedImage } from "./generated_image.ts";
+import { inflateSync } from "node:zlib";
 import { Buffer } from "node:buffer";
 // @deno-types="npm:@types/yauzl@3.4.0"
 import { fromBufferPromise } from "yauzl";
@@ -35,6 +39,37 @@ export async function zipContents(file:FileContentBlock,member?:string) {
   }finally{archive.close();}
 }
 
+function validNotebookImage(data: string, media_type: "image/png" | "image/jpeg"): boolean {
+  if (!isGeneratedImage({data, media_type})) return false;
+  try {
+    const bytes = Buffer.from(data, "base64");
+    if (media_type === "image/jpeg") {
+      if (bytes.readUInt16BE(bytes.length - 2) !== 0xffd9) return false;
+      jpeg.decode(bytes, {maxResolutionInMP: 8, maxMemoryUsageInMB: 64, tolerantDecoding: false});
+      return true;
+    }
+    const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+    if (!width || !height || width * height > 8_000_000 || bytes.readUInt32BE(8) !== 13 ||
+        bytes.toString("ascii", 12, 16) !== "IHDR") return false;
+    const chunks: Buffer[] = [];
+    for (let offset = 8; offset + 12 <= bytes.length;) {
+      const length = bytes.readUInt32BE(offset);
+      const end = offset + 8 + length;
+      if (end + 4 > bytes.length || bytes.readUInt32BE(end) !== skillZipChecksum(bytes.subarray(offset + 4, end))) return false;
+      const name = bytes.toString("ascii", offset + 4, offset + 8);
+      if (name === "IDAT") chunks.push(bytes.subarray(offset + 8, end));
+      if (name === "IEND") {
+        if (length || end + 4 !== bytes.length || !chunks.length) return false;
+        inflateSync(Buffer.concat(chunks), {maxOutputLength: 64 * 1024 * 1024});
+        const { PNG } = pngjs;
+        PNG.sync.read(bytes);
+        return true;
+      }
+      offset = end + 4;
+    }
+  } catch { /* Ignore invalid and oversized raster output. */ }
+  return false;
+}
 export async function structuredAttachment(file:FileContentBlock,limit:number,imageBudget:number,query:AttachmentQuery={}):Promise<DocumentResult|undefined>{
   const ext=file.name.split(".").pop()?.toLowerCase();
   if(!["zip","csv","tsv","ipynb"].includes(ext??""))return;
@@ -58,7 +93,7 @@ export async function structuredAttachment(file:FileContentBlock,limit:number,im
           for(const mime of ["image/png","image/jpeg"] as const){
             const data=lines(out.data?.[mime]).replace(/\s/g,"");
             if(!data)continue;
-            if(data.length<=imageBudget && result.reading.pages.length<8 && /^(?:iVBORw0KGgo|\/9j\/)/.test(data)){
+            if(data.length<=imageBudget && result.reading.pages.length<8 && validNotebookImage(data,mime)){
               result.reading.pages.push({number:i+1,jpeg:data,mediaType:mime});imageBudget-=data.length;
             }else{result.reading.status="limited";result.reading.omittedPages=(result.reading.omittedPages??0)+1;}
             break;

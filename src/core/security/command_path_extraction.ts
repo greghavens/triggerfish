@@ -182,7 +182,8 @@ function tokenizeRespectingQuotes(segment: string): readonly string[] {
       i++;
       continue;
     }
-    if (ch === "\\" && !inSingle && i + 1 < segment.length) {
+    if (ch === "\\" && !inSingle && i + 1 < segment.length &&
+      !/^[A-Za-z]:(?:[/\\]|$)/.test(current)) {
       current += segment[i + 1];
       i += 2;
       continue;

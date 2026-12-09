@@ -35,7 +35,11 @@ $Programs = [Environment]::GetFolderPath("Programs")
 if ($Programs) {
     $ShortcutPath = Join-Path $Programs "Triggerfish Tidepool.lnk"
     if (Test-Path -LiteralPath $ShortcutPath) {
-        Remove-Item -LiteralPath $ShortcutPath -Force
+        try {
+            Remove-Item -LiteralPath $ShortcutPath -Force -ErrorAction Stop
+        } catch {
+            Write-Warning "Could not remove Tidepool shortcut at ${ShortcutPath}: $_"
+        }
     }
 }
 

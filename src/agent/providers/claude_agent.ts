@@ -34,11 +34,32 @@ export function createClaudeAgentModel(modelId: string): LanguageModelV3 {
           prompt[0].content.length === 1 && prompt[0].content[0].type === "text"
         ? prompt[0].content[0].text
         : JSON.stringify(prompt);
+      const requestId = crypto.randomUUID();
+      const input = [
+        {
+          type: "control_request",
+          request_id: requestId,
+          request: {
+            subtype: "initialize",
+            ...(system && { systemPrompt: [system] }),
+          },
+        },
+        {
+          type: "user",
+          message: { role: "user", content: transcript },
+          parent_tool_use_id: null,
+          session_id: "",
+        },
+      ].map((packet) => JSON.stringify(packet) + "\n");
       const child = new Deno.Command("claude", {
         args: [
           "--print",
           "--output-format",
-          "json",
+          "stream-json",
+          "--input-format",
+          "stream-json",
+          "--verbose",
+          "--await-initialize",
           "--model",
           modelId,
           "--restricted",
@@ -48,7 +69,6 @@ export function createClaudeAgentModel(modelId: string): LanguageModelV3 {
           "--strict-mcp-config",
           "--disable-slash-commands",
           "--no-session-persistence",
-          ...(system ? ["--system-prompt", system] : []),
         ],
         env: {
           CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
@@ -61,7 +81,7 @@ export function createClaudeAgentModel(modelId: string): LanguageModelV3 {
       }).spawn();
       const output = child.output();
       try {
-        await new Blob([transcript]).stream().pipeTo(child.stdin);
+        await new Blob(input).stream().pipeTo(child.stdin);
       } catch (error) {
         await output;
         throw error;
@@ -70,9 +90,18 @@ export function createClaudeAgentModel(modelId: string): LanguageModelV3 {
       if (!success) {
         throw new Error("Claude Code could not complete the request.");
       }
-      const result: ClaudeResult = JSON.parse(new TextDecoder().decode(stdout));
+      const packets = new TextDecoder().decode(stdout).trim().split("\n")
+        .filter(Boolean).map((line) => JSON.parse(line));
+      const initialized = packets.some((packet) =>
+        packet.type === "control_response" &&
+        packet.response?.request_id === requestId &&
+        packet.response?.subtype === "success"
+      );
+      const result: ClaudeResult | undefined = packets.findLast((packet) =>
+        packet.type === "result"
+      );
       if (
-        result.type !== "result" || result.subtype !== "success" ||
+        !initialized || !result || result.subtype !== "success" ||
         result.is_error || typeof result.result !== "string"
       ) {
         throw new Error("Claude Code returned no response.");

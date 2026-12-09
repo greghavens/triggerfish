@@ -18,7 +18,6 @@ import type { FilesystemSandbox } from "../../../exec/sandbox/mod.ts";
 import type { SandboxResponse } from "../../../exec/sandbox/mod.ts";
 import type { ToolExecutorOptions } from "./executor_types.ts";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
-import type { MemoryJail } from "../../../exec/memory_jail.ts";
 import {
   searchWorkspaceContents,
   searchWorkspaceNames,
@@ -136,78 +135,6 @@ export async function persistFileContent(
     : `Error: ${result.error}`;
 }
 
-/** Marker appended to tool results routed through the memory jail. */
-const JAIL_NOTE =
-  " Content is held in memory only; a user Save As is the only route to disk.";
-
-/**
- * write_file routed into the memory jail of a jailed chat. Content stays
- * in RAM; nothing reaches disk.
- */
-// deno-lint-ignore require-await
-export async function persistFileContentJailed(
-  input: Record<string, unknown>,
-  jail: MemoryJail,
-): Promise<string> {
-  const path = input.path;
-  const content = input.content;
-  if (typeof path !== "string" || path.length === 0) {
-    return "Error: write_file requires a 'path' argument (string).";
-  }
-  if (typeof content !== "string") {
-    return "Error: write_file requires a 'content' argument (string).";
-  }
-  const result = jail.write(path, content);
-  return result.ok
-    ? `Wrote ${new TextEncoder().encode(content).byteLength} bytes to ${path}.${JAIL_NOTE}`
-    : `Error: ${result.error}`;
-}
-
-/**
- * edit_file routed into the memory jail. Only files the chat already
- * created in the jail can be edited; on-disk files stay read-only.
- */
-// deno-lint-ignore require-await
-export async function modifyFileContentJailed(
-  input: Record<string, unknown>,
-  jail: MemoryJail,
-): Promise<string> {
-  const path = input.path;
-  if (typeof path !== "string" || !path.length) {
-    return "Error: edit_file requires a 'path' argument (string).";
-  }
-  const edits = parseFileEdits(input);
-  if (!edits.ok) return `Error: ${edits.error}`;
-  const current = jail.read(path);
-  if (!current.ok) {
-    return "Error: this file is not in the chat's memory jail. Jailed chats " +
-      "can only edit files they created; on-disk files are read-only.";
-  }
-  const updated = applyFileEdits(current.value, edits.value);
-  if (!updated.ok) return `Error: ${updated.error}`;
-  const write = jail.write(path, updated.value);
-  if (!write.ok) return `Error: ${write.error}`;
-  return `Edited ${path} (${updated.value.length} bytes written).${JAIL_NOTE}`;
-}
-
-/**
- * read_file for a jailed chat: jail content wins, disk is a read-only
- * fallback for files the chat has not created.
- */
-export async function loadFileContentJailed(
-  input: Record<string, unknown>,
-  jail: MemoryJail,
-  sandbox?: FilesystemSandbox,
-): Promise<string> {
-  const path = input.path;
-  if (typeof path !== "string" || path.length === 0) {
-    return "Error: read_file requires a 'path' argument (string).";
-  }
-  const held = jail.read(path);
-  if (held.ok) return held.value;
-  return await loadFileContent(input, sandbox);
-}
-
 /** Handle list_directory tool call. */
 export async function enumerateDirectoryContents(
   input: Record<string, unknown>,
@@ -244,10 +171,12 @@ export async function enumerateDirectoryContents(
 function formatCommandOutput(out: {
   readonly stdout: string;
   readonly stderr: string;
+  readonly workspaceError?: string;
   readonly exitCode: number;
   readonly duration: number;
 }): string {
   const parts = [`[exit code: ${out.exitCode}, ${Math.round(out.duration)}ms]`];
+  if (out.workspaceError) parts.push("[Jail workspace changes discarded] " + out.workspaceError);
   if (out.stdout) parts.push(out.stdout);
   if (out.stderr) parts.push(`[stderr] ${out.stderr}`);
   return parts.join("\n");

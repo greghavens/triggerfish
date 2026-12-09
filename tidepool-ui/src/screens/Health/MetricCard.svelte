@@ -8,15 +8,16 @@
 
   const statusLabels = { green: "Healthy", yellow: "Warning", red: "Critical", gray: "Unknown" };
   let { card }: Props = $props();
+  const status = $derived(Object.hasOwn(statusLabels, card.status) ? card.status : "gray");
 
 </script>
 
 <div class="metric-card surface-panel">
   <div class="card-header">
-    <StatusDot color={card.status} size={10} />
+    <StatusDot color={status} size={10} />
     <span class="card-label">{card.label}</span>
-    {#if String(card.value).toLowerCase() !== statusLabels[card.status].toLowerCase()}
-      <span class="row-meta">{statusLabels[card.status]}</span>
+    {#if String(card.value).toLowerCase() !== statusLabels[status].toLowerCase()}
+      <span class="row-meta">{statusLabels[status]}</span>
     {/if}
   </div>
   <div class="card-value">

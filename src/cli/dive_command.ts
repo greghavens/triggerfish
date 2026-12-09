@@ -157,7 +157,11 @@ export async function launchDiveWizard(
     const { provisionBundledChromium } = await import(
       "../core/runtime/chromium.ts"
     );
-    await provisionBundledChromium();
+    try {
+      await provisionBundledChromium();
+    } catch (error) {
+      console.warn("Optional Chromium setup failed:", error instanceof Error ? error.message : error);
+    }
   }
   const baseDir = resolveBaseDir();
   const configPath = resolveConfigPath(baseDir);

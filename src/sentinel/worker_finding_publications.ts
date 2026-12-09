@@ -117,7 +117,7 @@ export function readSentinelWorkerFindingPublications(
   const file = join(dirname(path), sentinelWorkerFindingPublicationFile);
   try {
     const info = Deno.lstatSync(file);
-    assertOperatorSourceSnapshotInfo(info);
+    assertOperatorSourceSnapshotInfo(info, file);
     if (info.size > maxBytes || ((info.mode ?? 0) & 0o077) !== 0) {
       throw new Error("Invalid Sentinel finding publication file");
     }
@@ -143,7 +143,7 @@ export function writeSentinelWorkerFindingPublications(
     throw new Error("Sentinel finding publication manifest is full");
   }
   const directory = dirname(path);
-  assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory));
+  assertOperatorSourceDirectoryInfo(Deno.lstatSync(directory), directory);
   const temporary = Deno.makeTempFileSync({
     dir: directory,
     prefix: ".finding-publications-",

@@ -3,6 +3,9 @@ import { verifyGatewayConnection } from "../agent/providers/gateway.ts";
 import {
   catalogConnection,
   catalogDefaultSettings,
+  catalogDefaultURL,
+  requiresGatewayBaseURL,
+  validateCatalogCredentialReuse,
   catalogDeploymentFields,
   loadGatewayCatalog,
   resolveCatalogEndpoint,
@@ -336,9 +339,12 @@ async function promptCatalogConnection(
     ? route.settings.baseURL
     : resolveCatalogEndpoint(id, endpointTemplate, settings);
   let endpoint: string | undefined;
-  if (!defaultURL && endpointTemplate) {
+  const official = catalogDefaultURL(id);
+  const needsEndpoint = endpointTemplate || requiresGatewayBaseURL(route.package!);
+  if (needsEndpoint && (!official || defaultURL && new URL(defaultURL).origin !== new URL(official).origin)) {
     endpoint = await Input.prompt({
       message: "API base URL for your deployment",
+      default: defaultURL,
       validate: (value) => {
         const url = URL.parse(value);
         return !!url && ["https:", "http:"].includes(url.protocol) &&
@@ -347,13 +353,14 @@ async function promptCatalogConnection(
       },
     });
   }
-  if (defaultURL) console.log(`  API base URL: ${defaultURL}`);
   const selected = catalogConnection(
     available,
     catalogModel,
     endpoint,
     settings,
   );
+  const destination = selected.models?.[model]?.settings?.baseURL;
+  if (destination && !endpoint) console.log(`  API base URL: ${destination}`);
   const apiKey = await Secret.prompt({
     message: "API key (Enter for existing, cloud, or anonymous credentials)",
   });
@@ -363,8 +370,9 @@ async function promptCatalogConnection(
     connection: {
       ...previous,
       model,
+      catalogProvider: selected.catalogProvider,
       env: selected.env,
-      settings,
+      settings: selected.settings,
       models: {
         ...(previous?.model && { [previous.model]: {} }),
         ...previous?.models,
@@ -373,6 +381,7 @@ async function promptCatalogConnection(
       ...(apiKey && { apiKey }),
     },
   };
+  validateCatalogCredentialReuse(provider, previous, answer.connection, model, !!apiKey);
   return await confirmGatewayConnection(answer) ? answer : undefined;
 }
 

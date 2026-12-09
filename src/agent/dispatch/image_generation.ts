@@ -146,16 +146,18 @@ export function imageGenerationHandler(
     ) {
       return "An image was already requested this turn.";
     }
-    const connection = config.getGenerationConnections?.().image_generation;
+    const dedicated = () => {
+      const image = config.getGenerationConnections?.().image_generation;
+      return image && config.isOwnerSession?.() && maySendGenerationPrompt(image, taint())
+        ? image : undefined;
+    };
+    const connection = dedicated();
     const provider = connection ? undefined : route();
     const level = taint();
     const current = () =>
       !context?.signal?.aborted && context?.isDispatchCurrent?.() !== false &&
-      (connection
-        ? config.isOwnerSession?.() === true && taint() === level &&
-          config.getGenerationConnections?.().image_generation === connection
-        : !config.getGenerationConnections?.().image_generation &&
-          provider === route());
+      taint() === level && dedicated() === connection &&
+      (connection !== undefined || provider === route());
     generation.busy = true;
     try {
       let image;

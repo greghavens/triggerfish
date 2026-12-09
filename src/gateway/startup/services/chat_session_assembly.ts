@@ -245,6 +245,7 @@ export function assembleChatSession(
     triggerStore: deps.triggerStore,
     broadcastChatEvent: deps.broadcastChatEvent,
     workspacePath: deps.workspacePaths.publicPath,
+    getWorkingDirectory: deps.toolExecutor.getWorkingDirectory,
     getWorkspacePath: deps.getWorkspacePath,
     isOwnerTurnRef: deps.isOwnerTurnRef,
     messageStore: deps.messageStore,

@@ -257,5 +257,5 @@ export interface Orchestrator {
   /** Clear conversation history for a session. */
   clearHistory(sessionId: SessionId): void;
   /** Force LLM-based summarization of a session's history. */
-  compactHistory(sessionId: SessionId): Promise<CompactResult>;
+  compactHistory(sessionId: SessionId, session?: SessionState): Promise<CompactResult>;
 }

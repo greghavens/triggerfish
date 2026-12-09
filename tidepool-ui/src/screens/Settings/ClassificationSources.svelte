@@ -9,7 +9,7 @@
   let rows = $state<ClassificationRule[]>([]);
   let saved = $state<ClassificationSettings>();
   let form: HTMLFormElement;
-  let clipboard = $state<ClassificationLevel>("INTERNAL"), uploads = $state<ClassificationLevel>("CONFIDENTIAL");
+  let clipboard = $state<string>("INTERNAL"), uploads = $state<string>("CONFIDENTIAL");
   let saving = $state(false), error = $state(""), notice = $state("");
   $effect(() => {
     saved = editor.settings;
@@ -35,7 +35,7 @@
   }
   function constrain(row: ClassificationRule) {
     const available = permitted(bindingFor(row),row.target);
-    if (!available.includes(row.level)) row.level = available[0];
+    if (!available.some(level => level === row.level)) row.level = available[0];
   }
   async function add() {
     rows.push({kind:kinds[0],scope:scopes(kinds[0])[0].scope,target:"",level:"INTERNAL"});
@@ -78,11 +78,11 @@
     <h2>Input defaults</h2>
     <div class="default-row">
       <label for="clipboard-class">Clipboard</label>
-      <select id="clipboard-class" bind:value={clipboard}>{#each levels as value}<option>{value}</option>{/each}</select>
+      <select id="clipboard-class" bind:value={clipboard}>{#if !levels.some(level => level === clipboard)}<option value={clipboard}>{clipboard} (invalid)</option>{/if}{#each levels as value}<option>{value}</option>{/each}</select>
     </div>
     <div class="default-row">
       <label for="upload-class">Uploads with an unknown source directory</label>
-      <select id="upload-class" bind:value={uploads}>{#each levels as value}<option>{value}</option>{/each}</select>
+      <select id="upload-class" bind:value={uploads}>{#if !levels.some(level => level === uploads)}<option value={uploads}>{uploads} (invalid)</option>{/if}{#each levels as value}<option>{value}</option>{/each}</select>
     </div>
   </section>
   <section>
@@ -115,12 +115,14 @@
               {/if}
             {:else}
               <select aria-label={binding.field} required bind:value={row.target} onchange={() => queueMicrotask(() => constrain(row))}>
+                {#if row.target && !binding.choices?.includes(row.target)}<option value={row.target}>{row.target}</option>{/if}
                 {#each binding.choices ?? [] as choice}<option>{choice}</option>{/each}
               </select>
             {/if}
           {/if}
         </div>
         <select aria-label={'Classification for '+(row.target || row.scope || row.kind)} bind:value={row.level}>
+          {#if !permitted(binding,row.target).some(level => level === row.level)}<option value={row.level}>{row.level} (invalid)</option>{/if}
           {#each permitted(binding,row.target) as value}<option>{value}</option>{/each}
         </select>
         <button type="button" class="remove" disabled={binding.required} aria-label={'Remove '+(row.target || row.scope || row.kind)+' rule'} title="Remove rule" onclick={()=>rows.splice(rows.indexOf(row),1)}>×</button>

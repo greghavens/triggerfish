@@ -195,6 +195,10 @@ async function detectConfigExists(): Promise<boolean> {
 
 /** Main CLI entry point. */
 async function main(): Promise<void> {
+  if (Deno.args[0] === "--document-reader") {
+    await (await import("../core/image/document_reader.ts")).runDocumentReader();
+    return;
+  }
   // Initialize logger for interactive CLI commands (dive, patrol, config, etc.).
   // Guard preserves any test-configured logger already set before main() runs —
   // without it, test loggers would be overridden here at process startup.
