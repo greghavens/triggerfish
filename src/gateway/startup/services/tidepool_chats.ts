@@ -284,6 +284,9 @@ export function registerTidepoolChats(options: {
   ) {
     const { id, version } = record;
     if (titles.has(id) || !canFlowTo(session.taint, "INTERNAL")) return;
+    // Auto-titling persists a content-derived name to disk; jailed chats are
+    // named by their owner only.
+    if (await jailed(id)) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([turnSignal, controller.signal, AbortSignal.timeout(20_000)]);
     const current = () => !signal.aborted && isAuthorized() && records.read(id)?.version === version;
@@ -311,7 +314,7 @@ export function registerTidepoolChats(options: {
         input: { content: title, target_classification: "INTERNAL" },
         auditInput: { target_classification: "INTERNAL" },
       });
-      if (!output.allowed || !current()) return;
+      if (!output.allowed || !current() || await jailed(id)) return;
       const updated = records.apply(crypto.randomUUID(), [{ id, expectedVersion: version, name: title }])?.[0];
       if (updated) await publishRecord(updated);
     } catch {
@@ -434,8 +437,10 @@ export function registerTidepoolChats(options: {
     };
     let nameOnFinish: (() => void) | undefined;
     let persistTaint: (() => Promise<void>) | undefined;
+    let preTurnCount: number | undefined;
     try {
       const { entries, lastRecord, taint: previous, floorKey, contextId } = await history(record);
+      preTurnCount = entries.length;
       // A jailed chat reads and writes its transcript through its RAM store.
       const transcript = await transcriptFor(id);
       let savedUserMessageId = "savedUserMessageId" in input ? input.savedUserMessageId : undefined;
@@ -574,7 +579,11 @@ export function registerTidepoolChats(options: {
           publish(id, {
             type: "finished",
             cancelled: signal.aborted,
-            messages: latest.entries,
+            // A jailed chat re-serves only the messages this turn appended;
+            // its stored RAM transcript is never replayed to clients.
+            messages: await jailed(id)
+              ? latest.entries.slice(preTurnCount ?? latest.entries.length)
+              : latest.entries,
             ...modelStatus(saved, latest.taint),
           });
           nameOnFinish?.();
@@ -913,14 +922,17 @@ export function registerTidepoolChats(options: {
         if (!current() || !latest || latest.deleted || latest.archived) return;
         subscriptions.add(id);
         const turn = active.get(id);
+        const isJailed = await jailed(id);
         respond({
           type: "opened",
           chatId: id,
-          messages: entries,
+          // A jailed chat's stored transcript stays in its RAM store for the
+          // agent's own context; clients receive only live turn content.
+          messages: isJailed ? [] : entries,
           canvas,
           running: !!turn,
           preview: turn?.preview ?? "",
-          jailed: await jailed(id),
+          jailed: isJailed,
           ...modelStatus(record, taint),
         });
       } else if (action === "delete_output") {
