@@ -207,9 +207,12 @@ export function registerTidepoolChats(options: {
     return record;
   }
 
-  const canvasFor = (id: string, contextId: string) =>
+  // A jailed chat's Canvas workspace lives in its RAM storage too, so
+  // generated meshes and canvas renders never reach disk; only a user Save
+  // As can flush them. Mirrors transcriptFor.
+  const canvasFor = async (id: string, contextId: string) =>
     namedChatCanvas(
-      options.storage,
+      await jailed(id) ? jailScopeFor(id).storage : options.storage,
       contextId,
       (event) => publish(id, { type: "canvas", event }),
       (renderId) =>
@@ -340,7 +343,7 @@ export function registerTidepoolChats(options: {
     if (!route) throw Error("Chat unavailable.");
     const current = () => !signal.aborted && !!workerRoute(job);
     const { offered, readProfile } = route;
-    const canvas = canvasFor(job.chatId, job.contextId);
+    const canvas = await canvasFor(job.chatId, job.contextId);
     const runtime = await factory.create("chat-worker-" + job.id, {
       delegatedKind: "subagent",
       ceiling: job.classification,
@@ -488,12 +491,17 @@ export function registerTidepoolChats(options: {
             return workers.control({ chatId: id, contextId, anchor: anchor.message_id, classification: runtime.getSessionTaint(), profile: record.agentProfile }, args, current, new Set(history.map(row => row.message_id)));
           },
           executeCanvas: async (name, input, authorized, workspacePath) =>
-            await canvasFor(id, contextId).execute(
+            await (await canvasFor(id, contextId)).execute(
               name,
               input,
               () => current() && (authorized?.() ?? true),
               runtime.getSessionTaint(),
-              canvasStls && ((filename) => canvasStls.save(workspacePath, filename)),
+              // A jailed chat has no workspace STLs on disk (its writes live
+              // in RAM), so the canvas STL disk store stays out of the jail;
+              // the tool reports it as unavailable instead of persisting.
+              canvasStls && !(await jailed(id))
+                ? ((filename) => canvasStls.save(workspacePath, filename))
+                : undefined,
             ),
           onEvent(event) {
             if (!current()) return;
@@ -523,7 +531,7 @@ export function registerTidepoolChats(options: {
           () => current() && canFlowTo(level(), "INTERNAL"));
       }
       const readChatResults = async () => {
-        const renders = await canvasFor(id,contextId).read(runtime.getSessionTaint());
+        const renders = await (await canvasFor(id,contextId)).read(runtime.getSessionTaint());
         return current() ? chatResults(renders,entries,selectedOutput) : undefined;
       };
       if (!current()) return;
@@ -900,7 +908,7 @@ export function registerTidepoolChats(options: {
         if (current()) respond({ type: "model", chatId: id, ...modelStatus(record, taint) });
       } else if (action === "open") {
         const { entries, taint, contextId } = await history(record);
-        const canvas = await canvasFor(id, contextId).read(taint);
+        const canvas = await (await canvasFor(id, contextId)).read(taint);
         const latest = records.read(id);
         if (!current() || !latest || latest.deleted || latest.archived) return;
         subscriptions.add(id);
@@ -918,7 +926,7 @@ export function registerTidepoolChats(options: {
       } else if (action === "delete_output") {
         if (!subscriptions.has(id) || mode?.chat.active) throw Error("Open the chat first.");
         const { contextId, taint } = await history(record);
-        const result = await canvasFor(id,contextId).execute("tidepool_output", { action:"delete", id:request.outputId }, current, taint);
+        const result = await (await canvasFor(id,contextId)).execute("tidepool_output", { action:"delete", id:request.outputId }, current, taint);
         if (result.startsWith("Error:")) throw Error(result);
       } else if (action === "cancel") {
         active.get(id)?.controller.abort();
