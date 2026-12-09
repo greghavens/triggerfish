@@ -2,7 +2,7 @@
   import { recordedFileChange, type ChatFileChange } from "../../../../src/core/conversation/file_change.ts";
   import { chatCanvas } from "../../lib/stores/canvas.svelte.js";
   import { getMessages, getSentinelMode, getToolCalls } from "../../lib/stores/chat.svelte.js";
-  import { getThread, OWNER_CHAT } from "../../lib/stores/chats.svelte.js";
+  import { getThread, OWNER_CHAT, saveJailEntry } from "../../lib/stores/chats.svelte.js";
   import Icon from "../../lib/components/Icon.svelte";
   import ProjectPicker from "../../lib/components/ProjectPicker.svelte";
   import type { ToolCall } from "../../lib/types.js";
@@ -19,6 +19,7 @@
   const images = $derived(messages.filter(message => message.generatedImageId));
   const triggers = $derived(messages.filter(message => message.triggerSource));
   const tools = $derived(owner ? getToolCalls() : thread?.tools ?? []);
+  const jailEntries = $derived(thread?.jailed ? thread.jailEntries : []);
   const files = $derived.by(() => {
     const latest = new Map<string, ChatFileChange & { anchor: string }>();
     function add(change: ChatFileChange, anchor: string) {
@@ -40,7 +41,33 @@
     return Array.from(latest.values());
   });
 
-  const empty = $derived(!outputs.length && !images.length && !files.length && !triggers.length);
+  const empty = $derived(!outputs.length && !images.length && !files.length && !triggers.length && !thread?.jailed);
+
+  function formatBytes(bytes: number) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  }
+
+  /** Save As: native selector on desktop, path prompt on the web client. */
+  async function saveEntry(path: string) {
+    const name = path.split("/").filter(Boolean).pop() ?? path;
+    const tauri = (globalThis as typeof globalThis & {
+      __TAURI__?: { core: { invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> } };
+    }).__TAURI__;
+    let diskPath: string | null = null;
+    if (tauri) {
+      try {
+        diskPath = await tauri.core.invoke<string>("pick_save_location", { suggestedName: name });
+      } catch {
+        return; // Cancelled or denied — nothing was written.
+      }
+    } else {
+      diskPath = window.prompt("Save to an absolute path:", name);
+      if (!diskPath) return;
+    }
+    saveJailEntry(chatId, path, diskPath);
+  }
 
   function showGeneratedImage(id: string, messageId: string) {
     const image = document.getElementById("generated-image-" + id);
@@ -85,6 +112,22 @@
           {/if}
         </div>
       {/each}
+    </section>
+  {/if}
+  {#if thread?.jailed}
+    <section>
+      <h2>Memory jail</h2>
+      <p class="jail-note">This chat writes to memory only. Save As is the only route to disk.</p>
+      {#if jailEntries.length}
+        {#each jailEntries as entry (entry.path)}
+          <button title={`Save ${entry.path} to disk`} onclick={() => saveEntry(entry.path)}>
+            <span>{entry.path}</span>
+            <small>Save As · {formatBytes(entry.bytes)}</small>
+          </button>
+        {/each}
+      {:else}
+        <p class="jail-note">Nothing held in the jail yet.</p>
+      {/if}
     </section>
   {/if}
   {#if triggers.length}
@@ -134,6 +177,7 @@
   h2 { font-size: var(--text-control); margin: 0 0 var(--space-1); }
   .panel-title { padding: var(--space-3) var(--space-3) 0; margin: 0; }
   .empty { padding: var(--space-2) var(--space-3) var(--space-3); color: var(--fg2); font-size: var(--text-meta); }
+  .jail-note { margin: 0 0 var(--space-1); color: var(--fg2); font-size: var(--text-meta); }
   button {
     display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2);
     width: 100%; min-height: var(--target-min); padding: var(--space-1) 0;

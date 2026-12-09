@@ -23,8 +23,11 @@ import {
   executeLogRead,
   invokeShellCommand,
   loadFileContent,
+  loadFileContentJailed,
   modifyFileContent,
+  modifyFileContentJailed,
   persistFileContent,
+  persistFileContentJailed,
   queryFilesystem,
 } from "./executor_filesystem.ts";
 import { scanNetworkTarget } from "./executor_network.ts";
@@ -245,18 +248,30 @@ export function dispatchFilesystemTool(
   context?: ToolExecutionContext,
 ): Promise<string> | null {
   const sandbox = opts.filesystemSandbox;
+  const jail = opts.jail;
   switch (name) {
     case "read_file":
-      return loadFileContent(
-        resolveFilesystemInput(input, cwdTracker),
-        sandbox,
-      );
+      return jail
+        ? loadFileContentJailed(
+          resolveFilesystemInput(input, cwdTracker),
+          jail,
+          sandbox,
+        )
+        : loadFileContent(
+          resolveFilesystemInput(input, cwdTracker),
+          sandbox,
+        );
     case "write_file":
-      return persistFileContent(
-        resolveFilesystemInput(input, cwdTracker),
-        opts.execTools,
-        sandbox,
-      );
+      return jail
+        ? persistFileContentJailed(
+          resolveFilesystemInput(input, cwdTracker),
+          jail,
+        )
+        : persistFileContent(
+          resolveFilesystemInput(input, cwdTracker),
+          opts.execTools,
+          sandbox,
+        );
     case "list_directory":
       return enumerateDirectoryContents(
         resolveFilesystemInput(input, cwdTracker),
@@ -276,10 +291,15 @@ export function dispatchFilesystemTool(
     case "glob_files":
       return globWorkspaceFiles(input, sandbox, context?.classifyWorkspaceRead);
     case "edit_file":
-      return modifyFileContent(
-        resolveFilesystemInput(input, cwdTracker),
-        sandbox,
-      );
+      return jail
+        ? modifyFileContentJailed(
+          resolveFilesystemInput(input, cwdTracker),
+          jail,
+        )
+        : modifyFileContent(
+          resolveFilesystemInput(input, cwdTracker),
+          sandbox,
+        );
     case "log_read":
       return executeLogRead(name, input).then((r) =>
         r ?? "No log files found or logs are empty."

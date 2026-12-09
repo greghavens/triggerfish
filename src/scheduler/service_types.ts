@@ -53,6 +53,14 @@ export interface OrchestratorCreateOptions {
     readonly message?: string;
     readonly taint: ClassificationLevel;
     readonly bumpersEnabled?: boolean;
+    /** Memory-only containment: no session log or file write reaches disk. */
+    readonly jailed?: boolean;
+    /** RAM store for write_file/edit_file content of a jailed chat. */
+    readonly jail?: import("../exec/memory_jail.ts").MemoryJail;
+    /** RAM-backed session log of a jailed chat (never persisted). */
+    readonly jailMessages?: import("../core/conversation/mod.ts").MessageStore;
+    /** RAM-backed storage for a jailed chat's memory tool (no disk). */
+    readonly jailedStorage?: import("../core/storage/provider.ts").StorageProvider;
     readonly providerRegistry:
       import("../core/types/llm.ts").LlmProviderRegistry;
     readonly onEvent: NonNullable<

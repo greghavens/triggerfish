@@ -20,6 +20,12 @@ export interface ChatSummary {
   deleted?: boolean;
 }
 
+export interface JailEntry {
+  path: string;
+  bytes: number;
+  modified: number;
+}
+
 interface Thread {
   sentinel: boolean;
   sentinelMessages: ChatMessage[];
@@ -35,6 +41,8 @@ interface Thread {
   provider: string;
   model: string;
   taint: ClassificationLevel;
+  jailed: boolean;
+  jailEntries: JailEntry[];
 }
 
 function savedTabs(): { tabs: string[]; selected?: string } {
@@ -102,7 +110,7 @@ function request(action: string, chatId?: string, fields: Record<string, unknown
 function thread(id: string): Thread {
   if (!threads[id]) threads[id] = {
     sentinel: false, sentinelMessages: [], messages: [], tools: [], partial: "", running: false, pending: false, queue: [], waitingForModel: false, loaded: false,
-    provider: "", model: "", taint: "PUBLIC",
+    provider: "", model: "", taint: "PUBLIC", jailed: false, jailEntries: [],
   };
   return threads[id];
 }
@@ -186,8 +194,16 @@ export function sendThreadMessage(id: string, content: MessageContent, selectedO
   } else request("message", id, { content,selectedOutput });
 }
 
-export function changeThreadContext(id: string, action: "clear" | "compact" | "bumpers") {
+export function changeThreadContext(id: string, action: "clear" | "compact" | "bumpers" | "jail") {
   request(action, id);
+}
+
+/** Ask the gateway for the jailed chat's RAM entries. */
+export function requestJailEntries(id: string) { request("jail_list", id); }
+
+/** Save As: flush one jailed entry to a user-chosen disk path. */
+export function saveJailEntry(id: string, path: string, diskPath: string) {
+  request("jail_save", id, { path, diskPath });
 }
 
 export function stopThread(id: string) { request("cancel", id); }
@@ -337,6 +353,8 @@ onTopic("chats", (message) => {
       chat.loaded = true;
       chat.running = message.running === true;
       chat.partial = typeof message.preview === "string" ? message.preview : "";
+      chat.jailed = message.jailed === true;
+      if (chat.jailed) requestJailEntries(id);
       applyModel(chat, message);
       break;
     case "started":
@@ -377,8 +395,20 @@ onTopic("chats", (message) => {
       chat.tools = [];
       applyModel(chat, message);
       chat.waitingForModel = false;
+      if (chat.jailed) requestJailEntries(id);
       const next = chat.queue.shift();
       if (next !== undefined) sendThreadMessage(id, next.content, next.selectedOutput);
+      break;
+    }
+    case "jail_entries":
+      chat.jailed = message.jailed === true;
+      chat.jailEntries = Array.isArray(message.entries)
+        ? message.entries as JailEntry[]
+        : [];
+      break;
+    case "jail_saved": {
+      chat.jailEntries = chat.jailEntries.filter(entry => entry.path !== message.path);
+      chat.messages.push({ id: `thread-${++nextMessageId}`, role: "assistant", text: `Saved \`${String(message.path)}\` to \`${String(message.diskPath)}\`.`, timestamp: Date.now() });
       break;
     }
     case "cleared":
@@ -391,6 +421,11 @@ onTopic("chats", (message) => {
       applyModel(chat, message);
       break;
     case "notice":
+      if (typeof message.jailed === "boolean") {
+        chat.jailed = message.jailed;
+        chat.jailEntries = message.jailed ? chat.jailEntries : [];
+        if (chat.jailed) requestJailEntries(id);
+      }
       chat.messages.push({ id: `thread-${++nextMessageId}`, role: "assistant", text: String(message.message), timestamp: Date.now() });
       break;
     case "model":

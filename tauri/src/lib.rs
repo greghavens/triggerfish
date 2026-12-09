@@ -4,6 +4,7 @@ mod file_drop;
 mod health;
 #[cfg(target_os = "linux")]
 mod image_paste;
+mod jail_save;
 mod notifications;
 mod session_key;
 mod tray;
@@ -51,6 +52,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             notifications::show_native_notification,
             file_drop::pick_chat_files,
+            jail_save::pick_save_location,
             #[cfg(target_os = "linux")]
             chat_clipboard::copy_chat_response,
         ])

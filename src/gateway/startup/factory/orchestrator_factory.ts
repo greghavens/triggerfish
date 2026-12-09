@@ -341,14 +341,20 @@ export function createOrchestratorFactory(
 
       // An isolated delivery has its own durable turn journal and scratch space.
       // Do not copy its messages into the member's shared session history.
-      const factoryMessageStore =
-        storage && !teamObservation && !teamChecklistRunId
-          ? createMessageStore(storage)
-          : undefined;
-      const factoryLineageStore =
-        storage && !teamObservation && !teamChecklistRunId
-          ? createLineageStore(storage)
-          : undefined;
+      // A jailed chat keeps its session log in RAM only: the chat service
+      // hands over a memory-backed store and nothing reaches disk. Lineage
+      // tracking is disk state, so it is omitted for jailed chats.
+      const jailed = ownerChat?.jailed === true;
+      const factoryMessageStore = jailed
+        ? ownerChat?.jailMessages
+        : storage && !teamObservation && !teamChecklistRunId
+        ? createMessageStore(storage)
+        : undefined;
+      const factoryLineageStore = jailed
+        ? undefined
+        : storage && !teamObservation && !teamChecklistRunId
+        ? createLineageStore(storage)
+        : undefined;
 
       const localObservation = observationGrant &&
         sentinelLocalObservationKind(observationGrant.observation_id);
@@ -405,6 +411,9 @@ export function createOrchestratorFactory(
         skillContextTracker,
         getSessionTaint: () => session.taint,
         restrictCommandPaths: ownerChat?.bumpersEnabled,
+        jailed,
+        jail: ownerChat?.jail,
+        jailedStorage: ownerChat?.jailedStorage,
         memoryAgentId: isTrigger ? OWNER_MEMORY_AGENT_ID : undefined,
         lineageStore: factoryLineageStore,
         activeTodosOnly: ownerChat !== undefined,

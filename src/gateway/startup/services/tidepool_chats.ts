@@ -32,6 +32,12 @@ import { acceptWorkerReport, createChatWorkers, workerReport, type ChatWorker } 
 import { namedChatCanvas } from "./tidepool_chat_canvas.ts";
 import { branchConversation, branchTitle } from "../../../core/conversation/branch.ts";
 import type { MessageStore } from "../../../core/conversation/mod.ts";
+import { createMessageStore } from "../../../core/conversation/mod.ts";
+import { createMemoryStorage } from "../../../core/storage/memory.ts";
+import {
+  createMemoryJail,
+  type MemoryJail,
+} from "../../../exec/memory_jail.ts";
 import {
   namedConversations,
   type NamedRecord,
@@ -120,6 +126,56 @@ export function registerTidepoolChats(options: {
   const bumpersEnabled = async (id: string) =>
     (await options.storage.get(bumpersKey(id))) !== "false";
 
+  // ── Memory jail (per chat, user-toggled, RAM-only) ─────────────────
+  //
+  // A jailed chat keeps everything it creates in RAM: session logs go to a
+  // memory-backed store, tool file writes go to the memory jail, and
+  // run_command writes are contained by a mount namespace (see exec/
+  // command.ts). The only route to disk is a user-initiated Save As, which
+  // calls jail.saveTo() with a path the user picked in the native selector.
+  // The model has no tool or flag that writes through to disk or lifts the
+  // jail. Entries live for the gateway process only and are gone after a
+  // restart — that is the point.
+  const jailKey = (id: string) => "tidepool:jail:" + id;
+  const jailed = async (id: string) =>
+    (await options.storage.get(jailKey(id))) === "true";
+  const jails = new Map<string, MemoryJail>();
+  const jailScopes = new Map<
+    string,
+    { storage: StorageProvider; messages: MessageStore }
+  >();
+  function jailFor(id: string): MemoryJail {
+    let jail = jails.get(id);
+    if (!jail) {
+      jail = createMemoryJail();
+      jails.set(id, jail);
+    }
+    return jail;
+  }
+  function jailScopeFor(
+    id: string,
+  ): { storage: StorageProvider; messages: MessageStore } {
+    let scope = jailScopes.get(id);
+    if (!scope) {
+      const storage = createMemoryStorage();
+      scope = { storage, messages: createMessageStore(storage) };
+      jailScopes.set(id, scope);
+    }
+    return scope;
+  }
+  function dropJail(id: string) {
+    jails.delete(id);
+    jailScopes.delete(id);
+  }
+
+  /**
+   * Transcript store for a chat: the RAM store for jailed chats, the disk
+   * store otherwise. Every read or write of a chat's conversation records
+   * goes through here so a jailed chat never touches disk.
+   */
+  const transcriptFor = async (id: string): Promise<MessageStore> =>
+    await jailed(id) ? jailScopeFor(id).messages : messages;
+
   function send(socket: WebSocket, message: object) {
     trySendSocketPayload(
       socket,
@@ -202,7 +258,12 @@ export function registerTidepoolChats(options: {
 
   async function history(record: NamedRecord) {
     const context = await readNamedConversationContext(options.storage, record.id);
-    const saved = await messages.loadActive(context.sessionId);
+    // A jailed chat's transcript lives only in its RAM store; nothing on
+    // disk is read or written for it.
+    const store = await jailed(record.id)
+      ? jailScopeFor(record.id).messages
+      : messages;
+    const saved = await store.loadActive(context.sessionId);
     const taint = saved.reduce(
       (level, entry) => maxClassification(level, entry.classification),
       context.taint,
@@ -337,6 +398,9 @@ export function registerTidepoolChats(options: {
           if (!(error instanceof Deno.errors.NotFound)) throw error;
         }
       }
+      // A deleted chat leaves no RAM content behind either.
+      dropJail(id);
+      await options.storage.delete(jailKey(id));
       await options.storage.delete(key);
     }).catch((error) => {
       chatLog.error("Deleted chat workspace cleanup will retry on startup", { id, error });
@@ -369,6 +433,8 @@ export function registerTidepoolChats(options: {
     let persistTaint: (() => Promise<void>) | undefined;
     try {
       const { entries, lastRecord, taint: previous, floorKey, contextId } = await history(record);
+      // A jailed chat reads and writes its transcript through its RAM store.
+      const transcript = await transcriptFor(id);
       let savedUserMessageId = "savedUserMessageId" in input ? input.savedUserMessageId : undefined;
       let content: MessageContent;
       let taint = previous;
@@ -376,7 +442,7 @@ export function registerTidepoolChats(options: {
         const job = input.worker;
         if (contextId !== job.contextId || !current()) return;
         taint = maxClassification(taint, job.classification);
-        savedUserMessageId = await acceptWorkerReport(messages, namedConversationSessionId(contextId), job, taint);
+        savedUserMessageId = await acceptWorkerReport(transcript, namedConversationSessionId(contextId), job, taint);
         if (!savedUserMessageId) return;
         content = workerReport(job);
       } else if ("savedUserMessageId" in input) {
@@ -406,11 +472,17 @@ export function registerTidepoolChats(options: {
           message: text,
           taint,
           bumpersEnabled: await bumpersEnabled(id),
+          ...(await jailed(id) && {
+            jailed: true,
+            jail: jailFor(id),
+            jailMessages: jailScopeFor(id).messages,
+            jailedStorage: jailScopeFor(id).storage,
+          }),
           providerRegistry: offered,
           readProfile,
           isCurrent: current,
           async controlWorker(args) {
-            const history = await messages.loadSession(runtime.session.id);
+            const history = await transcript.loadSession(runtime.session.id);
             const anchor = history.findLast(row => row.role === "user" && !row.workerResultId);
             if (!anchor || !current()) return "Error: Parent message unavailable.";
             return workers.control({ chatId: id, contextId, anchor: anchor.message_id, classification: runtime.getSessionTaint(), profile: record.agentProfile }, args, current, new Set(history.map(row => row.message_id)));
@@ -569,7 +641,7 @@ export function registerTidepoolChats(options: {
           feedback = await options.ownerChat?.loadChatFeedbackRef?.(messageId);
         } else if (isValidSessionId(id) && subscriptions.has(id) && records.read(id)?.deleted === false) {
           const context = await readNamedConversationContext(options.storage, id);
-          const cloudRef = await loadChatFeedbackRef(messages, context.sessionId, messageId);
+          const cloudRef = await loadChatFeedbackRef(await transcriptFor(id), context.sessionId, messageId);
           const active = await readNamedConversationContext(options.storage, id);
           if (records.read(id)?.deleted === false && active.sessionId === context.sessionId) feedback = cloudRef;
         }
@@ -591,7 +663,7 @@ export function registerTidepoolChats(options: {
           source = await options.ownerChat?.loadChatPreviewSource?.(messageId, index);
         } else if (isValidSessionId(id) && subscriptions.has(id) && records.read(id)?.deleted === false) {
           const context = await readNamedConversationContext(options.storage, id);
-          const image = await loadChatPreviewSource(messages, context.sessionId, messageId, index);
+          const image = await loadChatPreviewSource(await transcriptFor(id), context.sessionId, messageId, index);
           const active = await readNamedConversationContext(options.storage, id);
           if (records.read(id)?.deleted === false && active.sessionId === context.sessionId) source = image;
         }
@@ -625,8 +697,9 @@ export function registerTidepoolChats(options: {
             const context = await history(record);
             // This is still the same session, including its accumulated data access.
             await options.storage.set(context.floorKey, context.taint);
-            const entries = await editChatHistory(messages, context.sessionId, edit, () => current() && !reservation.signal.aborted);
-            workers.stopContext(context.contextId, new Set((await messages.loadSession(context.sessionId)).map(row => row.message_id)));
+            const store = await transcriptFor(id);
+            const entries = await editChatHistory(store, context.sessionId, edit, () => current() && !reservation.signal.aborted);
+            workers.stopContext(context.contextId, new Set((await store.loadSession(context.sessionId)).map(row => row.message_id)));
             titles.get(id)?.abort();
             publish(id, { type: "history_edited", messages: entries });
           } finally {
@@ -647,12 +720,15 @@ export function registerTidepoolChats(options: {
           return latest && !latest.archived && !latest.deleted && latest.version === source?.version;
         };
         if (!available()) throw Error("Open the source chat before branching.");
+        // A jailed source's transcript lives in RAM; the branch destination is
+        // a fresh, unjailed chat, so staging the prefix there is a user choice.
+        const sourceMessages = await transcriptFor(id);
         const readSourceContext = async () => id === "owner" ? options.ownerChat?.ownerContextId?.()
           : (await readNamedConversationContext(options.storage, id)).contextId;
         const sourceContext = await readSourceContext();
         if (!sourceContext) throw Error("Source chat unavailable.");
         const session = id === "owner" ? sourceContext : namedConversationSessionId(sourceContext);
-        const prefix = await messages.loadActive(session);
+        const prefix = await sourceMessages.loadActive(session);
         const branchId = crypto.randomUUID();
         const canvasKey = (id === "owner" ? "tidepool:owner-canvas:" : "tidepool:canvas:") + sourceContext;
         const workspaces = join(baseDir, "workspaces");
@@ -660,7 +736,7 @@ export function registerTidepoolChats(options: {
         let stagedFiles = false;
         const record = await branchConversation(options.storage, prefix, messageId,
           namedConversationSessionId(branchId), "tidepool:context-floor:" + branchId, async () => {
-            if (!(await messages.loadActive(session)).some(row => row.message_id === messageId) || await readSourceContext() !== sourceContext || !available()) throw Error("The source chat changed. Try again.");
+            if (!(await sourceMessages.loadActive(session)).some(row => row.message_id === messageId) || await readSourceContext() !== sourceContext || !available()) throw Error("The source chat changed. Try again.");
             const created = records.apply(crypto.randomUUID(), [{
               id: branchId, expectedVersion: 0, name: "Branched chat",
               ...(source?.agentProfile && { agentProfile: source.agentProfile }),
@@ -672,7 +748,7 @@ export function registerTidepoolChats(options: {
               parentChatId: id,
               title: branchTitle(boundary),
             }));
-            const rows = await messages.loadActive(session, { excludeCompacted: false, resumeWindowDays: Infinity });
+            const rows = await sourceMessages.loadActive(session, { excludeCompacted: false, resumeWindowDays: Infinity });
             const saved = id === "owner" && host.ownerCanvasSnapshot ? host.ownerCanvasSnapshot(session) : await options.storage.get(canvasKey);
             const canvas = branchCanvas(saved, rows, boundary);
             const sourceRoot = join(workspaces, id === "owner" ? OWNER_MEMORY_AGENT_ID : "owner-chat-" + sourceContext);
@@ -836,6 +912,7 @@ export function registerTidepoolChats(options: {
           canvas,
           running: !!turn,
           preview: turn?.preview ?? "",
+          jailed: await jailed(id),
           ...modelStatus(record, taint),
         });
       } else if (action === "delete_output") {
@@ -858,7 +935,32 @@ export function registerTidepoolChats(options: {
           throw new Error("Open the command from the Tidepool composer.");
         }
         await run(record, { content }, typeof request.selectedOutput === "string" ? request.selectedOutput : undefined);
-      } else if (action === "clear" || action === "compact" || action === "bumpers") {
+      } else if (action === "jail_list") {
+        if (!subscriptions.has(id)) throw new Error("Open the chat first.");
+        const jail = jails.get(id);
+        respond({
+          type: "jail_entries",
+          chatId: id,
+          jailed: await jailed(id),
+          entries: jail ? jail.list() : [],
+        });
+      } else if (action === "jail_save") {
+        if (!subscriptions.has(id)) throw new Error("Open the chat first.");
+        const jail = jails.get(id);
+        const path = typeof request.path === "string" ? request.path : "";
+        const diskPath = typeof request.diskPath === "string"
+          ? request.diskPath
+          : "";
+        if (!jail || !path || !diskPath.startsWith("/")) {
+          throw new Error("Choose a jailed entry and a save location.");
+        }
+        const result = await jail.saveTo(path, diskPath);
+        if (!result.ok) throw new Error(result.error);
+        respond({ type: "jail_saved", chatId: id, path, diskPath });
+      } else if (
+        action === "clear" || action === "compact" || action === "bumpers" ||
+        action === "jail"
+      ) {
         if (!subscriptions.has(id)) throw new Error("Open the chat first.");
         const reservation = startNamedConversationTurn(baseDir, id);
         if (!reservation) {
@@ -879,6 +981,18 @@ export function registerTidepoolChats(options: {
               type: "notice",
               chatId: id,
               message: enabled ? "Bumpers **enabled** for this chat." : "Bumpers **disabled** for this chat.",
+            });
+          } else if (action === "jail") {
+            const enabled = !await jailed(id);
+            if (!current() || reservation.signal.aborted) return;
+            await options.storage.set(jailKey(id), String(enabled));
+            respond({
+              type: "notice",
+              chatId: id,
+              jailed: enabled,
+              message: enabled
+                ? "Jail **enabled** for this chat. Created content stays in memory; only Save As writes to disk."
+                : "Jail **disabled** for this chat. Created content can reach disk again.",
             });
           } else if (action === "clear") {
             titles.get(id)?.abort();
@@ -907,7 +1021,7 @@ export function registerTidepoolChats(options: {
               },
               session,
               taint,
-              messages,
+              await transcriptFor(id),
               { signal: reservation.signal },
             );
             respond({

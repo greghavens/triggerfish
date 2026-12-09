@@ -90,4 +90,10 @@ export interface ToolExecutorOptions {
    * restrictions are enforced per the active skill's networkDomains declaration.
    */
   readonly skillContextTracker?: SkillContextTracker;
+  /**
+   * Memory-only jail for a jailed chat. When provided, write_file/edit_file
+   * content is held in RAM instead of disk, read_file prefers jail content,
+   * and only a user-initiated Save As can flush an entry to disk.
+   */
+  readonly jail?: import("../../../exec/memory_jail.ts").MemoryJail;
 }

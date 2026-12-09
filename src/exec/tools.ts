@@ -55,6 +55,12 @@ export interface ExecToolsOptions {
   readonly cwdOverride?: string | (() => string);
   /** Keep the command cwd and recognized operands inside the active workspace. */
   readonly restrictCommandPaths?: boolean;
+  /**
+   * Memory-only jail: commands run inside a mount namespace whose
+   * filesystem writes are volatile (tmpfs workspace + read-only root),
+   * so nothing a command creates can reach disk.
+   */
+  readonly jailed?: boolean;
 }
 
 /** Execution tools bound to a workspace. */

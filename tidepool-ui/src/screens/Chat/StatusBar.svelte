@@ -13,6 +13,7 @@
   import ChatCommandForm from "./ChatCommandForm.svelte";
   import { openChat, OWNER_CHAT, getThread, selectThreadModel } from "../../lib/stores/chats.svelte.js";
   import { submitChatInput } from "../../lib/chat_submit.js";
+  import Icon from "../../lib/components/Icon.svelte";
   let { chatId }: { chatId?: string } = $props();
   const thread = $derived(chatId ? getThread(chatId) : undefined);
   const action = $derived(getChatAction());
@@ -143,6 +144,12 @@
     {/if}
   </div>
   <div class="status-right">
+    {#if thread?.jailed}
+      <span class="jail-status" title="Jailed chat: created content stays in memory; only Save As writes to disk.">
+        <Icon name="lock" size={12} />
+        Jail
+      </span>
+    {/if}
     {#if getMcpConfigured() > 0}
       <span class="mcp-status">
         <StatusDot color={mcpColor} size={6} />
@@ -188,7 +195,7 @@
           ["/btw", "Side question"], ["/goal", "Goal status"], ["/cron", "Schedule a workflow"],
           ["/approvals", "Approval inbox"], ["/skill", "Skill tools"], ["/conversation", "Open a conversation"],
           ["/recover", "Recover an execution"], ["/recover-team", "Recover a team"], ["/recover-subagent", "Recover a subagent"],
-          ["/compact", "Compact context"], ["/bumpers", "Toggle bumpers"], ["/clear", "Clear context"],
+          ["/compact", "Compact context"], ["/bumpers", "Toggle bumpers"], ["/jail", "Toggle memory jail"], ["/clear", "Clear context"],
         ] as [command, label]}
           <button type="button" onclick={() => { showChatAction(); submitChatInput(command, chatId); }}>
             <code>{command}</code> {label}
@@ -299,5 +306,14 @@
     gap: var(--space-1);
     color: var(--fg2);
     font-size: var(--text-meta);
+  }
+
+  .jail-status {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    color: var(--fg2);
+    font-size: var(--text-meta);
+    white-space: nowrap;
   }
 </style>

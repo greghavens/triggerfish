@@ -192,12 +192,18 @@ export function assembleSchedulerToolExecutor(opts: {
   /** Override memory namespace (e.g. triggers share the owner namespace). */
   readonly memoryAgentId?: string;
   readonly lineageStore?: LineageStore;
+  /** Memory-only jail: commands get mount-ns filesystem containment. */
+  readonly jailed?: boolean;
+  /** RAM store for write_file/edit_file content of a jailed chat. */
+  readonly jail?: import("../../../exec/memory_jail.ts").MemoryJail;
+  /** RAM-backed storage for a jailed chat's memory tool (no disk). */
+  readonly jailedStorage?: StorageProvider;
 }) {
   const { infra, session, workspace, agentId, storage } = opts;
 
-  const memoryExecutor = storage
+  const memoryExecutor = opts.jailedStorage ?? storage
     ? buildSchedulerMemoryExecutor({
-      storage,
+      storage: opts.jailedStorage ?? storage!,
       agentId: opts.memoryAgentId ?? agentId,
       sessionTaint: session.taint,
       sourceSessionId: session.id,
@@ -245,8 +251,10 @@ export function assembleSchedulerToolExecutor(opts: {
       cwdOverride: () =>
         resolveWorkspacePathForTaint(getTaint(), workspacePaths),
       restrictCommandPaths: opts.restrictCommandPaths,
+      jailed: opts.jailed,
     }),
     filesystemSandbox,
+    jail: opts.jail,
     cronManager: opts.cronManager,
     triggerManageExecutor: opts.triggerManageExecutor,
     // Scope lists to the trusted session identity retained in run traces.

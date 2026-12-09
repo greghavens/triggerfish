@@ -77,6 +77,12 @@ export function submitChatInput(input: string, chatId?: string, pasted=false,cli
     return true;
   }
 
+  if (text === "/jail" && chatId) {
+    if (!getThread(chatId)?.loaded) return false;
+    changeThreadContext(chatId, "jail");
+    return true;
+  }
+
   const model = /^\/models?\s+(\S+)$/.exec(text);
   if (chatId && model) {
     selectThreadModel(chatId, model[1]);
