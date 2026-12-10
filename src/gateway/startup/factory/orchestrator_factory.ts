@@ -114,6 +114,7 @@ import {
   symlinkSpineToWorkspace,
 } from "./orchestrator_factory_infra.ts";
 import { isValidSessionId } from "../tools/tool_infra_session.ts";
+import { subscribeConfig } from "../services/config_bus.ts";
 import {
   delegatedGoalReportTool,
 } from "./delegated_goal_completion.ts";
@@ -163,6 +164,14 @@ export function createOrchestratorFactory(
     : () => configuredScheduledGoals;
   const skillState = { discovered: false, prompt: "" };
   let cachedAvailability: ServiceAvailability | undefined = serviceAvailability;
+  // Detected availability follows the config: every accepted file drops the
+  // cache so the next orchestrator re-detects the enabled services.
+  if (!serviceAvailability) {
+    subscribeConfig(config, {
+      name: "orchestrator.service_availability",
+      apply: () => void (cachedAvailability = undefined),
+    });
+  }
 
   return {
     registry: infra.registry,

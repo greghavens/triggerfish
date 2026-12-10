@@ -335,8 +335,9 @@ export function buildMainChatSession(
       confirm: (request) =>
         (currentManagementConfirmation() ??
           toolInfra.state.activeConfirmPrompt)(request),
-      webContainmentConfigured:
-        bootstrap.config.web?.domains?.sentinel_containment === true,
+      get webContainmentConfigured() {
+        return bootstrap.config.web?.domains?.sentinel_containment === true;
+      },
       pluginRegistry: toolInfra.pluginRegistry,
       get liveModelRoutes() {
         return liveRouteAllowlist() ? liveRouteSettings : undefined;
@@ -819,7 +820,8 @@ export async function startServicesAndChannels(
       ),
   );
   const snapshotPath = sentinelSnapshotPath(bootstrap.baseDir);
-  const webContainmentConfigured =
+  // web.domains.sentinel_containment is live: read it at each use.
+  const webContainmentConfigured = () =>
     bootstrap.config.web?.domains?.sentinel_containment === true;
   type AssessmentState = NonNullable<ReturnType<typeof readSentinelAssessment>>;
   // A worker binds the routing, settings and evidence readers current when
@@ -984,7 +986,7 @@ export async function startServicesAndChannels(
         outputLanguage: settings.output_language,
         readOutputLanguage: () =>
           readSentinelModelSettings(casePath)?.outputLanguage,
-        webContainmentConfigured,
+        webContainmentConfigured: webContainmentConfigured(),
       });
     }, sentinel.modelAccess);
   const reserveModelWorker = createSentinelWorkerPool(sentinel.workerLimit);
@@ -1006,19 +1008,20 @@ export async function startServicesAndChannels(
     reserveModelWorker.cancelWait(snapshotPath);
     modelPlanner.stop();
   };
-  const notifyIncidentIncrease = (caseId: string) => async (revision: number) => {
-    let outcome: "delivered" | "queued" | undefined;
-    await coreInfra.notificationService.deliver({
-      userId: "owner" as UserId,
-      classification: "INTERNAL",
-      priority: "normal",
-      sentinelReceipt: { caseId, revision },
-      onImmediateOutcome: (state) => outcome = state,
-      message:
-        "Sentinel detected an increase in incident candidates. Review the assessment in Tidepool.",
-    });
-    return outcome;
-  };
+  const notifyIncidentIncrease =
+    (caseId: string) => async (revision: number) => {
+      let outcome: "delivered" | "queued" | undefined;
+      await coreInfra.notificationService.deliver({
+        userId: "owner" as UserId,
+        classification: "INTERNAL",
+        priority: "normal",
+        sentinelReceipt: { caseId, revision },
+        onImmediateOutcome: (state) => outcome = state,
+        message:
+          "Sentinel detected an increase in incident candidates. Review the assessment in Tidepool.",
+      });
+      return outcome;
+    };
   const deliverManagedIncidentIncrease = createSentinelIncidentDelivery(
     bootstrap.baseDir,
     configuredNotificationChannels(bootstrap, coreInfra, toolInfra),
@@ -1034,9 +1037,13 @@ export async function startServicesAndChannels(
   const notifyMainIncidentIncrease = notifyIncidentIncrease("main");
   const sentinelAssessment = startSentinelAssessmentCoordinator({
     snapshotPath,
-    webContainmentConfigured,
+    get webContainmentConfigured() {
+      return webContainmentConfigured();
+    },
     get notifyIncidentIncrease() {
-      return sentinel.notifyIncidents() ? notifyMainIncidentIncrease : undefined;
+      return sentinel.notifyIncidents()
+        ? notifyMainIncidentIncrease
+        : undefined;
     },
     get notifyManagedIncidentIncrease() {
       return sentinel.notifyIncidents()
@@ -1087,7 +1094,9 @@ export async function startServicesAndChannels(
       const notifyCaseIncidentIncrease = notifyIncidentIncrease(caseId);
       const coordinator = startSentinelAssessmentCoordinator({
         snapshotPath: casePath,
-        webContainmentConfigured,
+        get webContainmentConfigured() {
+          return webContainmentConfigured();
+        },
         get notifyIncidentIncrease() {
           return sentinel.notifyIncidents()
             ? notifyCaseIncidentIncrease

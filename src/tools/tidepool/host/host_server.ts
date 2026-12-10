@@ -86,7 +86,9 @@ function wireMessageListener(
         },
         resolveCase: chatSession.resolveSentinelChatCase,
         clearContext: chatSession.clearForSentinelMode,
-        webContainmentConfigured: chatSession.sentinelWebContainmentConfigured,
+        get webContainmentConfigured() {
+          return chatSession.sentinelWebContainmentConfigured;
+        },
         readOutputLanguage: chatSession.readSentinelOutputLanguage,
       },
     )

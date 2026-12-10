@@ -1052,7 +1052,9 @@ export function registerTidepoolChats(options: {
               },
               resolveCase: chat?.resolveSentinelChatCase,
               readOutputLanguage: chat?.readSentinelOutputLanguage,
-              webContainmentConfigured: chat?.sentinelWebContainmentConfigured,
+              get webContainmentConfigured() {
+                return chat?.sentinelWebContainmentConfigured;
+              },
             }),
           };
           sessions.set(id, mode);

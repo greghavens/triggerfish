@@ -40,6 +40,26 @@ export interface DelegatedGoalDeps {
   readonly baseDir: string;
   readonly storage?: StorageProvider;
   readonly keychain: SecretStore;
+  /**
+   * The live `models` section. The observation grant compares team members
+   * against the current primary model, which is not one of this section's
+   * keys; without it the snapshot's `models` is used.
+   */
+  readonly readModels?: () => TriggerFishConfig["models"];
+}
+
+/** The grant's view of a snapshot, with `models` read live when possible. */
+function withLiveModels(
+  config: TriggerFishConfig,
+  readModels?: () => TriggerFishConfig["models"],
+): Pick<TriggerFishConfig, "sentinel" | "models" | "agent_recovery"> {
+  return {
+    sentinel: config.sentinel,
+    agent_recovery: config.agent_recovery,
+    get models() {
+      return readModels?.() ?? config.models;
+    },
+  };
 }
 
 /** Build the controller for one snapshot; throws on invalid goals. */
@@ -54,7 +74,7 @@ export function buildDelegatedGoals(
     storage ? createMessageStore(storage) : undefined,
     config.delegated_goal_completion?.length
       ? buildManagedDelegatedObservationGrant(
-        config,
+        withLiveModels(config, deps.readModels),
         baseDir,
         storage,
         buildExecutionTracePayloadAuthorizer(config, keychain),
@@ -74,7 +94,11 @@ export function createLiveDelegatedGoals(
     name: "delegated_goal_completion",
     keys: DELEGATED_GOAL_KEYS,
     initial: config,
-    build: (next) => buildDelegatedGoals(next, deps),
+    build: (next) =>
+      buildDelegatedGoals(next, {
+        readModels: () => config.models,
+        ...deps,
+      }),
     log,
   });
 }

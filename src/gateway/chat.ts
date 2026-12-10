@@ -2454,7 +2454,10 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
     }),
     sentinelSnapshotPath: snapshotPath,
     resolveSentinelChatCase: config.resolveSentinelChatCase,
-    sentinelWebContainmentConfigured: config.sentinelWebContainmentConfigured,
+    // A getter: web.domains.sentinel_containment is live.
+    get sentinelWebContainmentConfigured() {
+      return config.sentinelWebContainmentConfigured;
+    },
     readSentinelOutputLanguage(path) {
       try {
         return readSentinelModelSettings(path)?.outputLanguage ??

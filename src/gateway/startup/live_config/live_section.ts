@@ -15,10 +15,7 @@ import { isDeepStrictEqual } from "node:util";
 import { enforceConfig } from "../../../core/config.ts";
 import type { TriggerFishConfig } from "../../../core/config_types.ts";
 import type { Logger } from "../../../core/logger/mod.ts";
-import type {
-  ConfigListener,
-  ConfigStager,
-} from "../services/config_bus.ts";
+import type { ConfigListener, ConfigStager } from "../services/config_bus.ts";
 
 /** Top-level key of the gateway configuration. */
 export type ConfigKey = keyof TriggerFishConfig & string;

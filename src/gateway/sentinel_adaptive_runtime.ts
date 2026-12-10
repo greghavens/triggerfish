@@ -6291,9 +6291,12 @@ export function createSentinelModelPlanner(
   ) => import("./sentinel_agent.ts").SentinelAgent,
   reserve?: () => (() => void) | undefined,
   now: () => number = Date.now,
-  webContainmentConfigured?: boolean,
+  webContainment?: boolean | (() => boolean),
   defaultHeartbeatSeconds?: number | (() => number | undefined),
 ) {
+  // web.domains.sentinel_containment is live: read it at each use.
+  const webContainmentConfigured = () =>
+    typeof webContainment === "function" ? webContainment() : webContainment;
   const superseded = Symbol("Sentinel plan superseded");
   let permitPlannerWake = true;
   const planningGate = createEvidencePlanningGate(
@@ -8603,7 +8606,7 @@ export function createSentinelModelPlanner(
             snapshotPath,
             goal.scope,
             [],
-            webContainmentConfigured,
+            webContainmentConfigured(),
             protectedProofs,
           ).assessmentCompleted
         ) abortWorkers();
@@ -8659,7 +8662,10 @@ export function createSentinelModelPlanner(
         goalCompletion.status === "completed"
       ) {
         if (
-          reconcileSentinelAutomaticGoal(snapshotPath, webContainmentConfigured)
+          reconcileSentinelAutomaticGoal(
+            snapshotPath,
+            webContainmentConfigured(),
+          )
         ) {
           abortWorkers();
           return;
@@ -11276,7 +11282,7 @@ export function createSentinelModelPlanner(
             snapshotPath,
             goalCompletion.scope,
             goalReport,
-            webContainmentConfigured,
+            webContainmentConfigured(),
             protectedProofs,
           );
           updatedPlan ||= progress.assessmentCompleted ||
