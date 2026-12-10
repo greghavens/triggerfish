@@ -14,6 +14,7 @@ import {
   buildOAuthSuccessHtml,
   buildOAuthSuccessResponse,
   buildPlainTextResponse,
+  clearTimeoutOnCodeSettled,
   createOAuthCodeDeferred,
 } from "./oauth_callback.ts";
 
@@ -119,7 +120,7 @@ export function createXOAuthCallbackServer(
   const timeout = setTimeout(() => {
     rejectCode(new Error("X OAuth callback timed out after 5 minutes"));
   }, 5 * 60 * 1000);
-  codePromise.finally(() => clearTimeout(timeout));
+  clearTimeoutOnCodeSettled(codePromise, timeout);
 
   return { server, codePromise, timeoutHandle: timeout };
 }

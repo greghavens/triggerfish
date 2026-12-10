@@ -18,6 +18,7 @@ import {
   buildOAuthSuccessHtml,
   buildOAuthSuccessResponse,
   buildPlainTextResponse,
+  clearTimeoutOnCodeSettled,
   createOAuthCodeDeferred,
 } from "./oauth_callback.ts";
 
@@ -130,7 +131,7 @@ export function createOAuthCallbackServer(): {
   const timeout = setTimeout(() => {
     rejectCode(new Error("OAuth callback timed out after 5 minutes"));
   }, 5 * 60 * 1000);
-  codePromise.finally(() => clearTimeout(timeout));
+  clearTimeoutOnCodeSettled(codePromise, timeout);
 
   return {
     server,
@@ -176,6 +177,28 @@ async function awaitOAuthCode(
       throw new Error("OAuth callback server stopped unexpectedly");
     }),
   ]);
+}
+
+/**
+ * Wait for the OAuth callback code; on a rejected callback (CSRF state
+ * mismatch, Google error, timeout, server stop) log it, tell the user, and
+ * return null so the connect flow reports failure instead of crashing.
+ */
+async function receiveOAuthCodeOrReport(
+  codePromise: Promise<string>,
+  server: Deno.HttpServer,
+): Promise<string | null> {
+  try {
+    return await awaitOAuthCode(codePromise, server);
+  } catch (err: unknown) {
+    log.error("Google OAuth callback failed", {
+      operation: "connectGoogle",
+      err,
+    });
+    const message = err instanceof Error ? err.message : String(err);
+    console.log(`\nGoogle connection failed: ${message}`);
+    return null;
+  }
 }
 
 /** Try to load stored OAuth client credentials from an existing token set. */
@@ -239,7 +262,8 @@ export async function initiateGoogleOAuth(
     console.log(`  ${consentUrl}\n`);
     console.log("Waiting for authorization...\n");
 
-    const code = await awaitOAuthCode(codePromise, server);
+    const code = await receiveOAuthCodeOrReport(codePromise, server);
+    if (code === null) return false;
     console.log("Authorization received. Exchanging code for tokens...");
     const result = await authManager.exchangeCode(code, config, codeVerifier);
 

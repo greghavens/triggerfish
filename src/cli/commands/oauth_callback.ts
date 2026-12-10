@@ -49,3 +49,22 @@ export function createOAuthCodeDeferred(): OAuthCodeDeferred {
   });
   return { codePromise, resolveCode: resolveCode!, rejectCode: rejectCode! };
 }
+
+/**
+ * Clear the callback timeout as soon as the code promise settles, either way.
+ *
+ * Deliberately `then(clear, clear)` rather than `finally(clear)`: `finally()`
+ * returns a derived promise that re-rejects with the same reason, and nothing
+ * awaits it, so every rejected callback (CSRF state mismatch, provider error,
+ * timeout) became an unhandled rejection that killed the CLI before the
+ * caller's own error handling ran. Here the clear doubles as the derived
+ * promise's rejection handler. Nothing is swallowed: the rejection is still
+ * delivered to the caller that awaits `codePromise` itself.
+ */
+export function clearTimeoutOnCodeSettled(
+  codePromise: Promise<string>,
+  timeout: ReturnType<typeof setTimeout>,
+): void {
+  const clear = (): void => clearTimeout(timeout);
+  codePromise.then(clear, clear);
+}
