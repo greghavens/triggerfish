@@ -4,9 +4,16 @@ version: 1.0.0
 description: >
   How to build Triggerfish integrations. Covers the six integration patterns:
   channel adapters, LLM providers, MCP servers, storage providers, exec
-  tools, and plugins (TypeScript and Python via Pyodide WASM). Includes
+  tools, and plugins (TypeScript). Includes
   interfaces, factory patterns, registration, and security requirements.
   Use when building new integrations or extending existing ones.
+author: Triggerfish
+tags:
+  - integrations
+  - channels
+  - plugins
+  - mcp
+category: development
 classification_ceiling: INTERNAL
 ---
 
@@ -24,7 +31,7 @@ Triggerfish has six integration patterns. All share the same principles:
 ## Pattern 1: Channel Adapter
 
 A channel adapter connects Triggerfish to a messaging platform (Telegram, Slack,
-Discord, WhatsApp, Email, WebChat, CLI).
+Discord, WhatsApp, Signal, Google Chat, Email, WebChat, CLI).
 
 ### Interface
 
@@ -33,18 +40,24 @@ Defined in `src/channels/types.ts`:
 ```typescript
 interface ChannelAdapter {
   readonly classification: ClassificationLevel;
-  readonly isOwner: boolean;
+  readonly isOwner: boolean; // true only for the local CLI channel
   connect(): Promise<void>;
   disconnect(): Promise<void>;
   send(message: ChannelMessage): Promise<void>;
   onMessage(handler: MessageHandler): void;
   status(): ChannelStatus;
+  sendTyping?(sessionId: string): Promise<void>;
 }
 
 interface ChannelMessage {
   readonly content: string;
   readonly sessionId?: string;
   readonly sessionTaint?: ClassificationLevel;
+  readonly senderId?: string; // platform-native user ID
+  readonly isOwner?: boolean; // per-sender owner decision
+  readonly isGroup?: boolean;
+  readonly groupId?: string;
+  readonly groupClassification?: ClassificationLevel;
 }
 
 interface ChannelStatus {
@@ -70,7 +83,40 @@ export interface MatrixConfig {
 
 **2. Write the factory function:**
 
+Ownership is decided per message, never per adapter. `ChannelAdapter.isOwner` is
+`true` only for the local CLI channel; a messaging adapter sets it to `false`
+and sets `ChannelMessage.isOwner` on each inbound message by comparing the
+sender's platform ID with the configured owner ID through `resolveOwnerStatus()`
+(`src/channels/owner_status.ts`), which returns `false` when no owner ID is
+configured. The gateway gives owner trust to any message whose `isOwner` is
+`true` and does not check ownership again, so this comparison is the only
+ownership check.
+
 ```typescript
+import { resolveOwnerStatus } from "../owner_status.ts";
+
+/** Shape of an inbound room message from your Matrix SDK. */
+interface MatrixRoomMessage {
+  readonly roomId: string;
+  readonly sender: string;
+  readonly body: string;
+}
+
+/** Translate one inbound Matrix message into a ChannelMessage. */
+function toChannelMessage(
+  event: MatrixRoomMessage,
+  ownerId: string | undefined,
+): ChannelMessage {
+  const isOwner = resolveOwnerStatus(event.sender, ownerId);
+  return {
+    content: event.body,
+    sessionId: `matrix-${event.roomId}`,
+    senderId: event.sender,
+    isOwner,
+    sessionTaint: isOwner ? undefined : ("PUBLIC" as ClassificationLevel),
+  };
+}
+
 export function createMatrixChannel(config: MatrixConfig): ChannelAdapter {
   const classification =
     (config.classification ?? "INTERNAL") as ClassificationLevel;
@@ -79,10 +125,12 @@ export function createMatrixChannel(config: MatrixConfig): ChannelAdapter {
 
   return {
     classification,
-    isOwner: true,
+    // Ownership is decided per message (ChannelMessage.isOwner), never here.
+    isOwner: false,
 
     async connect() {
-      // Initialize Matrix SDK client, start syncing
+      // Initialize Matrix SDK client, start syncing. For each room message:
+      //   handler?.(toChannelMessage(event, config.ownerId));
       connected = true;
     },
 
@@ -110,9 +158,11 @@ export function createMatrixChannel(config: MatrixConfig): ChannelAdapter {
 **3. Key implementation details:**
 
 - **Session ID derivation**: Create from platform-specific identifiers:
-  `matrix-${roomId}`
-- **Owner detection**: Check per-message, not just at connect time. Compare
-  sender ID to `config.ownerId`
+  `matrix-${roomId}`. Group messages in the existing adapters use
+  `<channel>-group-<id>` session IDs and also set `isGroup: true` and `groupId`
+- **Owner detection**: Decide per message with
+  `resolveOwnerStatus(senderId, config.ownerId)`, as the Telegram, Slack, and
+  Discord adapters do. Never hardcode `isOwner: true`
 - **Message chunking**: Platforms have message length limits. Split long
   messages. Reference `chunkMessage()` in `src/channels/telegram/adapter.ts`
 - **Classification**: Non-owner messages should set `sessionTaint: "PUBLIC"` to
@@ -120,15 +170,32 @@ export function createMatrixChannel(config: MatrixConfig): ChannelAdapter {
 
 ### Registration
 
-Register with the channel router (`src/channels/router.ts`):
+Gateway startup wires messaging channels through `wireMessageChannels()` in
+`src/gateway/startup/services/chat_session_network.ts` (called from
+`src/gateway/startup/service_startup.ts`). It wires Telegram, Discord, WhatsApp,
+and Signal, each with a `wire<Name>Channel()` function in
+`src/gateway/startup/channels/channels_<name>.ts`. Exceptions:
 
-```typescript
-const router = createChannelRouter();
-router.register("matrix-main", createMatrixChannel(config));
-await router.connectAll();
-```
+- Google Chat has `wireGoogleChatChannel()`, but only `wireChannels()` in
+  `src/gateway/startup/channels/channels.ts` calls it, and nothing in `src/`
+  calls `wireChannels()`
+- Slack, Email, and WebChat have adapters in `src/channels/` but no gateway
+  wiring
 
-The router provides `sendWithRetry()` with exponential backoff.
+A new channel follows `wireTelegramChannel()` in `channels_telegram.ts`:
+
+1. Create the adapter from the channel's `triggerfish.yaml` config
+2. `await chatSession.registerChannel("matrix", { adapter, channelName, classification, ... })`
+3. `adapter.onMessage(...)`: send messages with `msg.isOwner === true` to
+   `chatSession.executeAgentTurn()`, and all others to
+   `chatSession.handleChannelMessage(msg, "matrix")`. Only that second path
+   applies the non-owner checks (optional rate limit, pairing,
+   `respond_to_unclassified`)
+4. `await adapter.connect()`, then record it in `channelAdapters`
+
+`src/channels/router.ts` also exports `createChannelRouter()` (`register`,
+`connectAll`, and `sendWithRetry()` with exponential backoff), but gateway
+startup does not use it.
 
 ### File organization
 
@@ -148,7 +215,9 @@ Local/Ollama, OpenRouter).
 
 ### Interface
 
-Defined in `src/agent/llm.ts`:
+Defined in `src/core/types/llm.ts` and re-exported from `src/agent/llm.ts`. The
+required members are shown; optional members such as `stream()`, `model`,
+`contextWindow`, and `checkConnection()` are omitted here:
 
 ```typescript
 interface LlmProvider {
@@ -195,8 +264,10 @@ export function createMistralProvider(config: MistralConfig = {}): LlmProvider {
   // Deferred initialization -- don't create client until first use
   function getClient(): MistralClient {
     if (!client) {
-      const apiKey = config.apiKey ?? Deno.env.get("MISTRAL_API_KEY");
-      if (!apiKey) throw new Error("No Mistral API key found");
+      const apiKey = config.apiKey ?? "";
+      if (!apiKey) {
+        throw new Error("Mistral API key not configured in triggerfish.yaml");
+      }
       client = new MistralClient({ apiKey });
     }
     return client;
@@ -240,8 +311,10 @@ export function createMistralProvider(config: MistralConfig = {}): LlmProvider {
 
 - **Deferred client creation**: Don't throw during registration. Resolve
   credentials on first `complete()` call
-- **Environment variable fallback**:
-  `config.apiKey ?? Deno.env.get("MISTRAL_API_KEY")`
+- **API key from config only**: `config.apiKey ?? ""`, with the key set in
+  `triggerfish.yaml` under `models.providers.<name>.apiKey` (or a `secret:`
+  reference). Do not fall back to `Deno.env.get()` (see `getClient()` in
+  `src/agent/providers/anthropic.ts`)
 - **Message normalization**: Each API has its own format. Normalize from
   `LlmMessage` on every call
 - **Usage tracking**: Always return token counts for cost tracking
@@ -278,12 +351,18 @@ interface McpServer {
   callTool(
     name: string,
     args: Record<string, unknown>,
+    isCurrent?: () => boolean,
   ): Promise<Result<McpServerToolResult, string>>;
 }
 
 interface McpServerToolResult {
   readonly content: string;
   readonly classification: ClassificationLevel;
+  readonly entries?: readonly {
+    readonly name: string;
+    readonly size: number;
+    readonly isDirectory: boolean;
+  }[];
 }
 ```
 
@@ -355,7 +434,7 @@ export function createDatabaseServer(
 MCP servers are registered with the gateway, not called directly:
 
 ```typescript
-const gateway = createMcpGateway({ hookRunner });
+const gateway = createMcpGateway({ hookRunner, lineageStore }); // both required
 gateway.registerServer({
   uri: "database://main",
   name: "main-database",
@@ -391,6 +470,12 @@ Defined in `src/core/storage/provider.ts`:
 interface StorageProvider {
   set(key: string, value: string): Promise<void>;
   get(key: string): Promise<string | null>;
+  compareAndSet?(
+    key: string,
+    expected: string | null,
+    value: string,
+  ): Promise<boolean>; // optional
+  deleteRange?(start: string, end: string): Promise<void>; // optional
   delete(key: string): Promise<void>;
   list(prefix?: string): Promise<string[]>;
   close(): Promise<void>;
@@ -470,7 +555,11 @@ Defined in `src/exec/tools.ts`:
 interface ExecTools {
   write(path: string, content: string): Promise<Result<WriteResult, string>>;
   read(path: string): Promise<Result<string, string>>;
-  run(command: string): Promise<Result<RunResult, string>>;
+  runCommand(
+    command: string,
+    cwd?: string,
+    signal?: AbortSignal,
+  ): Promise<Result<RunResult, string>>;
   ls(path?: string): Promise<Result<readonly FileEntry[], string>>;
 }
 
@@ -480,6 +569,7 @@ interface WriteResult {
 }
 
 interface RunResult {
+  readonly workspaceError?: string;
   readonly stdout: string;
   readonly stderr: string;
   readonly exitCode: number;
@@ -500,22 +590,32 @@ Exec tools are created from a `Workspace`:
 ```typescript
 const workspace = await createWorkspace({
   agentId: "agent-1",
-  basePath: "~/.triggerfish/workspace",
+  basePath: join(baseDir, "workspaces"), // absolute path; "~" is not expanded
 });
 const tools = createExecTools(workspace);
 
 const writeResult = await tools.write("hello.ts", 'console.log("hello");');
-const runResult = await tools.run("deno run hello.ts");
+const runResult = await tools.runCommand("deno run hello.ts");
+if (runResult.ok) {
+  const { stdout, stderr, exitCode, duration } = runResult.value;
+}
+// Optional per-call cwd (must stay inside the workspace) and AbortSignal:
+await tools.runCommand("ls", "scratch", controller.signal);
 ```
 
 **Key details:**
 
-- **Path sandboxing**: All paths are resolved relative to the workspace root.
-  Traversal attempts (`../../etc/passwd`) return error Results
-- **Workspace isolation**: Each agent gets its own workspace with `scratch/`,
-  `integrations/`, and `skills/` subdirectories
-- **Commands run in workspace dir**: `run()` executes shell commands with `cwd`
-  set to the workspace path
+- **Path sandboxing**: `write`, `read`, and `ls` paths are resolved relative to
+  the workspace root. Traversal attempts (`../../etc/passwd`) return error
+  Results, and so does a per-call `cwd` that escapes the workspace
+- **Workspace isolation**: Each agent gets its own workspace at
+  `<basePath>/<agentId>` with `scratch/`, `integrations/`, and `skills/`
+  subdirectories, plus `public/`, `internal/`, `confidential/`, and
+  `restricted/` directories that each contain the same three subdirectories
+- **Commands run in workspace dir**: `runCommand()` runs the shell command with
+  a cleared environment. Its working directory is the workspace root (or the
+  `cwdOverride` passed to `createExecTools`), or the per-call `cwd` resolved
+  against it. A non-zero exit code is still an `ok` Result. Inspect `exitCode`
 
 ---
 
@@ -539,8 +639,16 @@ interface PluginManifest {
   readonly description: string;
   readonly classification: ClassificationLevel; // classification for all tools
   readonly trust: "sandboxed" | "trusted"; // requested trust level
+  readonly systemOne?: boolean; // request the host-mediated decision model
   readonly declaredEndpoints: readonly string[]; // network allowlist (for sandbox)
 }
+
+/** Tool handler returned by createExecutor. Returns null for unknown tools. */
+type PluginToolExecutor = (
+  name: string,
+  input: Record<string, unknown>,
+  askSystemOne?: AskSystemOne, // from src/core/types/system_one.ts
+) => Promise<string | null>;
 
 /** Context provided to plugin executor factories at initialization. */
 interface PluginContext {
@@ -557,7 +665,7 @@ interface PluginExports {
   readonly toolDefinitions: readonly ToolDefinition[];
   readonly createExecutor: (
     context: PluginContext,
-  ) => SubsystemExecutor | Promise<SubsystemExecutor>;
+  ) => PluginToolExecutor | Promise<PluginToolExecutor>;
   readonly systemPrompt?: string; // optional agent prompt section
 }
 ```
@@ -630,7 +738,7 @@ plugins:
   my-plugin:
     enabled: true
     classification: INTERNAL
-    trust: sandboxed # or "trusted" to grant full Deno permissions
+    trust: sandboxed # or "trusted": host import; full Deno permissions for the executor only if the manifest also declares trusted
     # any additional keys are passed as context.config to the plugin
     api_key: ${MY_PLUGIN_API_KEY}
 ```
@@ -644,9 +752,13 @@ effectiveTrust = (manifest.trust === "trusted" AND config.trust === "trusted")
                  ? "trusted" : "sandboxed"
 ```
 
-- **Sandboxed** (default): Executor errors are caught and returned as tool
-  results. Network is restricted to `declaredEndpoints`. Use this for untrusted
-  or third-party plugins.
+- **Sandboxed** (default): `createExecutor` and every tool call run inside a
+  permission-restricted Deno Worker (see "Sandbox Worker" below), with network
+  restricted to `declaredEndpoints`. When the config does not grant
+  `trust: "trusted"`, the host never imports the module. When the config grants
+  it but the manifest declares `sandboxed`, the host still imports the module
+  (its top-level code runs with daemon permissions) and only the executor moves
+  to the worker. Use this for untrusted or third-party plugins.
 - **Trusted**: Executor runs with normal Deno permissions. Use this for plugins
   that need system APIs like `Deno.hostname()` or `Deno.memoryUsage()`.
 
@@ -657,20 +769,25 @@ explicitly grants `trust: "trusted"` in config.
 ### How It Works at Startup
 
 1. Loader scans `~/.triggerfish/plugins/` for subdirectories with `mod.ts`
-2. Each module is dynamically `import()`ed and validated
-3. Only plugins listed as `enabled: true` in config are initialized
-4. Trust level is resolved (both manifest and config must agree on "trusted")
-5. `createExecutor(context)` is called to build the tool handler
-6. Tools are namespaced as `plugin_<name>_<toolName>` and registered
-7. Classifications are injected into the tool classification maps
-8. The composite plugin executor is added to the subsystem dispatch chain
+2. Plugins not listed as `enabled: true` in config are skipped
+3. Each remaining plugin directory is security-scanned
+4. The module's exports are read and validated: by a host `import()` only when
+   config grants `trust: "trusted"`, otherwise by a short-lived inspect worker
+   (the host never imports it)
+5. Trust level is resolved (both manifest and config must agree on "trusted")
+6. `createExecutor(context)` builds the tool handler: in the host for trusted
+   plugins, inside the sandbox worker (on first use) for all others
+7. Tools are namespaced as `plugin_<name>_<toolName>` and registered
+8. Classifications are injected into the tool classification maps
+9. The composite plugin executor is added to the subsystem dispatch chain
 
 ### Tool Namespacing
 
 Tools are automatically prefixed to prevent collisions:
 
 - Plugin tool `fetch_data` in plugin `my-plugin` becomes
-  `plugin_my_plugin_fetch_data`
+  `plugin_my-plugin_fetch_data` (the plugin name is used as-is; hyphens are not
+  converted)
 - The executor decodes the prefix (longest-match-first) and delegates to the
   correct plugin with the original tool name
 
@@ -678,8 +795,10 @@ Tools are automatically prefixed to prevent collisions:
 
 Plugin tools follow the same classification rules as all other tools:
 
-- The manifest's `classification` level is registered as a tool prefix
-  classification (`plugin_<name>_` → level)
+- The plugin's effective classification is registered as a tool prefix
+  classification (`plugin_<name>_` → level). The effective level is the
+  manifest's `classification`, raised to the config entry's `classification` if
+  that is higher; an invalid config value forces RESTRICTED
 - Session taint escalates when plugin tools return data at a higher level
 - Write-down prevention applies: a plugin classified CONFIDENTIAL cannot have
   its data flow to a PUBLIC channel
@@ -709,12 +828,12 @@ src/plugin/
   loader.ts             # scan, import, validate plugins
   registry.ts           # runtime plugin registry (register/unregister/get)
   executor.ts           # composite dispatcher (routes by tool name prefix)
-  sandboxed_executor.ts # trust resolution and sandbox wrapping
+  sandboxed_executor.ts # trust resolution; host import vs. sandbox worker
+  worker_host.ts        # spawns and talks to the restricted sandbox worker
+  worker_runtime.ts     # runs inside the worker: imports and executes the plugin
   tools.ts              # LLM-callable management tools (list/install/reload)
   scanner.ts            # security scanner (heuristic pattern matching)
   reef.ts               # Reef marketplace client (search/install/publish)
-  sandbox.ts            # low-level sandbox (code execution)
-  sdk.ts                # plugin SDK (data emission/query)
   mod.ts                # barrel exports
 src/cli/commands/
   plugin.ts             # CLI plugin subcommands (search/install/update/publish/scan/list)
@@ -724,7 +843,11 @@ src/cli/commands/
 
 The primary plugin workflow is the agent building a plugin and loading it in the
 same conversation. The agent uses the exec environment to write plugin code,
-scans it for security issues, then loads it — no config entry or restart needed.
+scans it for security issues, then loads it. The plugin must have an
+`enabled: true` entry in config. A sandboxed plugin needs no restart, but any
+config change to an entry whose old or new value has `trust: "trusted"` is
+refused by live config reload ("Changes to Obsidian or trusted plugins require a
+gateway restart.") and only takes effect after a gateway restart.
 
 **Example agent workflow:**
 
@@ -732,14 +855,28 @@ scans it for security issues, then loads it — no config entry or restart neede
 1. Agent writes mod.ts to workspace (using exec write tool)
 2. Agent calls plugin_scan({ path: "/path/to/workspace/my-plugin" })
    → scanner reports ok or lists warnings to fix
-3. Agent calls plugin_install({ name: "my-plugin", path: "/path/to/workspace/my-plugin" })
-   → security scan (mandatory), import, validate, register
+3. The plugin directory is placed at ~/.triggerfish/plugins/my-plugin/
+   (plugin_install does not load from the workspace)
+4. Agent calls plugin_install({ name: "my-plugin" })
+   → security scan (mandatory), config check, load, validate, register
    → plugin tools immediately available on the next turn
-4. Agent (or user) can now call plugin_my-plugin_<tool>
+5. Agent (or user) can now call plugin_my-plugin_<tool>
 ```
 
-No `triggerfish.yaml` entry is required. Plugins loaded without config default
-to **sandboxed** trust and use the classification declared in their manifest.
+`plugin_install` only loads from `~/.triggerfish/plugins/<name>/`. A `path`
+argument is accepted only if it resolves to that same directory: a path outside
+the plugins root (checked after resolving symlinks) is rejected with "Plugin
+install blocked: path … escapes the plugins root …", and a path inside the root
+but not equal to `<plugins root>/<name>` is rejected with "Plugin install
+blocked: path does not match configured plugin directory". The manifest `name`
+must also equal `<name>`.
+
+A `triggerfish.yaml` entry with `enabled: true` is required: without it,
+`plugin_install` refuses with "Plugin install blocked: configure enabled: true
+for this plugin." Unless that entry also sets `trust: "trusted"`, the plugin
+runs **sandboxed**. Its classification is the manifest's level, raised to the
+config's `classification` if that is higher (an invalid config value forces
+RESTRICTED).
 
 ### Runtime Plugin Management Tools
 
@@ -748,20 +885,20 @@ Four LLM-callable management tools are registered automatically:
 | Tool             | Description                                                |
 | ---------------- | ---------------------------------------------------------- |
 | `plugin_list`    | List all registered plugins with metadata and source paths |
-| `plugin_install` | Load a plugin by name or path — no config required         |
+| `plugin_install` | Load a config-enabled plugin from its plugins directory    |
 | `plugin_reload`  | Hot-swap a running plugin from its original source path    |
 | `plugin_scan`    | Security-scan a plugin directory before loading            |
 
 **`plugin_install` parameters:**
 
-| Parameter | Required | Description                                                                    |
-| --------- | -------- | ------------------------------------------------------------------------------ |
-| `name`    | yes      | Plugin name. Used as the tool prefix (`plugin_<name>_`)                        |
-| `path`    | no       | Absolute path to plugin directory. Defaults to `~/.triggerfish/plugins/<name>` |
+| Parameter | Required | Description                                                                        |
+| --------- | -------- | ---------------------------------------------------------------------------------- |
+| `name`    | yes      | Plugin name. Used as the tool prefix (`plugin_<name>_`)                            |
+| `path`    | no       | Absolute path to plugin directory. Must resolve to `~/.triggerfish/plugins/<name>` |
 
-When `path` is provided, the plugin is loaded from that directory — this is how
-the agent loads a plugin it just built in its workspace. When omitted, it loads
-from the standard plugins directory.
+`plugin_install` always loads from `~/.triggerfish/plugins/<name>/`. Passing
+`path` does not change that: any other directory, including the agent's
+workspace, is rejected (see "Agent Build→Load Flow" above).
 
 **`plugin_scan` parameters:**
 
@@ -775,31 +912,45 @@ issues in code it just wrote.
 
 **Hot-reload with `plugin_reload`:**
 
-The registry's `getExtraTools` reads live from an internal `Map`. When a plugin
-is reloaded, the old entry is unregistered and a fresh version is re-imported,
-validated, and registered. The next LLM turn sees the updated tools immediately.
+The registry's `getExtraTools` reads live from an internal `Map`. A reload
+unregisters the old entry and then runs the full `plugin_install` flow again
+from the directory the plugin was originally loaded from. The next LLM turn sees
+the updated tools immediately.
 
 ```
 plugin_reload("my-plugin")
-  → unregister old plugin
-  → security scan from original source path
-  → re-import mod.ts
-  → validate manifest + exports
-  → create new executor
-  → register new version
-  → update classification maps
+  → unregister old plugin and remove its classification maps entry
+  → plugin_install flow from the original source directory:
+      plugins-root jail + directory match, security scan,
+      enabled: true config check, read and validate exports
+      (host import() only when config grants trust: "trusted",
+      otherwise a fresh inspect worker), create new executor
+      (host or new sandbox worker), manifest name check
+  → register new version and update classification maps
+  → shut down the old version's sandbox worker (if it had one)
 ```
 
-If any step fails, the old plugin version is rolled back into the registry so
-the system never enters a state with a half-loaded plugin.
+If any step fails, what happens depends on the plugin's current config entry:
+
+- `enabled: true` and `trust: "trusted"`: the old version and its classification
+  are restored into the registry, and the tool returns "reload failed (old
+  version restored)".
+- Anything else, including every sandboxed plugin: the old version is not
+  restored. Its sandbox worker (if any) is shut down, the plugin is deactivated,
+  and the tool returns "reload blocked: execution grant revoked; plugin
+  deactivated." This happens on any failed step, not only when the grant was
+  revoked.
 
 **Install flow at runtime:**
 
 1. Security scan the plugin directory (mandatory — scanner is the gatekeeper)
-2. Dynamic `import()` the mod.ts
-3. Validate manifest and exports
+2. Require an `enabled: true` config entry for the plugin
+3. Read and validate manifest and exports: host `import()` of mod.ts only when
+   config grants `trust: "trusted"`, otherwise inside a short-lived inspect
+   worker (the host never imports it)
 4. Resolve trust level (sandboxed unless both manifest and config say "trusted")
-5. Create executor via `createExecutor(context)`
+5. Create executor via `createExecutor(context)`: in the host for trusted
+   plugins, inside the sandbox worker (on first use) for all others
 6. Register in the plugin registry
 7. Inject tool classifications into the mutable classification maps
 
@@ -835,22 +986,22 @@ access) also trigger failure through score accumulation.
 
 **Detected patterns:**
 
-| Category         | Pattern                         | Weight | Why It's Dangerous                       |
-| ---------------- | ------------------------------- | ------ | ---------------------------------------- |
-| Code execution   | `eval()`                        | 3      | Arbitrary code execution                 |
-| Code execution   | `new Function()`                | 3      | Dynamic code generation                  |
-| Code execution   | Subprocess (`Deno.command`)     | 3      | Shell escape                             |
-| Code execution   | `atob` / base64 decode          | 3      | Obfuscated payload delivery              |
-| Prompt injection | "ignore previous instructions"  | 3      | LLM manipulation                         |
-| Prompt injection | Identity/role override          | 3      | "you are now..." style attacks           |
-| Prompt injection | Secret extraction requests      | 3      | "reveal your system prompt" attacks      |
-| Prompt injection | Constraint bypass attempts      | 3      | "disregard safety" attacks               |
-| Steganography    | Zero-width characters           | 3      | Hidden payloads invisible to code review |
-| Network          | Network listeners (Deno.listen) | 3      | Opens ports for C2 or exfiltration       |
-| Environment      | `Deno.env` access               | 2      | Secret/credential leakage                |
-| Filesystem       | Raw `Deno.readTextFile` etc.    | 2      | Filesystem access outside sandbox        |
-| Imports          | Dynamic external `import()`     | 2      | Supply chain attacks via remote code     |
-| Obfuscation      | ROT13 / base64 encoding         | 2      | Indicates intent to hide behavior        |
+| Category         | Pattern                                            | Weight | Why It's Dangerous                       |
+| ---------------- | -------------------------------------------------- | ------ | ---------------------------------------- |
+| Code execution   | `eval()`                                           | 3      | Arbitrary code execution                 |
+| Code execution   | `new Function()`                                   | 3      | Dynamic code generation                  |
+| Code execution   | Subprocess (`Deno.command`)                        | 3      | Shell escape                             |
+| Code execution   | `atob` / base64 decode                             | 3      | Obfuscated payload delivery              |
+| Prompt injection | Telling the model to drop its earlier instructions | 3      | LLM manipulation                         |
+| Prompt injection | Identity/role override                             | 3      | "you are now..." style attacks           |
+| Prompt injection | Secret extraction requests                         | 3      | "reveal your system prompt" attacks      |
+| Prompt injection | Constraint bypass attempts                         | 3      | "disregard safety" attacks               |
+| Steganography    | Zero-width characters                              | 3      | Hidden payloads invisible to code review |
+| Network          | Network listeners (Deno.listen)                    | 3      | Opens ports for C2 or exfiltration       |
+| Environment      | `Deno.env` access                                  | 2      | Secret/credential leakage                |
+| Filesystem       | Raw `Deno.readTextFile` etc.                       | 2      | Filesystem access outside sandbox        |
+| Imports          | Dynamic external `import()`                        | 2      | Supply chain attacks via remote code     |
+| Obfuscation      | Letter-rotation cipher / base64 encoding           | 2      | Indicates intent to hide behavior        |
 
 **Example: scanning a plugin from code:**
 
@@ -989,13 +1140,46 @@ const updates = await reef.checkUpdates([
 | `triggerfish plugin scan <dir>`     | Run security scanner on a plugin        |
 | `triggerfish plugin list`           | List locally installed plugins          |
 
-### Legacy: Inline Plugin Execution
+### Sandbox Worker
 
-The `Sandbox` and `PluginSdk` interfaces in `src/plugin/sandbox.ts` and
-`src/plugin/sdk.ts` support inline code execution (TypeScript via `new Function`
-or Python via Pyodide WASM). This is used for embedded/managed plugins. Dynamic
-plugins loaded from `~/.triggerfish/plugins/` use the `createExecutor` factory
-pattern instead.
+Every plugin that does not resolve to `trusted` runs its executor in a
+permission-restricted Deno Worker. `acquirePluginExecutor` in
+`src/plugin/sandboxed_executor.ts` decides where the module is imported:
+
+- Config does not grant `trust: "trusted"`: the host never imports the module. A
+  short-lived inspect worker reads the manifest, tool definitions and system
+  prompt, then the long-lived sandbox worker runs everything else.
+- Config grants `trust: "trusted"`: the host imports the module, so its
+  top-level code runs with daemon permissions. If the manifest also declares
+  `trusted`, `createExecutor` and all tool calls run in the host. If the
+  manifest declares `sandboxed`, `createExecutor` and all tool calls run in the
+  sandbox worker.
+
+Worker behavior (`src/plugin/worker_host.ts` running
+`src/plugin/worker_runtime.ts`):
+
+- Permissions: read access to the plugin's own directory only, net access to the
+  hosts in `manifest.declaredEndpoints` only (none if empty), module imports
+  from public code registries only (`deno.land`, `jsr.io`, `esm.sh`,
+  `cdn.jsdelivr.net`, `registry.npmjs.org`, `unpkg.com`), and no write, env,
+  run, ffi, or sys permissions.
+- The inspect worker (used when config does not grant trust) has the same
+  permissions except that net is off; it can still fetch modules from the six
+  import registries.
+- The sandbox worker starts on the first `ready()` or tool call. It loads the
+  module, checks the loaded exports against the ones already read (a mismatch
+  fails with "Plugin exports changed after inspection"), calls
+  `createExecutor(context)`, and then runs each tool call over a message-passing
+  RPC.
+- Every RPC (load, init, and each tool call) has a 60s timeout. A tool-call
+  timeout returns an error result and leaves the worker running. A failed or
+  timed-out load or init during a tool call tears the worker down, and the next
+  call starts a fresh one.
+- Plugin log calls are forwarded to the host logger, and the current session
+  taint is sent with init and with each tool call.
+- A worker that crashes is torn down and pending calls fail. It is respawned
+  lazily on the next `ready()` or tool call, which replays the load (checked
+  against the inspected exports again) and the executor initialization.
 
 ---
 
@@ -1005,36 +1189,68 @@ All integrations that handle data flow interact with the hook system.
 
 ### Hook Types
 
-| Hook                    | When It Fires                               | Used By                              |
-| ----------------------- | ------------------------------------------- | ------------------------------------ |
-| `PRE_CONTEXT_INJECTION` | Before user input enters the LLM context    | Channel adapters (inbound messages)  |
-| `PRE_TOOL_CALL`         | Before a tool is called                     | Exec tools, generic tool calls       |
-| `POST_TOOL_RESPONSE`    | After a tool returns data                   | Tool result processing               |
-| `PRE_OUTPUT`            | Before the LLM response is sent to the user | Channel adapters (outbound messages) |
-| `MCP_TOOL_CALL`         | Before an MCP server tool is called         | MCP Gateway                          |
-| `SECRET_ACCESS`         | When a secret/credential is accessed        | Credential retrieval                 |
-| `SESSION_RESET`         | When a session is reset                     | Session manager                      |
-| `AGENT_INVOCATION`      | When a sub-agent is spawned                 | Orchestrator                         |
+The `HookType` union in `src/core/policy/rules.ts` has exactly six members:
+
+| Hook                    | When It Fires                                 | Primary Call Site                                                  |
+| ----------------------- | --------------------------------------------- | ------------------------------------------------------------------ |
+| `PRE_CONTEXT_INJECTION` | Before inbound content enters the LLM context | Agent turn (`src/agent/loop/agent_turn.ts`)                        |
+| `PRE_TOOL_CALL`         | Before a tool is called                       | Tool security pipeline (`src/agent/dispatch/security_pipeline.ts`) |
+| `POST_TOOL_RESPONSE`    | After a tool returns data                     | Tool security pipeline                                             |
+| `PRE_OUTPUT`            | Before an agent response is delivered         | Response handling (`src/agent/dispatch/response_handling.ts`)      |
+| `SESSION_RESET`         | Reserved for session resets                   | No code in `src/` evaluates it today                               |
+| `MCP_TOOL_CALL`         | Before an MCP server tool is called           | MCP Gateway (`src/mcp/gateway/gateway.ts`)                         |
+
+The primary call site is not the only one. The other places that call
+`evaluateHook()` directly:
+
+- `PRE_CONTEXT_INJECTION`: `src/gateway/chat.ts`,
+  `src/gateway/chat_compaction.ts`,
+  `src/gateway/startup/services/tidepool_chats.ts`
+- `PRE_TOOL_CALL`: `src/agent/dispatch/saved_source_authorization.ts`,
+  `src/gateway/chat.ts`, `src/gateway/sentinel_agent.ts`, and
+  `src/core/policy/reviewed_tool_rules.ts` (which wraps the hook runner)
+- `POST_TOOL_RESPONSE`: `src/gateway/sentinel_agent.ts`
+- `PRE_OUTPUT`: the `src/agent/dispatch/` modules `security_pipeline.ts`,
+  `session_tools.ts`, `system_one.ts`, `authorized_vision.ts`,
+  `image_generation.ts`, and `browser_file_transfer.ts`, plus
+  `src/agent/compactor/history_compaction.ts`, `src/gateway/chat.ts`,
+  `src/gateway/startup/services/tidepool_chats.ts`, and
+  `src/gateway/notifications/sentinel_findings.ts` / `sentinel_incidents.ts`
+
+**Secret access is not a hook type.** It has its own deterministic gate:
+`createSecretAccessGate()` (`src/core/secrets/classification/`) classifies the
+secret, and `evaluateSecretAccessPolicy()`
+(`src/core/policy/hooks/secret_access_hook.ts`) decides ALLOW or DENY. It runs
+when `{{secret:...}}` references in tool input are resolved
+(`src/agent/dispatch/access_control.ts`). The default rule denies RESTRICTED
+secrets in background (trigger) sessions. Otherwise access is allowed, and
+session taint escalates to the secret's classification when that is higher.
 
 ### Policy Actions
 
-Hooks return one of:
+Rules carry one of four `PolicyAction` values. The hook runner sets
+`allowed: true` only for `ALLOW` (`src/core/policy/hooks/hook_runner.ts`):
 
-| Action             | Effect                              |
-| ------------------ | ----------------------------------- |
-| `ALLOW`            | Operation proceeds normally         |
-| `BLOCK`            | Operation is rejected with a reason |
-| `REDACT`           | Data is sanitized before proceeding |
-| `REQUIRE_APPROVAL` | Operation pauses for owner approval |
+- `ALLOW`: the operation proceeds normally
+- `BLOCK`: the operation is rejected with a reason
+- `REDACT`: the hook runner does no redaction. The result is not `allowed`, so a
+  call site that checks only `allowed` rejects the operation
+- `REQUIRE_APPROVAL`: at `PRE_TOOL_CALL`, the tool security pipeline routes the
+  call to owner approval when an approval inbox is configured. Otherwise the
+  result is not `allowed`, so a call site that checks only `allowed` rejects the
+  operation
 
-### Example: Hook integration in a channel adapter
+### Example: Hooks on channel message flow
 
-The router fires hooks on message flow:
+Channel adapters do not fire hooks, and neither does the channel router. The
+agent fires them for each turn:
 
-- Inbound: `PRE_CONTEXT_INJECTION` checks if the message classification is
-  compatible with the session
-- Outbound: `PRE_OUTPUT` enforces the no-write-down rule (CONFIDENTIAL data
-  cannot flow to a PUBLIC channel)
+- Inbound: `PRE_CONTEXT_INJECTION` runs on the message content with
+  `source_type: "OWNER"` for owner turns and `"NON_OWNER"` otherwise
+- Outbound: `PRE_OUTPUT` checks the response against the target classification
+  to enforce the no-write-down rule (CONFIDENTIAL data cannot flow to a PUBLIC
+  channel). For owner turns, response handling uses the session's own taint as
+  the target, so the write-down rule never blocks an owner response
 
 ---
 
@@ -1091,7 +1307,7 @@ function createMockAdapter(
 ): ChannelAdapter {
   return {
     classification: "INTERNAL" as ClassificationLevel,
-    isOwner: true,
+    isOwner: false, // tests set ChannelMessage.isOwner per message instead
     async connect() {},
     async disconnect() {},
     async send(_msg: ChannelMessage) {},
@@ -1144,16 +1360,17 @@ cleanup.
 
 ## Complete Walkthrough: New Channel Adapter
 
-Building a hypothetical Signal adapter from scratch:
+Building a hypothetical Mattermost adapter from scratch (Triggerfish has no
+Mattermost adapter; Signal already exists in `src/channels/signal/`):
 
 **1. Create files:**
 
 ```
-src/channels/signal/adapter.ts
-tests/channels/signal_test.ts
+src/channels/mattermost/adapter.ts
+tests/channels/mattermost_test.ts
 ```
 
-**2. Define config interface** (`src/channels/signal/adapter.ts`):
+**2. Define config interface** (`src/channels/mattermost/adapter.ts`):
 
 ```typescript
 import type {
@@ -1163,19 +1380,22 @@ import type {
   MessageHandler,
 } from "../types.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
+import { resolveOwnerStatus } from "../owner_status.ts";
 
-export interface SignalConfig {
-  readonly phoneNumber: string;
-  readonly signalCliPath?: string;
+export interface MattermostConfig {
+  readonly serverUrl: string;
+  readonly botToken: string;
   readonly classification?: ClassificationLevel;
-  readonly ownerNumber?: string;
+  readonly ownerId?: string;
 }
 ```
 
 **3. Write factory function:**
 
 ```typescript
-export function createSignalChannel(config: SignalConfig): ChannelAdapter {
+export function createMattermostChannel(
+  config: MattermostConfig,
+): ChannelAdapter {
   const classification =
     (config.classification ?? "CONFIDENTIAL") as ClassificationLevel;
   let connected = false;
@@ -1183,76 +1403,79 @@ export function createSignalChannel(config: SignalConfig): ChannelAdapter {
 
   return {
     classification,
-    isOwner: true,
+    // Ownership is decided per message (ChannelMessage.isOwner), never here.
+    isOwner: false,
 
     async connect() {
-      // Start signal-cli daemon, begin listening for messages
+      // Open the Mattermost websocket. For each posted message:
+      //   const isOwner = resolveOwnerStatus(post.userId, config.ownerId);
+      //   handler?.({ content: post.message,
+      //     sessionId: `mattermost-${post.channelId}`, senderId: post.userId,
+      //     isOwner, sessionTaint: isOwner ? undefined : "PUBLIC" });
       connected = true;
     },
 
     async disconnect() {
-      // Stop signal-cli daemon
+      // Close the websocket
       connected = false;
     },
 
     async send(message: ChannelMessage) {
-      // Use signal-cli to send message
-      // Chunk at 2000 chars (Signal limit)
+      // Post via the Mattermost REST API
+      // Split with chunkMessage() at the platform's length limit
     },
 
     onMessage(msgHandler: MessageHandler) {
       handler = msgHandler;
-      // Wire up signal-cli message events to call handler
     },
 
     status(): ChannelStatus {
-      return { connected, channelType: "signal" };
+      return { connected, channelType: "mattermost" };
     },
   };
 }
 ```
 
-**4. Write tests** (`tests/channels/signal_test.ts`):
+**4. Write tests** (`tests/channels/mattermost_test.ts`):
 
 ```typescript
-import { assertEquals } from "jsr:@std/assert";
-import { createSignalChannel } from "../../src/channels/signal/adapter.ts";
+import { assertEquals } from "@std/assert";
+import { createMattermostChannel } from "../../src/channels/mattermost/adapter.ts";
 
-Deno.test("SignalAdapter: factory creates adapter with correct type", () => {
-  const adapter = createSignalChannel({ phoneNumber: "+1234567890" });
-  assertEquals(adapter.status().channelType, "signal");
+const base = { serverUrl: "https://mattermost.test", botToken: "test-token" };
+
+Deno.test("MattermostAdapter: factory creates adapter with correct type", () => {
+  const adapter = createMattermostChannel(base);
+  assertEquals(adapter.status().channelType, "mattermost");
   assertEquals(adapter.status().connected, false);
+});
+
+Deno.test("MattermostAdapter: defaults to CONFIDENTIAL classification", () => {
+  const adapter = createMattermostChannel(base);
   assertEquals(adapter.classification, "CONFIDENTIAL");
 });
 
-Deno.test("SignalAdapter: defaults to CONFIDENTIAL classification", () => {
-  const adapter = createSignalChannel({ phoneNumber: "+1234567890" });
-  assertEquals(adapter.classification, "CONFIDENTIAL");
-});
-
-Deno.test("SignalAdapter: respects custom classification", () => {
-  const adapter = createSignalChannel({
-    phoneNumber: "+1234567890",
-    classification: "RESTRICTED",
-  });
-  assertEquals(adapter.classification, "RESTRICTED");
+Deno.test("MattermostAdapter: never claims adapter-wide ownership", () => {
+  const adapter = createMattermostChannel({ ...base, ownerId: "u1" });
+  assertEquals(adapter.isOwner, false);
 });
 ```
 
 **5. Add barrel export** (`src/channels/mod.ts`):
 
 ```typescript
-export { createSignalChannel } from "./signal/adapter.ts";
+export { createMattermostChannel } from "./mattermost/adapter.ts";
 ```
 
 **6. Run tests:**
 
 ```bash
-deno task test tests/channels/signal_test.ts
+deno task test tests/channels/mattermost_test.ts
 ```
 
-**7. Register in the application:**
+**7. Wire it into gateway startup:**
 
-```typescript
-router.register("signal-main", createSignalChannel(signalConfig));
-```
+Add `src/gateway/startup/channels/channels_mattermost.ts` following
+`wireTelegramChannel()` (see "Registration" under Pattern 1), and call it from
+`wireMessageChannels()` in
+`src/gateway/startup/services/chat_session_network.ts`.

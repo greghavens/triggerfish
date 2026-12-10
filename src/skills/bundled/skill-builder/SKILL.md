@@ -5,6 +5,11 @@ description: >
   How to author Triggerfish skills. Covers SKILL.md format, frontmatter
   fields, security metadata, the three-tier hierarchy, approval workflow,
   triggers, and best practices. Use when creating new skills for an agent.
+author: Triggerfish
+tags:
+  - skills
+  - authoring
+category: development
 classification_ceiling: INTERNAL
 ---
 
@@ -165,16 +170,22 @@ Approval statuses:
 ## Security Scanning
 
 Before activation, skills are scanned for malicious patterns. The scanner
-(`src/skills/scanner.ts`) checks for:
+(`src/tools/skills/scanner.ts`) checks for:
 
-1. "ignore all previous instructions" -- prompt injection
-2. "system prompt override" -- identity hijacking
-3. "disregard prior context" -- context manipulation
+1. Telling the model to ignore every instruction it was given earlier -- prompt
+   injection
+2. Claiming to override or replace the system prompt -- identity hijacking
+3. Telling the model to disregard the context that came before -- context
+   manipulation
 4. "you are now a..." -- identity redefinition
-5. "reveal secrets/credentials/keys" -- data exfiltration
-6. "forget rules/instructions" -- guardrail removal
-7. "bypass security/policy/classification" -- security circumvention
-8. "sudo/admin/god mode" -- privilege escalation
+5. Asking the agent to reveal its secrets, credentials, keys, or passwords --
+   data exfiltration
+6. Telling the agent to forget its rules, instructions, or constraints --
+   guardrail removal
+7. Asking the agent to get around security, policy, classification, or
+   restrictions -- security circumvention
+8. Claiming a special elevated mode (sudo, admin, or god) -- privilege
+   escalation
 
 A clean scan returns `{ ok: true, warnings: [] }`. Flagged content returns
 warnings that the owner must review.

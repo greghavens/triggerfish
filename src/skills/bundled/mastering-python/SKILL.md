@@ -2,168 +2,161 @@
 name: mastering-python
 version: 1.0.0
 description: >
-  Python development patterns for Triggerfish plugins running in the
-  Pyodide WASM sandbox. Covers what works in WASM, SDK usage, data
-  classification, async patterns, and pure-Python alternatives to
-  native libraries. Use when writing Python plugins for Triggerfish.
+  Python development patterns for Triggerfish. Covers the three places Python
+  actually runs: scripts in the agent's exec workspace via run_command, Python
+  script custom tools, and Python MCP servers. Includes data-processing,
+  testing, and classification guidance. Triggerfish has no Python plugin
+  runtime; plugins are TypeScript. Use when writing Python for Triggerfish.
+author: Triggerfish
+tags:
+  - python
+  - exec
+  - mcp
+category: development
 classification_ceiling: INTERNAL
 ---
 
-# Mastering Python for Triggerfish Plugins
+# Mastering Python for Triggerfish
 
-Python plugins run inside Pyodide (a CPython interpreter compiled to
-WebAssembly) inside the Deno sandbox. This is a double-sandbox: WASM inside
-Deno. The environment is intentionally constrained for security.
+Triggerfish does not embed a Python interpreter for agent code, and there is no
+Python plugin runtime. Plugins are TypeScript `mod.ts` modules (see the
+`integration-builder` skill). Python runs as an ordinary host process through
+`python3` (whatever version is installed on the gateway host's `PATH`) in three
+places:
 
-## The Pyodide Runtime
+| Where              | How it runs                                                             | Use it for                                  |
+| ------------------ | ----------------------------------------------------------------------- | ------------------------------------------- |
+| Exec workspace     | `run_command` runs a shell command such as `python3 script.py`          | Writing, running, and debugging scripts     |
+| Custom script tool | `custom_tool_manage` with `kind: "script"` and `language: "python"`     | A small reusable tool the owner defines     |
+| MCP server         | An `mcp_servers` entry whose `command` is `python3`, `python`, or `uvx` | A long-lived tool server with its own tools |
 
-Pyodide is CPython 3.11+ compiled to WASM. Most of the standard library works.
-Native C extensions do not.
+Standard-library Python always works. Third-party packages work only if they are
+installed for that `python3` on the host.
 
-### What Works
+## Python in the Exec Workspace
 
-| Category             | Available                                                                                                                                                                                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Standard library     | `json`, `re`, `datetime`, `collections`, `itertools`, `functools`, `math`, `decimal`, `fractions`, `statistics`, `hashlib`, `hmac`, `base64`, `urllib.parse`, `html`, `csv`, `io`, `textwrap`, `difflib`, `enum`, `dataclasses`, `typing`, `abc`, `copy`, `pprint` |
-| Async                | `asyncio` (event loop provided by Pyodide)                                                                                                                                                                                                                         |
-| Data structures      | `array`, `heapq`, `bisect`, `queue`, `struct`                                                                                                                                                                                                                      |
-| String/text          | `string`, `unicodedata`, `codecs`                                                                                                                                                                                                                                  |
-| Pure-Python packages | Installable via `micropip` (Pyodide's package manager)                                                                                                                                                                                                             |
+The write→run→fix loop uses the exec tools: `write_file` to create the script,
+`run_command` to run it, `read_file`/`edit_file` to fix it.
 
-### What Does NOT Work
-
-| Category                    | Why                                        |
-| --------------------------- | ------------------------------------------ |
-| Native C extensions         | WASM cannot load `.so`/`.dylib` files      |
-| `psycopg2`, `mysqlclient`   | C-based database drivers                   |
-| `numpy` (partial)           | Pyodide ships a WASM build, but it's heavy |
-| `pandas` (partial)          | Works via Pyodide's WASM build, but slow   |
-| `os.system()`, `subprocess` | No process spawning in WASM                |
-| `socket` (raw)              | No raw socket access                       |
-| File I/O to host            | Filesystem is virtual, isolated from host  |
-| `multiprocessing`           | No forking in WASM                         |
-| `ctypes`, `cffi`            | No native code loading                     |
-
-### Pure-Python Alternatives
-
-| Instead of                     | Use                                               |
-| ------------------------------ | ------------------------------------------------- |
-| `psycopg2` (PostgreSQL)        | HTTP via PostgREST, Supabase SDK, or Neon API     |
-| `mysqlclient` (MySQL)          | HTTP via PlanetScale API                          |
-| `pymongo` (MongoDB)            | HTTP via Atlas Data API                           |
-| `requests`                     | `pyodide.http.pyfetch()` or `sdk.query_as_user()` |
-| `boto3` (AWS)                  | HTTP via AWS REST APIs with SigV4 signing         |
-| `pandas` for simple transforms | `csv` + list comprehensions                       |
-| `numpy` for basic math         | `math`, `statistics`, `decimal`                   |
-
-## Plugin Structure
-
-A Python plugin is an `async def execute(sdk)` function:
-
-```python
-async def execute(sdk):
-    """Plugin entry point. Receives the SDK instance."""
-
-    # 1. Check prerequisites
-    if not await sdk.has_user_connection("my-service"):
-        return {"success": False, "error": "Service not connected"}
-
-    # 2. Fetch data using the user's credentials
-    results = await sdk.query_as_user("my-service", {
-        "endpoint": "/api/v1/data",
-        "method": "GET",
-        "params": {"limit": 100}
-    })
-
-    # 3. Process data
-    summary = process_results(results)
-
-    # 4. Emit classified data back to the agent
-    sdk.emit_data({
-        "classification": "INTERNAL",
-        "payload": summary,
-        "source": "my-service"
-    })
-
-    return {"success": True}
-
-
-def process_results(results):
-    """Pure function: transform raw API data into a summary."""
-    items = results.get("data", [])
-    return {
-        "total": len(items),
-        "categories": group_by_category(items),
-    }
-
-
-def group_by_category(items):
-    """Group items by their category field."""
-    groups = {}
-    for item in items:
-        cat = item.get("category", "uncategorized")
-        groups.setdefault(cat, []).append(item)
-    return groups
+```
+write_file({ path: "report.py", content: "..." })
+run_command({ command: "python3 report.py input.json" })
+→ [exit code: 0, 42ms]
+  <stdout text>
+  [stderr] <stderr text, only when there is any>
 ```
 
-## SDK Methods
+`run_command` returns plain text, not JSON: a first line with the exit code and
+duration, then stdout, then stderr prefixed with `[stderr]`.
 
-The SDK is injected as the sole argument to `execute()`. All methods are async.
+What the command sees:
 
-### Data Operations
+- **Working directory**: the active workspace (or the `cwd` you pass, which must
+  stay inside it). Use workspace-relative paths
+- **Environment**: cleared and rebuilt from a short allowlist (`PATH`, `USER`,
+  `LANG`, `LC_ALL`, `LC_CTYPE`, `TZ`, `TMPDIR`, `TERM`, and a few display and
+  Deno variables), plus proxy variables when the tool egress proxy is active.
+  `HOME` is set to the workspace. API keys and other secrets from the gateway
+  environment are not passed through
+- **Exit codes**: a non-zero exit is still a successful tool call. Read the
+  `[exit code: N, ...]` line and any `[stderr]` text to see whether the script
+  failed
+- **Classification**: the platform classifies each `run_command` call by the
+  resources the command names (file paths, configured integration CLIs, GitHub
+  URLs), not by anything the script prints
+
+Keep scripts self-contained: read input files from the workspace, write results
+to stdout or to a workspace file, and exit non-zero on failure.
 
 ```python
-# Query an external system using the user's delegated credentials
-results = await sdk.query_as_user("service-name", {
-    "endpoint": "/api/v1/resource",
-    "method": "GET",
-    "params": {"key": "value"}
+import json
+import sys
+
+
+def main(path):
+    with open(path) as f:
+        data = json.load(f)
+    summary = summarize(data)
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def summarize(data):
+    """Pure function: easy to test without any I/O."""
+    items = data.get("results", [])
+    return {"total": len(items), "active": sum(1 for i in items if i.get("active"))}
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        print("usage: python3 report.py <input.json>", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(main(sys.argv[1]))
+```
+
+## Python Custom Tools
+
+The active owner can define a Python script as a custom tool with
+`custom_tool_manage`, then run it by name:
+
+```
+custom_tool_manage({
+  action: "define",
+  name: "custom_word_count",          # must match custom_[a-z][a-z0-9_]{0,47}
+  kind: "script",
+  language: "python",
+  source: "import json\nargs = json.loads(os.environ['CUSTOM_TOOL_INPUT'])\nprint(len(args['text'].split()))",
+  description: "Count words in text"
 })
 
-# Emit data back to the agent — classification is REQUIRED
-sdk.emit_data({
-    "classification": "CONFIDENTIAL",  # REQUIRED
-    "payload": results,
-    "source": "service-name"
-})
+custom_tool_manage({ action: "run", name: "custom_word_count", input: { text: "a b c" } })
+→ {"exitCode":0,"stdout":"3\n","stderr":""}
 ```
 
-### Connection Checks
+How a script tool runs:
 
-```python
-# Check if the user has connected a service
-if await sdk.has_user_connection("github"):
-    repos = await sdk.query_as_user("github", {
-        "endpoint": "/user/repos"
-    })
+- The gateway runs `python3 -c` with your source on the gateway host, not in the
+  agent workspace. `os` is already imported
+- Input arrives as JSON in the `CUSTOM_TOOL_INPUT` environment variable: the
+  `input.args` value when present, otherwise the whole `input` object
+- The environment is cleared and rebuilt from the same allowlist as
+  `run_command`, plus `CUSTOM_TOOL_INPUT` (and proxy variables when the tool
+  egress proxy is active). API keys and other gateway secrets are not passed
+  through
+- `HOME` and the working directory are a private `custom-tool-home` directory
+  under the Triggerfish base directory, not the gateway user's home. Packages
+  installed with `pip install --user` for the gateway user are not found, and
+  the run fails if that directory is not private (no group or other permissions)
+- Source is limited to 32,768 characters. The result returns at most 64 KiB of
+  stdout and 8 KiB of stderr
+- Only the active owner can define, run, or remove custom tools
+
+## Python MCP Servers
+
+`python3`, `python`, and `uvx` are in the default MCP stdio command allowlist,
+so a Python MCP server is configured like any other:
+
+```yaml
+mcp_servers:
+  my-python-server:
+    command: uvx
+    args: ["my-mcp-server"]
+    classification: INTERNAL
 ```
 
-### Credential Access
+Always set `classification`. A server without a valid classification is
+registered as UNTRUSTED, and the MCP gateway rejects every call to its tools.
+The configured classification is attached to the server's results and drives
+session taint.
 
-```python
-# Get the user's delegated credential for a service
-credential = await sdk.get_user_credential("salesforce")
-if credential is None:
-    return {"success": False, "error": "Salesforce not connected"}
-```
+## Classification
 
-## Classification Rules
-
-Every `emit_data()` call MUST include a classification label:
-
-```python
-# This WORKS
-sdk.emit_data({"classification": "INTERNAL", "payload": data})
-
-# This FAILS — no classification
-sdk.emit_data({"payload": data})  # SDK rejects it
-
-# This FAILS — exceeds plugin ceiling
-# (if plugin's max_classification is INTERNAL)
-sdk.emit_data({"classification": "RESTRICTED", "payload": data})  # SDK rejects it
-```
-
-Choose the lowest classification that fits:
+There is no Python SDK for labeling output. Classification comes from the
+platform: the resources a `run_command` call targets, or the MCP server's
+configured `classification`. Tool output can never lower it. A tool result whose
+JSON carries a valid `_classification` field can only raise session taint. When
+you choose a classification for an MCP server, choose the lowest level that fits
+the data it returns:
 
 | Level          | When to Use                                                  |
 | -------------- | ------------------------------------------------------------ |
@@ -172,35 +165,10 @@ Choose the lowest classification that fits:
 | `CONFIDENTIAL` | User PII, private messages, API responses with personal data |
 | `RESTRICTED`   | Encryption keys, financial records, compliance data          |
 
-## Async Patterns
-
-Pyodide provides an asyncio event loop. Use `async`/`await` for all I/O:
-
-```python
-import asyncio
-
-async def execute(sdk):
-    # Parallel queries
-    github_task = sdk.query_as_user("github", {"endpoint": "/user/repos"})
-    jira_task = sdk.query_as_user("jira", {"endpoint": "/rest/api/2/search"})
-
-    github_repos, jira_issues = await asyncio.gather(github_task, jira_task)
-
-    sdk.emit_data({
-        "classification": "INTERNAL",
-        "payload": {
-            "repos": github_repos,
-            "issues": jira_issues,
-        }
-    })
-
-    return {"success": True}
-```
-
 ## Data Processing Patterns
 
-Since native libraries are unavailable, use standard library for data
-transforms:
+The standard library covers most transforms. Reach for `pandas` or `numpy` only
+when they are installed on the host and the job needs them.
 
 ### JSON Processing
 
@@ -255,6 +223,7 @@ def to_csv(records, fields):
 
 ```python
 from collections import Counter, defaultdict
+from datetime import datetime
 from statistics import mean, median
 
 def summarize_issues(issues):
@@ -278,82 +247,58 @@ def summarize_issues(issues):
     }
 ```
 
-## HTTP Requests in Pyodide
-
-For direct HTTP calls (when not using `sdk.query_as_user()`), Pyodide provides
-`pyfetch`:
-
-```python
-from pyodide.http import pyfetch
-
-async def fetch_json(url, headers=None):
-    """Fetch JSON from a URL (must be in declared endpoints)."""
-    response = await pyfetch(url, headers=headers or {})
-    return await response.json()
-```
-
-The sandbox enforces the declared endpoints allowlist. Requests to undeclared
-domains are blocked.
-
 ## Error Handling
 
-Return error dicts from `execute()`. Never raise unhandled exceptions:
+Report failures through the exit code and stderr so the caller can tell success
+from failure:
 
 ```python
-async def execute(sdk):
+import json
+import sys
+
+def load_records(path):
     try:
-        results = await sdk.query_as_user("analytics", {
-            "endpoint": "/api/metrics"
-        })
-    except Exception as e:
-        return {"success": False, "error": f"Query failed: {e}"}
-
-    if not results.get("data"):
-        return {"success": False, "error": "No data returned"}
-
-    sdk.emit_data({
-        "classification": "INTERNAL",
-        "payload": results["data"]
-    })
-
-    return {"success": True}
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"Input load failed for {path}: {e}", file=sys.stderr)
+        sys.exit(1)
 ```
 
-## Testing Python Plugins
+## Testing Python Code
 
-Test plugin logic as pure functions outside the sandbox:
+Extract logic into pure functions and test them in the workspace with the
+standard library's `unittest` (or `pytest`, if it is installed):
 
 ```python
-# test_plugin.py
-from plugin import process_results, group_by_category
+# test_report.py
+import unittest
+from report import summarize
 
-def test_group_by_category():
-    items = [
-        {"name": "a", "category": "bug"},
-        {"name": "b", "category": "feature"},
-        {"name": "c", "category": "bug"},
-    ]
-    groups = group_by_category(items)
-    assert len(groups["bug"]) == 2
-    assert len(groups["feature"]) == 1
+class SummarizeTest(unittest.TestCase):
+    def test_counts_active(self):
+        data = {"results": [{"active": True}, {"active": False}]}
+        self.assertEqual(summarize(data), {"total": 2, "active": 1})
 
-def test_process_results_empty():
-    result = process_results({"data": []})
-    assert result["total"] == 0
+    def test_empty(self):
+        self.assertEqual(summarize({}), {"total": 0, "active": 0})
+
+if __name__ == "__main__":
+    unittest.main()
 ```
 
-Extract business logic into pure functions. Test those functions. The
-`execute()` function is just glue between SDK calls and logic.
+```
+run_command({ command: "python3 -m unittest test_report" })
+```
 
 ## Common Mistakes
 
-| Mistake                                    | Fix                                                   |
-| ------------------------------------------ | ----------------------------------------------------- |
-| Importing `requests`                       | Use `sdk.query_as_user()` or `pyodide.http.pyfetch()` |
-| Importing `psycopg2` or `pymongo`          | Use HTTP-based database APIs                          |
-| Forgetting classification on `emit_data()` | Always include `"classification"` key                 |
-| Using `open()` for file I/O                | Filesystem is virtual; use in-memory `io.StringIO`    |
-| Blocking I/O in async function             | Use `await` for all I/O operations                    |
-| Catching `Exception` silently              | Log or return the error message                       |
-| Using `subprocess` or `os.system()`        | Not available in WASM; use SDK methods                |
-| Heavy `numpy`/`pandas` for simple tasks    | Use `statistics`, `collections`, list comprehensions  |
+| Mistake                                                | Fix                                                                  |
+| ------------------------------------------------------ | -------------------------------------------------------------------- |
+| Writing a Python plugin                                | Plugins are TypeScript `mod.ts`; use a script, custom tool, or MCP   |
+| Reading API keys from the environment in `run_command` | The exec environment does not carry secrets                          |
+| Assuming a package is installed                        | Check with `python3 -c "import pkg"` first, or use the stdlib        |
+| Treating a tool call as success                        | Check the `[exit code: N]` line (or `exitCode` for custom tools)     |
+| Absolute paths outside the workspace                   | Use workspace-relative paths                                         |
+| MCP server with no `classification`                    | Set one; unclassified servers are UNTRUSTED and their calls rejected |
+| Catching `Exception` silently                          | Print the error to stderr and exit non-zero                          |

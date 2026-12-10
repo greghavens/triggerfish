@@ -14,31 +14,31 @@ export const PLUGIN_TOOL_DEFINITIONS: readonly ToolDefinition[] = [
   {
     name: "plugin_list",
     description:
-      "List all registered plugins with their status, version, classification, trust level, and source path.",
+      "List all registered plugins with their name, version, classification, manifest trust level, namespaced tools, and source path.",
     parameters: {},
   },
   {
     name: "plugin_install",
     description:
-      "Activate an explicitly enabled and trusted plugin from ~/.triggerfish/plugins/<name>/mod.ts. An optional path must match that directory. Requires enabled: true and trust: trusted in the user's plugin configuration. Plugins execute with process permissions; sandboxed execution is unavailable. The plugin is scanned and validated before activation.",
+      "Load a plugin from ~/.triggerfish/plugins/<name>/mod.ts. Requires an enabled: true entry for the plugin in the user's plugin configuration. The plugin is security-scanned and validated before activation, and its manifest name must equal <name>. Without trust: trusted in the config entry, the host never imports the module and it runs entirely in a restricted worker (network limited to its declared endpoints). With config trust: trusted, the module is imported in the gateway process (its top-level code runs with process permissions) even if its manifest declares sandboxed; the manifest then decides whether tool execution runs in the host or the restricted worker.",
     parameters: {
       name: {
         type: "string",
         description:
-          "Plugin name. If path is not provided, loads from ~/.triggerfish/plugins/<name>/mod.ts",
+          "Plugin name. The plugin is always loaded from ~/.triggerfish/plugins/<name>/mod.ts",
         required: true,
       },
       path: {
         type: "string",
         description:
-          "Absolute path to the plugin directory containing mod.ts. Must be inside ~/.triggerfish/plugins/ (paths outside the plugins root are rejected). Overrides the default <plugins root>/<name> directory.",
+          "Optional absolute path to the plugin directory. Must resolve to ~/.triggerfish/plugins/<name>; any other directory is rejected.",
       },
     },
   },
   {
     name: "plugin_reload",
     description:
-      "Reload a currently registered plugin by unregistering and re-importing its module from its original source path. Use after modifying plugin source code.",
+      "Reload a currently registered plugin from its original source directory, repeating every plugin_install check. Use after modifying plugin source code. If the reload fails, the old version is restored only when the plugin's config entry is enabled: true and trust: trusted; otherwise the plugin is deactivated.",
     parameters: {
       name: {
         type: "string",
