@@ -84,6 +84,7 @@ Onboarding wizard (`triggerfish dive`) and diagnostic health check (`triggerfish
 - Root: `mod.ts`, `verify.ts`, `patrol.ts`.
 - `wizard/` — Full wizard: `wizard.ts` (orchestrator), `wizard_types.ts`, `wizard_generators.ts`, `wizard_llm.ts`, `wizard_channels.ts`, `wizard_plugins.ts`, `wizard_integrations.ts`, `wizard_output.ts`, `wizard_secrets.ts`.
 - `selective/` — Selective re-run: `wizard_selective.ts`, `selective_config.ts`, `selective_llm.ts`, `selective_identity.ts`, `selective_channels.ts`, `selective_plugins.ts`, `selective_search.ts`.
+- `gateway_connection/` — Gateway or provider connection prompt used by the wizard and selective re-run. Import it only through `mod.ts`, which exports `GatewayConnectionAnswer`, `promptGatewayConnection` and `storeGatewayConnection`. `entry.ts` (gateway choice, sign-in, key storage), `preset.ts` (preset and custom endpoints, endpoint location prompts), `catalog.ts` (public model catalog), `shared.ts` (connection naming, endpoint validation, deployment settings prompts, test request).
 
 ### Dive/CLI Coupling
 

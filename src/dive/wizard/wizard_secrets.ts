@@ -6,7 +6,7 @@
 
 import { createKeychain } from "../../core/secrets/keychain/keychain.ts";
 import type { SecretStore } from "../../core/secrets/keychain/keychain.ts";
-import { storeGatewayConnection } from "../gateway_connection.ts";
+import { storeGatewayConnection } from "../gateway_connection/mod.ts";
 import type { WizardAnswers } from "./wizard_types.ts";
 
 /**

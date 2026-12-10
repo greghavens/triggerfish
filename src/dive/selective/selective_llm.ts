@@ -10,7 +10,7 @@
 import {
   promptGatewayConnection,
   storeGatewayConnection,
-} from "../gateway_connection.ts";
+} from "../gateway_connection/mod.ts";
 import type { ProviderConnections } from "../../core/model_connection_config.ts";
 import { Input } from "@cliffy/prompt";
 

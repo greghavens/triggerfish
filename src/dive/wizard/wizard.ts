@@ -14,7 +14,7 @@
  * @module
  */
 
-import { promptGatewayConnection } from "../gateway_connection.ts";
+import { promptGatewayConnection } from "../gateway_connection/mod.ts";
 import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
 import { Confirm, Input } from "@cliffy/prompt";
 import { join } from "@std/path";

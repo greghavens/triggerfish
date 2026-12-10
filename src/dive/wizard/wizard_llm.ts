@@ -15,7 +15,7 @@ import {
 import { verifyLlmConnection } from "./wizard_llm_verify.ts";
 
 import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
-import { promptGatewayConnection } from "../gateway_connection.ts";
+import { promptGatewayConnection } from "../gateway_connection/mod.ts";
 
 // ── Result type ───────────────────────────────────────────────────────────────
 

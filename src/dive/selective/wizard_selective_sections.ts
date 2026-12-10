@@ -11,7 +11,7 @@ import type { ProviderConnections } from "../../core/model_connection_config.ts"
 import {
   promptGatewayConnection,
   storeGatewayConnection,
-} from "../gateway_connection.ts";
+} from "../gateway_connection/mod.ts";
 import { Confirm } from "@cliffy/prompt";
 
 import { reconfigureLlmProvider } from "./selective_llm.ts";
