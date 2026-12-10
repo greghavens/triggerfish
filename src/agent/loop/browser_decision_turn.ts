@@ -2,7 +2,7 @@
 
 import { authorizedSystemOne } from "../dispatch/system_one.ts";
 import { deliverFinalResponse } from "../dispatch/response_handling.ts";
-import { dispatchDecisionTool } from "./loop_iteration.ts";
+import { dispatchDecisionTool, type EndedToolTurn } from "./loop_iteration.ts";
 import { type AgentLoopContext, resolveActiveToolList } from "./loop_types.ts";
 import type { BrowserDecisionPage } from "../../tools/browser/tools/decision_observation.ts";
 
@@ -129,6 +129,8 @@ export async function tryBrowserDecisionTurn(
   let iteration = 0;
   const previous: string[] = [];
   const executed = new Set<string>();
+  // Set when a bumpers block ended the turn with its own persisted response.
+  let ended: EndedToolTurn["final"] | undefined;
   const values: string[] = [];
   // The model picks literal input by index. It cannot invent form values.
   const goal = request.replace(
@@ -149,6 +151,10 @@ export async function tryBrowserDecisionTurn(
       args,
     });
     if (!outcome.ok) throw new Error("Browser tool stopped.");
+    if (outcome.value) {
+      ended = outcome.value.final;
+      throw new Error("Browser turn ended by a bumpers block.");
+    }
     const result = ctx.history.findLast((entry) =>
       entry.role === "tool" && entry.tool_call_id === id
     );
@@ -266,6 +272,7 @@ export async function tryBrowserDecisionTurn(
     }
     return await finish(previous.join("\n") || "No browser action completed.");
   } catch {
+    if (ended) return ended;
     if (
       !signal.aborted && owner.current() && iteration === 0
     ) return;

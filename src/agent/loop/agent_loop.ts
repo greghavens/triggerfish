@@ -27,10 +27,7 @@ import {
   addModelUsage,
   type OrchestratorState,
 } from "../orchestrator/orchestrator.ts";
-import {
-  deliverFinalResponse,
-  evaluatePreOutputHook,
-} from "../dispatch/response_handling.ts";
+import { deliverFinalResponse } from "../dispatch/response_handling.ts";
 import { requestedChatTools } from "../dispatch/tool_search.ts";
 import { extractText } from "../../core/image/content.ts";
 import type { AgentLoopContext } from "./loop_types.ts";
@@ -342,44 +339,29 @@ async function forceTextOnlyResponse(
   if (response.length > 0) {
     const tokenUsage = { ...ctx.tokens };
     addModelUsage(tokenUsage, completion.usage);
-    if (
-      ctx.toolPersistence || ctx.workerBoundary ||
-      ctx.state.sourceBoundTurn?.active
-    ) {
-      const guarded = await deliverFinalResponse(
-        response,
-        { content: response },
-        false,
-        ctx.nudge.count,
-        ctx.state,
-        ctx.session,
-        ctx.history,
-        ctx.targetClassification,
-        tokenUsage,
-        false,
-        signal,
-      );
-      return guarded ?? { ok: false, error: "No response generated" };
-    }
-    const allowed = await evaluatePreOutputHook(
-      ctx.state.config,
-      ctx.session,
+    // The forced answer is the turn's final response: deliver and persist it
+    // like one. It passes repetition dedupe and the PRE_OUTPUT hook, whose
+    // audit includes the text. Unprotected turns pass a nudge count of 0 so
+    // the exhausted-nudge fallback never replaces the forced answer; protected
+    // turns keep applying it. A hook denial or an abort returns
+    // deliverFinalResponse's errors ("Output blocked by policy" or the hook
+    // message, and "Operation cancelled by user").
+    const persistResponse = !ctx.toolPersistence && !ctx.workerBoundary &&
+      !ctx.state.sourceBoundTurn?.active;
+    const delivered = await deliverFinalResponse(
       response,
+      { content: response },
+      false,
+      persistResponse ? 0 : ctx.nudge.count,
+      ctx.state,
+      ctx.session,
+      ctx.history,
       ctx.targetClassification,
-      true,
+      tokenUsage,
+      persistResponse,
+      signal,
     );
-    if (!allowed.ok) return allowed;
-    if (signal?.aborted) {
-      return { ok: false, error: "Final response was interrupted" };
-    }
-    ctx.state.emit({ type: "response", text: response });
-    return {
-      ok: true,
-      value: {
-        response,
-        tokenUsage,
-      },
-    };
+    return delivered ?? { ok: false, error: "No response generated" };
   }
   return {
     ok: false,

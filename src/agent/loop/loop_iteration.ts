@@ -31,6 +31,7 @@ import {
 } from "../dispatch/response_quality.ts";
 import type {
   ParsedToolCall,
+  ProcessMessageResult,
   ToolDefinition,
 } from "../orchestrator/orchestrator_types.ts";
 import { MAX_TOOL_ITERATIONS } from "../orchestrator/orchestrator_types.ts";
@@ -285,8 +286,67 @@ async function handleNoToolCallsIteration(
 
 // ─── Tool-call iteration ────────────────────────────────────────────────────
 
-/** Sentinel value signaling a bumper-blocked turn should force-end. */
-const BUMPERS_BLOCKED_SENTINEL = "__bumpers_blocked__";
+/** A tool batch that ended the turn, carrying the turn's final result. */
+export interface EndedToolTurn {
+  readonly final: Result<ProcessMessageResult, string>;
+}
+
+/** Log, at WARN, how a bumpers-blocked turn was recorded. */
+function logBumpersBlockedTurn(
+  ctx: AgentLoopContext,
+  blockedTool: string,
+  decision: { readonly persistResponse: boolean; readonly delivered: boolean },
+): void {
+  const hasMessageStore = !!ctx.state.config.messageStore;
+  const fields = {
+    operation: "endBumpersBlockedTurn",
+    sessionId: ctx.sessionKey,
+    blockedTool,
+    ...decision,
+    hasMessageStore,
+  };
+  if (decision.persistResponse && decision.delivered && hasMessageStore) {
+    ctx.state.orchLog.warn("Bumpers-blocked turn persisted", fields);
+  } else {
+    ctx.state.orchLog.warn(
+      "Bumpers-blocked turn ended without transcript persistence",
+      fields,
+    );
+  }
+}
+
+/**
+ * End a bumpers-blocked turn through the normal final-response path.
+ *
+ * The canned response is emitted, appended to history and persisted exactly
+ * like a model's final answer. The model is not called again, so it never
+ * reacts to the block within this turn.
+ */
+async function endBumpersBlockedTurn(
+  ctx: AgentLoopContext,
+  blockedTool: string,
+): Promise<EndedToolTurn> {
+  const persistResponse = ctx.toolPersistence === undefined &&
+    !ctx.state.sourceBoundTurn?.active;
+  const final = await deliverFinalResponse(
+    BUMPERS_BLOCK_USER_RESPONSE,
+    { content: BUMPERS_BLOCK_USER_RESPONSE },
+    false,
+    0,
+    ctx.state,
+    ctx.session,
+    ctx.history,
+    ctx.targetClassification,
+    ctx.tokens,
+    persistResponse,
+    ctx.signal,
+  ) ?? { ok: false, error: "No response generated" };
+  logBumpersBlockedTurn(ctx, blockedTool, {
+    persistResponse,
+    delivered: final.ok,
+  });
+  return { final };
+}
 
 /**
  * Whether every parsed tool call carries a provider-supplied ID.
@@ -398,11 +458,14 @@ async function persistAssistantToolCallTurn(
   }
 }
 
-/** Append tool call results to history and return early on abort or bumper block. */
+/**
+ * Append tool call results to history. Returns an error on abort, and an
+ * {@link EndedToolTurn} when a bumpers block ended the turn.
+ */
 async function handleToolCallsIteration(
   ctx: AgentLoopContext,
   iter: IterationData & { parsedCalls: readonly ParsedToolCall[] },
-): Promise<Result<void, string>> {
+): Promise<Result<EndedToolTurn | undefined, string>> {
   const configuredArgs = new Map<string, Record<string, unknown>>();
   if (ctx.state.config.configureToolCall) {
     iter = {
@@ -538,20 +601,6 @@ async function handleToolCallsIteration(
     }
   }
 
-  if (batchResult.value.bumpersBlocked) {
-    // Force-end the turn: emit canned response, add to history, stop.
-    // The LLM never sees the block result and cannot silently retry.
-    ctx.state.emit({
-      type: "response",
-      text: BUMPERS_BLOCK_USER_RESPONSE,
-    });
-    ctx.history.push({
-      role: "assistant",
-      content: BUMPERS_BLOCK_USER_RESPONSE,
-    });
-    return { ok: false, error: BUMPERS_BLOCKED_SENTINEL };
-  }
-
   const sessionHistory = ctx.state.histories.get(ctx.sessionKey);
   const firstSourceBatch = ctx.state.sourceBoundTurn?.active &&
     sessionHistory === ctx.history;
@@ -602,6 +651,18 @@ ${retained[i]}
       role: "user",
       content: parts.join("\n\n"),
     });
+  }
+
+  if (batchResult.value.bumpersBlocked) {
+    // The batch's results are paired in history above. The model is not
+    // called again: the turn ends with the canned response, persisted.
+    return {
+      ok: true,
+      value: await endBumpersBlockedTurn(
+        ctx,
+        batchResult.value.bumpersBlockedTool ?? "unknown",
+      ),
+    };
   }
 
   if (!ctx.state.sourceBoundTurn?.active) {
@@ -710,22 +771,9 @@ export async function dispatchIterationOutcome(
     ...iter,
     parsedCalls,
   });
-  if (!toolResult.ok) {
-    // Bumpers-blocked turns are already handled: canned response emitted,
-    // history updated. Return success so the caller doesn't treat it as error.
-    if (toolResult.error === BUMPERS_BLOCKED_SENTINEL) {
-      return {
-        action: "return",
-        result: {
-          ok: true,
-          value: {
-            response: BUMPERS_BLOCK_USER_RESPONSE,
-            tokenUsage: ctx.tokens,
-          },
-        },
-      };
-    }
-    return { action: "return", result: toolResult };
+  if (!toolResult.ok) return { action: "return", result: toolResult };
+  if (toolResult.value) {
+    return { action: "return", result: toolResult.value.final };
   }
   if (ctx.state.imageGeneration?.accepted && parsedCalls.length === 1 && parsedCalls[0].name === "generate_image") {
     const result = await deliverFinalResponse("", { content: "Generated an inline image." }, false, 0,

@@ -47,9 +47,11 @@ import { evaluatePreOutputHook } from "./response_handling.ts";
 /**
  * Canned response emitted to the user when bumpers block a tool call.
  *
- * The turn is force-ended so the LLM never sees the block result and
- * cannot silently retry with a different tool. This message is injected
- * into history as an assistant message and emitted as the response event.
+ * The turn is force-ended: the LLM is not called again within the blocked
+ * turn, so it cannot silently retry with a different tool. This message is
+ * delivered as the turn's final response (emitted, added to history and
+ * persisted). On a runtime that keeps its history, the next turn sees the
+ * blocked call's BUMPER_BLOCK_MESSAGE result followed by this message.
  */
 export const BUMPERS_BLOCK_USER_RESPONSE =
   "That action was blocked by **bumpers** — it would access resources " +
@@ -389,6 +391,26 @@ export interface ToolCallResult {
 export interface ToolCallBatchResult {
   readonly results: readonly ToolCallResult[];
   readonly bumpersBlocked: boolean;
+  /** Name of the call bumpers blocked, when `bumpersBlocked` is true. */
+  readonly bumpersBlockedTool?: string;
+}
+
+/** Result recorded for a call that never ran because bumpers ended its batch. */
+export const BUMPERS_SKIPPED_TOOL_RESULT =
+  "Skipped because bumpers blocked an earlier tool call in this batch.";
+
+/**
+ * Pair the calls a bumpers block left unrun with a skipped result, so every
+ * tool_call_id in the batch keeps a matching tool message in history.
+ */
+function skipCallsAfterBumpersBlock(
+  remaining: readonly ParsedToolCall[],
+): ToolCallResult[] {
+  return remaining.map((call) => ({
+    toolName: call.name,
+    ...(call.id ? { toolCallId: call.id } : {}),
+    content: BUMPERS_SKIPPED_TOOL_RESULT,
+  }));
 }
 
 /** Process all tool calls for one iteration and return per-call results. */
@@ -406,8 +428,7 @@ export async function orchestrateToolCallBatch(
   modelOffer?: ReadonlySet<string>,
 ): Promise<Result<ToolCallBatchResult, string>> {
   const results: ToolCallResult[] = [];
-  let bumpersBlocked = false;
-  for (const call of parsedCalls) {
+  for (const [index, call] of parsedCalls.entries()) {
     if (signal?.aborted) {
       return { ok: false, error: "Operation cancelled by user" };
     }
@@ -451,11 +472,14 @@ export async function orchestrateToolCallBatch(
       ...(formatted.blocked && { blocked: true }),
     });
     if (formatted.bumpersBlocked) {
-      bumpersBlocked = true;
-      break;
+      results.push(...skipCallsAfterBumpersBlock(parsedCalls.slice(index + 1)));
+      return {
+        ok: true,
+        value: { results, bumpersBlocked: true, bumpersBlockedTool: call.name },
+      };
     }
   }
-  return { ok: true, value: { results, bumpersBlocked } };
+  return { ok: true, value: { results, bumpersBlocked: false } };
 }
 
 /** @deprecated Use orchestrateToolCallBatch instead */
