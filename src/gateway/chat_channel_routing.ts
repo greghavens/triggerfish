@@ -35,6 +35,7 @@ import {
   orchestrateOwnerAgentTurn,
 } from "./chat_turn_execution.ts";
 import type { ChatSessionMutableState } from "./chat_turn_execution.ts";
+import { applyChannelOwnerTrust } from "./channel_owner_trust.ts";
 
 const chatLog = createLogger("chat");
 
@@ -47,6 +48,8 @@ export interface ChannelState {
   readonly pairing: boolean;
   readonly pairingClassification: ClassificationLevel;
   readonly rateLimiter?: UserRateLimiter;
+  /** Configured owner identity; absent means no sender is the owner. */
+  readonly ownerSenderId?: string;
 }
 
 /** Build a ChannelState from registration config and persist it. */
@@ -76,6 +79,7 @@ export async function registerChannelState(
     pairing: channelConfig.pairing ?? false,
     pairingClassification: pairingCls,
     rateLimiter,
+    ownerSenderId: channelConfig.ownerSenderId,
   });
 }
 
@@ -87,10 +91,9 @@ export async function routeChannelMessage(
   ownerTargetClassification: ClassificationLevel,
   channelStates: Map<string, ChannelState>,
   pairingService: ChatSessionConfig["pairingService"],
-  msg: ChannelMessage,
+  inbound: ChannelMessage,
   channelType: string,
   signal?: AbortSignal,
-  isOwnerTurnRef?: { value: boolean },
   modelCommand?: (
     content: string,
     send: ChatEventSender,
@@ -105,6 +108,13 @@ export async function routeChannelMessage(
     });
     return;
   }
+  // Owner trust is the gateway's decision from the configured owner
+  // identity; the adapter's isOwner can only lower it, never raise it.
+  const msg = applyChannelOwnerTrust({
+    channelType,
+    msg: inbound,
+    ownerSenderId: channelState.ownerSenderId,
+  });
 
   if (
     typeof msg.content === "string" &&
@@ -131,8 +141,7 @@ export async function routeChannelMessage(
     return;
   }
 
-  // Default-deny: owner routing requires a positive isOwner === true.
-  // An absent/undefined flag is treated as non-owner.
+  // Default-deny: owner routing requires the gateway's positive decision.
   if (msg.isOwner === true) {
     return orchestrateOwnerAgentTurn(
       state,
@@ -168,17 +177,14 @@ export async function routeChannelMessage(
   );
   if (!allowed) return;
 
-  if (isOwnerTurnRef) isOwnerTurnRef.value = false;
-  try {
-    await orchestrateNonOwnerAgentTurn(
-      state,
-      orchestrator,
-      msg,
-      channelType,
-      channelState,
-      signal,
-    );
-  } finally {
-    if (isOwnerTurnRef) isOwnerTurnRef.value = true;
-  }
+  // The shared owner-turn flag is flipped inside the turn mutex, together
+  // with activeSessionId (see orchestrateNonOwnerAgentTurn).
+  await orchestrateNonOwnerAgentTurn(
+    state,
+    orchestrator,
+    msg,
+    channelType,
+    channelState,
+    signal,
+  );
 }

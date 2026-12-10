@@ -89,8 +89,8 @@ código antes de que el LLM vea el mensaje:
 - **Coincide** -- El mensaje es un comando del propietario
 - **No coincide** -- El mensaje es entrada externa con taint `PUBLIC`
 
-Si no se configura `ownerPhone`, todos los mensajes se tratan como provenientes
-del propietario.
+Si no se configura `ownerPhone`, ningún mensaje se trata como proveniente del
+propietario: todo remitente se trata como entrada externa con taint `PUBLIC`.
 
 ::: tip Siempre Configuren el Teléfono del Propietario Si otras personas pueden
 enviar mensajes a su número de WhatsApp Business, siempre configuren

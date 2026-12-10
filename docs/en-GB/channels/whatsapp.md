@@ -84,8 +84,8 @@ sees the message:
 - **Match** -- The message is an owner command
 - **No match** -- The message is external input with `PUBLIC` taint
 
-If no `ownerPhone` is configured, all messages are treated as coming from the
-owner.
+If no `ownerPhone` is configured, no message is treated as coming from the
+owner: every sender is handled as external input with `PUBLIC` taint.
 
 ::: tip Always Set Owner Phone If others may message your WhatsApp Business
 number, always configure `ownerPhone` to prevent unauthorised command execution.

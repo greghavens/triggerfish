@@ -12,6 +12,9 @@ export { promptDiscordConfig } from "./prompt_discord.ts";
 export { promptEmailConfig } from "./prompt_email.ts";
 export { promptSignalConfig } from "./prompt_signal.ts";
 export { promptSlackConfig } from "./prompt_slack.ts";
-export { promptTelegramConfig } from "./prompt_telegram.ts";
+export {
+  parseTelegramOwnerIdAnswer,
+  promptTelegramConfig,
+} from "./prompt_telegram.ts";
 export { promptWebchatConfig } from "./prompt_webchat.ts";
 export { promptWhatsappConfig } from "./prompt_whatsapp.ts";

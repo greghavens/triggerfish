@@ -87,14 +87,15 @@ Envíen un correo a la dirección configurada para confirmar la conexión.
 
 ## Identidad del Propietario
 
-Triggerfish determina el estado de propietario comparando la dirección de correo
-del remitente con el `ownerEmail` configurado:
+Triggerfish compara la dirección de correo del remitente con el `ownerEmail`
+configurado, pero las direcciones de remitente de correo no están autenticadas
+y pueden falsificarse, así que el correo nunca otorga confianza de propietario:
 
-- **Coincide** -- El mensaje es un comando del propietario
+- **Coincide** -- Se registra como advertencia; el mensaje sigue siendo entrada externa con taint `PUBLIC`
 - **No coincide** -- El mensaje es entrada externa con taint `PUBLIC`
 
-Si no se configura `ownerEmail`, todos los mensajes se tratan como provenientes
-del propietario.
+Si no se configura `ownerEmail`, ningún mensaje se trata como proveniente del
+propietario: todo remitente se trata como entrada externa con taint `PUBLIC`.
 
 ## Clasificación Basada en Dominio
 

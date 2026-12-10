@@ -88,8 +88,9 @@ antes de o LLM ver a mensagem:
 - **Corresponde** -- A mensagem e um comando do proprietario
 - **Nao corresponde** -- A mensagem e entrada externa com taint `PUBLIC`
 
-Se nenhum `ownerPhone` for configurado, todas as mensagens sao tratadas como
-vindas do proprietario.
+Se nenhum `ownerPhone` for configurado, nenhuma mensagem e tratada como vinda
+do proprietario: todo remetente e tratado como entrada externa com taint
+`PUBLIC`.
 
 ::: tip Sempre configure o telefone do proprietario Se outras pessoas podem enviar
 mensagens para seu numero do WhatsApp Business, sempre configure o `ownerPhone`

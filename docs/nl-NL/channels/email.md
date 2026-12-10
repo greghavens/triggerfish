@@ -73,12 +73,12 @@ Stuur een e-mail naar het geconfigureerde adres om de verbinding te bevestigen.
 
 ## Eigenaaridentiteit
 
-Triggerfish bepaalt eigenaarsrol door het e-mailadres van de afzender te vergelijken met de geconfigureerde `ownerEmail`:
+Triggerfish vergelijkt het e-mailadres van de afzender met de geconfigureerde `ownerEmail`, maar afzenderadressen van e-mail zijn niet geauthenticeerd en kunnen worden vervalst, dus e-mail verleent nooit eigenaarsvertrouwen:
 
-- **Overeenkomst** — Het bericht is een eigenaarsopdracht
+- **Overeenkomst** — Wordt gelogd als waarschuwing; het bericht is nog steeds externe invoer met `PUBLIC`-taint
 - **Geen overeenkomst** — Het bericht is externe invoer met `PUBLIC`-taint
 
-Als er geen `ownerEmail` is geconfigureerd, worden alle berichten behandeld als afkomstig van de eigenaar.
+Als er geen `ownerEmail` is geconfigureerd, wordt geen enkel bericht behandeld als afkomstig van de eigenaar: elke afzender wordt behandeld als externe invoer met `PUBLIC`-taint.
 
 ## Op domein gebaseerde classificatie
 

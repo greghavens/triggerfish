@@ -83,7 +83,7 @@ Triggerfish menentukan status pemilik dengan membandingkan ID pengguna Discord p
 - **Sepadan** — Mesej adalah arahan pemilik
 - **Tidak sepadan** — Mesej adalah input luaran dengan taint `PUBLIC`
 
-Jika tiada `ownerId` dikonfigurasi, semua mesej dilayan sebagai datang dari pemilik.
+Jika tiada `ownerId` dikonfigurasi, tiada mesej dilayan sebagai datang dari pemilik: setiap penghantar dikendalikan sebagai input luaran dengan taint `PUBLIC`.
 
 ::: danger Sentiasa Tetapkan ID Pemilik Jika bot anda berada dalam pelayan dengan ahli lain, sentiasa konfigurasikan `ownerId`. Tanpanya, mana-mana ahli pelayan boleh mengeluarkan arahan kepada ejen anda. :::
 

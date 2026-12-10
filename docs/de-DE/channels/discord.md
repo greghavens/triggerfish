@@ -83,7 +83,7 @@ Triggerfish bestimmt den Eigentuemerstatus durch Vergleich der Discord-Benutzer-
 - **Uebereinstimmung** -- Die Nachricht ist ein Eigentuemer-Befehl
 - **Keine Uebereinstimmung** -- Die Nachricht ist externe Eingabe mit `PUBLIC`-Taint
 
-Wenn keine `ownerId` konfiguriert ist, werden alle Nachrichten als vom Eigentuemer stammend behandelt.
+Wenn keine `ownerId` konfiguriert ist, wird keine Nachricht als vom Eigentuemer stammend behandelt: Jeder Absender wird als externe Eingabe mit `PUBLIC`-Taint behandelt.
 
 ::: danger Eigentuemer-ID immer setzen Wenn sich Ihr Bot auf einem Server mit anderen Mitgliedern befindet, konfigurieren Sie immer `ownerId`. Ohne sie kann jedes Servermitglied Befehle an Ihren Agenten erteilen. :::
 

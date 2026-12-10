@@ -274,6 +274,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
     activeNonOwnerCeiling: null,
     mutex: Promise.resolve(),
     ownerSessionId,
+    ownerTurnRef: config.isOwnerTurnRef,
     sessionStates: new Map<string, SessionState>([
       [ownerSessionId, config.session],
     ]),
@@ -3211,7 +3212,6 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         msg,
         channelType,
         signal,
-        config.isOwnerTurnRef,
         handleModelCommand,
       ),
     clear() {

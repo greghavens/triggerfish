@@ -230,7 +230,8 @@ async function connectSignalAdapter(
   const { chatSession, channelAdapters } = deps;
   const { groupMode, groups } = buildGroupConfig(signalConfig);
 
-  const signalAdapter = createSignalChannel({
+  const createAdapter = deps.adapterFactories?.signal ?? createSignalChannel;
+  const signalAdapter = createAdapter({
     endpoint: signalConfig.endpoint!,
     account: signalConfig.account!,
     ownerPhone: signalConfig.ownerPhone,
@@ -239,6 +240,10 @@ async function connectSignalAdapter(
     groups,
   });
 
+  // No ownerSenderId: signal-cli runs AS the owner's account, so every
+  // inbound dataMessage is from someone else. ownerPhone is only the
+  // notification target; the gateway therefore treats every Signal sender
+  // as a non-owner (default deny).
   await chatSession.registerChannel("signal", {
     adapter: signalAdapter,
     channelName: "Signal",

@@ -92,8 +92,9 @@ fait dans le code avant que le LLM ne voie le message :
 - **Pas de correspondance** -- Le message est une entree externe avec taint
   `PUBLIC`
 
-Si aucun `ownerPhone` n'est configure, tous les messages sont traites comme
-provenant du proprietaire.
+Si aucun `ownerPhone` n'est configure, aucun message n'est traite comme
+provenant du proprietaire : chaque expediteur est traite comme une entree
+externe avec taint `PUBLIC`.
 
 ::: tip Definissez toujours le telephone du proprietaire Si d'autres personnes
 sont susceptibles d'envoyer des messages a votre numero WhatsApp Business,

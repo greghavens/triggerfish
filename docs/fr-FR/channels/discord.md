@@ -97,8 +97,9 @@ dans le code avant que le LLM ne voie le message :
 - **Pas de correspondance** -- Le message est une entree externe avec taint
   `PUBLIC`
 
-Si aucun `ownerId` n'est configure, tous les messages sont traites comme
-provenant du proprietaire.
+Si aucun `ownerId` n'est configure, aucun message n'est traite comme
+provenant du proprietaire : chaque expediteur est traite comme une entree
+externe avec taint `PUBLIC`.
 
 ::: danger Definissez toujours l'ID proprietaire Si votre bot est dans un serveur
 avec d'autres membres, configurez toujours `ownerId`. Sans cela, n'importe quel

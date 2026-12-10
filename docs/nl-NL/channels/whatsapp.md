@@ -71,7 +71,7 @@ Triggerfish bepaalt eigenaarsrol door het telefoonnummer van de afzender te verg
 - **Overeenkomst** — Het bericht is een eigenaarsopdracht
 - **Geen overeenkomst** — Het bericht is externe invoer met `PUBLIC`-taint
 
-Als er geen `ownerPhone` is geconfigureerd, worden alle berichten behandeld als afkomstig van de eigenaar.
+Als er geen `ownerPhone` is geconfigureerd, wordt geen enkel bericht behandeld als afkomstig van de eigenaar: elke afzender wordt behandeld als externe invoer met `PUBLIC`-taint.
 
 ::: tip Stel altijd eigenaar-telefoon in Als anderen uw WhatsApp Business-nummer kunnen berichten, configureer altijd `ownerPhone` om ongeautoriseerde opdrachtuitvoering te voorkomen. :::
 

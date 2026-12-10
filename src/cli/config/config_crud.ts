@@ -48,8 +48,20 @@ export async function promptDaemonRestart(): Promise<void> {
 
 // ─── Helpers ────────────────────────────────────────────────────
 
-/** Coerce a string value to boolean or number if applicable. */
-function coerceConfigValue(rawValue: string): unknown {
+/**
+ * Channel owner-identity keys. Their values are platform identities compared
+ * as exact strings (Discord snowflakes exceed 2^53, phone numbers keep their
+ * formatting), so `config set` must never turn them into YAML numbers.
+ */
+const OWNER_IDENTITY_KEY =
+  /^channels\.[^.]+\.(ownerId|ownerPhone|ownerEmail|owner_email|owner_space_id)$/;
+
+/**
+ * Coerce a `config set` value to boolean or number if applicable. Channel
+ * owner-identity keys always stay strings.
+ */
+export function coerceConfigValue(key: string, rawValue: string): unknown {
+  if (OWNER_IDENTITY_KEY.test(key)) return rawValue;
   if (rawValue === "true") return true;
   if (rawValue === "false") return false;
   if (/^\d+$/.test(rawValue)) return parseInt(rawValue, 10);
@@ -103,7 +115,7 @@ export async function applyConfigValue(
 
   const configPath = resolveConfigPath();
   const parsed = readConfigYaml(configPath);
-  const value = coerceConfigValue(rawValue);
+  const value = coerceConfigValue(key, rawValue);
 
   writeNestedYamlValue(parsed, key, value);
   await backupConfig(configPath);

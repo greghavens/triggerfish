@@ -86,14 +86,16 @@ Connection confirm करण्यासाठी configured address वर emai
 
 ## Owner Identity
 
-Triggerfish sender चा email address configured `ownerEmail` शी compare करून
-owner status निश्चित करतो:
+Triggerfish sender चा email address configured `ownerEmail` शी compare करतो,
+पण email sender addresses authenticated नसतात आणि forge केले जाऊ शकतात, म्हणून
+email कधीही owner trust देत नाही:
 
-- **Match** -- Message एक owner command आहे
+- **Match** -- Warning म्हणून log केले जाते; message तरीही `PUBLIC` taint सह external input आहे
 - **No match** -- Message `PUBLIC` taint सह external input आहे
 
-जर कोणताही `ownerEmail` configured नसेल, तर सर्व messages owner कडून येत असल्याचे
-treat केले जाते.
+जर कोणताही `ownerEmail` configured नसेल, तर कोणताही message owner कडून येत असल्याचे
+treat केले जात नाही: प्रत्येक sender `PUBLIC` taint सह external input म्हणून
+handle केला जातो.
 
 ## Domain-Based वर्गीकरण
 

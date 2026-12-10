@@ -71,7 +71,7 @@ Triggerfish அனுப்புனரின் phone number ஐ கட்ட�
 - **பொருந்துகிறது** -- செய்தி ஒரு owner command
 - **பொருந்தவில்லை** -- செய்தி `PUBLIC` taint உடன் external input
 
-`ownerPhone` கட்டமைக்கப்படவில்லையென்றால், அனைத்து செய்திகளும் owner இடமிருந்து வருவதாக கருதப்படுகின்றன.
+`ownerPhone` கட்டமைக்கப்படவில்லையென்றால், எந்த செய்தியும் owner இடமிருந்து வருவதாக கருதப்படுவதில்லை: ஒவ்வொரு அனுப்புனரும் `PUBLIC` taint உடன் external input ஆக கையாளப்படுகிறார்.
 
 ::: tip எப்போதும் Owner Phone அமைக்கவும் மற்றவர்கள் உங்கள் WhatsApp Business number க்கு செய்தி அனுப்பலாமென்றால், unauthorized command execution தடுக்க எப்போதும் `ownerPhone` கட்டமைக்கவும்.
 :::

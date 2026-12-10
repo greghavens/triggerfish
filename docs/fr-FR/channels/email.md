@@ -88,15 +88,19 @@ Envoyez un email a l'adresse configuree pour confirmer la connexion.
 
 ## Identite du proprietaire
 
-Triggerfish determine le statut de proprietaire en comparant l'adresse email de
-l'expediteur avec le `ownerEmail` configure :
+Triggerfish compare l'adresse email de l'expediteur avec le `ownerEmail`
+configure, mais les adresses d'expediteur email ne sont pas authentifiees et
+peuvent etre falsifiees, donc l'email n'accorde jamais la confiance du
+proprietaire :
 
-- **Correspondance** -- Le message est une commande du proprietaire
+- **Correspondance** -- Journalise comme avertissement ; le message reste une
+  entree externe avec taint `PUBLIC`
 - **Pas de correspondance** -- Le message est une entree externe avec taint
   `PUBLIC`
 
-Si aucun `ownerEmail` n'est configure, tous les messages sont traites comme
-provenant du proprietaire.
+Si aucun `ownerEmail` n'est configure, aucun message n'est traite comme
+provenant du proprietaire : chaque expediteur est traite comme une entree
+externe avec taint `PUBLIC`.
 
 ## Classification basee sur le domaine
 

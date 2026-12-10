@@ -94,8 +94,9 @@ prima che l'LLM veda il messaggio:
 - **Corrispondenza** -- Il messaggio è un comando del proprietario
 - **Nessuna corrispondenza** -- Il messaggio è input esterno con taint `PUBLIC`
 
-Se nessun `ownerId` è configurato, tutti i messaggi sono trattati come
-provenienti dal proprietario.
+Se nessun `ownerId` è configurato, nessun messaggio è trattato come
+proveniente dal proprietario: ogni mittente è trattato come input esterno con
+taint `PUBLIC`.
 
 ::: danger Imposti Sempre l'Owner ID Se il Suo bot è in un server con altri
 membri, configuri sempre `ownerId`. Senza di esso, qualsiasi membro del server

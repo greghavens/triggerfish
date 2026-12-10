@@ -83,13 +83,15 @@ Connection confirm ಮಾಡಲು configured address ಗೆ email ಕಳುಹ�
 
 ## Owner Identity
 
-Triggerfish ಕಳುಹಿಸುವವರ email address ಅನ್ನು configured `ownerEmail` ವಿರುದ್ಧ ಹೋಲಿಸಿ
-owner status ನಿರ್ಧರಿಸುತ್ತದೆ:
+Triggerfish ಕಳುಹಿಸುವವರ email address ಅನ್ನು configured `ownerEmail` ವಿರುದ್ಧ ಹೋಲಿಸುತ್ತದೆ,
+ಆದರೆ email sender addresses authenticated ಅಲ್ಲ ಮತ್ತು forge ಮಾಡಬಹುದು, ಆದ್ದರಿಂದ email
+ಎಂದಿಗೂ owner trust ನೀಡುವುದಿಲ್ಲ:
 
-- **ಹೊಂದಾಣಿಕೆ** -- Message owner command
+- **ಹೊಂದಾಣಿಕೆ** -- Warning ಆಗಿ log ಮಾಡಲಾಗುತ್ತದೆ; message ಇನ್ನೂ `PUBLIC` taint ನೊಂದಿಗೆ external input
 - **ಹೊಂದಾಣಿಕೆ ಇಲ್ಲ** -- Message `PUBLIC` taint ನೊಂದಿಗೆ external input
 
-`ownerEmail` configure ಮಾಡಿಲ್ಲದಿದ್ದರೆ, ಎಲ್ಲ messages owner ನಿಂದ ಎಂದು ಪರಿಗಣಿಸಲ್ಪಡುತ್ತವೆ.
+`ownerEmail` configure ಮಾಡಿಲ್ಲದಿದ್ದರೆ, ಯಾವ message ಅನ್ನೂ owner ನಿಂದ ಎಂದು ಪರಿಗಣಿಸಲಾಗುವುದಿಲ್ಲ:
+ಪ್ರತಿ sender ಅನ್ನು `PUBLIC` taint ನೊಂದಿಗೆ external input ಆಗಿ ಪರಿಗಣಿಸಲಾಗುತ್ತದೆ.
 
 ## Domain-Based Classification
 

@@ -79,8 +79,8 @@ Triggerfish owner status sender کے phone number کو configured `ownerPhone` �
 - **Match** — پیغام ایک owner command ہے
 - **No match** — پیغام `PUBLIC` taint کے ساتھ external input ہے
 
-اگر کوئی `ownerPhone` configure نہیں کیا گیا، تمام پیغامات owner کی طرف سے سمجھے
-جاتے ہیں۔
+اگر کوئی `ownerPhone` configure نہیں کیا گیا، تو کوئی پیغام owner کی طرف سے نہیں سمجھا
+جاتا: ہر sender کو `PUBLIC` taint کے ساتھ external input سمجھا جاتا ہے۔
 
 ::: tip ہمیشہ Owner Phone سیٹ کریں اگر دوسرے آپ کے WhatsApp Business number کو
 پیغام کر سکتے ہیں، تو unauthorized command execution روکنے کے لیے ہمیشہ `ownerPhone`

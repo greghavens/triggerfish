@@ -88,8 +88,9 @@ codice prima che l'LLM veda il messaggio:
 - **Corrispondenza** -- Il messaggio è un comando del proprietario
 - **Nessuna corrispondenza** -- Il messaggio è input esterno con taint `PUBLIC`
 
-Se nessun `ownerPhone` è configurato, tutti i messaggi sono trattati come
-provenienti dal proprietario.
+Se nessun `ownerPhone` è configurato, nessun messaggio è trattato come
+proveniente dal proprietario: ogni mittente è trattato come input esterno con
+taint `PUBLIC`.
 
 ::: tip Imposti Sempre il Telefono del Proprietario Se altri potrebbero
 scrivere al Suo numero WhatsApp Business, configuri sempre `ownerPhone` per

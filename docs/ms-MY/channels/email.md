@@ -73,12 +73,12 @@ Hantar e-mel ke alamat yang dikonfigurasi untuk mengesahkan sambungan.
 
 ## Identiti Pemilik
 
-Triggerfish menentukan status pemilik dengan membandingkan alamat e-mel penghantar terhadap `ownerEmail` yang dikonfigurasi:
+Triggerfish membandingkan alamat e-mel penghantar terhadap `ownerEmail` yang dikonfigurasi, tetapi alamat penghantar e-mel tidak disahkan dan boleh dipalsukan, jadi e-mel tidak pernah memberikan kepercayaan pemilik:
 
-- **Sepadan** — Mesej adalah arahan pemilik
+- **Sepadan** — Dilog sebagai amaran; mesej masih input luaran dengan taint `PUBLIC`
 - **Tidak sepadan** — Mesej adalah input luaran dengan taint `PUBLIC`
 
-Jika tiada `ownerEmail` dikonfigurasi, semua mesej dilayan sebagai datang dari pemilik.
+Jika tiada `ownerEmail` dikonfigurasi, tiada mesej dilayan sebagai datang dari pemilik: setiap penghantar dikendalikan sebagai input luaran dengan taint `PUBLIC`.
 
 ## Pengkelasan Berasaskan Domain
 

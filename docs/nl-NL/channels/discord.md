@@ -83,7 +83,7 @@ Triggerfish bepaalt eigenaarsrol door het Discord-gebruikers-ID van de afzender 
 - **Overeenkomst** — Het bericht is een eigenaarsopdracht
 - **Geen overeenkomst** — Het bericht is externe invoer met `PUBLIC`-taint
 
-Als er geen `ownerId` is geconfigureerd, worden alle berichten behandeld als afkomstig van de eigenaar.
+Als er geen `ownerId` is geconfigureerd, wordt geen enkel bericht behandeld als afkomstig van de eigenaar: elke afzender wordt behandeld als externe invoer met `PUBLIC`-taint.
 
 ::: danger Stel altijd eigenaar-ID in Als uw bot zich in een server bevindt met andere leden, configureer altijd `ownerId`. Zonder dit kan elk serverlid opdrachten geven aan uw agent. :::
 

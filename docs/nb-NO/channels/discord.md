@@ -83,7 +83,7 @@ Triggerfish bestemmer eierstatus ved å sammenligne avsenderens Discord bruker-I
 - **Samsvar** — Meldingen er en eierkommando
 - **Ingen samsvar** — Meldingen er ekstern inndata med `PUBLIC`-taint
 
-Hvis ingen `ownerId` er konfigurert, behandles alle meldinger som om de kommer fra eieren.
+Hvis ingen `ownerId` er konfigurert, behandles ingen meldinger som om de kommer fra eieren: hver avsender behandles som ekstern inndata med `PUBLIC`-taint.
 
 ::: danger Angi alltid eier-ID Hvis boten din er på en server med andre medlemmer, konfigurer alltid `ownerId`. Uten den kan ethvert servermedlem gi kommandoer til agenten din. :::
 

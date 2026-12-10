@@ -73,12 +73,12 @@ Skicka ett e-postmeddelande till den konfigurerade adressen för att bekräfta a
 
 ## Ägaridentitet
 
-Triggerfish bestämmer ägarstatus genom att jämföra avsändarens e-postadress mot det konfigurerade `ownerEmail`:
+Triggerfish jämför avsändarens e-postadress mot det konfigurerade `ownerEmail`, men avsändaradresser i e-post är inte autentiserade och kan förfalskas, så e-post ger aldrig ägarförtroende:
 
-- **Matchning** — Meddelandet är ett ägarkommando
+- **Matchning** — Loggas som en varning; meddelandet är fortfarande extern indata med `PUBLIC` taint
 - **Ingen matchning** — Meddelandet är extern indata med `PUBLIC` taint
 
-Om inget `ownerEmail` konfigureras behandlas alla meddelanden som kommande från ägaren.
+Om inget `ownerEmail` konfigureras behandlas inga meddelanden som kommande från ägaren: varje avsändare hanteras som extern indata med `PUBLIC` taint.
 
 ## Domänbaserad klassificering
 

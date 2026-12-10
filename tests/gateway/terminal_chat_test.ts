@@ -350,6 +350,8 @@ Deno.test({
         },
         classification: "PUBLIC",
         channelName: "Visitor",
+        // The later "Owner turn" message comes from this configured owner.
+        ownerSenderId: "owner",
       });
       visiting = true;
       await chat.handleChannelMessage({

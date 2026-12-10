@@ -71,7 +71,7 @@ Triggerfish bestimmt den Eigentuemerstatus durch Vergleich der Telefonnummer des
 - **Uebereinstimmung** -- Die Nachricht ist ein Eigentuemer-Befehl
 - **Keine Uebereinstimmung** -- Die Nachricht ist externe Eingabe mit `PUBLIC`-Taint
 
-Wenn keine `ownerPhone` konfiguriert ist, werden alle Nachrichten als vom Eigentuemer stammend behandelt.
+Wenn keine `ownerPhone` konfiguriert ist, wird keine Nachricht als vom Eigentuemer stammend behandelt: Jeder Absender wird als externe Eingabe mit `PUBLIC`-Taint behandelt.
 
 ::: tip Eigentuemer-Telefonnummer immer setzen Wenn andere Ihre WhatsApp-Business-Nummer anschreiben koennten, konfigurieren Sie immer `ownerPhone`, um unbefugte Befehlsausfuehrung zu verhindern. :::
 

@@ -86,14 +86,16 @@ Envie um e-mail para o endereco configurado para confirmar a conexao.
 
 ## Identidade do proprietario
 
-O Triggerfish determina o status de proprietario comparando o endereco de e-mail
-do remetente com o `ownerEmail` configurado:
+O Triggerfish compara o endereco de e-mail do remetente com o `ownerEmail`
+configurado, mas enderecos de remetente de e-mail nao sao autenticados e podem
+ser falsificados, entao o e-mail nunca concede confianca de proprietario:
 
-- **Corresponde** -- A mensagem e um comando do proprietario
+- **Corresponde** -- Registrado como aviso; a mensagem continua sendo entrada externa com taint `PUBLIC`
 - **Nao corresponde** -- A mensagem e entrada externa com taint `PUBLIC`
 
-Se nenhum `ownerEmail` for configurado, todas as mensagens sao tratadas como
-vindas do proprietario.
+Se nenhum `ownerEmail` for configurado, nenhuma mensagem e tratada como vinda
+do proprietario: todo remetente e tratado como entrada externa com taint
+`PUBLIC`.
 
 ## Classificacao baseada em dominio
 

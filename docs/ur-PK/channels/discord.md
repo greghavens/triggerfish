@@ -90,8 +90,8 @@ Triggerfish owner status sender کی Discord user ID کو configured `ownerId` �
 - **Match** — پیغام ایک owner command ہے
 - **No match** — پیغام `PUBLIC` taint کے ساتھ external input ہے
 
-اگر کوئی `ownerId` configure نہیں کیا گیا، تمام پیغامات owner کی طرف سے سمجھے جاتے
-ہیں۔
+اگر کوئی `ownerId` configure نہیں کیا گیا، تو کوئی پیغام owner کی طرف سے نہیں سمجھا
+جاتا: ہر sender کو `PUBLIC` taint کے ساتھ external input سمجھا جاتا ہے۔
 
 ::: danger ہمیشہ Owner ID سیٹ کریں اگر آپ کا bot دوسرے members والے server میں ہو،
 تو ہمیشہ `ownerId` configure کریں۔ اس کے بغیر، کوئی بھی server member آپ کے ایجنٹ

@@ -86,14 +86,15 @@ Send an email to the configured address to confirm the connection.
 
 ## Owner Identity
 
-Triggerfish determines owner status by comparing the sender's email address
-against the configured `ownerEmail`:
+Triggerfish compares the sender's email address against the configured
+`ownerEmail`, but email sender addresses are unauthenticated and can be
+forged, so email never grants owner trust:
 
-- **Match** -- The message is an owner command
+- **Match** -- Logged as a warning; the message is still external input with `PUBLIC` taint
 - **No match** -- The message is external input with `PUBLIC` taint
 
-If no `ownerEmail` is configured, all messages are treated as coming from the
-owner.
+If no `ownerEmail` is configured, no message is treated as coming from the
+owner: every sender is handled as external input with `PUBLIC` taint.
 
 ## Domain-Based Classification
 

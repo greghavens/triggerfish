@@ -90,8 +90,8 @@ código antes de que el LLM vea el mensaje:
 - **Sin coincidencia** -- El mensaje es entrada externa con contaminación
   `PUBLIC`
 
-Si no se configura `ownerPhone`, todos los mensajes se tratan como del
-propietario.
+Si no se configura `ownerPhone`, ningún mensaje se trata como del propietario:
+todo remitente se trata como entrada externa con contaminación `PUBLIC`.
 
 ::: tip Establezca siempre el teléfono del propietario Si otros pueden enviar
 mensajes a su número de WhatsApp Business, configure siempre `ownerPhone` para

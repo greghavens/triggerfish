@@ -126,7 +126,10 @@ export interface ChatSession {
   /**
    * Route a channel message to the correct session.
    *
-   * Owner messages (`msg.isOwner === true`) use the main daemon session.
+   * Owner messages use the main daemon session. Owner trust is decided by
+   * the gateway (`applyChannelOwnerTrust`): the sender must match the
+   * channel's registered `ownerSenderId` AND the adapter must not have
+   * withheld owner status — `msg.isOwner` alone never grants it.
    * Non-owner messages pass through pairing and respondToUnclassified gates,
    * then get independent per-user sessions with classification ceilings
    * derived from the registered channel config.

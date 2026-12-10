@@ -76,6 +76,13 @@ export interface ChannelRegistrationConfig {
   /** Classification level assigned to paired users. Default: INTERNAL. */
   readonly pairingClassification?: ClassificationLevel;
   /**
+   * Configured owner identity for this channel, in the platform-native form
+   * the adapter writes to `ChannelMessage.senderId`. The gateway grants owner
+   * trust only when this matches the sender (see channel_owner_trust.ts).
+   * Absent or empty: no sender on this channel is ever the owner.
+   */
+  readonly ownerSenderId?: string;
+  /**
    * Optional per-user rate limiting for non-owner senders.
    * When set, individual senders exceeding maxRequests/windowMs are silently dropped.
    */

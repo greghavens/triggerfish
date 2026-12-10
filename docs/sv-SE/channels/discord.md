@@ -83,7 +83,7 @@ Triggerfish bestämmer ägarstatus genom att jämföra avsändarens Discord-anv�
 - **Matchning** — Meddelandet är ett ägarkommando
 - **Ingen matchning** — Meddelandet är extern indata med `PUBLIC` taint
 
-Om inget `ownerId` konfigureras behandlas alla meddelanden som kommande från ägaren.
+Om inget `ownerId` konfigureras behandlas inga meddelanden som kommande från ägaren: varje avsändare hanteras som extern indata med `PUBLIC` taint.
 
 ::: danger Ange alltid ägar-ID Om din bot är i en server med andra medlemmar, konfigurera alltid `ownerId`. Utan det kan alla servermedlemmar utfärda kommandon till din agent. :::
 

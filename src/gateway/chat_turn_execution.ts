@@ -52,6 +52,13 @@ export interface ChatSessionMutableState {
   mutex: Promise<void>;
   /** Owner session ID. Updated only by `clear()` when the session rotates. */
   ownerSessionId: string;
+  /**
+   * Shared owner-turn flag read outside the orchestrator (owner persona
+   * memory, plugin tools). Written only under the turn mutex, together with
+   * `activeSessionId`, so it always equals
+   * `activeSessionId === ownerSessionId` for the running turn.
+   */
+  readonly ownerTurnRef?: { value: boolean };
   readonly sessionStates: Map<string, SessionState>;
 }
 
@@ -400,6 +407,7 @@ export async function orchestrateNonOwnerAgentTurn(
   );
   state.activeSend = sendEvent;
   state.activeSessionId = userSessionId;
+  if (state.ownerTurnRef) state.ownerTurnRef.value = false;
   state.activeNonOwnerCeiling =
     userSessions.hasExplicitClassification(effectiveSenderId) ? target : null;
 
@@ -425,6 +433,7 @@ export async function orchestrateNonOwnerAgentTurn(
     );
     state.activeSend = null;
     state.activeSessionId = state.ownerSessionId;
+    if (state.ownerTurnRef) state.ownerTurnRef.value = true;
     state.activeNonOwnerCeiling = null;
     release();
   }

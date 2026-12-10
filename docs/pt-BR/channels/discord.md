@@ -96,8 +96,9 @@ codigo antes de o LLM ver a mensagem:
 - **Corresponde** -- A mensagem e um comando do proprietario
 - **Nao corresponde** -- A mensagem e entrada externa com taint `PUBLIC`
 
-Se nenhum `ownerId` for configurado, todas as mensagens sao tratadas como vindas
-do proprietario.
+Se nenhum `ownerId` for configurado, nenhuma mensagem e tratada como vinda
+do proprietario: todo remetente e tratado como entrada externa com taint
+`PUBLIC`.
 
 ::: danger Sempre configure o Owner ID Se seu bot esta em um servidor com outros
 membros, sempre configure o `ownerId`. Sem ele, qualquer membro do servidor pode

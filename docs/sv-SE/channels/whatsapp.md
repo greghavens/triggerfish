@@ -71,7 +71,7 @@ Triggerfish bestämmer ägarstatus genom att jämföra avsändarens telefonnumme
 - **Matchning** — Meddelandet är ett ägarkommando
 - **Ingen matchning** — Meddelandet är extern indata med `PUBLIC` taint
 
-Om inget `ownerPhone` konfigureras behandlas alla meddelanden som kommande från ägaren.
+Om inget `ownerPhone` konfigureras behandlas inga meddelanden som kommande från ägaren: varje avsändare hanteras som extern indata med `PUBLIC` taint.
 
 ::: tip Ange alltid ägartelefon Om andra kan meddela ditt WhatsApp Business-nummer, konfigurera alltid `ownerPhone` för att förhindra obehörig kommandoutförande. :::
 

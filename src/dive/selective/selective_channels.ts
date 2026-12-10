@@ -10,7 +10,10 @@
 
 import { Checkbox, Input } from "@cliffy/prompt";
 
-import { promptChannelConfig } from "../../cli/config/config.ts";
+import {
+  parseTelegramOwnerIdAnswer,
+  promptChannelConfig,
+} from "../../cli/config/config.ts";
 import { readNestedConfigValue } from "./selective_config.ts";
 
 import type { ChannelChoice } from "../wizard/wizard_types.ts";
@@ -101,9 +104,9 @@ async function configureTelegramChannel(
     botToken,
     classification: "INTERNAL",
   };
-  if (ownerId.length > 0) {
-    tc["ownerId"] = parseInt(ownerId, 10) || 0;
-  }
+  // A blank or invalid answer leaves ownerId unset instead of writing 0.
+  const parsedOwnerId = parseTelegramOwnerIdAnswer(ownerId);
+  if (parsedOwnerId !== undefined) tc["ownerId"] = parsedOwnerId;
   console.log("  \u2713 Telegram bot token saved to config");
   return tc;
 }

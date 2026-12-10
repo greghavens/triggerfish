@@ -71,7 +71,7 @@ Triggerfish menentukan status pemilik dengan membandingkan nombor telefon pengha
 - **Sepadan** — Mesej adalah arahan pemilik
 - **Tidak sepadan** — Mesej adalah input luaran dengan taint `PUBLIC`
 
-Jika tiada `ownerPhone` dikonfigurasi, semua mesej dilayan sebagai datang dari pemilik.
+Jika tiada `ownerPhone` dikonfigurasi, tiada mesej dilayan sebagai datang dari pemilik: setiap penghantar dikendalikan sebagai input luaran dengan taint `PUBLIC`.
 
 ::: tip Sentiasa Tetapkan Telefon Pemilik Jika orang lain mungkin menghantar mesej ke nombor WhatsApp Business anda, sentiasa konfigurasikan `ownerPhone` untuk mencegah pelaksanaan arahan tanpa kebenaran. :::
 

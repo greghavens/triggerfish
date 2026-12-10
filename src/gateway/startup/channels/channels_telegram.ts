@@ -4,13 +4,23 @@
  * @module
  */
 
-import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import type {
+  ClassificationLevel,
+  Result,
+} from "../../../core/types/classification.ts";
 import type { UserId } from "../../../core/types/session.ts";
 import type { ChannelMessage } from "../../../channels/types.ts";
 import { createTelegramChannel } from "../../../channels/telegram/adapter.ts";
 import { buildSendEvent } from "../../chat.ts";
+import { applyChannelOwnerTrust } from "../../channel_owner_trust.ts";
+import type { TrustedChannelMessage } from "../../channel_owner_trust.ts";
 import type { ChannelWiringDeps } from "./channels_shared.ts";
-import { resolveChannelClassification } from "./channels_shared.ts";
+import type { OwnerIdentityRejection } from "./channels_shared.ts";
+import {
+  failClosedOnInvalidOwnerIdentity,
+  resolveChannelClassification,
+  warnChannelWiredWithoutOwner,
+} from "./channels_shared.ts";
 import type { NotificationService } from "../../notifications/notifications.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 
@@ -19,7 +29,8 @@ const log = createLogger("startup-channels-telegram");
 /** Telegram channel config from triggerfish.yaml. */
 export interface TelegramChannelConfig {
   readonly botToken?: string;
-  readonly ownerId?: number;
+  /** Numeric Telegram user id; a quoted digit string is accepted too. */
+  readonly ownerId?: number | string;
   readonly classification?: string;
   readonly user_classifications?: Record<string, string>;
   readonly respond_to_unclassified?: boolean;
@@ -56,9 +67,86 @@ function handleClearCommand(
     .catch((err) => log.error("Telegram /clear session reset failed", err));
 }
 
-/** Handle incoming Telegram messages, dispatching commands and chat. */
-function handleTelegramMessage(
-  msg: ChannelMessage,
+/** Canonical Telegram user id: positive decimal digits, no leading zeros. */
+function canonicalTelegramUserId(digits: string): string | undefined {
+  const stripped = digits.replace(/^0+/, "");
+  return stripped === "" ? undefined : stripped;
+}
+
+/** Classify a raw YAML ownerId value as a digit string, absent, or invalid. */
+function telegramOwnerIdDigits(raw: unknown): string | null | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === "number") {
+    return Number.isSafeInteger(raw) && raw >= 0 ? String(raw) : null;
+  }
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  return /^\d+$/.test(trimmed) && Number.isSafeInteger(Number(trimmed))
+    ? trimmed
+    : null;
+}
+
+/**
+ * Validate a Telegram ownerId into its canonical form — the exact string the
+ * adapter writes to `senderId` (`String(ctx.from.id)`). A YAML number and a
+ * quoted string both canonicalise (leading zeros stripped, so `"0123"` and
+ * `123` agree). `0`, written by older setup prompts for a blank answer, means
+ * unconfigured; Telegram never assigns user id 0. Anything else — negative,
+ * fractional, unsafe or non-numeric (`"abc"`) — is invalid.
+ */
+export function resolveTelegramOwnerIdentity(
+  raw: unknown,
+): Result<string | undefined, OwnerIdentityRejection> {
+  const digits = telegramOwnerIdDigits(raw);
+  if (digits === undefined) return { ok: true, value: undefined };
+  if (digits === null) {
+    return {
+      ok: false,
+      error: {
+        key: "channels.telegram.ownerId",
+        valueType: typeof raw === "string" ? "non-numeric string" : typeof raw,
+        fix: "set ownerId to your numeric Telegram user id (from @getmyid_bot)",
+      },
+    };
+  }
+  return { ok: true, value: canonicalTelegramUserId(digits) };
+}
+
+/**
+ * Telegram owner identity used by BOTH the gateway trust decision and the
+ * adapter (as `Number(...)`), so the two can never disagree. Invalid values
+ * are logged at ERROR and the channel is wired without an owner.
+ */
+export function resolveTelegramOwnerSenderId(
+  config: TelegramChannelConfig,
+): string | undefined {
+  return failClosedOnInvalidOwnerIdentity(
+    resolveTelegramOwnerIdentity(config.ownerId),
+  );
+}
+
+/**
+ * Handle a raw inbound Telegram message. Owner trust is decided by the
+ * gateway from the configured ownerId before any owner-only branch.
+ */
+function handleTelegramMessage(opts: {
+  readonly msg: ChannelMessage;
+  readonly adapter: ReturnType<typeof createTelegramChannel>;
+  readonly deps: ChannelWiringDeps;
+  readonly ownerSenderId: string | undefined;
+}): void {
+  const trusted = applyChannelOwnerTrust({
+    channelType: "telegram",
+    msg: opts.msg,
+    ownerSenderId: opts.ownerSenderId,
+  });
+  dispatchTrustedTelegramMessage(trusted, opts.adapter, opts.deps);
+}
+
+/** Dispatch a gateway-trusted Telegram message to commands or chat. */
+function dispatchTrustedTelegramMessage(
+  msg: TrustedChannelMessage,
   adapter: ReturnType<typeof createTelegramChannel>,
   deps: ChannelWiringDeps,
 ): void {
@@ -122,10 +210,17 @@ export async function wireTelegramChannel(
     raw: telegramConfig.classification,
     fallback: "PUBLIC",
   });
+  const ownerSenderId = resolveTelegramOwnerSenderId(telegramConfig);
+  warnChannelWiredWithoutOwner("telegram", ownerSenderId);
+  const ownerId = ownerSenderId === undefined
+    ? undefined
+    : Number(ownerSenderId);
 
-  const telegramAdapter = createTelegramChannel({
+  const createAdapter = deps.adapterFactories?.telegram ??
+    createTelegramChannel;
+  const telegramAdapter = createAdapter({
     botToken: telegramConfig.botToken,
-    ownerId: telegramConfig.ownerId,
+    ownerId,
     classification,
   });
 
@@ -135,16 +230,22 @@ export async function wireTelegramChannel(
     classification,
     userClassifications: telegramConfig.user_classifications,
     respondToUnclassified: telegramConfig.respond_to_unclassified,
+    ownerSenderId,
   });
 
   telegramAdapter.onMessage((msg) =>
-    handleTelegramMessage(msg, telegramAdapter, deps)
+    handleTelegramMessage({
+      msg,
+      adapter: telegramAdapter,
+      deps,
+      ownerSenderId,
+    })
   );
 
   registerTelegramNotifications({
     notificationService: deps.notificationService,
     adapter: telegramAdapter,
-    ownerId: telegramConfig.ownerId,
+    ownerId,
     classification,
   });
 

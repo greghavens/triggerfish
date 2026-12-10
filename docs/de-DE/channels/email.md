@@ -73,12 +73,12 @@ Senden Sie eine E-Mail an die konfigurierte Adresse, um die Verbindung zu bestae
 
 ## Eigentuemer-Identitaet
 
-Triggerfish bestimmt den Eigentuemerstatus durch Vergleich der E-Mail-Adresse des Absenders mit der konfigurierten `ownerEmail`:
+Triggerfish vergleicht die E-Mail-Adresse des Absenders mit der konfigurierten `ownerEmail`, aber Absenderadressen von E-Mails sind nicht authentifiziert und koennen gefaelscht werden, daher verleiht E-Mail niemals Eigentuemer-Vertrauen:
 
-- **Uebereinstimmung** -- Die Nachricht ist ein Eigentuemer-Befehl
+- **Uebereinstimmung** -- Wird als Warnung protokolliert; die Nachricht ist dennoch externe Eingabe mit `PUBLIC`-Taint
 - **Keine Uebereinstimmung** -- Die Nachricht ist externe Eingabe mit `PUBLIC`-Taint
 
-Wenn keine `ownerEmail` konfiguriert ist, werden alle Nachrichten als vom Eigentuemer stammend behandelt.
+Wenn keine `ownerEmail` konfiguriert ist, wird keine Nachricht als vom Eigentuemer stammend behandelt: Jeder Absender wird als externe Eingabe mit `PUBLIC`-Taint behandelt.
 
 ## Domain-basierte Klassifizierung
 

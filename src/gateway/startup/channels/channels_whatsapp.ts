@@ -10,7 +10,14 @@ import type { UserId } from "../../../core/types/session.ts";
 import type { ChannelMessage } from "../../../channels/types.ts";
 import { createWhatsAppChannel } from "../../../channels/whatsapp/adapter.ts";
 import { buildSendEvent } from "../../chat.ts";
+import { applyChannelOwnerTrust } from "../../channel_owner_trust.ts";
+import type { TrustedChannelMessage } from "../../channel_owner_trust.ts";
 import type { ChannelWiringDeps } from "./channels_shared.ts";
+import {
+  failClosedOnInvalidOwnerIdentity,
+  resolveStringOwnerIdentity,
+  warnChannelWiredWithoutOwner,
+} from "./channels_shared.ts";
 import type { NotificationService } from "../../notifications/notifications.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 import { safeFetch } from "../../../tools/web/mod.ts";
@@ -106,9 +113,46 @@ function routeExternalWhatsAppMessage(
     );
 }
 
-/** Handle incoming WhatsApp messages, dispatching commands and chat. */
-function handleWhatsAppMessage(
-  msg: ChannelMessage,
+/**
+ * WhatsApp owner identity in `ChannelMessage.senderId` form: the adapter
+ * writes the Cloud API `from` phone string verbatim and compares it with
+ * `ownerPhone` by exact equality, so no normalisation is applied here. An
+ * unquoted (numeric) ownerPhone is logged at ERROR and the channel is wired
+ * without an owner (fail closed).
+ */
+export function resolveWhatsAppOwnerSenderId(
+  config: WhatsAppChannelConfig,
+): string | undefined {
+  return failClosedOnInvalidOwnerIdentity(
+    resolveStringOwnerIdentity({
+      channel: "whatsapp",
+      field: "ownerPhone",
+      raw: config.ownerPhone,
+    }),
+  );
+}
+
+/**
+ * Handle a raw inbound WhatsApp message. Owner trust is decided by the
+ * gateway from the configured ownerPhone before any owner-only branch.
+ */
+function handleWhatsAppMessage(opts: {
+  readonly msg: ChannelMessage;
+  readonly adapter: ReturnType<typeof createWhatsAppChannel>;
+  readonly deps: ChannelWiringDeps;
+  readonly ownerSenderId: string | undefined;
+}): void {
+  const trusted = applyChannelOwnerTrust({
+    channelType: "whatsapp",
+    msg: opts.msg,
+    ownerSenderId: opts.ownerSenderId,
+  });
+  dispatchTrustedWhatsAppMessage(trusted, opts.adapter, opts.deps);
+}
+
+/** Dispatch a gateway-trusted WhatsApp message to commands or chat. */
+function dispatchTrustedWhatsAppMessage(
+  msg: TrustedChannelMessage,
   adapter: ReturnType<typeof createWhatsAppChannel>,
   deps: ChannelWiringDeps,
 ): void {
@@ -215,8 +259,9 @@ function resolvePairingClassification(
 function buildWhatsAppAdapter(
   whatsappConfig: ValidatedWhatsAppConfig,
   classification: ClassificationLevel,
+  createAdapter: typeof createWhatsAppChannel,
 ): ReturnType<typeof createWhatsAppChannel> {
-  return createWhatsAppChannel({
+  return createAdapter({
     accessToken: whatsappConfig.accessToken,
     phoneNumberId: whatsappConfig.phoneNumberId,
     verifyToken: whatsappConfig.verifyToken,
@@ -245,9 +290,15 @@ async function registerWhatsAppSessionAndHandlers(
     pairingClassification: resolvePairingClassification(
       whatsappConfig.pairing_classification,
     ),
+    ownerSenderId: whatsappConfig.ownerPhone,
   });
   whatsappAdapter.onMessage((msg) =>
-    handleWhatsAppMessage(msg, whatsappAdapter, deps)
+    handleWhatsAppMessage({
+      msg,
+      adapter: whatsappAdapter,
+      deps,
+      ownerSenderId: whatsappConfig.ownerPhone,
+    })
   );
   registerWhatsAppNotifications({
     notificationService: deps.notificationService,
@@ -283,13 +334,22 @@ async function connectAndRegisterWhatsApp(
 
 /** Wire and connect WhatsApp channel adapter. Caller must validate credentials. */
 export async function wireWhatsAppChannel(
-  whatsappConfig: ValidatedWhatsAppConfig,
+  rawConfig: ValidatedWhatsAppConfig,
   deps: ChannelWiringDeps,
 ): Promise<void> {
-  const classification = resolveClassification(whatsappConfig.classification);
+  const classification = resolveClassification(rawConfig.classification);
+  const ownerPhone = resolveWhatsAppOwnerSenderId(rawConfig);
+  warnChannelWiredWithoutOwner("whatsapp", ownerPhone);
+  // Every consumer (adapter, gateway trust, notifications) sees the same
+  // validated owner identity.
+  const whatsappConfig: ValidatedWhatsAppConfig = { ...rawConfig, ownerPhone };
   const webhookPort = whatsappConfig.webhookPort ?? 8443;
   log.info("WhatsApp channel configured, connecting...", { webhookPort });
-  const whatsappAdapter = buildWhatsAppAdapter(whatsappConfig, classification);
+  const whatsappAdapter = buildWhatsAppAdapter(
+    whatsappConfig,
+    classification,
+    deps.adapterFactories?.whatsapp ?? createWhatsAppChannel,
+  );
   await registerWhatsAppSessionAndHandlers(
     whatsappAdapter,
     whatsappConfig,

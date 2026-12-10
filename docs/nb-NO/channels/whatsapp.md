@@ -71,7 +71,7 @@ Triggerfish bestemmer eierstatus ved å sammenligne avsenderens telefonnummer mo
 - **Samsvar** — Meldingen er en eierkommando
 - **Ingen samsvar** — Meldingen er ekstern inndata med `PUBLIC`-taint
 
-Hvis ingen `ownerPhone` er konfigurert, behandles alle meldinger som om de kommer fra eieren.
+Hvis ingen `ownerPhone` er konfigurert, behandles ingen meldinger som om de kommer fra eieren: hver avsender behandles som ekstern inndata med `PUBLIC`-taint.
 
 ::: tip Angi alltid eier-telefon Hvis andre kan sende melding til WhatsApp Business-nummeret ditt, konfigurer alltid `ownerPhone` for å forhindre uautorisert kommandoutføring. :::
 

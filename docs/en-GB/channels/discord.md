@@ -92,8 +92,8 @@ the message:
 - **Match** -- The message is an owner command
 - **No match** -- The message is external input with `PUBLIC` taint
 
-If no `ownerId` is configured, all messages are treated as coming from the
-owner.
+If no `ownerId` is configured, no message is treated as coming from the
+owner: every sender is handled as external input with `PUBLIC` taint.
 
 ::: danger Always Set Owner ID If your bot is in a server with other members,
 always configure `ownerId`. Without it, any server member can issue commands to

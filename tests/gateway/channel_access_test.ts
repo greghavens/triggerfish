@@ -144,19 +144,23 @@ Deno.test("Access control: owner messages bypass all gates", async () => {
   const chatSession = createTestSession({ pairingService });
   const { adapter, sent } = createMockAdapter();
 
-  await chatSession.registerChannel("signal", {
+  // Owner trust is the gateway's decision from the registered owner
+  // identity (an adapter isOwner flag alone is not believed).
+  await chatSession.registerChannel("telegram", {
     adapter,
-    channelName: "Signal",
+    channelName: "Telegram",
     classification: "PUBLIC" as ClassificationLevel,
     pairing: true,
     respondToUnclassified: false,
+    ownerSenderId: "4242",
   });
 
   await chatSession.handleChannelMessage({
     content: "Hello from owner",
-    sessionId: "signal-owner",
+    sessionId: "telegram-4242",
+    senderId: "4242",
     isOwner: true,
-  }, "signal");
+  }, "telegram");
 
   assert(
     sent.length > 0,
@@ -573,11 +577,13 @@ Deno.test("buildSendEvent: write-down blocked tool sends direct notification to 
     adapter,
     channelName: "Telegram",
     classification: "INTERNAL" as ClassificationLevel,
+    ownerSenderId: "1",
   });
 
   await chatSession.handleChannelMessage({
     content: "Send an email to test@example.com saying Hello",
     sessionId: "telegram-owner-1",
+    senderId: "1",
     isOwner: true,
   }, "telegram");
 

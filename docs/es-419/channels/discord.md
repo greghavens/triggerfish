@@ -97,8 +97,8 @@ código antes de que el LLM vea el mensaje:
 - **Coincide** -- El mensaje es un comando del propietario
 - **No coincide** -- El mensaje es entrada externa con taint `PUBLIC`
 
-Si no se configura `ownerId`, todos los mensajes se tratan como provenientes del
-propietario.
+Si no se configura `ownerId`, ningún mensaje se trata como proveniente del
+propietario: todo remitente se trata como entrada externa con taint `PUBLIC`.
 
 ::: danger Siempre Configuren el Owner ID Si su bot está en un servidor con
 otros miembros, siempre configuren `ownerId`. Sin él, cualquier miembro del

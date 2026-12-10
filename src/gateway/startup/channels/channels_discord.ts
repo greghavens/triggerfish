@@ -8,8 +8,15 @@ import type { UserId } from "../../../core/types/session.ts";
 import type { ChannelMessage } from "../../../channels/types.ts";
 import { createDiscordChannel } from "../../../channels/discord/adapter.ts";
 import { buildSendEvent } from "../../chat.ts";
+import { applyChannelOwnerTrust } from "../../channel_owner_trust.ts";
+import type { TrustedChannelMessage } from "../../channel_owner_trust.ts";
 import type { ChannelWiringDeps } from "./channels_shared.ts";
-import { resolveChannelClassification } from "./channels_shared.ts";
+import {
+  failClosedOnInvalidOwnerIdentity,
+  resolveChannelClassification,
+  resolveStringOwnerIdentity,
+  warnChannelWiredWithoutOwner,
+} from "./channels_shared.ts";
 import type { NotificationService } from "../../notifications/notifications.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 
@@ -40,9 +47,27 @@ function handleDiscordClearCommand(
     .catch((err) => log.error("Discord /clear session reset send failed", err));
 }
 
-/** Handle incoming Discord messages, dispatching commands and chat. */
-function handleDiscordMessage(
-  msg: ChannelMessage,
+/**
+ * Handle a raw inbound Discord message. Owner trust is decided by the
+ * gateway from the configured ownerId before any owner-only branch.
+ */
+function handleDiscordMessage(opts: {
+  readonly msg: ChannelMessage;
+  readonly adapter: ReturnType<typeof createDiscordChannel>;
+  readonly deps: ChannelWiringDeps;
+  readonly ownerSenderId: string | undefined;
+}): void {
+  const trusted = applyChannelOwnerTrust({
+    channelType: "discord",
+    msg: opts.msg,
+    ownerSenderId: opts.ownerSenderId,
+  });
+  dispatchTrustedDiscordMessage(trusted, opts.adapter, opts.deps);
+}
+
+/** Dispatch a gateway-trusted Discord message to commands or chat. */
+function dispatchTrustedDiscordMessage(
+  msg: TrustedChannelMessage,
   adapter: ReturnType<typeof createDiscordChannel>,
   deps: ChannelWiringDeps,
 ): void {
@@ -87,12 +112,24 @@ export async function wireDiscordChannel(
     raw: discordConfig.classification,
     fallback: "PUBLIC",
   });
+  // Discord snowflakes must be quoted: an unquoted YAML number above 2^53
+  // is already rounded, so it is not stringified: ERROR log, no owner.
+  const ownerSenderId = failClosedOnInvalidOwnerIdentity(
+    resolveStringOwnerIdentity({
+      channel: "discord",
+      field: "ownerId",
+      raw: discordConfig.ownerId,
+    }),
+  );
+  warnChannelWiredWithoutOwner("discord", ownerSenderId);
 
   log.info("Discord channel configured, connecting...");
   try {
-    const discordAdapter = createDiscordChannel({
+    const createAdapter = deps.adapterFactories?.discord ??
+      createDiscordChannel;
+    const discordAdapter = createAdapter({
       botToken: discordConfig.botToken,
-      ownerId: discordConfig.ownerId,
+      ownerId: ownerSenderId,
       classification,
     });
 
@@ -102,10 +139,16 @@ export async function wireDiscordChannel(
       classification,
       userClassifications: discordConfig.user_classifications,
       respondToUnclassified: discordConfig.respond_to_unclassified,
+      ownerSenderId,
     });
 
     discordAdapter.onMessage((msg) =>
-      handleDiscordMessage(msg, discordAdapter, deps)
+      handleDiscordMessage({
+        msg,
+        adapter: discordAdapter,
+        deps,
+        ownerSenderId,
+      })
     );
 
     await discordAdapter.connect();

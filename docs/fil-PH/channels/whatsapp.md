@@ -90,8 +90,9 @@ ay nangyayari sa code bago makita ng LLM ang message:
 - **Match** -- Ang message ay isang owner command
 - **Walang match** -- Ang message ay external input na may `PUBLIC` taint
 
-Kung walang na-configure na `ownerPhone`, lahat ng messages ay tina-treat bilang
-galing sa owner.
+Kung walang na-configure na `ownerPhone`, walang message na tina-treat bilang
+galing sa owner: bawat sender ay hina-handle bilang external input na may
+`PUBLIC` taint.
 
 ::: tip Palaging I-set ang Owner Phone Kung may ibang tao na pwedeng
 mag-message sa iyong WhatsApp Business number, palaging i-configure ang

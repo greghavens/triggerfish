@@ -89,7 +89,8 @@ status ನಿರ್ಧರಿಸುತ್ತದೆ. ಈ check LLM message ನೋ�
 - **ಹೊಂದಾಣಿಕೆ** -- Message owner command
 - **ಹೊಂದಾಣಿಕೆ ಇಲ್ಲ** -- Message `PUBLIC` taint ನೊಂದಿಗೆ external input
 
-`ownerId` configure ಮಾಡಿಲ್ಲದಿದ್ದರೆ, ಎಲ್ಲ messages owner ನಿಂದ ಎಂದು ಪರಿಗಣಿಸಲ್ಪಡುತ್ತವೆ.
+`ownerId` configure ಮಾಡಿಲ್ಲದಿದ್ದರೆ, ಯಾವ message ಅನ್ನೂ owner ನಿಂದ ಎಂದು ಪರಿಗಣಿಸಲಾಗುವುದಿಲ್ಲ:
+ಪ್ರತಿ sender ಅನ್ನು `PUBLIC` taint ನೊಂದಿಗೆ external input ಆಗಿ ಪರಿಗಣಿಸಲಾಗುತ್ತದೆ.
 
 ::: danger ಯಾವಾಗಲೂ Owner ID ಹೊಂದಿಸಿ ನಿಮ್ಮ bot ಇತರ members ಇರುವ server ನಲ್ಲಿ ಇದ್ದರೆ,
 ಯಾವಾಗಲೂ `ownerId` configure ಮಾಡಿ. ಇದಿಲ್ಲದೆ, ಯಾವ server member ನಿಮ್ಮ agent ಗೆ commands

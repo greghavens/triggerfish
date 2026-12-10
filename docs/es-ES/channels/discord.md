@@ -99,8 +99,8 @@ código antes de que el LLM vea el mensaje:
 - **Sin coincidencia** -- El mensaje es entrada externa con contaminación
   `PUBLIC`
 
-Si no se configura `ownerId`, todos los mensajes se tratan como del
-propietario.
+Si no se configura `ownerId`, ningún mensaje se trata como del propietario:
+todo remitente se trata como entrada externa con contaminación `PUBLIC`.
 
 ::: danger Establezca siempre el ID del propietario Si su bot está en un
 servidor con otros miembros, configure siempre `ownerId`. Sin él, cualquier

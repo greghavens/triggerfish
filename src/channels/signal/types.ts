@@ -20,7 +20,11 @@ export interface SignalConfig {
   readonly account: string;
   /** Classification level for this channel. Default: PUBLIC */
   readonly classification?: ClassificationLevel;
-  /** Owner's phone number for isOwner checks. */
+  /**
+   * Owner's phone number, used only as the notification delivery target.
+   * Never used for owner trust: signal-cli is logged in as the owner's own
+   * account, so every inbound message is from someone else.
+   */
   readonly ownerPhone?: string;
   /** Enable pairing mode — unpaired senders are silently dropped until they send a valid code. */
   readonly pairing?: boolean;

@@ -78,7 +78,8 @@ status ನಿರ್ಧರಿಸುತ್ತದೆ. ಈ check LLM message ನೋ�
 - **ಹೊಂದಾಣಿಕೆ** -- Message owner command
 - **ಹೊಂದಾಣಿಕೆ ಇಲ್ಲ** -- Message `PUBLIC` taint ನೊಂದಿಗೆ external input
 
-`ownerPhone` configure ಮಾಡಿಲ್ಲದಿದ್ದರೆ, ಎಲ್ಲ messages owner ನಿಂದ ಎಂದು ಪರಿಗಣಿಸಲ್ಪಡುತ್ತವೆ.
+`ownerPhone` configure ಮಾಡಿಲ್ಲದಿದ್ದರೆ, ಯಾವ message ಅನ್ನೂ owner ನಿಂದ ಎಂದು ಪರಿಗಣಿಸಲಾಗುವುದಿಲ್ಲ:
+ಪ್ರತಿ sender ಅನ್ನು `PUBLIC` taint ನೊಂದಿಗೆ external input ಆಗಿ ಪರಿಗಣಿಸಲಾಗುತ್ತದೆ.
 
 ::: tip ಯಾವಾಗಲೂ Owner Phone ಹೊಂದಿಸಿ ಇತರರು ನಿಮ್ಮ WhatsApp Business number ಗೆ message
 ಮಾಡಬಹುದಾದರೆ, ಅನಧಿಕೃತ command execution ತಡೆಯಲು ಯಾವಾಗಲೂ `ownerPhone` configure ಮಾಡಿ. :::

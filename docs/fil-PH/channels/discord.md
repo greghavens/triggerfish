@@ -96,8 +96,9 @@ ay nangyayari sa code bago makita ng LLM ang message:
 - **Match** -- Ang message ay isang owner command
 - **Walang match** -- Ang message ay external input na may `PUBLIC` taint
 
-Kung walang na-configure na `ownerId`, lahat ng messages ay tina-treat bilang
-galing sa owner.
+Kung walang na-configure na `ownerId`, walang message na tina-treat bilang
+galing sa owner: bawat sender ay hina-handle bilang external input na may
+`PUBLIC` taint.
 
 ::: danger Palaging I-set ang Owner ID Kung ang iyong bot ay nasa server na may
 ibang members, palaging i-configure ang `ownerId`. Kung wala ito, kahit sinong

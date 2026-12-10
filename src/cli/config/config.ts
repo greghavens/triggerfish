@@ -36,6 +36,7 @@ export {
   promptChannelConfig,
   promptPluginConfig,
 } from "./prompts/channel_prompts.ts";
+export { parseTelegramOwnerIdAnswer } from "./prompts/prompt_telegram.ts";
 export {
   registerChannel,
   registerPlugin,

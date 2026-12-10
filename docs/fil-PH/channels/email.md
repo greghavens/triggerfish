@@ -87,14 +87,16 @@ Magpadala ng email sa na-configure na address para kumpirmahin ang connection.
 
 ## Owner Identity
 
-Dine-determine ng Triggerfish ang owner status sa pamamagitan ng pagkukumpara ng
-email address ng sender laban sa na-configure na `ownerEmail`:
+Kinukumpara ng Triggerfish ang email address ng sender laban sa na-configure na
+`ownerEmail`, pero ang mga email sender address ay hindi authenticated at
+puwedeng i-forge, kaya hindi kailanman nagbibigay ang email ng owner trust:
 
-- **Match** -- Ang message ay isang owner command
+- **Match** -- Nila-log bilang warning; ang message ay external input pa rin na may `PUBLIC` taint
 - **Walang match** -- Ang message ay external input na may `PUBLIC` taint
 
-Kung walang na-configure na `ownerEmail`, lahat ng messages ay tina-treat bilang
-galing sa owner.
+Kung walang na-configure na `ownerEmail`, walang message na tina-treat bilang
+galing sa owner: bawat sender ay hina-handle bilang external input na may
+`PUBLIC` taint.
 
 ## Domain-Based Classification
 

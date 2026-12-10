@@ -73,12 +73,12 @@ Send en e-post til den konfigurerte adressen for å bekrefte tilkoblingen.
 
 ## Eieridentitet
 
-Triggerfish bestemmer eierstatus ved å sammenligne avsenderens e-postadresse mot den konfigurerte `ownerEmail`:
+Triggerfish sammenligner avsenderens e-postadresse mot den konfigurerte `ownerEmail`, men avsenderadresser i e-post er ikke autentisert og kan forfalskes, så e-post gir aldri eiertillit:
 
-- **Samsvar** — Meldingen er en eierkommando
+- **Samsvar** — Logges som en advarsel; meldingen er fortsatt ekstern inndata med `PUBLIC`-taint
 - **Ingen samsvar** — Meldingen er ekstern inndata med `PUBLIC`-taint
 
-Hvis ingen `ownerEmail` er konfigurert, behandles alle meldinger som om de kommer fra eieren.
+Hvis ingen `ownerEmail` er konfigurert, behandles ingen meldinger som om de kommer fra eieren: hver avsender behandles som ekstern inndata med `PUBLIC`-taint.
 
 ## Domenebasert klassifisering
 

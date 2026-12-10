@@ -11,8 +11,15 @@ import type { GroupMode } from "../../../channels/groups.ts";
 import { createGoogleChatChannel } from "../../../channels/googlechat/adapter.ts";
 import { encodeSpaceName } from "../../../channels/googlechat/dispatch.ts";
 import { buildSendEvent } from "../../chat.ts";
+import { applyChannelOwnerTrust } from "../../channel_owner_trust.ts";
+import type { TrustedChannelMessage } from "../../channel_owner_trust.ts";
 import type { ChannelWiringDeps } from "./channels_shared.ts";
-import { resolveChannelClassification } from "./channels_shared.ts";
+import {
+  failClosedOnInvalidOwnerIdentity,
+  resolveChannelClassification,
+  resolveStringOwnerIdentity,
+  warnChannelWiredWithoutOwner,
+} from "./channels_shared.ts";
 import type { NotificationService } from "../../notifications/notifications.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 
@@ -82,9 +89,45 @@ function handleGoogleChatClearCommand(
     );
 }
 
-/** Handle incoming Google Chat messages, dispatching to owner or external. */
-function handleGoogleChatMessage(
-  msg: ChannelMessage,
+/**
+ * Google Chat owner identity in `ChannelMessage.senderId` form: the adapter
+ * writes the sender email and compares it with `owner_email` by exact
+ * equality. The adapter additionally sets isOwner only after Chat API
+ * verification, which the gateway's AND rule preserves.
+ */
+export function resolveGoogleChatOwnerSenderId(
+  config: GoogleChatChannelConfig,
+): string | undefined {
+  return failClosedOnInvalidOwnerIdentity(
+    resolveStringOwnerIdentity({
+      channel: "googlechat",
+      field: "owner_email",
+      raw: config.owner_email,
+    }),
+  );
+}
+
+/**
+ * Handle a raw inbound Google Chat message. Owner trust is decided by the
+ * gateway from the configured owner_email before any owner-only branch.
+ */
+function handleGoogleChatMessage(opts: {
+  readonly msg: ChannelMessage;
+  readonly adapter: ReturnType<typeof createGoogleChatChannel>;
+  readonly deps: ChannelWiringDeps;
+  readonly ownerSenderId: string | undefined;
+}): void {
+  const trusted = applyChannelOwnerTrust({
+    channelType: "googlechat",
+    msg: opts.msg,
+    ownerSenderId: opts.ownerSenderId,
+  });
+  dispatchTrustedGoogleChatMessage(trusted, opts.adapter, opts.deps);
+}
+
+/** Dispatch a gateway-trusted Google Chat message to owner or external. */
+function dispatchTrustedGoogleChatMessage(
+  msg: TrustedChannelMessage,
   adapter: ReturnType<typeof createGoogleChatChannel>,
   deps: ChannelWiringDeps,
 ): void {
@@ -173,15 +216,19 @@ export async function wireGoogleChatChannel(
   });
 
   const getAccessToken = resolveToken;
+  const ownerSenderId = resolveGoogleChatOwnerSenderId(googlechatConfig);
+  warnChannelWiredWithoutOwner("googlechat", ownerSenderId);
 
   const defaultGroupMode = validateGroupMode(
     googlechatConfig.default_group_mode,
   );
 
-  const googlechatAdapter = createGoogleChatChannel({
+  const createAdapter = deps.adapterFactories?.googlechat ??
+    createGoogleChatChannel;
+  const googlechatAdapter = createAdapter({
     getAccessToken,
     pubsubSubscription: googlechatConfig.pubsub_subscription,
-    ownerEmail: googlechatConfig.owner_email,
+    ownerEmail: ownerSenderId,
     classification,
     pairing: googlechatConfig.pairing,
     defaultGroupMode,
@@ -204,10 +251,16 @@ export async function wireGoogleChatChannel(
       raw: googlechatConfig.pairing_classification,
       fallback: "INTERNAL",
     }),
+    ownerSenderId,
   });
 
   googlechatAdapter.onMessage((msg) =>
-    handleGoogleChatMessage(msg, googlechatAdapter, deps)
+    handleGoogleChatMessage({
+      msg,
+      adapter: googlechatAdapter,
+      deps,
+      ownerSenderId,
+    })
   );
 
   registerGoogleChatNotifications({
