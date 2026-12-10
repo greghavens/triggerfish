@@ -8,8 +8,11 @@ import { assertEquals } from "@std/assert";
 import {
   classifyCommandPaths,
   extractCommandPaths,
+  extractCommandResourcePaths,
+  extractSegmentArgumentWords,
   extractSubstitutionSpans,
   splitOnShellOperators,
+  splitShellCommandSegments,
 } from "../../../src/core/security/command_path_extraction.ts";
 import type { ClassificationLevel } from "../../../src/core/types/classification.ts";
 import {
@@ -566,5 +569,187 @@ Deno.test("classifyCommandPaths: dangerous compound command still escalates", ()
     result.classification,
     "CONFIDENTIAL",
     "Compound command with /etc/passwd must escalate to CONFIDENTIAL regardless of workspace-relative paths",
+  );
+});
+
+// ─── splitShellCommandSegments ───────────────────────────────────────────────
+
+Deno.test("splitShellCommandSegments: only a single | feeds stdin", () => {
+  const segments = splitShellCommandSegments(
+    "a | b; c && d || e | f",
+  );
+  assertEquals(
+    segments.map((s) => [s.text.trim(), s.pipedStdin]),
+    [
+      ["a", false],
+      ["b", true],
+      ["c", false],
+      ["d", false],
+      ["e", false],
+      ["f", true],
+    ],
+  );
+});
+
+Deno.test("splitShellCommandSegments: quoted and substituted pipes do not split", () => {
+  const segments = splitShellCommandSegments(
+    "echo 'a | b' $(x | y) | head",
+  );
+  assertEquals(segments.length, 2);
+  assertEquals(segments[1].pipedStdin, true);
+});
+
+Deno.test("splitShellCommandSegments: texts match splitOnShellOperators", () => {
+  const command = `curl -s "u|v" | head -c 3; echo "a;b" && x || y | z`;
+  assertEquals(
+    splitShellCommandSegments(command).map((s) => s.text),
+    [...splitOnShellOperators(command)],
+  );
+});
+
+// ─── extractCommandResourcePaths ─────────────────────────────────────────────
+
+Deno.test("extractCommandResourcePaths: inert redirect devices omitted", () => {
+  for (
+    const command of [
+      "cmd 2>/dev/null",
+      "cmd 2> /dev/null",
+      "cmd >/dev/null",
+      "cmd >> /dev/null",
+      "cmd &>/dev/null",
+      "cmd 2>>/dev/stderr",
+      "cmd >/dev/stdout",
+      "cmd >/dev/fd/1",
+      "cmd 2>/dev/fd/2",
+      "cmd </dev/null",
+      "cmd < /dev/zero",
+      "cmd </dev/urandom",
+      "cmd</dev/random",
+    ]
+  ) {
+    assertEquals(extractCommandResourcePaths(command), [], command);
+  }
+});
+
+Deno.test("extractCommandResourcePaths: data-bearing device paths kept", () => {
+  for (
+    const [command, path] of [
+      ["cat /dev/sda", "/dev/sda"],
+      ["cat /dev/null", "/dev/null"],
+      ["cmd < /dev/sda", "/dev/sda"],
+      ["cmd </dev/mem", "/dev/mem"],
+      ["cmd </dev/stdin", "/dev/stdin"],
+      ["cmd </dev/fd/3", "/dev/fd/3"],
+      ["cmd >/dev/sda", "/dev/sda"],
+      ["cmd >/dev/fd/3", "/dev/fd/3"],
+      ["cmd >/dev/tty", "/dev/tty"],
+      ["cmd >/dev//null", "/dev//null"],
+      ["cmd >/dev/null.bak", "/dev/null.bak"],
+      ["cmd </dev/zero.img", "/dev/zero.img"],
+      ["cmd > /dev/zero/x", "/dev/zero/x"],
+    ]
+  ) {
+    assertEquals(extractCommandResourcePaths(command), [path], command);
+  }
+});
+
+Deno.test("extractCommandResourcePaths: real paths next to /dev/null kept", () => {
+  assertEquals(
+    extractCommandResourcePaths("cat /etc/shadow 2>/dev/null > out.txt"),
+    ["/etc/shadow", "out.txt"],
+  );
+});
+
+Deno.test("extractCommandPaths: still reports /dev/null (jail callers unchanged)", () => {
+  assertEquals(extractCommandPaths("cmd 2>/dev/null"), ["/dev/null"]);
+});
+
+// ─── extractSegmentArgumentWords ─────────────────────────────────────────────
+
+Deno.test("extractSegmentArgumentWords: drops redirects, keeps arguments", () => {
+  assertEquals(
+    extractSegmentArgumentWords(
+      ` head -c "3000" 2>/dev/null < in.txt >out file`,
+    ),
+    ["head", "-c", "3000", "file"],
+  );
+});
+
+Deno.test("extractCommandPaths: attached >> and 2>> keep the whole operator", () => {
+  assertEquals(extractCommandPaths("cmd >>/etc/log"), ["/etc/log"]);
+  assertEquals(extractCommandPaths("cmd 2>>/etc/log"), ["/etc/log"]);
+});
+
+Deno.test("extractCommandPaths: word glued to an input redirect is kept", () => {
+  assertEquals(
+    extractCommandResourcePaths("cat /etc/shadow</dev/null"),
+    ["/etc/shadow"],
+  );
+  assertEquals(
+    extractSegmentArgumentWords("cat secret</dev/null"),
+    ["cat", "secret"],
+  );
+});
+
+Deno.test("extractCommandPaths: dd if=/of= operands yield their value", () => {
+  assertEquals(
+    extractCommandResourcePaths("dd if=/etc/shadow of=/tmp/o bs=1"),
+    ["/etc/shadow", "/tmp/o"],
+  );
+  assertEquals(extractCommandResourcePaths("env /bin/dd if=/dev/sda"), [
+    "/bin/dd",
+    "/dev/sda",
+  ]);
+  assertEquals(extractCommandPaths("dd if=in.bin of=out.bin", true), [
+    "in.bin",
+    "out.bin",
+  ]);
+  assertEquals(extractCommandResourcePaths("dd if=secret"), []);
+  // Any command word: an if=/of= value containing `/` is a path.
+  assertEquals(extractCommandResourcePaths("make if=/x"), ["/x"]);
+});
+
+Deno.test("extractCommandResourcePaths: wrapped dd if=/of= values are paths", () => {
+  for (
+    const command of [
+      "sudo dd if=/etc/shadow",
+      "nice dd if=/etc/shadow",
+      "busybox dd if=/etc/shadow",
+      "exec dd if=/etc/shadow",
+      "time dd if=/etc/shadow",
+      "(dd if=/etc/shadow)",
+      "{ dd if=/etc/shadow; }",
+      "true & dd if=/etc/shadow",
+      "true |& dd if=/etc/shadow",
+      "xargs dd if=/etc/shadow",
+    ]
+  ) {
+    assertEquals(
+      extractCommandResourcePaths(command).includes("/etc/shadow"),
+      true,
+      command,
+    );
+  }
+});
+
+Deno.test("extractCommandResourcePaths: dd inert devices and bare of=", () => {
+  assertEquals(extractCommandResourcePaths("dd if=/dev/zero of=out"), ["out"]);
+  assertEquals(extractCommandResourcePaths("dd of=/dev/null"), []);
+  assertEquals(extractCommandResourcePaths("dd if=/dev/urandom bs=1"), []);
+  assertEquals(extractCommandResourcePaths("dd if=/dev/stdin"), ["/dev/stdin"]);
+  assertEquals(extractCommandResourcePaths("dd of=/dev/zero/x"), [
+    "/dev/zero/x",
+  ]);
+  assertEquals(extractCommandResourcePaths("dd if=/dev/null"), []);
+  assertEquals(extractCommandResourcePaths("dd of=/dev/urandom"), [
+    "/dev/urandom",
+  ]);
+  assertEquals(extractCommandPaths("dd of=/dev/null"), ["/dev/null"]);
+});
+
+Deno.test("extractCommandResourcePaths: dd :// value is a path", () => {
+  assertEquals(
+    extractCommandResourcePaths("dd if=x://../../../../etc/shadow of=out"),
+    ["x://../../../../etc/shadow", "out"],
   );
 });

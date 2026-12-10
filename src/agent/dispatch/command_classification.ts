@@ -13,9 +13,12 @@ import type { ClassificationLevel } from "../../core/types/classification.ts";
 import { maxClassification } from "../../core/types/classification.ts";
 import {
   classifyCommandPaths,
-  extractCommandPaths,
-  splitOnShellOperators,
+  extractCommandResourcePaths,
+  extractSegmentArgumentWords,
+  isInertDdDeviceOperand,
+  splitShellCommandSegments,
 } from "../../core/security/command_path_extraction.ts";
+import type { ShellCommandSegment } from "../../core/security/command_path_extraction.ts";
 import { DEFAULT_PATH_CLASSIFICATION } from "../../core/security/mod.ts";
 import type { ParsedToolCall } from "../orchestrator/orchestrator_types.ts";
 import { createLogger } from "../../core/logger/mod.ts";
@@ -71,6 +74,281 @@ const DATA_READING_EXECUTABLES: ReadonlySet<string> = new Set([
   "nc",
 ]);
 
+/** Known options of an executable that may run as a stdin-only pipe stage. */
+interface StdinStageOptions {
+  /** Options that consume the next word as a non-file value (`head -c`). */
+  readonly valued: ReadonlySet<string>;
+  /** Options that take no value (`head -q`). */
+  readonly flags: ReadonlySet<string>;
+  /** Pattern an attached value must match (`-c5`); xxd allows digits only. */
+  readonly attachedValue: RegExp;
+}
+
+/** Build a {@link StdinStageOptions} entry. */
+function stageOptions(
+  valued: readonly string[],
+  flags: readonly string[],
+  attachedValue: RegExp = STDIN_STAGE_OPTION_VALUE,
+): StdinStageOptions {
+  return { valued: new Set(valued), flags: new Set(flags), attachedValue };
+}
+
+/**
+ * Accepted values for a listed option: a count with an optional unit suffix
+ * (`3000`, `-40`, `+5`, `1K`) or a short format code (`x1`, `d`). Anything
+ * else may be a file name and is treated as a file operand.
+ */
+const STDIN_STAGE_OPTION_VALUE =
+  /^(?:[+-]?\d+[A-Za-z]*|[A-Za-z][A-Za-z0-9]{0,3})$/;
+
+/**
+ * xxd matches long options by prefix (`-colsX` is `-cols` and takes the NEXT
+ * word as its count), so an attached xxd value is accepted only as digits.
+ */
+const XXD_ATTACHED_VALUE = /^\d+$/;
+
+/**
+ * Known options per data-reading executable that may run as a stdin-only pipe
+ * stage. Any other option word refuses the exemption, because an unlisted
+ * option may take a value and swallow the next word (`strings -s -n abc`
+ * reads `abc`). Executables absent from the map (`curl`, `nc`, `scp`, …)
+ * never get the exemption. Options that take a FILE (`hexdump -f`) or an
+ * optional attached-only value (`od -w`) are deliberately not listed.
+ */
+const STDIN_STAGE_OPTIONS: ReadonlyMap<string, StdinStageOptions> = new Map([
+  [
+    "cat",
+    stageOptions([], [
+      "-A",
+      "-b",
+      "-e",
+      "-E",
+      "-n",
+      "-s",
+      "-t",
+      "-T",
+      "-u",
+      "-v",
+    ]),
+  ],
+  ["less", stageOptions([], [])],
+  ["more", stageOptions([], [])],
+  ["dd", stageOptions([], [])],
+  [
+    "head",
+    stageOptions(["-c", "-n", "--bytes", "--lines"], [
+      "-q",
+      "-v",
+      "-z",
+      "--quiet",
+      "--silent",
+      "--verbose",
+      "--zero-terminated",
+    ]),
+  ],
+  [
+    "tail",
+    stageOptions(["-c", "-n", "-s", "--bytes", "--lines", "--pid"], [
+      "-f",
+      "-F",
+      "-q",
+      "-v",
+      "-z",
+      "--follow",
+      "--retry",
+      "--quiet",
+      "--silent",
+      "--verbose",
+      "--zero-terminated",
+    ]),
+  ],
+  [
+    "xxd",
+    stageOptions(["-c", "-cols", "-g", "-groupsize", "-l", "-len", "-o"], [
+      "-a",
+      "-b",
+      "-C",
+      "-d",
+      "-E",
+      "-e",
+      "-i",
+      "-p",
+      "-ps",
+      "-plain",
+      "-postscript",
+      "-u",
+    ], XXD_ATTACHED_VALUE),
+  ],
+  [
+    "od",
+    stageOptions(["-A", "-j", "-N", "-S", "-t"], [
+      "-a",
+      "-b",
+      "-c",
+      "-d",
+      "-f",
+      "-i",
+      "-l",
+      "-o",
+      "-s",
+      "-v",
+      "-x",
+    ]),
+  ],
+  [
+    "hexdump",
+    stageOptions(["-n", "-s", "-e"], [
+      "-b",
+      "-c",
+      "-C",
+      "-d",
+      "-o",
+      "-v",
+      "-x",
+    ]),
+  ],
+  [
+    "base64",
+    stageOptions(["-w", "--wrap"], [
+      "-d",
+      "-i",
+      "--decode",
+      "--ignore-garbage",
+    ]),
+  ],
+  [
+    "strings",
+    stageOptions(["-n", "-t", "-e", "--bytes", "--radix"], [
+      "-a",
+      "-d",
+      "-f",
+      "-o",
+      "-w",
+      "--all",
+      "--data",
+      "--print-file-name",
+      "--include-all-whitespace",
+    ]),
+  ],
+]);
+
+/** `dd` operands that set sizes or flags; `if=`/`of=` name files and are absent. */
+const DD_VALUE_OPERAND =
+  /^(?:bs|ibs|obs|cbs|count|skip|seek|iseek|oseek|conv|iflag|oflag|status)=/;
+
+/**
+ * Syntax that makes a pipe stage's sources unknowable to the word scan:
+ * any shell-active character (expansion, globbing, background `&`, grouping,
+ * comments, escapes), a newline (a second command), or a quoted `<`/`>` (a
+ * filename the tokenizer cannot tell from a redirect).
+ */
+const STDIN_STAGE_UNSAFE_SYNTAX =
+  /[$&{}*?[~#()\\\r\n]|(["'])[^"']*[<>][^"']*\1/;
+
+/**
+ * True when a `|`-fed stage reads only its stdin: a data-reading executable
+ * whose every argument is a flag or a flag's value, with no file operand.
+ * Its stdin is the previous stage's output, classified through that stage,
+ * so the stage targets no resource of its own.
+ */
+function isStdinOnlyPipeStage(
+  stage: ShellCommandSegment,
+  executable: string | null,
+): boolean {
+  if (!stage.pipedStdin || executable === null) return false;
+  const options = STDIN_STAGE_OPTIONS.get(executable);
+  if (options === undefined) return false;
+  if (STDIN_STAGE_UNSAFE_SYNTAX.test(stage.text)) return false;
+  const words = extractSegmentArgumentWords(stage.text);
+  return !hasFileOperand(words.slice(commandWordIndex(words) + 1), {
+    executable,
+    options,
+  });
+}
+
+/** Index of the command word, skipping `command`, `env` and `VAR=value`. */
+function commandWordIndex(words: readonly string[]): number {
+  return words.findIndex((word) =>
+    word !== "command" && word !== "env" && !ENV_ASSIGNMENT_PATTERN.test(word)
+  );
+}
+
+/**
+ * True when an argument list contains a word that may name a file: any
+ * non-flag word other than `-` (stdin), a listed option's non-strict value, a
+ * `dd` value or inert-device operand, any unknown option word, or anything
+ * after `--`.
+ */
+function hasFileOperand(
+  args: readonly string[],
+  opts: {
+    readonly executable: string;
+    readonly options: StdinStageOptions;
+  },
+): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (word === "--") return i + 1 < args.length;
+    if (word === "-") continue;
+    if (opts.options.valued.has(word)) {
+      i++;
+      if (i < args.length && !STDIN_STAGE_OPTION_VALUE.test(args[i])) {
+        return true;
+      }
+    } else if (word.startsWith("-")) {
+      if (!isKnownStandaloneOption(word, opts.options)) return true;
+    } else if (!isDdNonFileOperand(opts.executable, word)) return true;
+  }
+  return false;
+}
+
+/** Purely numeric line-count shorthand (`head -40`). */
+const NUMERIC_OPTION = /^-\d+$/;
+
+/**
+ * True when an option word stands alone: a known flag, a numeric shorthand,
+ * or a listed valued option with a strict attached value (`-c5`, `--bytes=5`).
+ */
+function isKnownStandaloneOption(
+  word: string,
+  options: StdinStageOptions,
+): boolean {
+  if (options.flags.has(word) || NUMERIC_OPTION.test(word)) return true;
+  const eq = word.indexOf("=");
+  const [name, value] = word.startsWith("--") && eq > 0
+    ? [word.slice(0, eq), word.slice(eq + 1)]
+    : [word.slice(0, 2), word.slice(2)];
+  if (!word.startsWith("--") && word.length <= 2) return false;
+  return options.valued.has(name) && options.attachedValue.test(value);
+}
+
+/**
+ * True when every `dd` operand is recognised after tokenising: a size or flag
+ * operand, an `of=` target, or an `if=` whose value is extracted as a path
+ * (contains `/`) or is an inert device. Shell-active syntax (brace expansion,
+ * `if$E=`, `$HOME`) is never recognised, so the data-reading floor stays on.
+ */
+function isRecognisedDdInvocation(segment: string): boolean {
+  if (STDIN_STAGE_UNSAFE_SYNTAX.test(segment)) return false;
+  const words = extractSegmentArgumentWords(segment);
+  return words.slice(commandWordIndex(words) + 1).every((word) =>
+    DD_VALUE_OPERAND.test(word) || DD_OUTPUT_OPERAND.test(word) ||
+    DD_PATH_INPUT_OPERAND.test(word) || isInertDdDeviceOperand(word)
+  );
+}
+
+/** `dd` write target operand with a value. */
+const DD_OUTPUT_OPERAND = /^of=.+$/;
+
+/** `dd` input operand whose value path extraction recognises as a path. */
+const DD_PATH_INPUT_OPERAND = /^if=.*\//;
+
+/** True for a `dd` size/flag operand or an inert-device `if=`/`of=` operand. */
+function isDdNonFileOperand(executable: string, word: string): boolean {
+  return executable === "dd" &&
+    (DD_VALUE_OPERAND.test(word) || isInertDdDeviceOperand(word));
+}
+
 /**
  * Detect command-substitution or variable-only argument syntax that hides the
  * real resource target from path extraction. Presence of `$( … )`, backticks,
@@ -79,8 +357,12 @@ const DATA_READING_EXECUTABLES: ReadonlySet<string> = new Set([
  */
 function hasUnmodeledSubstitution(segment: string): boolean {
   if (segment.includes("$(") || segment.includes("`")) return true;
+  if (DD_VARIABLE_OPERAND.test(segment)) return true;
   return /(^|\s)["']?\$\{?[A-Za-z_]/.test(segment);
 }
+
+/** A `dd`-style `if=`/`of=` operand whose value expands a variable. */
+const DD_VARIABLE_OPERAND = /(^|\s)["']?(?:if|of)=\S*\$/;
 
 /** Non-stateful test for the presence of an http(s) URL in a segment. */
 function segmentHasUrl(segment: string): boolean {
@@ -255,10 +537,11 @@ function resolveExecutableIntegrationPrefix(
  * 4. **Filesystem**: extract paths and classify against path classifier
  */
 function classifyCommandSegment(
-  segment: string,
+  stage: ShellCommandSegment,
   config: SecurityContextConfig,
   workspacePath: string,
 ): ClassificationLevel {
+  const segment = stage.text;
   const executable = extractSegmentExecutable(segment);
   const integrationPrefix = resolveExecutableIntegrationPrefix(executable);
 
@@ -305,25 +588,68 @@ function classifyCommandSegment(
   }
 
   // 4. Filesystem: extract paths and classify against path classifier.
-  const paths = extractCommandPaths(segment);
+  return classifySegmentFilesystem(stage, {
+    executable,
+    config,
+    workspacePath,
+  });
+}
+
+/**
+ * Classify a segment by the filesystem paths it names, then apply the
+ * opaque-resource floor. A `|`-fed stage that reads only its stdin names no
+ * resource of its own and is exempt from the data-reading floor (never from
+ * the substitution floor).
+ */
+function classifySegmentFilesystem(
+  stage: ShellCommandSegment,
+  opts: {
+    readonly executable: string | null;
+    readonly config: SecurityContextConfig;
+    readonly workspacePath: string;
+  },
+): ClassificationLevel {
+  const segment = stage.text;
+  const paths = extractCommandResourcePaths(segment);
   const pathLevel = paths.length === 0 ? "PUBLIC" : classifyCommandPaths({
     paths,
-    classifier: config.pathClassifier!,
-    workspaceCwd: workspacePath,
+    classifier: opts.config.pathClassifier!,
+    workspaceCwd: opts.workspacePath,
   }).classification;
+  const stdinOnlyStage = paths.length === 0 &&
+    isStdinOnlyPipeStage(stage, opts.executable);
   const level = applyOpaqueResourceFloor({
     segment,
-    executable,
-    pathCount: paths.length,
+    executable: opts.executable,
     pathLevel,
+    dataReadingFloorApplies: (paths.length === 0 && !stdinOnlyStage) ||
+      (opts.executable === "dd" && !isRecognisedDdInvocation(segment)),
   });
-  log.debug("classifyCommandSegment resolved resource via filesystem paths", {
-    operation: "classifyCommandSegment",
-    segment: segment.slice(0, 120),
+  logFilesystemResolution(stage, {
     pathCount: paths.length,
-    classification: level,
+    stdinOnlyStage,
+    level,
   });
   return level;
+}
+
+/** Log the filesystem-step decision for a segment with its inputs. */
+function logFilesystemResolution(
+  stage: ShellCommandSegment,
+  decision: {
+    readonly pathCount: number;
+    readonly stdinOnlyStage: boolean;
+    readonly level: ClassificationLevel;
+  },
+): void {
+  log.debug("classifyCommandSegment resolved resource via filesystem paths", {
+    operation: "classifyCommandSegment",
+    segment: stage.text.slice(0, 120),
+    pathCount: decision.pathCount,
+    pipedStdin: stage.pipedStdin,
+    stdinOnlyStage: decision.stdinOnlyStage,
+    classification: decision.level,
+  });
 }
 
 /**
@@ -334,7 +660,9 @@ function classifyCommandSegment(
  * - Command substitution / variable-only args (`cat $(printf … | base64 -d)`,
  *   `cat "$f"`): the modeled extraction cannot see the resource at all.
  * - A data-reading executable (`cat`, `dd`, `curl`, …) that extracted NO
- *   concrete path — its target is hidden, so default-deny.
+ *   concrete path — its target is hidden, so default-deny. The caller turns
+ *   this off (`dataReadingFloorApplies: false`) when a path was extracted or
+ *   when the segment is a `|`-fed stage reading only its stdin.
  *
  * When a concrete path WAS extracted, its classification is trusted (a PUBLIC
  * workspace file stays PUBLIC). `maxClassification` ensures an exact-mapped
@@ -343,11 +671,11 @@ function classifyCommandSegment(
 function applyOpaqueResourceFloor(opts: {
   readonly segment: string;
   readonly executable: string | null;
-  readonly pathCount: number;
   readonly pathLevel: ClassificationLevel;
+  readonly dataReadingFloorApplies: boolean;
 }): ClassificationLevel {
-  const { segment, executable, pathCount, pathLevel } = opts;
-  const dataReadingHidden = pathCount === 0 &&
+  const { segment, executable, pathLevel } = opts;
+  const dataReadingHidden = opts.dataReadingFloorApplies &&
     hasOpaqueDataReadingOperand(segment, executable);
   if (!hasUnmodeledSubstitution(segment) && !dataReadingHidden) {
     return pathLevel;
@@ -393,7 +721,7 @@ export function classifyShellCommandResource(
   const workspacePath = config.getWorkspacePath?.() ?? null;
   if (!workspacePath) return NO_RESOURCE_CLASSIFICATION;
 
-  const segments = splitOnShellOperators(command);
+  const segments = splitShellCommandSegments(command);
   let highest: ClassificationLevel = "PUBLIC";
   for (const segment of segments) {
     const level = classifyCommandSegment(segment, config, workspacePath);
@@ -403,7 +731,7 @@ export function classifyShellCommandResource(
         "classifyShellCommandResource segment escalated classification",
         {
           operation: "classifyShellCommandResource",
-          segment: segment.slice(0, 80),
+          segment: segment.text.slice(0, 80),
           from: highest,
           to: escalated,
         },

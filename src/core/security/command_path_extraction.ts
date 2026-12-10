@@ -29,33 +29,42 @@ export interface CommandClassificationResult {
  * respecting single and double quoted regions.
  */
 export function splitOnShellOperators(command: string): readonly string[] {
-  const segments: string[] = [];
+  return splitShellCommandSegments(command).map((segment) => segment.text);
+}
+
+/** A command segment and whether its stdin is fed by a preceding `|`. */
+export interface ShellCommandSegment {
+  readonly text: string;
+  /** True only when the separator before this segment is a single `|`. */
+  readonly pipedStdin: boolean;
+}
+
+/**
+ * Split a command string like {@link splitOnShellOperators}, recording for
+ * each segment whether it receives the previous segment's stdout as stdin.
+ * Only `|` pipes; `;`, `&&` and `||` start a stage with its own stdin.
+ */
+export function splitShellCommandSegments(
+  command: string,
+): readonly ShellCommandSegment[] {
+  const segments: ShellCommandSegment[] = [];
   const state = { inSingle: false, inDouble: false, substDepth: 0 };
   let current = "";
+  let pipedStdin = false;
   let i = 0;
-
   while (i < command.length) {
-    const ch = command[i];
     const consumed = consumeNonOperatorChar(command, i, state);
-    if (consumed !== null) {
-      current += consumed.text;
-      i += consumed.width;
-      continue;
-    }
-    if (!isInQuotedOrSubst(state)) {
-      const op = matchSplitOperator(command, i);
-      if (op > 0) {
-        segments.push(current);
-        current = "";
-        i += op;
-        continue;
-      }
-    }
-    current += ch;
-    i++;
+    const op = consumed === null && !isInQuotedOrSubst(state)
+      ? matchSplitOperator(command, i)
+      : 0;
+    if (op > 0) {
+      segments.push({ text: current, pipedStdin });
+      pipedStdin = command.slice(i, i + op) === "|";
+      current = "";
+    } else current += consumed?.text ?? command[i];
+    i += op > 0 ? op : consumed?.width ?? 1;
   }
-
-  segments.push(current);
+  segments.push({ text: current, pipedStdin });
   return segments;
 }
 
@@ -265,19 +274,77 @@ export function extractCommandPaths(
   command: string,
   includeBareOperands = false,
 ): readonly string[] {
-  const segments = splitOnShellOperators(command);
-  const paths = new Set<string>();
+  return collectCommandPaths(command, {
+    includeBareOperands,
+    skipInertRedirectDevices: false,
+  });
+}
 
-  for (const segment of segments) {
-    const tokens = tokenizeRespectingQuotes(segment);
-    collectPathsFromTokens(tokens, paths, includeBareOperands);
-    for (const inner of extractSubstitutionSpans(segment)) {
-      for (const path of extractCommandPaths(inner, includeBareOperands)) {
-        paths.add(path);
-      }
+/**
+ * Extract the filesystem paths a shell command reads or writes as resources,
+ * for classification.
+ *
+ * Same as {@link extractCommandPaths}, except a redirect to or from a data-free
+ * pseudo-device (`2>/dev/null`, `>/dev/stderr`, `</dev/urandom`) is not a
+ * resource and is omitted. Device paths that expose data (`/dev/sda`,
+ * `/dev/mem`, `</dev/stdin`, `</dev/fd/3`) and every non-redirect operand
+ * (`cat /dev/null`) are still returned.
+ */
+export function extractCommandResourcePaths(
+  command: string,
+): readonly string[] {
+  return collectCommandPaths(command, {
+    includeBareOperands: false,
+    skipInertRedirectDevices: true,
+  });
+}
+
+/**
+ * Tokenize one command segment (quote-aware, quotes stripped) and drop every
+ * redirect: the operator and its target, attached or separate. A word glued
+ * to an input redirect (`secret` in `cat secret</dev/null`) is kept. What
+ * remains is the command word and its arguments. Redirect targets are resources
+ * reported by {@link extractCommandResourcePaths}, not arguments.
+ */
+export function extractSegmentArgumentWords(
+  segment: string,
+): readonly string[] {
+  const words: string[] = [];
+  let skipTarget = false;
+  for (const token of tokenizeRespectingQuotes(segment)) {
+    if (skipTarget) skipTarget = false;
+    else if (REDIRECT_OPERATORS.has(token)) skipTarget = true;
+    else {
+      const word = extractAttachedRedirect(token)?.prefix ?? token;
+      if (word.length > 0) words.push(word);
     }
   }
+  return words;
+}
 
+/** Options controlling which tokens count as extracted paths. */
+interface PathExtractionOptions {
+  readonly includeBareOperands: boolean;
+  readonly skipInertRedirectDevices: boolean;
+}
+
+/** Collect paths from every segment and substitution span of a command. */
+function collectCommandPaths(
+  command: string,
+  options: PathExtractionOptions,
+): readonly string[] {
+  const paths = new Set<string>();
+  for (const segment of splitOnShellOperators(command)) {
+    const tokens = tokenizeRespectingQuotes(segment);
+    collectPathsFromTokens(tokens, {
+      ...options,
+      paths,
+      ddOperands: isDdCommand(tokens),
+    });
+    for (const inner of extractSubstitutionSpans(segment)) {
+      for (const path of collectCommandPaths(inner, options)) paths.add(path);
+    }
+  }
   return [...paths];
 }
 
@@ -345,37 +412,157 @@ function collectBacktickSpans(segment: string, spans: string[]): void {
   }
 }
 
+/** Destination set plus extraction options for a token walk. */
+interface PathSink extends PathExtractionOptions {
+  readonly paths: Set<string>;
+  /** True when the segment runs `dd`, whose `if=`/`of=` operands name files. */
+  readonly ddOperands: boolean;
+}
+
+/** Pattern matching `VAR=value` env assignments before a command word. */
+const ENV_ASSIGNMENT_TOKEN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/** `dd` operands whose value is a file path: `if=` (read) or `of=` (write). */
+const DD_FILE_OPERAND = /^(if|of)=(.+)$/;
+
+/** True when a segment's command word (after `env`/`command`/`VAR=`) is `dd`. */
+function isDdCommand(tokens: readonly string[]): boolean {
+  const word = tokens.find((token) =>
+    token !== "command" && token !== "env" && !ENV_ASSIGNMENT_TOKEN.test(token)
+  );
+  return word !== undefined && word.split("/").pop() === "dd";
+}
+
 /** Walk tokens, marking redirect targets and filtering path-like tokens. */
 function collectPathsFromTokens(
   tokens: readonly string[],
-  paths: Set<string>,
-  includeBareOperands: boolean,
+  sink: PathSink,
 ): void {
-  let expectRedirectTarget = false;
-
+  let pendingRedirect: string | null = null;
   for (const [index, token] of tokens.entries()) {
-    if (expectRedirectTarget) {
-      addPath(stripTrailingMetachars(token), paths);
-      expectRedirectTarget = false;
-      continue;
+    if (pendingRedirect !== null) {
+      addRedirectTarget(pendingRedirect, token, sink);
+      pendingRedirect = null;
+    } else if (REDIRECT_OPERATORS.has(token)) {
+      pendingRedirect = token;
+    } else {
+      // Attached redirect: `>output.txt`, `2>/dev/null`, `xxd</etc/shadow`.
+      const attached = extractAttachedRedirect(token);
+      if (attached !== null) {
+        addRedirectTarget(attached.operator, attached.target, sink);
+        addOperandToken(attached.prefix, index, sink);
+      } else addOperandToken(token, index, sink);
     }
-    if (REDIRECT_OPERATORS.has(token)) {
-      expectRedirectTarget = true;
-      continue;
-    }
-    // Handle attached redirect: `>output.txt`, `2>/dev/null`, `xxd</etc/shadow`.
-    // Redirect targets are file paths by definition, even bare filenames.
-    const attached = extractAttachedRedirectTarget(token);
-    if (attached !== null) {
-      addPath(stripTrailingMetachars(attached), paths);
-      continue;
-    }
-    const path = stripTrailingMetachars(token);
-    if (includeBareOperands && index > 0 && !token.startsWith("-") &&
-        !token.includes("://")) {
-      addPath(path, paths);
-    } else addIfPathLike(path, paths);
   }
+}
+
+/** Add a non-redirect token as a path when it is path-like (or bare mode). */
+function addOperandToken(token: string, index: number, sink: PathSink): void {
+  const ddPaths = resolveDdOperandPaths(token, sink);
+  if (ddPaths !== null) {
+    for (const path of ddPaths) addPath(path, sink.paths);
+    return;
+  }
+  const path = stripTrailingMetachars(token);
+  const bare = sink.includeBareOperands && index > 0 &&
+    !token.startsWith("-") && !token.includes("://");
+  if (bare) addPath(path, sink.paths);
+  else addIfPathLike(path, sink.paths);
+}
+
+/**
+ * Paths named by a `dd`-style `if=`/`of=` operand, or null when the token is
+ * not one. dd has no URL handling, so `if=x://…` is a path, resolved
+ * lexically like any other. The value is a path when it contains `/`
+ * (whatever the command word, so `sudo dd if=/etc/shadow` and `(dd if=/x)`
+ * count), or when the command is `dd` and the operand is `of=` (a write
+ * target, like `>`) or the caller wants bare operands. Data-free devices are omitted like redirects.
+ */
+function resolveDdOperandPaths(
+  token: string,
+  sink: PathSink,
+): readonly string[] | null {
+  const match = DD_FILE_OPERAND.exec(stripTrailingMetachars(token));
+  if (match === null) return null;
+  const [, key, value] = match;
+  const named = value.includes("/") ||
+    (sink.ddOperands && (key === "of" || sink.includeBareOperands));
+  if (!named) return null;
+  const inert = sink.skipInertRedirectDevices &&
+    isInertRedirectDevice(key === "if" ? "<" : ">", value);
+  return inert ? [] : [value];
+}
+
+/**
+ * True when a `dd` `if=`/`of=` operand names a data-free device under the same
+ * lists as redirects (`if=/dev/zero`, `of=/dev/null`).
+ */
+export function isInertDdDeviceOperand(word: string): boolean {
+  const match = DD_FILE_OPERAND.exec(word);
+  if (match === null) return false;
+  return isInertRedirectDevice(match[1] === "if" ? "<" : ">", match[2]);
+}
+
+/**
+ * Add a redirect target. Redirect targets are file paths by definition, even
+ * bare filenames, unless the sink skips data-free pseudo-devices.
+ */
+function addRedirectTarget(
+  operator: string,
+  token: string,
+  sink: PathSink,
+): void {
+  const target = stripTrailingMetachars(token);
+  if (
+    sink.skipInertRedirectDevices && isInertRedirectDevice(operator, target)
+  ) {
+    return;
+  }
+  addPath(target, sink.paths);
+}
+
+/** Output redirect operators (the target is written, never read). */
+const OUTPUT_REDIRECT_OPERATORS: ReadonlySet<string> = new Set([
+  ">",
+  ">>",
+  "2>",
+  "2>>",
+  "&>",
+]);
+
+/**
+ * Pseudo-devices that discard writes or echo them to the command's own
+ * captured output. No data is stored or disclosed by writing to them.
+ */
+const INERT_OUTPUT_DEVICES: ReadonlySet<string> = new Set([
+  "/dev/null",
+  "/dev/stdout",
+  "/dev/stderr",
+  "/dev/fd/1",
+  "/dev/fd/2",
+]);
+
+/**
+ * Pseudo-devices whose reads return no stored data (empty, zeros, or random
+ * bytes). `/dev/stdin` and `/dev/fd/N` are deliberately absent: they read
+ * inherited streams whose content is unknown.
+ */
+const INERT_INPUT_DEVICES: ReadonlySet<string> = new Set([
+  "/dev/null",
+  "/dev/zero",
+  "/dev/random",
+  "/dev/urandom",
+]);
+
+/**
+ * True when a redirect targets a data-free pseudo-device. Matching is exact:
+ * any other spelling (`/dev//null`, `/dev/sda`) stays a classified resource.
+ */
+function isInertRedirectDevice(operator: string, target: string): boolean {
+  if (OUTPUT_REDIRECT_OPERATORS.has(operator)) {
+    return INERT_OUTPUT_DEVICES.has(target);
+  }
+  return operator === "<" && INERT_INPUT_DEVICES.has(target);
 }
 
 /** Add a non-empty token to the set unconditionally (redirect targets). */
@@ -389,30 +576,47 @@ function addIfPathLike(token: string, paths: Set<string>): void {
 }
 
 /**
- * Extract a path from a token with an attached redirect operator.
+ * Redirect operators ordered longest first, so an attached `2>>log` or `>>log`
+ * matches its full operator instead of `2>`/`>` (which would leave the target
+ * as `>log`).
+ */
+const REDIRECT_OPERATORS_LONGEST_FIRST: readonly string[] = [
+  ...REDIRECT_OPERATORS,
+].sort((a, b) => b.length - a.length);
+
+/** A redirect operator attached to its target inside one token. */
+interface AttachedRedirect {
+  /** Word text before a mid-token operator (`secret` in `cat secret<in`). */
+  readonly prefix: string;
+  readonly operator: string;
+  readonly target: string;
+}
+
+/**
+ * Extract the operator and target from a token with an attached redirect.
  *
  * Handles both output redirects (`>output.txt`, `2>/dev/null`) and input
  * redirects attached to the reading command (`xxd</etc/shadow`, `cmd<<in`).
  * The operator may appear mid-token (`xxd<` … `path`), so we scan for the
  * first redirect operator and return everything after it.
  */
-function extractAttachedRedirectTarget(token: string): string | null {
-  for (const op of REDIRECT_OPERATORS) {
-    if (token.startsWith(op) && token.length > op.length) {
-      return token.slice(op.length);
+function extractAttachedRedirect(token: string): AttachedRedirect | null {
+  for (const operator of REDIRECT_OPERATORS_LONGEST_FIRST) {
+    if (token.startsWith(operator) && token.length > operator.length) {
+      return { prefix: "", operator, target: token.slice(operator.length) };
     }
   }
   return extractMidTokenInputRedirect(token);
 }
 
 /** Split an input redirect attached to a command word: `xxd</etc/shadow`. */
-function extractMidTokenInputRedirect(token: string): string | null {
+function extractMidTokenInputRedirect(token: string): AttachedRedirect | null {
   const idx = token.indexOf("<");
   if (idx <= 0 || idx >= token.length - 1) return null;
-  const after = token[idx + 1] === "<"
-    ? token.slice(idx + 2)
-    : token.slice(idx + 1);
-  return after.length > 0 ? after : null;
+  const operator = token[idx + 1] === "<" ? "<<" : "<";
+  const target = token.slice(idx + operator.length);
+  if (target.length === 0) return null;
+  return { prefix: token.slice(0, idx), operator, target };
 }
 
 /**
