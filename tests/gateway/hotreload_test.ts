@@ -402,7 +402,7 @@ Deno.test("gateway preserves valid YAML during hot reload, restart deferral and 
     assertEquals(await recovered.executor("sample", {}), "keychain-recovered");
 
     const startupOnly = pluginSettings("    label: second\n") +
-      "owner_context_compaction: true\n";
+      "x:\n  enabled: false\n";
     await replaceYaml(path, startupOnly);
     // The live plugin change applies; the startup-only setting waits.
     await until(() => registry.getPlugin("sample") !== recovered);
@@ -413,7 +413,7 @@ Deno.test("gateway preserves valid YAML during hot reload, restart deferral and 
     const live = registry.getPlugin("sample");
     assertExists(live);
     assertEquals(await live.executor("sample", {}), "second");
-    assertEquals(config.owner_context_compaction, undefined);
+    assertEquals(config.x, undefined);
 
     const malformed = "channels: [";
     await replaceYaml(path, malformed);

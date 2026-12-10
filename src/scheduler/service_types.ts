@@ -342,6 +342,13 @@ export interface SchedulerService {
   start(): void;
   /** Stop all scheduled activities. */
   stop(): void;
+  /**
+   * Replace the configuration without a restart. Running occurrences keep
+   * the configuration they started with; replay and rate-limit state stay.
+   */
+  reconfigure?(next: SchedulerServiceConfig): void;
+  /** The trigger settings the running service is using now. */
+  currentTriggerConfig?(): SchedulerServiceConfig["trigger"];
   /** The cron job manager for creating/listing/deleting jobs. */
   readonly cronManager: CronManager;
   /** The webhook event router for registering handlers. */

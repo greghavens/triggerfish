@@ -81,7 +81,9 @@ function wireMessageListener(
     ? createSentinelSocketMode(
       state.sessionKey ? chatSession.sentinelSnapshotPath : undefined,
       {
-        createAgent: chatSession.createSentinelAgent,
+        get createAgent() {
+          return chatSession.createSentinelAgent;
+        },
         resolveCase: chatSession.resolveSentinelChatCase,
         clearContext: chatSession.clearForSentinelMode,
         webContainmentConfigured: chatSession.sentinelWebContainmentConfigured,

@@ -18,7 +18,8 @@ import { delegatedSubagentIdentity } from "./delegated_agent_recovery.ts";
 import { withReviewedAgentModel } from "../../../agent/providers/reviewed_agent_model.ts";
 import { isCustomToolName } from "../../../core/custom_tool_intent.ts";
 import { createCustomToolBindings } from "../../custom_tool_bindings.ts";
-import { buildManagedDelegatedObservationGrant } from "./managed_delegated_observation_grant.ts";
+import { liveConfigRegistry } from "../live_config/live_config_registry.ts";
+import { createLiveDelegatedGoals } from "../live_config/recovery/delegated_goals.ts";
 import { managedObservationGrantDigest } from "./managed_scheduled_observation_grant.ts";
 import { readRecoveredGoalState } from "./recovered_goal_state.ts";
 import { backgroundGoalStateTool } from "./background_goal_state.ts";
@@ -113,7 +114,6 @@ import {
 } from "./orchestrator_factory_infra.ts";
 import { isValidSessionId } from "../tools/tool_infra_session.ts";
 import {
-  buildDelegatedGoalCompletion,
   delegatedGoalReportTool,
 } from "./delegated_goal_completion.ts";
 
@@ -136,7 +136,9 @@ export function createOrchestratorFactory(
   fsDefault?: ClassificationLevel,
   schedulerToolFloorRegistry?: ToolFloorRegistry,
   serviceAvailability?: ServiceAvailability,
-  scheduledGoals?: SchedulerGoalController,
+  configuredScheduledGoals?:
+    | SchedulerGoalController
+    | (() => SchedulerGoalController | undefined),
   workflowRunRegistry?: WorkflowRunRegistry,
 ): OrchestratorFactory & {
   registry: ReturnType<typeof initializeFactoryInfra>["registry"];
@@ -147,30 +149,32 @@ export function createOrchestratorFactory(
   const ownerMemory = storage && createMemoryStore({ storage });
   const triggerStore = storage && createTriggerStore(storage);
   const diagnostics = createCustomToolBindings(baseDir);
-  const delegatedGoals = buildDelegatedGoalCompletion(
-    baseDir,
-    config.delegated_goal_completion,
-    storage ? createMessageStore(storage) : undefined,
-    config.delegated_goal_completion?.length
-      ? buildManagedDelegatedObservationGrant(
-        config,
-        baseDir,
-        storage,
-        buildExecutionTracePayloadAuthorizer(config, infra.keychain),
-        configuredSentinelWorkflowReader(config, baseDir, () => infra.keychain),
-      )
-      : undefined,
+  const liveConfig = liveConfigRegistry(config);
+  const liveDelegatedGoals = liveConfig.track(
+    createLiveDelegatedGoals(config, log, {
+      baseDir,
+      storage,
+      keychain: infra.keychain,
+    }),
   );
+  const readScheduledGoals = typeof configuredScheduledGoals === "function"
+    ? configuredScheduledGoals
+    : () => configuredScheduledGoals;
   const skillState = { discovered: false, prompt: "" };
   let cachedAvailability: ServiceAvailability | undefined = serviceAvailability;
 
   return {
     registry: infra.registry,
     policyEngine: infra.policyEngine,
-    ...(delegatedGoals && {
-      runDelegatedGoalCommand: delegatedGoals.runCommand,
-    }),
+    runDelegatedGoalCommand: (...args) =>
+      liveDelegatedGoals.current()?.runCommand(...args) ??
+        Promise.resolve(undefined),
     async create(channelId: string, options?: OrchestratorCreateOptions) {
+      // Each orchestrator binds the goal controllers and live settings
+      // current at creation; a later reload applies to the next one.
+      const delegatedGoals = liveDelegatedGoals.current();
+      const scheduledGoals = readScheduledGoals();
+      const current = liveConfig.read();
       await discoverSkillsOnce(infra.skillLoader, skillState);
       if (!cachedAvailability) {
         cachedAvailability = await detectServiceAvailability(
@@ -243,7 +247,7 @@ export function createOrchestratorFactory(
         throw new Error("Invalid trusted recovery session taint");
       }
       const observationGrant = selectAgentObservationRead(
-        config.sentinel,
+        current.sentinel,
         options,
       );
       const teamObservation = options?.teamObservation;
@@ -368,7 +372,7 @@ export function createOrchestratorFactory(
       const localObservation = observationGrant &&
         sentinelLocalObservationKind(observationGrant.observation_id);
       const authorizeObservation = observationGrant
-        ? buildExecutionTracePayloadAuthorizer(config, infra.keychain)
+        ? buildExecutionTracePayloadAuthorizer(current, infra.keychain)
         : undefined;
       const readObservation =
         observationGrant && (localObservation || authorizeObservation)
@@ -380,7 +384,7 @@ export function createOrchestratorFactory(
             localObservation === "finding_recheck" ||
               localObservation === "finding"
               ? configuredSentinelWorkflowReader(
-                config,
+                current,
                 baseDir,
                 () => infra.keychain,
               )
@@ -390,7 +394,7 @@ export function createOrchestratorFactory(
       const triggerManageExecutor = ownerChat && ownerMemory
         ? createTriggerManageExecutor({
           triggerMdPath: join(baseDir, "TRIGGER.md"),
-          triggerConfig: resolveSchedulerTriggerConfig(config),
+          triggerConfig: resolveSchedulerTriggerConfig(current),
           triggerStore,
           memoryStore: ownerMemory,
           getSessionId: () => session.id,
@@ -439,7 +443,7 @@ export function createOrchestratorFactory(
       const recoveredScheduledGoal = !delegated && recoverySessionId &&
           options.scheduledGoalRecovery &&
           (localObservation ||
-            config.agent_recovery?.github_repositories?.length) &&
+            current.agent_recovery?.github_repositories?.length) &&
           options.executionChecklistRunId ===
             options.scheduledGoalRecovery.id &&
           scheduledGoals?.supportsReport(options.scheduledGoalRecovery)
@@ -454,7 +458,7 @@ export function createOrchestratorFactory(
       const recoveredGoalRun =
         recoverySessionId && options.executionChecklistRunId &&
           (localObservation ||
-            config.agent_recovery?.github_repositories?.length) &&
+            current.agent_recovery?.github_repositories?.length) &&
           options.delegatedKind &&
           delegatedGoals?.supportsReport(options.delegatedKind)
           ? options.delegatedKind === "subagent" &&

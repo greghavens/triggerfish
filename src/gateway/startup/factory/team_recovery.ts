@@ -31,6 +31,8 @@ import { teamDeliveryExecutionId } from "./delegated_agent_recovery.ts";
 
 export interface TeamRecoveryOptions {
   readonly path: string;
+  /** Read on each spawn and recovery; false refuses both. Absent means on. */
+  readonly enabled?: () => boolean;
   readonly profileBinding: string;
   readonly run?: AgentRecoveryExecutor;
   readonly exactChecklists?: boolean;
@@ -133,6 +135,9 @@ export function buildOwnerTeamRecoveryCommand(options: {
     targetClassification: ClassificationLevel = parent.taint,
   ): Promise<string | undefined> => {
     if (!/^\/recover-team(?:\s|$)/.test(command)) return;
+    if (recovery.enabled?.() === false) {
+      return "Durable team execution is unavailable.";
+    }
     const match = commandPattern.exec(command);
     if (
       !match || !match[5].trim() || match[5].length > 8_000 ||

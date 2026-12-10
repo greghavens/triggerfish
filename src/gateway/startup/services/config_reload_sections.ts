@@ -4,7 +4,10 @@
  * Every other key is live: `models` (provider registry swap at the next
  * turn), `plugins` (sandboxed plugin registry), `logging`, `network` (Tor
  * egress reconcile), `tool_approval` (approval rules swapped in every policy
- * engine), and keys that have no runtime consumer or whose
+ * engine), the sections whose services are rebuilt in place (`sentinel`,
+ * `scheduler`, `agent_recovery`, `delegated_goal_completion`,
+ * `operator_workflows`, `coding_projects`, `owner_context_compaction`; see
+ * `live_config/reload_gate.ts`), and keys that have no runtime consumer or whose
  * consumers read the shared config on each use (`classification`, `secrets`,
  * `daemon`, `debug`, and untyped keys such as `agent` or `integrations`).
  *
@@ -31,18 +34,8 @@ import {
  * component that has to be rebuilt in place before the section can reload.
  */
 export const STARTUP_BOUND_SECTIONS: Readonly<Record<string, string>> = {
-  owner_context_compaction: "captured by the main chat session at creation",
-  operator_workflows:
-    "operator workflow plans are admitted once and journaled runs bind to plan fingerprints",
-  delegated_goal_completion:
-    "goal-completion plans are parsed once into the orchestrator factory",
-  agent_recovery:
-    "recovery executors, the team executor and scheduler recovery are built at startup",
-  coding_projects: "coding project executor captures the project map",
   channels:
     "channel adapters, routing state and notification channels are connected once",
-  sentinel:
-    "assessment coordinator, worker pool and planners are built at startup",
   web:
     "search provider, domain allow/deny lists and browser domain policy are built at startup",
   google: "integration classification maps are built at startup",
@@ -51,8 +44,6 @@ export const STARTUP_BOUND_SECTIONS: Readonly<Record<string, string>> = {
   notion: "the Notion executor is built at startup",
   x: "the X executor is built at startup",
   caldav: "the CalDAV executor performs discovery at startup",
-  scheduler:
-    "the scheduler service timers and derived config are fixed at start",
   filesystem: "the default path classification is captured at startup",
   tools: "the tool floor registry overrides are captured at startup",
   mcp_servers: "MCP server connections are wired once at startup",

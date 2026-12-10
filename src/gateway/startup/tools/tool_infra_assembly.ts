@@ -8,11 +8,6 @@
  */
 
 import { join } from "@std/path";
-import { createHash } from "node:crypto";
-import {
-  selectSentinelTeamObservationRead,
-  sentinelLocalObservationKind,
-} from "../../../core/config_types.ts";
 import { resolveSchedulerTriggerConfig } from "../factory/scheduler_config.ts";
 import type { BootstrapResult } from "../bootstrap.ts";
 import type { CoreInfraResult } from "../infra/core_infra.ts";
@@ -26,7 +21,7 @@ import { createSimulateToolExecutor } from "../../tools/simulate/mod.ts";
 import { createTriggerManageExecutor } from "../../tools/trigger/trigger_manage_executor.ts";
 import type { ServiceAvailability } from "../../tools/defs/tool_profiles.ts";
 import { buildTeamExecutor } from "../factory/team_executor.ts";
-import { buildWorkflowRecoveryExecutor } from "../factory/agent_recovery.ts";
+import { registerLiveTeamRecovery } from "../live_config/recovery/team_recovery.ts";
 import type { WorkflowRunRegistry } from "../../../workflow/mod.ts";
 import {
   createPluginExecutor,
@@ -76,77 +71,28 @@ export function buildCompositeToolExecutor(
   });
   const triggerManageExecutor = createTriggerManageExecutor({
     triggerMdPath: join(bootstrap.baseDir, "TRIGGER.md"),
-    triggerConfig: resolveSchedulerTriggerConfig(bootstrap.config),
+    get triggerConfig() {
+      return coreInfra.schedulerService.currentTriggerConfig?.() ??
+        resolveSchedulerTriggerConfig(bootstrap.config);
+    },
     triggerStore: coreInfra.triggerStore,
     memoryStore: sessionExecs.memoryStore,
     getSessionId: () => baseDeps.state.session.id,
     agentId: "main-session",
     getSessionTaint: () => baseDeps.state.session.taint,
   });
-  const teamRecovery = bootstrap.config.agent_recovery?.team === true
-    ? buildWorkflowRecoveryExecutor(
-      bootstrap.config,
-      bootstrap.baseDir,
-      integrations.mainKeychain,
-    )
-    : undefined;
-  const teamLocalEvidenceRecovery =
-    bootstrap.config.agent_recovery?.team === true &&
-    bootstrap.config.sentinel?.team_observation_reads?.some((
-      { observation_id },
-    ) => sentinelLocalObservationKind(observation_id));
-  const teamChecklistRecovery =
-    bootstrap.config.agent_recovery?.team === true &&
-    bootstrap.config.agent_recovery.background_checklists === true;
-  const teamObservationGoalProof =
-    (teamRecovery !== undefined || teamLocalEvidenceRecovery) &&
-    bootstrap.config.delegated_goal_completion?.some(({ policy, criteria }) =>
-        policy === "operator" &&
-        criteria.some(({ kind, tool }) =>
-          kind === "team" && tool === "read_committed_observation"
-        )
-      ) === true;
+  // Team recovery follows the live agent_recovery, sentinel and goal
+  // settings; it is checked on each member spawn and each recovery.
   const teamExecutor = buildTeamExecutor({
     storage: coreInfra.storage,
     orchestratorFactory: coreInfra.factory,
     sessionManager: coreInfra.enhancedSessionManager,
     callerSessionId: baseDeps.state.session.id,
     getCallerTaint: () => baseDeps.state.session.taint,
-    ...((teamRecovery || teamLocalEvidenceRecovery || teamChecklistRecovery) &&
-      {
-        recovery: {
-          path: join(bootstrap.baseDir, "team-recovery.db"),
-          // Bind to the primary that is current when a member is created or
-          // recovered, so a reloaded primary fails closed like a restart.
-          get profileBinding() {
-            const { provider, model } = bootstrap.config.models.primary;
-            return createHash("sha256")
-              .update(JSON.stringify([provider, model])).digest("hex");
-          },
-          run: teamRecovery,
-          exactChecklists: teamChecklistRecovery,
-          observationGoalProof: teamObservationGoalProof,
-          observationGrant: (source) =>
-            selectSentinelTeamObservationRead(
-              bootstrap.config.sentinel?.team_observation_reads,
-              source,
-            ),
-          bindObservationRun: (source, authorizeObservationScope) =>
-            buildWorkflowRecoveryExecutor(
-              bootstrap.config,
-              bootstrap.baseDir,
-              integrations.mainKeychain,
-              undefined,
-              source,
-              false,
-              {
-                authorizeObservationScope,
-                ...((teamChecklistRecovery || teamObservationGoalProof) &&
-                  { checklistRole: "team" }),
-              },
-            ),
-        },
-      }),
+    recovery: registerLiveTeamRecovery(bootstrap.config, bootstrap.log, {
+      baseDir: bootstrap.baseDir,
+      keychain: integrations.mainKeychain,
+    }),
   });
   const execute = assembleMainToolExecutor({
     execTools: baseDeps.execTools,

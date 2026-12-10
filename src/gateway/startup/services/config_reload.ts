@@ -18,6 +18,10 @@ import { createConfigWatcher } from "./config_watcher.ts";
 import type { TorNetworkController } from "./tor_network.ts";
 import { stageToolApprovalRules } from "../infra/tool_approval_reload.ts";
 import {
+  gateRebuiltConfigSections,
+  notifyLiveConfigServices,
+} from "../live_config/reload_gate.ts";
+import {
   assignConfigSections,
   type ConfigSectionChange,
   type LiveReloadPlan,
@@ -302,7 +306,9 @@ function commitLiveSections(
   );
   staged.models?.commit();
   staged.toolApproval?.();
+  const previous = { ...bootstrap.config };
   assignConfigSections(bootstrap.config, next, sections);
+  notifyLiveConfigServices(bootstrap.config, previous);
   if (sections.includes("network")) reconcileNetwork(context, torNetwork);
   if (staged.level !== undefined) bootstrap.setLogLevel?.(staged.level);
   for (const section of sections) {
@@ -387,7 +393,11 @@ async function applyCandidate(
   const next = await resolveCandidate(raw, context.tools.keychain);
   if (next === "retry-secrets") return next;
   if (!isCurrent()) return false;
-  const plan = planCandidateReload(context, next);
+  const plan = gateRebuiltConfigSections(
+    context.bootstrap.config,
+    planCandidateReload(context, next),
+    context.bootstrap.log,
+  );
   const accepted = () => {
     accept();
     recordPendingRestart(context, plan.pending);

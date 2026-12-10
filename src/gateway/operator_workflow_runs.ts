@@ -320,7 +320,7 @@ export function createOperatorWorkflowRuns(
     requirement: WorkflowEvidenceRequirement,
   ) => Promise<WorkflowStepEvidence | undefined>,
 ) {
-  const plans = admitPlans(configuration);
+  let plans = admitPlans(configuration);
   const journal = journalPath
     ? createOperatorWorkflowJournal(journalPath)
     : undefined;
@@ -854,6 +854,19 @@ export function createOperatorWorkflowRuns(
 
   return {
     goalEnrollmentBinding,
+    /**
+     * Admit a new plan list without applying it. Throws when the list is
+     * invalid. Runs already started keep the plan they were admitted with;
+     * journaled runs reopen only while their plan fingerprint still matches.
+     */
+    stagePlans(next: readonly OperatorWorkflowPlan[]) {
+      const admitted = admitPlans(next);
+      return {
+        commit() {
+          plans = admitted;
+        },
+      };
+    },
     goalEnrollment(
       requestId: string,
       selection: OperatorWorkflowGoalSelection,

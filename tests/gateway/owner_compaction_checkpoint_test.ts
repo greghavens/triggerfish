@@ -106,7 +106,8 @@ Deno.test("owner gateway compaction checkpoints exact sources and restores the s
               : baseHooks.evaluateHook(hook, context);
           },
         },
-        enableOwnerContextCompaction: enabled,
+        // Read at each owner turn: a config reload applies without reconnecting.
+        enableOwnerContextCompaction: () => enabled,
         providerRegistry: registry,
         messageStore: store,
         targetClassification: "INTERNAL",
@@ -217,6 +218,15 @@ Deno.test("owner gateway compaction checkpoints exact sources and restores the s
     await connect(async (turn) => {
       await turn({ type: "message", content: compactPrompt }, "turn_end");
       assertEquals(modelPresentedTool, false);
+      // A reload enables compaction on the same session at the next turn.
+      // (The call is denied so no checkpoint is written here.)
+      enabled = true;
+      deny = "PRE_TOOL_CALL";
+      await turn({ type: "message", content: compactPrompt }, "turn_end");
+      assert(modelPresentedTool);
+      assertEquals(hookPhases.splice(0), ["PRE_TOOL_CALL"]);
+      deny = null;
+      enabled = false;
     });
     enabled = true;
     await connect(async (turn, store) => {

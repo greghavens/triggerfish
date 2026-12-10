@@ -1047,7 +1047,9 @@ export function registerTidepoolChats(options: {
           const chat = options.sentinelChat;
           mode = {
             chat: createSentinelSocketMode(chat?.sentinelSnapshotPath, {
-              createAgent: chat?.createSentinelAgent,
+              get createAgent() {
+                return chat?.createSentinelAgent;
+              },
               resolveCase: chat?.resolveSentinelChatCase,
               readOutputLanguage: chat?.readSentinelOutputLanguage,
               webContainmentConfigured: chat?.sentinelWebContainmentConfigured,

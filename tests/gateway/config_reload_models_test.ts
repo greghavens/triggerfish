@@ -324,19 +324,19 @@ Deno.test("hot reload: a pending startup-only change does not hold back baseURL,
   try {
     await withReload(async (harness) => {
       const { path, registry, config, warnings, pendingRestart } = harness;
-      const pendingOnly = { ...INITIAL, owner_context_compaction: true };
+      const pendingOnly = { ...INITIAL, x: { enabled: false } };
       await replaceYaml(path, pendingOnly);
       await until(() => pendingRestart.list().length === 1);
       assertEquals(
         pendingRestart.list()[0].section,
-        "owner_context_compaction",
+        "x",
       );
       const edited = {
         ...modelsConfig(
           { vllm: vllm(8001, "model-a", false) },
           { provider: "vllm", model: "model-a" },
         ),
-        owner_context_compaction: true,
+        x: { enabled: false },
         debug: true,
         tool_approval: ["run_command"],
       };
@@ -350,17 +350,17 @@ Deno.test("hot reload: a pending startup-only change does not hold back baseURL,
       assertEquals(config.debug, true);
       assertEquals(config.tool_approval, ["run_command"]);
       // The startup-only setting keeps its running value and stays pending.
-      assertEquals(config.owner_context_compaction, undefined);
+      assertEquals(config.x, undefined);
       assertEquals(
         pendingRestart.list().map(({ section }) => section),
-        ["owner_context_compaction"],
+        ["x"],
       );
       const warning = warnings.findLast(({ message }) =>
         message.includes("until a restart")
       );
-      assertEquals(warning?.fields?.sections, ["owner_context_compaction"]);
+      assertEquals(warning?.fields?.sections, ["x"]);
       // Reverting the startup-only setting clears the pending record.
-      const { owner_context_compaction: _pending, ...reverted } = edited;
+      const { x: _pending, ...reverted } = edited;
       await replaceYaml(path, reverted);
       await until(() => pendingRestart.list().length === 0);
     }, { policyEngines: [engine] });
