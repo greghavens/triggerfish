@@ -14,7 +14,7 @@ Plugin-sandkassen er defensiv. Exec-miljøet er produktivt. De tjener motsatte f
 | Aspekt              | Plugin-sandkasse                      | Agent Exec-miljø                       |
 | ------------------- | ------------------------------------- | -------------------------------------- |
 | **Formål**          | Beskytt system FRA ikke-betrodd kode  | Bemyndig agent TIL å bygge ting        |
-| **Filsystem**       | Ingen (fullstendig sandkasse)         | Kun arbeidsområdemappe                 |
+| **Filsystem**       | Kun lesing, kun plugin-mappen         | Kun arbeidsområdemappe                 |
 | **Nettverk**        | Kun deklarerte endepunkter            | Policy-styrt tillat/avvis-lister       |
 | **Pakkinstallasjon**| Ikke tillatt                          | Tillatt (npm, pip, deno add)           |
 | **Utførelsestid**   | Streng tidsavbrudd                    | Generøs tidsavbrudd (konfigurerbar)    |
@@ -103,7 +103,7 @@ Når du ber agenten bygge en ny integrasjon (for eksempel «koble til Notion og 
 
 ## Språk og kjøretidsstøtte
 
-Utførelsesmiljøet kjøres på vertssystemet (ikke i WASM), med tilgang til flere kjøretider:
+Utførelsesmiljøet kjøres på vertssystemet, med tilgang til flere kjøretider:
 
 | Kjøretid | Tilgjengelig via                    | Brukstilfelle                        |
 | -------- | ----------------------------------- | ------------------------------------ |

@@ -14,7 +14,7 @@ Kotak pasir plugin adalah defensif. Persekitaran exec adalah produktif. Mereka m
 | Aspek               | Kotak Pasir Plugin                 | Persekitaran Exec Ejen               |
 | ------------------- | ---------------------------------- | ------------------------------------- |
 | **Tujuan**          | Lindungi sistem DARI kod yang tidak dipercayai | Perkasakan ejen UNTUK membina sesuatu |
-| **Sistem fail**     | Tiada (dikotak pasirkan sepenuhnya) | Direktori ruang kerja sahaja         |
+| **Sistem fail**     | Baca sahaja, direktori plugin sahaja | Direktori ruang kerja sahaja         |
 | **Rangkaian**       | Titik akhir yang diisytiharkan sahaja | Senarai benarkan/tolak yang dikawal dasar |
 | **Pemasangan pakej** | Tidak dibenarkan                  | Dibenarkan (npm, pip, deno add)       |
 | **Masa pelaksanaan** | Tamat masa ketat                  | Tamat masa longgar (boleh dikonfigurasi) |
@@ -103,7 +103,7 @@ Apabila anda meminta ejen membina integrasi baru (contohnya, "sambungkan ke Noti
 
 ## Sokongan Bahasa dan Runtime
 
-Persekitaran pelaksanaan berjalan pada sistem hos (bukan dalam WASM), dengan akses ke pelbagai runtime:
+Persekitaran pelaksanaan berjalan pada sistem hos, dengan akses ke pelbagai runtime:
 
 | Runtime | Tersedia Melalui                 | Kes Penggunaan                         |
 | ------- | -------------------------------- | -------------------------------------- |

@@ -14,7 +14,7 @@ Plugin-sandboxen är defensiv. Exec-miljön är produktiv. De tjänar motsatta s
 | Aspekt               | Plugin Sandbox                       | Agent Exec-miljö                     |
 | -------------------- | ------------------------------------ | ------------------------------------ |
 | **Syfte**            | Skydda systemet FRÅN opålitlig kod   | Ge agenten möjlighet ATT bygga saker |
-| **Filsystem**        | Inget (fullständigt sandboxat)       | Enbart arbetsytakatalog              |
+| **Filsystem**        | Endast läsning, enbart pluginkatalogen | Enbart arbetsytakatalog              |
 | **Nätverk**          | Enbart deklarerade slutpunkter       | Policystyrda tillåt/neka-listor      |
 | **Paketinstallation**| Ej tillåten                          | Tillåten (npm, pip, deno add)        |
 | **Körtid**           | Strikt tidsgräns                     | Generös tidsgräns (konfigurerbar)    |
@@ -103,7 +103,7 @@ När du ber agenten bygga en ny integration (till exempel "anslut till min Notio
 
 ## Språk- och körtidsstöd
 
-Exec-miljön körs på värdsystemet (inte i WASM), med tillgång till flera körtider:
+Exec-miljön körs på värdsystemet, med tillgång till flera körtider:
 
 | Körtid  | Tillgänglig via                      | Användningsfall                             |
 | ------- | ------------------------------------ | ------------------------------------------- |

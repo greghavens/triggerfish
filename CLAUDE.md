@@ -10,7 +10,10 @@ with enterprise-grade security controls that the LLM cannot circumvent.
 ## Technology Stack
 
 - Runtime: Deno 2.x (TypeScript strict mode)
-- Python plugins: Pyodide (WASM)
+- Plugins: TypeScript modules; unless trusted, run in a permission-restricted
+  Deno Worker sandbox (`src/plugin/`)
+- Python: no embedded runtime; host `python3` via the exec workspace, custom
+  script tools, and MCP servers
 - Testing: Deno's built-in test runner
 - Channel libraries: Baileys (WhatsApp), grammY (Telegram), Bolt (Slack),
   discord.js (Discord)

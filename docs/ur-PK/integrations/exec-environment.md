@@ -20,7 +20,7 @@ Plugin sandbox defensive ہے۔ Exec environment productive ہے۔ یہ مخال
 | پہلو                | Plugin Sandbox                        | Agent Exec Environment                  |
 | ------------------- | ------------------------------------- | --------------------------------------- |
 | **مقصد**            | سسٹم کو untrusted code سے محفوظ کریں | ایجنٹ کو چیزیں build کرنے کی power دیں |
-| **Filesystem**      | کوئی نہیں (مکمل sandboxed)           | صرف workspace directory                 |
+| **Filesystem**      | صرف پڑھنے کے لیے، صرف plugin directory | صرف workspace directory                 |
 | **Network**         | صرف declared endpoints               | Policy-governed allow/deny lists        |
 | **Package install** | اجازت نہیں                           | اجازت ہے (npm، pip، deno add)           |
 | **Execution time**  | Strict timeout                        | Generous timeout (configurable)         |
@@ -128,7 +128,7 @@ tasks sync کرو")، ایجنٹ ایک natural development workflow follow کر
 
 ## Language اور Runtime Support
 
-Execution environment host system پر چلتا ہے (WASM میں نہیں)، متعدد runtimes تک رسائی
+Execution environment host system پر چلتا ہے، متعدد runtimes تک رسائی
 کے ساتھ:
 
 | Runtime | Available via                        | Use Case                              |

@@ -1,11 +1,13 @@
 /**
  * Channel message router for Triggerfish.
  *
- * Routes inbound messages to the correct session based on channel + sender,
- * and outbound messages to the correct channel adapter. Applies classification
- * checks on all inbound (PRE_CONTEXT_INJECTION) and outbound (PRE_OUTPUT) flows.
+ * Registry of channel adapters keyed by channel ID. Delivers outbound
+ * messages to the registered adapter, retrying failed sends with exponential
+ * backoff, and connects or disconnects all adapters together.
  *
- * Supports retry with exponential backoff for failed sends.
+ * The router runs no policy hooks. PRE_CONTEXT_INJECTION and PRE_OUTPUT
+ * classification checks are fired by the agent turn and the gateway
+ * (`src/agent/`, `src/gateway/`).
  *
  * @module
  */
@@ -48,9 +50,10 @@ export interface ChannelRouter {
 /**
  * Create a new channel router instance.
  *
- * The router maintains a registry of channel adapters indexed by channel ID
- * and dispatches messages to the correct adapter based on routing config.
- * Supports retry with exponential backoff for failed sends.
+ * The router keeps a registry of channel adapters indexed by channel ID.
+ * `sendWithRetry()` delivers a message to the adapter registered for the
+ * given channel ID, retrying failed sends with exponential backoff;
+ * `connectAll()` and `disconnectAll()` act on every registered adapter.
  *
  * @param retryConfig - Optional retry configuration.
  */

@@ -14,7 +14,7 @@ Die Plugin-Sandbox ist defensiv. Die Exec-Umgebung ist produktiv. Sie dienen ent
 | Aspekt              | Plugin-Sandbox                     | Agent-Exec-Umgebung                |
 | ------------------- | ---------------------------------- | ---------------------------------- |
 | **Zweck**           | System VOR nicht vertrauenswuerdigem Code schuetzen | Agent befaehigen, Dinge zu erstellen |
-| **Dateisystem**     | Keins (vollstaendig sandboxed)     | Nur Workspace-Verzeichnis          |
+| **Dateisystem**     | Nur Lesen, nur Plugin-Verzeichnis  | Nur Workspace-Verzeichnis          |
 | **Netzwerk**        | Nur deklarierte Endpunkte          | Policy-gesteuerte Allow/Deny-Listen |
 | **Paketinstallation** | Nicht erlaubt                    | Erlaubt (npm, pip, deno add)       |
 | **Ausfuehrungszeit** | Striktes Timeout                  | Grosszuegiges Timeout (konfigurierbar) |
@@ -103,7 +103,7 @@ Wenn Sie den Agenten bitten, eine neue Integration zu erstellen (zum Beispiel "V
 
 ## Sprach- und Laufzeitunterstuetzung
 
-Die Ausfuehrungsumgebung laeuft auf dem Host-System (nicht in WASM), mit Zugriff auf mehrere Laufzeiten:
+Die Ausfuehrungsumgebung laeuft auf dem Host-System, mit Zugriff auf mehrere Laufzeiten:
 
 | Laufzeit | Verfuegbar ueber                  | Anwendungsfall                      |
 | -------- | --------------------------------- | ----------------------------------- |

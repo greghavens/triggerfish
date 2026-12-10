@@ -45,5 +45,15 @@ src/integrations/
 
 ## Plugin (`src/plugin/`)
 
-Dynamic plugins require explicit user trust and execute in-process. Untrusted
-plugin execution is disabled; the legacy evaluation helpers are not a sandbox.
+Dynamic plugins are TypeScript modules. `sandboxed_executor.ts` picks the
+execution path from the user config trust (default `sandboxed`) and the manifest
+trust:
+
+- Config `trust: trusted` → the module is imported in the host process
+  (`loader.ts`). If the manifest also declares `trusted`, its executor runs in
+  the host with daemon permissions; otherwise the executor runs in a worker.
+- Any other config → the host never imports the module. Inspection and execution
+  happen in a permission-restricted Deno Worker (`worker_host.ts` spawns
+  `worker_runtime.ts`): read access to the plugin directory only, net access to
+  manifest `declaredEndpoints` only, imports from public code registries only,
+  no env/run/write/ffi/sys.

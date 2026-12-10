@@ -301,10 +301,15 @@ flow through the same classification and taint enforcement as built-in tools.
 
 ### Plugin System
 
-Extend Triggerfish with explicitly enabled, trusted plugins and a namespace
-registry for tool discovery. Plugins execute in process with Triggerfish's
-permissions. Untrusted plugin execution is disabled; runtime isolation is not
-implemented.
+Extend Triggerfish with explicitly enabled plugins and a namespace registry for
+tool discovery. By default (`trust: sandboxed`), a plugin is imported and run
+only inside a permission-restricted Deno Worker: read access to its own
+directory, network access to its declared endpoints, module imports only from
+public registries (deno.land, jsr.io, esm.sh, cdn.jsdelivr.net,
+registry.npmjs.org, unpkg.com), and no environment, subprocess, write, FFI, or
+system access. Configuring `trust: trusted` imports the plugin in the
+Triggerfish process; its executor runs with Triggerfish's permissions only if
+the plugin manifest also declares `trusted`, and otherwise runs in a worker.
 
 ---
 

@@ -21,7 +21,7 @@ purposes serve करतात आणि वेगळे security profiles आ�
 | Aspect              | Plugin Sandbox                        | Agent Exec Environment                   |
 | ------------------- | ------------------------------------- | ---------------------------------------- |
 | **Purpose**         | System ला untrusted code पासून protect | एजंटला build करण्यास empower              |
-| **Filesystem**      | None (fully sandboxed)                | Workspace directory only                 |
+| **Filesystem**      | Read-only, plugin directory only      | Workspace directory only                 |
 | **Network**         | Declared endpoints only               | Policy-governed allow/deny lists         |
 | **Package install** | Allowed नाही                          | Allowed (npm, pip, deno add)             |
 | **Execution time**  | Strict timeout                        | Generous timeout (configurable)          |
@@ -135,7 +135,7 @@ access करू शकत नाही. Background tasks (cron jobs, triggers) 
 
 ## Language आणि Runtime Support
 
-Execution environment host system वर (WASM मध्ये नाही) multiple runtimes ला
+Execution environment host system वर multiple runtimes ला
 access सह run होतो:
 
 | Runtime | Available Via                        | Use Case                            |

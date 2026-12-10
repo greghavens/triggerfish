@@ -14,7 +14,7 @@ De pluginsandbox is defensief. De uitvoeringsomgeving is productief. Ze dienen t
 | Aspect               | Pluginsandbox                          | Agent-uitvoeringsomgeving            |
 | -------------------- | -------------------------------------- | ------------------------------------ |
 | **Doel**             | Systeem beschermen TEGEN niet-vertrouwde code | Agent in staat stellen dingen TE bouwen |
-| **Bestandssysteem**  | Geen (volledig gesandboxed)            | Alleen werkruimtemap                 |
+| **Bestandssysteem**  | Alleen-lezen, alleen pluginmap         | Alleen werkruimtemap                 |
 | **Netwerk**          | Alleen gedeclareerde eindpunten        | Door beleid bestuurde toestaan/weigeren-lijsten |
 | **Pakketinstallatie** | Niet toegestaan                       | Toegestaan (npm, pip, deno add)      |
 | **Uitvoeringstijd**  | Strikte timeout                        | Royale timeout (configureerbaar)     |
@@ -103,7 +103,7 @@ Wanneer u de agent vraagt een nieuwe integratie te bouwen (bijv. "verbind met mi
 
 ## Taal- en runtime-ondersteuning
 
-De uitvoeringsomgeving draait op het hostsysteem (niet in WASM), met toegang tot meerdere runtimes:
+De uitvoeringsomgeving draait op het hostsysteem, met toegang tot meerdere runtimes:
 
 | Runtime | Beschikbaar via                         | Gebruikssituatie                    |
 | ------- | --------------------------------------- | ----------------------------------- |

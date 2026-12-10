@@ -3,13 +3,15 @@
  *
  * Decides how a plugin is imported and executed based on trust:
  *
- * - Config grants `trust: "trusted"` AND the manifest declares
- *   `trust: "trusted"` → the module is imported in the host process and
- *   its executor runs with daemon permissions.
- * - Every other combination → the module is imported and executed inside
- *   a permission-restricted Deno Worker (`worker_host.ts`): read access
- *   to the plugin's own directory, net access to declared endpoints
- *   only, no env/run/write/ffi/sys. Host code never imports the module.
+ * - Config grants `trust: "trusted"` → the module is imported in the host
+ *   process. If the manifest also declares `trust: "trusted"`, its
+ *   executor runs there with daemon permissions; otherwise the executor
+ *   runs in a permission-restricted Deno Worker.
+ * - Config `trust: "sandboxed"` (the default) → the module is imported
+ *   and executed only inside a permission-restricted Deno Worker
+ *   (`worker_host.ts`): read access to the plugin's own directory, net
+ *   access to declared endpoints only, no env/run/write/ffi/sys. Host
+ *   code never imports the module.
  *
  * @module
  */

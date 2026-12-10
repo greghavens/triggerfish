@@ -22,7 +22,7 @@ propósitos opuestos y tienen perfiles de seguridad diferentes.
 | Aspecto             | Sandbox de Plugin                     | Entorno de Ejecución del Agente          |
 | ------------------- | ------------------------------------- | ---------------------------------------- |
 | **Propósito**       | Proteger sistema DE código no confiable | Empoderar al agente PARA construir cosas |
-| **Sistema de archivos** | Ninguno (totalmente aislado)      | Solo directorio del workspace            |
+| **Sistema de archivos** | Solo lectura, solo el directorio del plugin | Solo directorio del workspace            |
 | **Red**             | Solo endpoints declarados             | Listas de permitir/denegar por política  |
 | **Instalación de paquetes** | No permitido                  | Permitido (npm, pip, deno add)           |
 | **Tiempo de ejecución** | Timeout estricto                  | Timeout generoso (configurable)          |
@@ -139,7 +139,7 @@ trabajo de desarrollo natural:
 
 ## Soporte de Lenguajes y Runtimes
 
-El entorno de ejecución se ejecuta en el sistema host (no en WASM), con acceso
+El entorno de ejecución se ejecuta en el sistema host, con acceso
 a múltiples runtimes:
 
 | Runtime | Disponible Vía                         | Caso de Uso                                 |

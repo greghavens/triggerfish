@@ -14,7 +14,7 @@ Plugin sandbox defensive. Exec environment productive. அவை எதிர்
 | Aspect              | Plugin Sandbox                       | Agent Exec Environment               |
 | ------------------- | ------------------------------------ | ------------------------------------ |
 | **நோக்கம்**        | Untrusted code இலிருந்து system பாதுக்க | Agent things build செய்ய அதிகாரம் அளிக்கிறது |
-| **Filesystem**      | இல்லை (fully sandboxed)             | Workspace directory மட்டும்         |
+| **Filesystem**      | Read-only, plugin directory மட்டும் | Workspace directory மட்டும்         |
 | **Network**         | Declared endpoints மட்டும்           | Policy-governed allow/deny lists     |
 | **Package install** | Allowed அல்ல                         | Allowed (npm, pip, deno add)         |
 | **Execution time**  | Strict timeout                       | Generous timeout (configurable)      |
@@ -103,7 +103,7 @@ Agent புதிய integration build செய்யுமாறு கேட
 
 ## Language மற்றும் Runtime Support
 
-Execution environment host system இல் (WASM இல் அல்ல) இயங்குகிறது, multiple runtimes க்கு access உடன்:
+Execution environment host system இல் இயங்குகிறது, multiple runtimes க்கு access உடன்:
 
 | Runtime | Available Via                         | Use Case                                |
 | ------- | ------------------------------------- | --------------------------------------- |

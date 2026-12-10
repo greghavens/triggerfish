@@ -47,7 +47,6 @@
     "re2js": "npm:re2js@2.10.0",
     "@xterm/headless": "npm:@xterm/headless@5.5.0",
     "yauzl": "npm:yauzl@3.4.0",
-    "pyodide": "https://cdn.jsdelivr.net/pyodide/v0.27.0/full/pyodide.mjs",
     "@ai-sdk/provider": "npm:@ai-sdk/provider@3.0.19",
     "@ai-sdk/openai": "npm:@ai-sdk/openai@3.0.147",
     "@ai-sdk/openai-compatible": "npm:@ai-sdk/openai-compatible@2.0.96",

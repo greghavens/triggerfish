@@ -23,10 +23,22 @@ export type PluginToolExecutor = (
   askSystemOne?: import("../core/types/system_one.ts").AskSystemOne,
 ) => Promise<string | null>;
 
-/** Legacy sandbox requests are recognized but cannot execute in-process. */
+/**
+ * Plugin trust level, declared by the manifest and granted by user config.
+ *
+ * Config `"trusted"` imports the module in the host process even when the
+ * manifest declares `"sandboxed"`; the executor runs in the host only when
+ * the manifest also declares `"trusted"`, and otherwise in a
+ * permission-restricted Deno Worker. Config `"sandboxed"` (the default)
+ * keeps both import and execution inside the worker.
+ */
 export type PluginTrustLevel = "sandboxed" | "trusted";
 
-/** User-controlled permission to execute plugin code with process privileges. */
+/**
+ * User config entry for a plugin. `enabled: true` is required before the
+ * plugin is loaded at all; `trust: "trusted"` permits importing it in the
+ * host process (see {@link PluginTrustLevel}).
+ */
 export interface PluginTrustGrant {
   readonly enabled?: boolean;
   readonly trust?: PluginTrustLevel;
@@ -44,9 +56,12 @@ export interface PluginManifest {
   readonly classification: ClassificationLevel;
   /** Requested trust level. Must be granted by user config to take effect. */
   readonly trust: PluginTrustLevel;
-  /** Declared network needs; trusted in-process execution does not enforce this list. */
   /** Request the host-mediated decision model during an authorized invocation. */
   readonly systemOne?: boolean;
+  /**
+   * Network hosts the plugin may reach. Becomes the worker's net allowlist;
+   * an executor running in the host process is not limited by this list.
+   */
   readonly declaredEndpoints: readonly string[];
 }
 

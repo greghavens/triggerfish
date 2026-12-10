@@ -8,9 +8,13 @@ own.
 
 ## Plugins and Agent Workspaces
 
-[Dynamic plugins](./plugins) require explicit user trust and run with the
-Triggerfish process's permissions. Untrusted plugin execution is disabled until
-a separate isolated runtime exists.
+Unless user configuration grants `trust: trusted`, [dynamic plugins](./plugins)
+are imported and executed only inside permission-restricted Deno Workers, which
+can read their plugin directory, reach declared endpoints, and import modules
+only from public registries (deno.land, jsr.io, esm.sh, cdn.jsdelivr.net,
+registry.npmjs.org, unpkg.com). With that grant, the module is imported in the
+Triggerfish process; its executor runs with the process's permissions only if
+the manifest also declares `trusted`, and otherwise runs in a worker.
 
 The agent execution environment provides persistent workspaces for writing,
 running, and debugging agent-generated code. Its policy checks and filesystem
@@ -121,8 +125,8 @@ Notion and sync tasks"), the agent follows a natural development workflow:
 
 ## Language and Runtime Support
 
-The execution environment runs on the host system (not in WASM), with access to
-multiple runtimes:
+The execution environment runs on the host system, with access to multiple
+runtimes:
 
 | Runtime | Available Via                         | Use Case                            |
 | ------- | ------------------------------------- | ----------------------------------- |

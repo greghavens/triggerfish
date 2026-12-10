@@ -22,7 +22,7 @@ ang layunin nila at magkaiba ang security profiles nila.
 | Aspeto              | Plugin Sandbox                       | Agent Exec Environment               |
 | ------------------- | ------------------------------------ | ------------------------------------ |
 | **Layunin**         | Protektahan ang system MULA SA untrusted code | Bigyang-kapangyarihan ang agent NA bumuo |
-| **Filesystem**      | Wala (fully sandboxed)               | Workspace directory lang             |
+| **Filesystem**      | Read-only, plugin directory lang     | Workspace directory lang             |
 | **Network**         | Declared endpoints lang              | Policy-governed allow/deny lists     |
 | **Package install** | Hindi pwede                          | Pwede (npm, pip, deno add)           |
 | **Execution time**  | Strict timeout                       | Generous timeout (configurable)      |

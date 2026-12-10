@@ -20,7 +20,7 @@ opposite purposes and have different security profiles.
 | Aspect              | Plugin Sandbox                     | Agent Exec Environment             |
 | ------------------- | ---------------------------------- | ---------------------------------- |
 | **Purpose**         | Protect system FROM untrusted code | Empower agent TO build things      |
-| **Filesystem**      | None (fully sandboxed)             | Workspace directory only           |
+| **Filesystem**      | Read-only, plugin directory only   | Workspace directory only           |
 | **Network**         | Declared endpoints only            | Policy-governed allow/deny lists   |
 | **Package install** | Not allowed                        | Allowed (npm, pip, deno add)       |
 | **Execution time**  | Strict timeout                     | Generous timeout (configurable)    |
@@ -132,8 +132,8 @@ Notion and sync tasks"), the agent follows a natural development workflow:
 
 ## Language and Runtime Support
 
-The execution environment runs on the host system (not in WASM), with access to
-multiple runtimes:
+The execution environment runs on the host system, with access to multiple
+runtimes:
 
 | Runtime | Available Via                   | Use Case                            |
 | ------- | ------------------------------- | ----------------------------------- |

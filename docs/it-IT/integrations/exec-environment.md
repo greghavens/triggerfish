@@ -22,7 +22,7 @@ Servono scopi opposti e hanno profili di sicurezza diversi.
 | Aspetto               | Sandbox dei Plugin                       | Ambiente di Esecuzione dell'Agent       |
 | --------------------- | ---------------------------------------- | --------------------------------------- |
 | **Scopo**             | Proteggere il sistema DA codice non fidato | Abilitare l'agent A costruire cose     |
-| **Filesystem**        | Nessuno (completamente in sandbox)       | Solo directory dello spazio di lavoro   |
+| **Filesystem**        | Sola lettura, solo directory del plugin  | Solo directory dello spazio di lavoro   |
 | **Rete**              | Solo endpoint dichiarati                 | Liste allow/deny governate dalle policy |
 | **Installazione pacchetti** | Non consentita                     | Consentita (npm, pip, deno add)         |
 | **Tempo di esecuzione** | Timeout rigoroso                       | Timeout generoso (configurabile)        |
@@ -138,8 +138,8 @@ di sviluppo naturale:
 
 ## Supporto Linguaggi e Runtime
 
-L'ambiente di esecuzione viene eseguito sul sistema host (non in WASM), con
-accesso a runtime multipli:
+L'ambiente di esecuzione viene eseguito sul sistema host, con accesso a runtime
+multipli:
 
 | Runtime | Disponibile Tramite                    | Caso d'Uso                              |
 | ------- | -------------------------------------- | --------------------------------------- |

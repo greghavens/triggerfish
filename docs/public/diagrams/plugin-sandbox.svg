@@ -17,7 +17,7 @@
     fill="#1e40af"
   >Plugin Sandbox — Defense in Depth</text>
 
-  <!-- Outer: Deno Sandbox -->
+  <!-- Outer: Triggerfish host enforcement -->
   <rect
     x="60"
     y="60"
@@ -36,9 +36,9 @@
     font-size="15"
     font-weight="600"
     fill="#1e40af"
-  >Deno Sandbox</text>
+  >Triggerfish Host (policy layer)</text>
 
-  <!-- Deno restriction labels -->
+  <!-- Host enforcement labels -->
   <g font-size="12" fill="#6b7280">
     <rect
       x="80"
@@ -57,7 +57,7 @@
       fill="#1e40af"
       font-size="11"
       font-weight="500"
-    >No network</text>
+    >Sandboxed default</text>
 
     <rect
       x="210"
@@ -76,7 +76,7 @@
       fill="#1e40af"
       font-size="11"
       font-weight="500"
-    >No filesystem</text>
+    >Policy hooks</text>
 
     <rect
       x="340"
@@ -95,7 +95,7 @@
       fill="#1e40af"
       font-size="11"
       font-weight="500"
-    >No system calls</text>
+    >Classification gate</text>
 
     <rect
       x="480"
@@ -114,10 +114,10 @@
       fill="#1e40af"
       font-size="11"
       font-weight="500"
-    >No child procs</text>
+    >Taint tracking</text>
   </g>
 
-  <!-- Middle: WASM Sandbox -->
+  <!-- Middle: Deno Worker sandbox -->
   <rect
     x="120"
     y="145"
@@ -135,14 +135,14 @@
     font-size="15"
     font-weight="600"
     fill="#15803d"
-  >WASM Sandbox (Pyodide)</text>
+  >Deno Worker (restricted permissions)</text>
 
-  <!-- WASM restriction labels -->
+  <!-- Worker permission labels -->
   <g font-size="12">
     <rect
-      x="145"
+      x="141"
       y="190"
-      width="140"
+      width="95"
       height="26"
       rx="13"
       fill="#dcfce7"
@@ -150,18 +150,18 @@
       stroke-width="1"
     />
     <text
-      x="215"
+      x="188.5"
       y="207"
       text-anchor="middle"
       fill="#15803d"
       font-size="11"
       font-weight="500"
-    >Memory isolated</text>
+    >Read: own dir</text>
 
     <rect
-      x="295"
+      x="244"
       y="190"
-      width="130"
+      width="125"
       height="26"
       rx="13"
       fill="#dcfce7"
@@ -169,18 +169,18 @@
       stroke-width="1"
     />
     <text
-      x="360"
+      x="306.5"
       y="207"
       text-anchor="middle"
       fill="#15803d"
       font-size="11"
       font-weight="500"
-    >No host access</text>
+    >Net: declared hosts</text>
 
     <rect
-      x="435"
+      x="377"
       y="190"
-      width="160"
+      width="125"
       height="26"
       rx="13"
       fill="#dcfce7"
@@ -188,13 +188,32 @@
       stroke-width="1"
     />
     <text
-      x="515"
+      x="439.5"
       y="207"
       text-anchor="middle"
       fill="#15803d"
       font-size="11"
       font-weight="500"
-    >Linear memory only</text>
+    >Imports: registries</text>
+
+    <rect
+      x="510"
+      y="190"
+      width="150"
+      height="26"
+      rx="13"
+      fill="#dcfce7"
+      stroke="#86efac"
+      stroke-width="1"
+    />
+    <text
+      x="585"
+      y="207"
+      text-anchor="middle"
+      fill="#15803d"
+      font-size="11"
+      font-weight="500"
+    >No env/run/write/ffi/sys</text>
   </g>
 
   <!-- Inner: Plugin Code -->
@@ -237,7 +256,7 @@
     font-size="11"
     fill="#bfdbfe"
     font-weight="500"
-  >CAN: call exposed API functions</text>
+  >CAN: use plugin context (taint, log, config)</text>
   <text
     x="400"
     y="388"
