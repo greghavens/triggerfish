@@ -254,6 +254,8 @@ type WriteStage = "stage" | "gate" | "commit";
 interface UncommittedWrite {
   readonly stage: WriteStage;
   readonly result: string;
+  /** The logged reason, when the result text must not be logged. */
+  readonly reason?: string;
 }
 
 /** The audited parameters of a config_manage call. */
@@ -281,7 +283,7 @@ function logUncommittedWrite(
     operation: "runConfigWrite",
     action: call.action,
     stage: refused.stage,
-    reason: refused.result.replace(/^Error: /, ""),
+    reason: refused.reason ?? refused.result.replace(/^Error: /, ""),
     ...auditedInput(call.input),
   });
 }
@@ -351,6 +353,23 @@ async function gateStagedWrite(
     await confirmOwnerConfigChange(call, ownerApprovedChanges(was, will));
 }
 
+/**
+ * The tool result when the config before or after the write is not a map:
+ * nothing is written. The action's own error is returned when it reported
+ * one; it is not logged, since a YAML error quotes the source line.
+ */
+function unpreparedWriteResult(call: ConfigWriteCall, result: string): string {
+  const refused: UncommittedWrite = {
+    stage: "stage",
+    result: result.startsWith("Error:")
+      ? result
+      : "Error: The configuration update could not be prepared.",
+    reason: "configuration does not parse to a map",
+  };
+  logUncommittedWrite(call, refused);
+  return refused.result;
+}
+
 /** Gate a staged write on what it changes, commit it, and log the outcome. */
 async function gateAndCommitWrite(
   call: ConfigWriteCall,
@@ -358,6 +377,7 @@ async function gateAndCommitWrite(
 ): Promise<string> {
   const was = parseConfigText(staged.before);
   const will = parseConfigText(staged.after);
+  if (!was || !will) return unpreparedWriteResult(call, staged.result);
   const sections = changedConfigSections(was, will);
   if (!sections.length) return unchangedWriteResult(call, staged.result);
   const refused = await gateStagedWrite(call, was, will);

@@ -37,19 +37,19 @@ function yamlErrorPosition(err: unknown): Record<string, unknown> {
   };
 }
 
-/** Parse config text, or an empty object when it does not parse to a map. */
-export function parseConfigText(text: string): Record<string, unknown> {
+/** Parse config text, or null when it does not parse to a map. */
+export function parseConfigText(text: string): Record<string, unknown> | null {
   try {
     const parsed = parseYaml(text);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? parsed as Record<string, unknown>
-      : {};
+      : null;
   } catch (err: unknown) {
     log.debug("Staged config text does not parse", {
       operation: "parseConfigText",
       ...yamlErrorPosition(err),
     });
-    return {};
+    return null;
   }
 }
 
@@ -90,7 +90,7 @@ export async function commitStagedWrite(
   staged: StagedConfigWrite,
 ): Promise<string | null> {
   const parsed = parseConfigText(staged.after);
-  if (!Object.keys(parsed).length) {
+  if (!parsed || !Object.keys(parsed).length) {
     log.warn("Staged config write not committed: result does not parse", {
       operation: "commitStagedWrite",
     });

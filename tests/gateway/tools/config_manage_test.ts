@@ -1146,3 +1146,52 @@ Deno.test("config_manage: a write that leaves the config semantically identical 
     }
   }
 });
+
+// --- a config that is not a map is never reported as unchanged ---
+
+Deno.test("config_manage: a set on a config that parses to a list or scalar returns an error and writes nothing", async () => {
+  const cases = [
+    ["- a\n- b\n", "Error: The configuration update could not be prepared."],
+    ["just text\n", "Error: Config file did not parse to an object."],
+  ] as const;
+  for (const [text, expected] of cases) {
+    const fixture = await gateFixture(text, true);
+    try {
+      let result: string | null = null;
+      const lines = await captureLogs(async () => {
+        result = await fixture.executor("config_manage", {
+          action: "set",
+          key: "logging.level",
+          value: "debug",
+        }, OWNER);
+      });
+      assertEquals(result, expected);
+      assertEquals(await fixture.read(), text);
+      assertEquals(fixture.asked.length, 0);
+      assertEquals(logLines(lines, "INFO", COMMITTED).length, 0);
+      const refused = logLines(lines, "WARN", NOT_COMMITTED);
+      assertEquals(refused.length, 1);
+      assertEquals(refused[0].includes('"stage":"stage"'), true);
+      assertEquals(refused[0].includes("does not parse to a map"), true);
+    } finally {
+      await fixture.cleanup();
+    }
+  }
+});
+
+Deno.test("config_manage: a set on an unparsable config returns the action's error, not an unchanged success", async () => {
+  const broken = "models: [unclosed\n";
+  const fixture = await gateFixture(broken, true);
+  try {
+    const result = await fixture.executor("config_manage", {
+      action: "set",
+      key: "logging.level",
+      value: "debug",
+    }, OWNER);
+    assertEquals(result?.startsWith("Error:"), true);
+    assertEquals(result?.includes("unchanged"), false);
+    assertEquals(await fixture.read(), broken);
+  } finally {
+    await fixture.cleanup();
+  }
+});
