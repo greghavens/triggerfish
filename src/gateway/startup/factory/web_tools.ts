@@ -14,10 +14,8 @@ import {
   getToolEgressProxyUrl,
   toolIsolationRequired,
 } from "../../../core/security/tool_egress_proxy.ts";
-import {
-  publishSentinelWebCapture,
-  sentinelCaptureOrigins,
-} from "../../../sentinel/native_capture.ts";
+import { publishSentinelWebCapture } from "../../../sentinel/native_capture.ts";
+import { liveSentinelCaptureOrigins } from "../live_config/sentinel/capture_origins.ts";
 import {
   sentinelContainmentPath,
   sentinelNativeCapturePath,
@@ -208,14 +206,17 @@ export function buildWebTools(
   const domainSecConfig = buildDomainSecurityConfig(config);
   const domainPolicy = createDomainPolicy(domainSecConfig);
   const dnsChecker = buildLiveDnsChecker(config, baseDir);
-  const origins = sentinelCaptureOrigins(config.sentinel?.capture_origins);
+  // sentinel.capture_origins is live: each fetch reads the accepted set once.
+  const captureOrigins = liveSentinelCaptureOrigins(config);
   const webFetcher = createWebFetcher({ domainPolicy, dnsChecker });
   const capturePath = sentinelNativeCapturePath(sentinelSnapshotPath(baseDir));
   const log = createLogger("sentinel.web");
   return {
     searchProvider: buildSearchProvider(config, baseDir, secrets),
-    webFetcher: origins.size === 0 ? webFetcher : {
+    webFetcher: {
       async fetch(url, options) {
+        const origins = captureOrigins();
+        if (origins.size === 0) return await webFetcher.fetch(url, options);
         const startedAt = new Date().toISOString();
         const result = await webFetcher.fetch(url, options);
         if (

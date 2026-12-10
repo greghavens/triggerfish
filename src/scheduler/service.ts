@@ -22,8 +22,13 @@ import { createWebhookHandler } from "./webhooks/webhooks.ts";
 import type { WebhookHandler } from "./webhooks/webhooks.ts";
 import { createRateLimiter } from "./webhooks/rate_limiter.ts";
 import type { RateLimiter } from "./webhooks/rate_limiter.ts";
-import { createReplayGuard } from "./webhooks/replay_guard.ts";
 import type { ReplayGuard } from "./webhooks/replay_guard.ts";
+import {
+  createSwappableReplayGuard,
+  pruneRateLimiters,
+  type SwappableReplayGuard,
+  triggerTimerChanged,
+} from "./service_reconfigure.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import type {
   SchedulerService,
@@ -71,8 +76,11 @@ interface SchedulerState {
 /** Bundled scheduler infrastructure passed to lifecycle helpers. */
 interface SchedulerInfra {
   readonly state: SchedulerState;
-  readonly config: SchedulerServiceConfig;
+  /** Replaced by `reconfigure`; each tick and occurrence reads it once. */
+  config: SchedulerServiceConfig;
   readonly cronManager: CronManager;
+  /** Whether `start` ran and `stop` has not. */
+  running: boolean;
 }
 
 /** Options for processing an inbound webhook request. */
@@ -112,13 +120,15 @@ function startTriggerLoop(infra: SchedulerInfra): void {
       const occurrence = `periodic:${interval}:${
         Math.floor(Date.now() / interval)
       }`;
-      const execution = config.recoverTurn || config.executionTracePath
+      // Each occurrence runs on the configuration current when it fires.
+      const current = infra.config;
+      const execution = current.recoverTurn || current.executionTracePath
         ? schedulerExecutionIdentity("trigger", "trigger", occurrence)
         : undefined;
       return runSchedulerOccurrence(
-        config,
+        current,
         execution,
-        () => invokeTriggerCallback(config, execution, occurrence),
+        () => invokeTriggerCallback(current, execution, occurrence),
       );
     },
     classificationCeiling: config.trigger.classificationCeiling,
@@ -137,6 +147,41 @@ function stopSchedulerTimers(state: SchedulerState): void {
     state.trigger.stop();
     state.trigger = undefined;
   }
+}
+
+/** Webhook protection state that must survive a reconfigure. */
+interface WebhookProtection {
+  readonly replayGuard: SwappableReplayGuard;
+  readonly rateLimiters: Map<string, RateLimiter>;
+}
+
+/**
+ * Swap in a new configuration. Occurrences already running keep the config
+ * they started with; the next tick, trigger, webhook or resume uses the new
+ * one. Only the trigger timer is rebuilt, and only when its settings changed.
+ */
+function reconfigureScheduler(
+  infra: SchedulerInfra,
+  next: SchedulerServiceConfig,
+  protection: WebhookProtection,
+): void {
+  const previous = infra.config;
+  protection.replayGuard.reconfigure(previous.webhooks, next.webhooks);
+  pruneRateLimiters(protection.rateLimiters, previous.webhooks, next.webhooks);
+  infra.config = next;
+  const retime = triggerTimerChanged(previous.trigger, next.trigger);
+  if (retime && infra.state.trigger !== undefined) {
+    infra.state.trigger.stop();
+    infra.state.trigger = undefined;
+  }
+  if (retime && infra.running) startTriggerLoop(infra);
+  log.info("Scheduler configuration replaced", {
+    operation: "reconfigureScheduler",
+    triggerRetimed: retime,
+    triggerEnabled: next.trigger.enabled,
+    webhooksEnabled: next.webhooks.enabled,
+    webhookSources: Object.keys(next.webhooks.sources).length,
+  });
 }
 
 /** Handle an inbound webhook HTTP request end-to-end. */
@@ -186,24 +231,27 @@ async function processWebhookRequest(
  * The trigger reads TRIGGER.md and fires at the configured interval.
  */
 export function createSchedulerService(
-  config: SchedulerServiceConfig,
+  initial: SchedulerServiceConfig,
 ): SchedulerService {
-  const eventScheduler = createAgentEventScheduler(config);
-  const cronManager = config.cronManager ?? createCronManager();
+  const eventScheduler = createAgentEventScheduler(initial);
+  const cronManager = initial.cronManager ?? createCronManager();
   const webhookHandler = createWebhookHandler();
   const state: SchedulerState = { cronTickId: undefined, trigger: undefined };
-  const infra: SchedulerInfra = { state, config, cronManager };
+  const infra: SchedulerInfra = {
+    state,
+    config: initial,
+    cronManager,
+    running: false,
+  };
 
-  const replayGuard = createReplayGuard({
-    maxSize: config.webhooks.replayGuardSize,
-    storage: config.webhooks.replayStorage,
-  });
+  const replayGuard = createSwappableReplayGuard(initial.webhooks);
   const rateLimiters = new Map<string, RateLimiter>();
 
   function getRateLimiter(sourceId: string): RateLimiter {
     if (!rateLimiters.has(sourceId)) {
-      const source = config.webhooks.sources[sourceId];
-      const rlConfig = source?.rateLimit ?? config.webhooks.rateLimit ?? {
+      const { webhooks } = infra.config;
+      const source = webhooks.sources[sourceId];
+      const rlConfig = source?.rateLimit ?? webhooks.rateLimit ?? {
         perMinute: 60,
         burst: 10,
       };
@@ -228,17 +276,23 @@ export function createSchedulerService(
     cronManager,
     webhookHandler,
     start: () => {
+      infra.running = true;
       eventScheduler?.start();
       startCronLoop(infra);
       startTriggerLoop(infra);
     },
     stop: () => {
+      infra.running = false;
       eventScheduler?.stop();
       stopSchedulerTimers(state);
       for (const id of recoveryBodies.keys()) clearRecoveryBody(id);
     },
+    reconfigure: (next) =>
+      reconfigureScheduler(infra, next, { replayGuard, rateLimiters }),
+    currentTriggerConfig: () => infra.config.trigger,
     async runTrigger() {
       log.info("Forced trigger run requested");
+      const config = infra.config;
       const occurrence = config.recoverTurn || config.executionTracePath
         ? `manual:${crypto.randomUUID()}`
         : undefined;
@@ -253,7 +307,7 @@ export function createSchedulerService(
     },
     stageWebhookRecoveryBody: (id, body) => {
       if (recoveryBodies.size >= 8 && !recoveryBodies.has(id)) return false;
-      if (!verifyWebhookRecoveryBody(config, id, body)) return false;
+      if (!verifyWebhookRecoveryBody(infra.config, id, body)) return false;
       clearRecoveryBody(id);
       const timer = setTimeout(() => clearRecoveryBody(id), 5 * 60_000);
       Deno.unrefTimer(timer);
@@ -261,6 +315,7 @@ export function createSchedulerService(
       return true;
     },
     resumeScheduledExecution: async (id) => {
+      const config = infra.config;
       if (/^scheduler-webhook-[a-f0-9]{64}$/.test(id)) {
         const body = clearRecoveryBody(id);
         return body !== undefined &&
@@ -275,10 +330,10 @@ export function createSchedulerService(
       return false;
     },
     resumeWebhookExecution: (executionId, body, resumePaused) =>
-      resumeWebhookExecution(config, executionId, body, resumePaused),
+      resumeWebhookExecution(infra.config, executionId, body, resumePaused),
     handleWebhookRequest: (sourceId, body, context) =>
       processWebhookRequest({
-        config,
+        config: infra.config,
         webhookHandler,
         sourceId,
         body,

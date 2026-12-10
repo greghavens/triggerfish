@@ -398,7 +398,9 @@ function attachChatSocketListeners(
   const sentinel = createSentinelSocketMode(
     allowSentinel ? chat.sentinelSnapshotPath : undefined,
     {
-      createAgent: chat.createSentinelAgent,
+      get createAgent() {
+        return chat.createSentinelAgent;
+      },
       resolveCase: chat.resolveSentinelChatCase,
       clearContext: chat.clearForSentinelMode,
       webContainmentConfigured: chat.sentinelWebContainmentConfigured,

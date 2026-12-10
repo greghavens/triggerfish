@@ -59,7 +59,8 @@ export interface ChatSessionDeps {
    * shared gateway config in step with it (used after a chat connect).
    */
   readonly reloadModels?: (current: () => boolean) => Promise<void>;
-  readonly enableOwnerContextCompaction?: boolean;
+  /** Whether owner context compaction is on; a getter is re-read at each owner turn. */
+  readonly enableOwnerContextCompaction?: boolean | (() => boolean);
   readonly sideQuestionTracePath?: string;
   readonly ownerRecoveryTracePath?: string;
   readonly resolveSideQuestionSession?:
@@ -102,6 +103,11 @@ export interface ChatSessionDeps {
   readonly mainKeychain: ReturnType<typeof createKeychain>;
   readonly state: MainSessionState;
   readonly config: TriggerFishConfig;
+  /**
+   * The accepted `sentinel` section, read at each use so a reload applies to
+   * the next Sentinel agent. Defaults to `config.sentinel`.
+   */
+  readonly readSentinelSettings?: () => TriggerFishConfig["sentinel"];
   readonly visionProvider: ReturnType<typeof resolveVisionProvider>;
   /** The vision provider of the current configuration. */
   readonly getVisionProvider?: () => ReturnType<typeof resolveVisionProvider>;

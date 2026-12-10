@@ -20,11 +20,38 @@ import { openSchedulerTriggerAdmissions } from "../../../scheduler/triggers/admi
 import { openSchedulerWebhookAdmissions } from "../../../scheduler/webhooks/admissions.ts";
 import { buildWorkflowRecoveryExecutor } from "./agent_recovery.ts";
 
+/** Configuration read by scheduler recovery. */
+type SchedulerRecoveryConfig = Pick<
+  TriggerFishConfig,
+  "agent_recovery" | "github" | "sentinel" | "scheduler"
+>;
+
+/** Durable admission journals for recoverable scheduler sources. */
+export type SchedulerRecoveryAdmissions = Pick<
+  SchedulerServiceConfig,
+  "cronAdmissions" | "triggerAdmissions" | "webhookAdmissions"
+>;
+
+/** Open the cron, trigger and webhook admission journals. */
+export function openSchedulerRecoveryAdmissions(
+  baseDir: string,
+): Required<SchedulerRecoveryAdmissions> {
+  return {
+    cronAdmissions: openSchedulerCronAdmissions(
+      join(baseDir, "scheduler-cron-admissions.db"),
+    ),
+    triggerAdmissions: openSchedulerTriggerAdmissions(
+      join(baseDir, "scheduler-trigger-admissions.db"),
+    ),
+    webhookAdmissions: openSchedulerWebhookAdmissions(
+      join(baseDir, "scheduler-webhook-admissions.db"),
+    ),
+  };
+}
+
+/** Recovery dispatch and admission journals, when scheduler recovery is on. */
 export function buildSchedulerRecoveryBindings(
-  config: Pick<
-    TriggerFishConfig,
-    "agent_recovery" | "github" | "sentinel" | "scheduler"
-  >,
+  config: SchedulerRecoveryConfig,
   baseDir: string,
   secrets: SecretStore,
   githubFetch?: typeof fetch,
@@ -36,6 +63,26 @@ export function buildSchedulerRecoveryBindings(
   | "cronAdmissions"
   | "triggerAdmissions"
   | "webhookAdmissions"
+> {
+  if (config.agent_recovery?.scheduler !== true) return {};
+  return {
+    ...buildSchedulerRecoveryHandlers(config, baseDir, secrets, githubFetch),
+    ...openSchedulerRecoveryAdmissions(baseDir),
+  };
+}
+
+/**
+ * Recovery dispatch for trusted scheduler sources, without opening any
+ * journal. Empty when scheduler recovery is off. Throws on invalid settings.
+ */
+export function buildSchedulerRecoveryHandlers(
+  config: SchedulerRecoveryConfig,
+  baseDir: string,
+  secrets: SecretStore,
+  githubFetch?: typeof fetch,
+): Pick<
+  SchedulerServiceConfig,
+  "recoverTurn" | "recoveryEnabledForSource" | "recoveryState"
 > {
   if (config.agent_recovery?.scheduler !== true) return {};
   const recoveryOptions = { checklistRole: "scheduled" as const, githubFetch };
@@ -116,14 +163,5 @@ export function buildSchedulerRecoveryBindings(
         resumePaused: execution.resumePaused,
       });
     },
-    cronAdmissions: openSchedulerCronAdmissions(
-      join(baseDir, "scheduler-cron-admissions.db"),
-    ),
-    triggerAdmissions: openSchedulerTriggerAdmissions(
-      join(baseDir, "scheduler-trigger-admissions.db"),
-    ),
-    webhookAdmissions: openSchedulerWebhookAdmissions(
-      join(baseDir, "scheduler-webhook-admissions.db"),
-    ),
   };
 }

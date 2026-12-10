@@ -86,9 +86,16 @@ async function runGit(args: string[], cwd: string, signal?: AbortSignal) {
   return new TextDecoder().decode(result.stdout).slice(0, 131_072);
 }
 
+/**
+ * Create the owner coding-project executor. A getter for `configured` is
+ * read once per request, so a reloaded project map applies to the next
+ * request while a running one keeps its snapshot.
+ */
 export function createCodingProjects(
   baseDir: string,
-  projects: Readonly<Record<string, CodingProjectConfig>>,
+  configured:
+    | Readonly<Record<string, CodingProjectConfig>>
+    | (() => Readonly<Record<string, CodingProjectConfig>>),
   factory: OrchestratorFactory,
   registry: LlmProviderRegistry,
   storage: StorageProvider,
@@ -122,6 +129,9 @@ export function createCodingProjects(
       !current() || !input || typeof input !== "object" || Array.isArray(input)
     ) return;
     const request = input as ProjectRequest;
+    const projects = typeof configured === "function"
+      ? configured()
+      : configured;
     const endpoint = authenticatedChatEndpoint();
     if (request.action === "list") {
       send({

@@ -108,7 +108,8 @@ export interface ChatSessionConfig {
    * shared gateway config in step with it (used after a chat connect).
    */
   readonly reloadModels?: (current: () => boolean) => Promise<void>;
-  readonly enableOwnerContextCompaction?: boolean;
+  /** Whether owner context compaction is on; a getter is re-read at each owner turn. */
+  readonly enableOwnerContextCompaction?: boolean | (() => boolean);
   readonly sideQuestionTracePath?: string;
   readonly ownerRecoveryTracePath?: string;
   readonly resolveSideQuestionSession?: (

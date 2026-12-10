@@ -368,10 +368,13 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
     ...(config.runManagedGoalCommand ? [MANAGED_GOAL_STATE_TOOL] : []),
     ...(config.operatorRunExecutor ? [operatorRunTool] : []),
   ];
-  const compactionStore = config.enableOwnerContextCompaction === true &&
-      !existingTool(compactOwnerContext.name)
+  const compactionStore = !existingTool(compactOwnerContext.name)
     ? config.messageStore
     : undefined;
+  const ownerCompactionEnabled = () =>
+    typeof config.enableOwnerContextCompaction === "function"
+      ? config.enableOwnerContextCompaction() === true
+      : config.enableOwnerContextCompaction === true;
   const canCompact = compactionStore !== undefined;
   const enabledConfig: ChatSessionConfig = ownerTools.length || canCompact || config.messageStore
     ? {
@@ -2461,7 +2464,10 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         return config.sentinelOutputLanguage;
       }
     },
-    createSentinelAgent: snapshotPath && config.allowSentinelModelAccess
+    // A getter: sentinel.allow_model_access is live, so each new Sentinel
+    // agent (not one already running) follows the accepted setting.
+    get createSentinelAgent(): ChatSession["createSentinelAgent"] {
+      return snapshotPath && config.allowSentinelModelAccess
       ? (worker = false, caseSnapshotPath = snapshotPath, role) =>
         (worker ? createSentinelSubagent : createSentinelAgent)({
           snapshotPath: caseSnapshotPath,
@@ -2490,7 +2496,8 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
             }
           },
         })
-      : undefined,
+      : undefined;
+    },
     async clearForSentinelMode() {
       const release = await acquireTurnMutex(state);
       try {
@@ -3177,7 +3184,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         sendEvent,
         signal,
         undefined,
-        compactionStore
+        compactionStore && ownerCompactionEnabled()
           ? async (results, providerRegistry) => {
             if (
               signal?.aborted || !results.some((result) =>
