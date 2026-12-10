@@ -43,17 +43,6 @@ function loadCheckedProviders(
 }
 
 /**
- * Check that a models section could start the gateway on its own, resolving
- * every provider reference against its own `providers` only. Throws the
- * startup error when it could not. Builds no monitored registry.
- */
-export function validateModelsSection(
-  models: TriggerFishConfig["models"],
-): void {
-  loadCheckedProviders(models, createProviderRegistry());
-}
-
-/**
  * Create and validate a provider registry for a models section. Throws when
  * the section has no usable default model or names a missing provider
  * (classification routes are checked by `loadProvidersFromConfig`).

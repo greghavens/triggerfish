@@ -274,7 +274,7 @@ Deno.test("protected local inventory probes use the configured credential only a
   }
 });
 
-Deno.test("model management reload keeps the shared models config in step and leaves startup-only allowlists pending", async () => {
+Deno.test("model management reload keeps the shared models config in step, reviewed-route allowlists included", async () => {
   const root = await Deno.makeTempDir();
   try {
     const connection = (port: number, model: string) => ({
@@ -310,7 +310,7 @@ Deno.test("model management reload keeps the shared models config in step and le
     };
     const management = createModelManagement(root, config, registry, store);
     // What a connect saves: a second, independent connection on :8001, plus
-    // a pending reviewed-route allowlist edit that only a restart applies.
+    // a reviewed-route allowlist edit, which applies live like the rest.
     const saved = {
       ...config,
       models: {
@@ -335,7 +335,7 @@ Deno.test("model management reload keeps the shared models config in step and le
     ]);
     assertEquals(config.models.primary.provider, "model-b");
     assertEquals(config.models.providers.vllm, connection(8000, "model-a"));
-    assertEquals(config.models.live_route_allowlists, undefined);
+    assertEquals(config.models.live_route_allowlists, { PUBLIC: ["vllm"] });
   } finally {
     await Deno.remove(root, { recursive: true });
   }

@@ -7,7 +7,6 @@
  * @module
  */
 
-import { createPendingRestartSections } from "../services/config_reload_sections.ts";
 import { createExecTools } from "../../../exec/tools.ts";
 import { createTodoManager } from "../../../tools/mod.ts";
 import { mapToolPrefixClassifications } from "../../../agent/orchestrator/orchestrator_types.ts";
@@ -104,6 +103,5 @@ export async function initializeBaseToolDeps(
       };
     })(),
     classifyGitHubRepo: getCachedRepoClassification,
-    pendingRestart: createPendingRestartSections(),
   };
 }

@@ -6,13 +6,13 @@ import {
   forgetProviderOAuth,
   providerOAuthAccess,
 } from "../../../agent/providers/gateway_oauth.ts";
-import { isDeepStrictEqual } from "node:util";
 import { createLogger } from "../../../core/logger/mod.ts";
 import { buildModelRegistry } from "./model_registry_build.ts";
 import {
-  assignConfigSections,
-  planLiveReload,
-} from "./config_reload_sections.ts";
+  offerPrebuiltRegistry,
+  takePrebuiltRegistry,
+} from "./config_reload_models.ts";
+import { publishConfig } from "./config_bus.ts";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";
 import {
   loadConfigWithSecrets,
@@ -191,23 +191,24 @@ export function createModelManagement(
     };
   }
 
-  /**
-   * Build the registry for a saved configuration. Startup-only models
-   * settings (reviewed route allowlists) keep their running value, as in a
-   * config reload, and wait for a restart instead of blocking the change.
-   */
+  /** Build and check the registry for a saved configuration's models. */
   function stage(config: TriggerFishConfig): StagedModels {
-    const models = planLiveReload(original, config).effective.models;
+    const models = config.models;
     return { registry: buildModelRegistry(baseDir, models), models };
   }
 
-  /** Swap the live registry and bring the shared config's models in step. */
-  function commitModels(staged: StagedModels): void {
-    registry.replaceConfiguration!(staged.registry);
-    if (!isDeepStrictEqual(original.models, staged.models)) {
-      assignConfigSections(original, { ...original, models: staged.models }, [
-        "models",
-      ]);
+  /**
+   * Publish the new models to every config subscriber. The models subscriber
+   * swaps in the registry built here; without one (no config reload is
+   * running) the registry is swapped directly.
+   */
+  async function commitModels(staged: StagedModels): Promise<void> {
+    offerPrebuiltRegistry(registry, staged.models, staged.registry);
+    await publishConfig(original, { ...original, models: staged.models }, {
+      log,
+    });
+    if (takePrebuiltRegistry(registry, staged.models)) {
+      registry.replaceConfiguration!(staged.registry);
     }
     log.info("Model configuration applied", {
       operation: "modelManagementCommit",
@@ -245,7 +246,7 @@ export function createModelManagement(
         if (!current() || Deno.readTextFileSync(path) !== before) {
           throw new Error("The configuration changed during reload.");
         }
-        commitModels(next);
+        await commitModels(next);
         return;
       }
 
@@ -344,7 +345,7 @@ export function createModelManagement(
         if (secretName) await secrets.deleteSecret(secretName);
         throw new Error("Could not save the model configuration.");
       }
-      commitModels(next);
+      await commitModels(next);
       if (request.action === "disconnect") accountTasks.get(name)?.abort();
       const priorKey =
         (rawModels.providers as Record<string, ProviderConnectionConfig>)[name]

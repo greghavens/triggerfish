@@ -26,7 +26,6 @@ import {
 } from "./executor_config_security.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
-import type { PendingRestartSections } from "../../startup/services/config_reload_sections.ts";
 import {
   changedConfigSections,
   type ConfigApprovalContext,
@@ -153,26 +152,6 @@ function enforceConfigToolInput(input: Record<string, unknown>): string | null {
 /** Context required by the config_manage executor. */
 export interface ConfigManageContext extends ConfigApprovalContext {
   readonly configPath: string;
-  /** Startup-bound changes already saved that wait for a gateway restart. */
-  readonly pendingRestart?: Pick<PendingRestartSections, "list">;
-}
-
-/**
- * Add the startup-only sections still waiting for a restart to a write
- * result, so `restart_needed` for this change and any earlier pending change
- * are both reported accurately.
- */
-function withPendingRestart(
-  result: string,
-  pendingRestart: ConfigManageContext["pendingRestart"],
-): string {
-  const pending = pendingRestart?.list() ?? [];
-  const parsed = pending.length ? parseToolResultObject(result) : null;
-  if (!parsed || !("restart_needed" in parsed)) return result;
-  return JSON.stringify({
-    ...parsed,
-    pending_restart_sections: pending.map(({ section }) => section),
-  });
 }
 
 /** A tool result's JSON object, or null when it is not one. */
@@ -213,7 +192,7 @@ export function createConfigManageExecutor(
       : Promise.resolve(null);
 }
 
-/** Check, gate and run one config_manage call; report pending restarts. */
+/** Check, gate and run one config_manage call. */
 async function runConfigManage(
   ctx: ConfigManageContext,
   input: Record<string, unknown>,
@@ -226,10 +205,7 @@ async function runConfigManage(
   if (READ_ACTIONS.has(action)) {
     return await dispatchConfigAction(ctx, action, input);
   }
-  return withPendingRestart(
-    await runConfigWrite({ ctx, action, input, context }),
-    ctx.pendingRestart,
-  );
+  return await runConfigWrite({ ctx, action, input, context });
 }
 
 /** Input parameters recorded in the audit log; never values or secrets. */
@@ -334,7 +310,6 @@ function unchangedWriteResult(call: ConfigWriteCall, result: string): string {
   return JSON.stringify({
     ...parsed,
     changed: false,
-    restart_needed: false,
     message:
       "This change leaves the configuration unchanged; nothing was written.",
   });

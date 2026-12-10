@@ -201,7 +201,6 @@ export function buildCompositeToolExecutor(
       configPath: resolveConfigPath(bootstrap.baseDir),
       getConfirmPrompt: () =>
         currentManagementConfirmation() ?? baseDeps.state.activeConfirmPrompt,
-      pendingRestart: baseDeps.pendingRestart,
     }),
     mcpManageExecutor: createMcpManageExecutor({
       configPath: resolveConfigPath(bootstrap.baseDir),
@@ -245,7 +244,6 @@ export function assembleToolInfraResult(
     registry: baseDeps.registry,
     hookRunner: baseDeps.hookRunner,
     policyEngines: [baseDeps.policyEngine, coreInfra.factory.policyEngine],
-    pendingRestart: baseDeps.pendingRestart,
     spinePath: baseDeps.spinePath,
     mainWorkspace: baseDeps.mainWorkspace,
     pathClassifier: baseDeps.pathClassifier,

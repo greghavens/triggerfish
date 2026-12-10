@@ -236,7 +236,7 @@ async function replaceYaml(path: string, content: string) {
   await Deno.rename(staged, path);
 }
 
-Deno.test("gateway preserves valid YAML during hot reload, restart deferral and keychain recovery", async () => {
+Deno.test("gateway preserves valid YAML during hot reload and keychain recovery", async () => {
   const home = Deno.env.get("HOME");
   const dir = await Deno.makeTempDir();
   const path = join(dir, "triggerfish.yaml");
@@ -404,16 +404,17 @@ Deno.test("gateway preserves valid YAML during hot reload, restart deferral and 
     const startupOnly = pluginSettings("    label: second\n") +
       "owner_context_compaction: true\n";
     await replaceYaml(path, startupOnly);
-    // The live plugin change applies; the startup-only setting waits.
+    // The plugin change and every other key apply live.
     await until(() => registry.getPlugin("sample") !== recovered);
-    await until(() =>
-      warnings.some((message) => message.includes("until a restart"))
-    );
     assertEquals(await Deno.readTextFile(path), startupOnly);
     const live = registry.getPlugin("sample");
     assertExists(live);
     assertEquals(await live.executor("sample", {}), "second");
-    assertEquals(config.owner_context_compaction, undefined);
+    assertEquals(config.owner_context_compaction, true);
+    assertEquals(
+      warnings.some((message) => message.includes("restart")),
+      false,
+    );
 
     const malformed = "channels: [";
     await replaceYaml(path, malformed);

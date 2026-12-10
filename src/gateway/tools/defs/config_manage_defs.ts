@@ -149,7 +149,7 @@ Use \`config_manage\` to read or modify triggerfish.yaml settings.
 - \`action: "set_filesystem_path", path: "/home/user/secrets", classification: "RESTRICTED"\`
 - \`action: "set_logging", level: "verbose"\`
 
-Config writes apply to the running gateway automatically (models, plugins, logging, network and similar settings take effect at the next turn). The response indicates whether a restart is still needed for the changed section.
+Config writes apply to the running gateway automatically: every setting takes effect at the next turn, with no restart.
 Secret values must use \`secret:<name>\` references — raw API keys are rejected.
 
 **NEVER use config_manage for MCP servers.** Use \`mcp_manage\` exclusively for adding, removing, enabling, disabling, or checking MCP server status. Do not use \`config_manage(action: "set", key: "mcp.servers...")\`.
