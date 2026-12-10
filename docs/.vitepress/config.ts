@@ -122,6 +122,12 @@ export default defineConfig({
   lang: "en-US",
   appearance: "force-dark",
   ignoreDeadLinks: true,
+  // Emit the page hash map and site data (all 25 locales' nav, sidebars and
+  // search translations, ~570 KB) once as a shared hashed chunk instead of
+  // inlining it into every one of the ~3,600 HTML pages. Inlined, the site was
+  // ~2.5 GB, over GitHub Pages' 1 GB published-site limit, which risks failed
+  // or slow deploys.
+  metaChunk: true,
 
   sitemap: {
     hostname: "https://trigger.fish",
