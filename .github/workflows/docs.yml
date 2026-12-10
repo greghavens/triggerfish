@@ -57,10 +57,22 @@ jobs:
   deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     needs: build
     runs-on: ubuntu-latest
+    # Two attempts of at most 10 minutes each (deploy-pages caps its timeout).
+    timeout-minutes: 30
     steps:
+      # Pages deployments occasionally stall server-side (e.g. stuck in
+      # syncing_files) until deploy-pages times out. On timeout it cancels the
+      # deployment, so one immediate re-deploy of the same artifact and commit
+      # is the automated form of a manual "Re-run failed jobs".
       - name: Deploy to GitHub Pages
         id: deployment
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Retry deploy to GitHub Pages
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
