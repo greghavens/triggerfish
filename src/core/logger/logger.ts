@@ -12,6 +12,10 @@
  * Console output goes to **stderr** to keep stdout clean for structured
  * CLI output.
  *
+ * Secret masking: the message template and every structured argument
+ * (plain strings at any depth, and Error objects) pass through the
+ * redactor before any sink sees the line; see `redactor.ts` for scope.
+ *
  * @module
  */
 
@@ -19,7 +23,7 @@ import type { LogLevel } from "./levels.ts";
 import { shouldLog } from "./levels.ts";
 import type { FileWriter } from "./writer.ts";
 import { formatTaggedEntry } from "./sanitizer.ts";
-import { redactSecretValue } from "./redactor.ts";
+import { redactLogArgument, redactLogText } from "./redactor.ts";
 
 /** Logger interface — one method per severity level. */
 export interface Logger {
@@ -86,24 +90,76 @@ export async function shutdownLogger(): Promise<void> {
   initialized = false;
 }
 
-/** Render one structured arg with the secret-redaction backstop applied. */
+/** Placeholder written when one structured arg cannot be serialized. */
+const UNSERIALIZABLE_ARG = "[unserializable log argument]";
+
+/**
+ * Render one structured arg with the secret-redaction backstop applied.
+ *
+ * Never throws: a value that cannot be walked or JSON-encoded (BigInt,
+ * throwing getter/toJSON, revoked proxy) is written as a fixed
+ * placeholder so a log call can never fail the operation it describes.
+ */
 function formatRedactedArg(arg: unknown): string {
-  const redacted = redactSecretValue(arg);
-  return typeof redacted === "string" ? redacted : JSON.stringify(redacted);
+  try {
+    const redacted = redactLogArgument(arg);
+    return typeof redacted === "string" ? redacted : JSON.stringify(redacted);
+  } catch {
+    // The placeholder in the emitted line is the record of this failure;
+    // logging it through the logger would recurse.
+    return UNSERIALIZABLE_ARG;
+  }
 }
 
-/** Format a log line with timestamp, level, and component. */
+/**
+ * Mask secret shapes in the message template. A non-string message
+ * (possible only from untyped callers) is interpolated as before.
+ */
+function formatMessage(msg: string): string {
+  return typeof msg === "string" ? redactLogText(msg) : `${msg}`;
+}
+
+/**
+ * Mask secret shapes in a `log.ext` line one field at a time. The line is
+ * split after each closing », so every piece holds one field's name, its
+ * «, and its value (the first piece also holds the message). The sanitizer
+ * turns any « or » inside a value into ‹ or ›, so only the tags' own
+ * closers split the line: an unclosed quote or structure in one external
+ * field cannot mask the fields after it. Plain messages and Error text are
+ * not split, since there an attacker can supply ».
+ */
+function redactTaggedEntry(line: string): string {
+  return line.split("\u00BB").map(redactLogText).join("\u00BB");
+}
+
+/**
+ * Tag and mask a `log.ext` message. A non-string message with no fields
+ * (possible only from untyped callers) is interpolated as before.
+ */
+function formatExtMessage(
+  msg: string,
+  externalFields: Record<string, string>,
+): string {
+  const tagged = formatTaggedEntry(msg, externalFields);
+  return typeof tagged === "string" ? redactTaggedEntry(tagged) : `${tagged}`;
+}
+
+/**
+ * Format a log line with timestamp, level, and component. `message` is
+ * already secret-masked; every argument is masked here. The timestamp,
+ * level, and component are fixed structure and are not.
+ */
 function formatLine(
   level: LogLevel,
   component: string,
-  msg: string,
+  message: string,
   args: unknown[],
 ): string {
   const ts = new Date().toISOString();
   const extra = args.length > 0
     ? " " + args.map(formatRedactedArg).join(" ")
     : "";
-  return `[${ts}] [${level}] [${component}] ${msg}${extra}\n`;
+  return `[${ts}] [${level}] [${component}] ${message}${extra}\n`;
 }
 
 /** Emit a single log line to stderr. */
@@ -122,6 +178,12 @@ function emitToFileWriter(writer: FileWriter, line: string): void {
   });
 }
 
+/** Write a formatted line to the configured outputs (stderr and/or file). */
+function emitLogLine(line: string): void {
+  if (globalConsole) emitToConsole(line);
+  if (globalFileWriter) emitToFileWriter(globalFileWriter, line);
+}
+
 /** Dispatch a log line to configured outputs (stderr and/or file). */
 function dispatchLogLine(
   level: LogLevel,
@@ -130,9 +192,19 @@ function dispatchLogLine(
   args: unknown[],
 ): void {
   if (!shouldLog(level, globalLevel)) return;
-  const line = formatLine(level, component, msg, args);
-  if (globalConsole) emitToConsole(line);
-  if (globalFileWriter) emitToFileWriter(globalFileWriter, line);
+  emitLogLine(formatLine(level, component, formatMessage(msg), args));
+}
+
+/** Dispatch a `log.ext` line, masked field by field (redactTaggedEntry). */
+function dispatchExtLine(
+  level: LogLevel,
+  component: string,
+  msg: string,
+  externalFields: Record<string, string>,
+): void {
+  if (!shouldLog(level, globalLevel)) return;
+  const message = formatExtMessage(msg, externalFields);
+  emitLogLine(formatLine(level, component, message, []));
 }
 
 /** Build a Logger object that delegates each severity to dispatchLogLine. */
@@ -154,12 +226,7 @@ function buildLoggerMethods(component: string): Logger {
       dispatchLogLine("TRACE", component, msg, args);
     },
     ext(level: LogLevel, msg: string, externalFields: Record<string, string>) {
-      dispatchLogLine(
-        level,
-        component,
-        formatTaggedEntry(msg, externalFields),
-        [],
-      );
+      dispatchExtLine(level, component, msg, externalFields);
     },
   };
 }

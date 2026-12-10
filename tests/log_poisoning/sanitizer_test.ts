@@ -12,6 +12,7 @@ import {
   formatTaggedEntry,
   MAX_EXTERNAL_BYTES,
   sanitizeExternal,
+  sanitizeExternalText,
   tagExternal,
 } from "../../src/core/logger/sanitizer.ts";
 
@@ -139,4 +140,34 @@ Deno.test("formatTaggedEntry: field key is not wrapped in delimiters", () => {
   // Key 'myKey' should not have « or » around it
   assertNotEquals(result.indexOf("\u00AB"), result.indexOf("myKey") - 1);
   assertStringIncludes(result, "myKey=\u00AB");
+});
+
+// ─── sanitizeExternalText ───────────────────────────────────────────────────
+
+Deno.test("sanitizeExternalText: truncates to the given byte cap", () => {
+  assertEquals(sanitizeExternalText("a".repeat(5000), 2048).length, 2048);
+});
+
+Deno.test("sanitizeExternalText: keeps text under the cap beyond 256 bytes", () => {
+  const long = "b".repeat(1000);
+  assertEquals(sanitizeExternalText(long, 2048), long);
+});
+
+Deno.test("sanitizeExternalText: flattens newlines and tabs to spaces", () => {
+  assertEquals(sanitizeExternalText("a\nb\r\nc\td", 100), "a b c d");
+});
+
+Deno.test("sanitizeExternalText: escapes provenance delimiters", () => {
+  assertEquals(sanitizeExternalText("«x»", 100), "‹x›");
+});
+
+Deno.test("sanitizeExternalText: turns NEL, zero-width and bidi controls into spaces", () => {
+  assertEquals(
+    sanitizeExternalText("a\u0085b\u200Bc\u202Ed\u00ADe\u0000f", 100),
+    "a b c d e f",
+  );
+});
+
+Deno.test("sanitizeExternal: format characters are unchanged (log.ext output)", () => {
+  assertEquals(sanitizeExternal("a\u200Bb\u0085c"), "a\u200Bb\u0085c");
 });

@@ -12,6 +12,33 @@
 /** Maximum bytes allowed for a sanitized external field value. */
 export const MAX_EXTERNAL_BYTES = 256;
 
+/** Byte-truncate a string at a UTF-8-safe boundary. */
+function truncateUtf8(value: string, maxBytes: number): string {
+  // fatal: false replaces any incomplete multibyte sequence at the cut with U+FFFD.
+  // Always round-trips (even under the cap) so lone surrogates become U+FFFD.
+  const encoded = new TextEncoder().encode(value);
+  return new TextDecoder("utf-8", { fatal: false }).decode(
+    encoded.slice(0, maxBytes),
+  );
+}
+
+/**
+ * Flatten line endings, strip control characters (tab kept), and escape
+ * provenance delimiters in an already-truncated string.
+ */
+function neutralizeExternal(value: string): string {
+  // Normalize line endings to a single space.
+  let result = value.replace(/\r\n|\r|\n/g, " ");
+  // Strip null byte and control characters U+0000–U+0008, U+000B–U+001F, U+007F.
+  //    Preserves tab (U+0009). \n and \r were already replaced above.
+  // deno-lint-ignore no-control-regex
+  result = result.replace(/[\x00-\x08\x0B-\x1F\x7F]/g, "");
+  // Escape provenance delimiters to prevent injection via nested delimiters.
+  result = result.replace(/\u00AB/g, "\u2039"); // « → ‹
+  result = result.replace(/\u00BB/g, "\u203A"); // » → ›
+  return result;
+}
+
 /**
  * Sanitize a string from an external (untrusted) origin for safe log writing.
  *
@@ -23,25 +50,25 @@ export const MAX_EXTERNAL_BYTES = 256;
  * 4. Escape provenance delimiters: « (U+00AB) → ‹ (U+2039),  » (U+00BB) → › (U+203A)
  */
 export function sanitizeExternal(value: string): string {
-  // 1. Byte-truncate with UTF-8 boundary safety.
-  //    fatal: false replaces any incomplete multibyte sequence at the cut with U+FFFD.
-  const encoded = new TextEncoder().encode(value);
-  const truncated = encoded.slice(0, MAX_EXTERNAL_BYTES);
-  const decoded = new TextDecoder("utf-8", { fatal: false }).decode(truncated);
+  return neutralizeExternal(truncateUtf8(value, MAX_EXTERNAL_BYTES));
+}
 
-  // 2. Normalize line endings to a single space.
-  let result = decoded.replace(/\r\n|\r|\n/g, " ");
-
-  // 3. Strip null byte and control characters U+0000–U+0008, U+000B–U+001F, U+007F.
-  //    Preserves tab (U+0009). \n and \r were already replaced above.
-  // deno-lint-ignore no-control-regex
-  result = result.replace(/[\x00-\x08\x0B-\x1F\x7F]/g, "");
-
-  // 4. Escape provenance delimiters to prevent injection via nested delimiters.
-  result = result.replace(/\u00AB/g, "\u2039"); // « → ‹
-  result = result.replace(/\u00BB/g, "\u203A"); // » → ›
-
-  return result;
+/**
+ * Sanitize external text that will be embedded in a JSON-encoded log
+ * argument (e.g. Error messages and stacks), with an explicit byte cap.
+ *
+ * Same steps as `sanitizeExternal` but truncating to `maxBytes`, and every
+ * control or format character (\p{Cc}, \p{Cf}: tab, newlines, U+0085,
+ * zero-width and bidi controls) becomes a space. JSON would escape a tab
+ * or newline to a literal `\t`/`\n`, and invisible characters can split
+ * words, so either would let text slip past the `log_read` scanner's
+ * `\s+` patterns; a space keeps the words apart where the scanner sees it.
+ */
+export function sanitizeExternalText(value: string, maxBytes: number): string {
+  const spaced = truncateUtf8(value, maxBytes)
+    .replace(/\r\n/g, " ")
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ");
+  return neutralizeExternal(spaced);
 }
 
 /**
