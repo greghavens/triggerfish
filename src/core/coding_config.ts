@@ -1,3 +1,9 @@
+/**
+ * Validates coding project names and paths.
+ *
+ * @module
+ */
+
 import { isAbsolute } from "@std/path";
 import { validModelId } from "./model_connection_config.ts";
 

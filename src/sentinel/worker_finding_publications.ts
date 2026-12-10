@@ -1,4 +1,8 @@
-/** Durable operator approvals backing the shared Sentinel finding projections. */
+/**
+ * Durable operator approvals backing the shared Sentinel finding projections.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import { isDeepStrictEqual } from "node:util";
 import { redactCredentialText } from "../core/logger/redactor.ts";

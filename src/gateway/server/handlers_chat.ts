@@ -1,4 +1,3 @@
-import {replyToIntake} from "../../core/security/chat_intake.ts";
 /**
  * Chat WebSocket handler for the gateway.
  *
@@ -9,6 +8,7 @@ import {replyToIntake} from "../../core/security/chat_intake.ts";
  * @module
  */
 
+import {replyToIntake} from "../../core/security/chat_intake.ts";
 import { authenticatedChatEndpoint, withChatSocket } from "../../core/owner_socket.ts";
 import type { ChatClientMessage, ChatSession } from "../chat.ts";
 import { createSentinelSocketMode } from "../sentinel_socket_mode.ts";

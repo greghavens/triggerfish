@@ -1,4 +1,7 @@
-/** Match retained control verification to the exact finding and affected asset. */
+/**
+ * Match retained control verification to the exact finding and affected asset.
+ * @module
+ */
 
 import { isSentinelCaseId } from "./cases.ts";
 import { loadSentinelGraph } from "./graph.ts";

@@ -1,4 +1,8 @@
-/** Bounded network primitives shared by Sentinel's active tools. */
+/**
+ * Bounded network primitives shared by Sentinel's active tools.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 
 export interface BoundedProgramResult {

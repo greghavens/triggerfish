@@ -1,4 +1,7 @@
-/** Bounded, in-memory import of a workspace skill package. */
+/**
+ * Bounded, in-memory import of a workspace skill package.
+ * @module
+ */
 
 import { Buffer } from "node:buffer";
 // @deno-types="npm:@types/yauzl@3.4.0"

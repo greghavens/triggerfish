@@ -1,4 +1,8 @@
-/** Open a committed, policy-approved result from the current recoverable turn. */
+/**
+ * Open a committed, policy-approved result from the current recoverable turn.
+ * @module
+ */
+
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AgentRecoveryPolicy } from "./agent_recovery.ts";
 import type {

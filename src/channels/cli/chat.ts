@@ -1,4 +1,3 @@
-import type { MessageContent } from "../../core/image/content.ts";
 /**
  * Interactive chat REPL for the CLI channel.
  *
@@ -18,6 +17,7 @@ import type { MessageContent } from "../../core/image/content.ts";
  * @module
  */
 
+import type { MessageContent } from "../../core/image/content.ts";
 import { join } from "@std/path";
 import { createLogger } from "../../core/logger/logger.ts";
 import type { TriggerFishConfig } from "../../core/config.ts";

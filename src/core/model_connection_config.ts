@@ -1,3 +1,5 @@
+/** @module core/model_connection_config */
+
 /** Typed decision model used by browser control, compaction and plugins. */
 export interface SystemOneConfig {
   readonly enabled?: boolean;

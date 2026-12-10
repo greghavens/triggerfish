@@ -1,4 +1,7 @@
-/** Deterministic, read-only Sentinel commands for an authorized chat session. */
+/**
+ * Deterministic, read-only Sentinel commands for an authorized chat session.
+ * @module
+ */
 
 import type { buildSentinelProvenance } from "./provenance.ts";
 import { loadSentinelGraph, type SentinelPathDirection } from "./graph.ts";

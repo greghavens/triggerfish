@@ -1,4 +1,8 @@
-/** Stable identities for connector methods and operator-staged JSON arguments. */
+/**
+ * Stable identities for connector methods and operator-staged JSON arguments.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 
 export function encodeMcpToolName(serverId: string, toolName: string): string {

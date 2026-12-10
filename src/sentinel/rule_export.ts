@@ -1,4 +1,8 @@
-/** Compile exact, operator-supplied indicators into passive sensor rules. */
+/**
+ * Compile exact, operator-supplied indicators into passive sensor rules.
+ * @module
+ */
+
 import { stringify } from "@std/yaml";
 import { parseSentinelIndicatorCatalog } from "./indicators.ts";
 

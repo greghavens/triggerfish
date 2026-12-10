@@ -1,3 +1,6 @@
+/** @module core/execution_traces */
+
+import { withImmediateTransaction } from "./storage/sqlite_transaction.ts";
 import {
   type ArchivedToolDecision,
   decodeArchivedToolDecisions,
@@ -649,18 +652,6 @@ export function scopedExecutionChecklistStorage(
   );
 }
 
-function transaction<T>(db: DatabaseSync, work: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = work();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
 function runFor(row: Row): ExecutionTraceRun {
   const classification = Object.keys(CLASSIFICATION_ORDER).find((key) =>
     CLASSIFICATION_ORDER[key as ClassificationLevel] === row.maxLevel
@@ -745,7 +736,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
     db.exec(
       "PRAGMA busy_timeout = 5000; PRAGMA trusted_schema = OFF; PRAGMA foreign_keys = OFF",
     );
-    transaction(db, () => {
+    withImmediateTransaction(db, () => {
       const current = db.prepare("PRAGMA application_id").get()?.application_id;
       const version = db.prepare("PRAGMA user_version").get()?.user_version;
       if (current === appId && version === 4) return;
@@ -938,7 +929,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
         normalized.tool !== executionTracePayloadCall(payload).name ||
         normalized.outcome !== "returned")
     ) return;
-    return transaction(db, () => {
+    return withImmediateTransaction(db, () => {
       const admitted = checkedRun(scope);
       if (!admitted) return undefined;
       const last = Number(lastOrdinal.get(admitted.sequence)?.ordinal ?? 0);
@@ -1049,7 +1040,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
       includeRunning = false,
     ): ExecutionTraceArchive | undefined {
       if (!roleOf(role) || !reference(runId) || !levelOf(ceiling)) return;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const row = run.get(role, runId);
         if (!row) return;
         const saved = runFor(row);
@@ -1253,7 +1244,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
           )
         ) return false;
         const install = () =>
-          transaction(
+          withImmediateTransaction(
             db,
             () =>
               restoreRunArchiveOnce(db, installKey, () => {
@@ -1378,7 +1369,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
       const scope = normalizeScope(raw);
       if (!scope) return;
       const encoded = JSON.stringify(scope);
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const current = run.get(scope.role, scope.runId);
         if (current) {
           return current.scope === encoded ? runFor(current) : undefined;
@@ -1430,7 +1421,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
       const level = classification === undefined
         ? null
         : CLASSIFICATION_ORDER[classification];
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const admitted = checkedRun(scope);
         if (!admitted) return undefined;
         if (admitted.status !== "running") {
@@ -1462,7 +1453,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
         !note.trim() || note.length > 1000 || note.includes("\0") ||
         redactCredentialText(note) !== note
       ) return;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const current = run.get(role, runId);
         if (
           !current || Number(current.maxLevel) > CLASSIFICATION_ORDER[ceiling]
@@ -1535,7 +1526,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
       ceiling: ClassificationLevel,
     ) {
       if (!roleOf(role) || !reference(runId) || !levelOf(ceiling)) return;
-      const cancelled = transaction(db, () => {
+      const cancelled = withImmediateTransaction(db, () => {
         const current = run.get(role, runId);
         if (
           !current || Number(current.maxLevel) > CLASSIFICATION_ORDER[ceiling]
@@ -1581,7 +1572,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
         (role !== "delegated" && role !== "scheduled") || !reference(runId) ||
         !levelOf(ceiling) || !canFlowTo("INTERNAL", ceiling)
       ) return;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const row = run.get(role, runId);
         if (!row || Number(row.maxLevel) > CLASSIFICATION_ORDER[ceiling]) {
           return;
@@ -1819,7 +1810,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
           ? ["background-owner", backgroundOwner]
           : []),
       ]);
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         if (runId !== undefined) {
           const selected = run.get(role!, runId);
           if (
@@ -1927,7 +1918,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
         !roleOf(role) || !reference(runId) || !levelOf(ceiling) ||
         !pageSize(limit)
       ) return;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const row = run.get(role, runId);
         if (!row || Number(row.maxLevel) > CLASSIFICATION_ORDER[ceiling]) {
           return;
@@ -1955,7 +1946,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
     ) {
       const scope = normalizeScope(rawScope);
       if (!scope || !levelOf(ceiling) || !pageSize(limit)) return undefined;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const admitted = checkedRun(scope, ceiling);
         if (!admitted) return undefined;
         let boundary = newestFirst ? Number.MAX_SAFE_INTEGER : 0;
@@ -2003,7 +1994,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
         !scope || !Number.isSafeInteger(ordinal) || ordinal < 1 ||
         !levelOf(ceiling)
       ) return undefined;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const admitted = checkedRun(scope, ceiling);
         const row = admitted && exact.get(admitted.sequence, ordinal);
         return row && receiptFor(scope, row);
@@ -2016,7 +2007,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
     ): ExecutionTraceReceipt | undefined {
       const scope = normalizeScope(rawScope);
       if (!scope || !levelOf(ceiling)) return;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const admitted = checkedRun(scope, ceiling);
         if (!admitted) return;
         const row = db.prepare(`
@@ -2040,7 +2031,7 @@ export function openExecutionTraces(path: string, now = Date.now) {
         !scope || !Number.isSafeInteger(ordinal) || ordinal < 1 ||
         !levelOf(ceiling)
       ) return;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const admitted = checkedRun(scope, ceiling);
         const row = admitted && exact.get(admitted.sequence, ordinal);
         if (

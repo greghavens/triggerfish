@@ -1,3 +1,5 @@
+/** @module sentinel/case_archive_capture */
+
 import { SENTINEL_LIVE_BRANCH_PROTECTION } from "./github_repository_visibility.ts";
 import {
   retainedBranchExecutionProjection,

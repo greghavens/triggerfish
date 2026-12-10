@@ -1,3 +1,9 @@
+/**
+ * Lists available models using the provider's inventory endpoint.
+ *
+ * @module
+ */
+
 import {
   modelInventoryURL,
   validModelId,

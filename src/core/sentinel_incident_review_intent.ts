@@ -1,3 +1,5 @@
+/** @module core/sentinel_incident_review_intent */
+
 export const sentinelIncidentRecommendationToolName =
   "sentinel_recommend_incident_disposition";
 

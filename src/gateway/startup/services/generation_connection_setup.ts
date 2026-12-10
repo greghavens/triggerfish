@@ -1,3 +1,9 @@
+/**
+ * Manages generation provider setup and model discovery.
+ *
+ * @module
+ */
+
 import {
   discoverHunyuan3D,
   listGenerationModels,

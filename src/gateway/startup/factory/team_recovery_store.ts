@@ -1,3 +1,5 @@
+/** @module gateway/startup/factory/team_recovery_store */
+
 /** Private admission and execution-context records for authorized team recovery. */
 /// <reference path="../../../core/sqlite_types.d.ts" />
 

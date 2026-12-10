@@ -1,4 +1,8 @@
-/** Publish a validated, private Sentinel snapshot to the chat gateway. */
+/**
+ * Publish a validated, private Sentinel snapshot to the chat gateway.
+ * @module
+ */
+
 import { dirname } from "@std/path";
 import { locateSentinelCase } from "../../sentinel/cases.ts";
 import { withSentinelSourceSnapshotLock } from "../../sentinel/source_snapshot_lock.ts";

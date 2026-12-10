@@ -1,3 +1,5 @@
+/** @module sentinel/worker_finding_store */
+
 import {
   nativeRepositoryVisibilityEvidenceId,
   repositoryVisibilityReference,

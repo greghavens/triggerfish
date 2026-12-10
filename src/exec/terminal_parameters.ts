@@ -1,4 +1,8 @@
-/** Validate a local terminal request before changing terminal state. */
+/**
+ * Validate a local terminal request before changing terminal state.
+ * @module
+ */
+
 import { RE2JS } from "re2js";
 
 /** These fixed diagnostics are safe to return across the tool boundary. */

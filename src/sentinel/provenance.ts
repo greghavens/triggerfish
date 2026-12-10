@@ -1,3 +1,9 @@
+/**
+ * Combine original defensive graph records with linked assessment provenance.
+ *
+ * @module
+ */
+
 import {
   nativeRepositoryVisibilityEvidenceId,
   repositoryVisibilityReference,
@@ -15,8 +21,6 @@ import {
   satisfiesSentinelGraphFactRequirement,
   type SentinelWorkerGraphFact,
 } from "./worker_graph_facts.ts";
-/** Combine original defensive graph records with linked assessment provenance. */
-
 import {
   futureWorkflowOutcomeMatches,
   taskWorkerSources,

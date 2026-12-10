@@ -1,4 +1,8 @@
-/** Bounded raw PTY scrollback and its VT screen, both updated from the same bytes. */
+/**
+ * Bounded raw PTY scrollback and its VT screen, both updated from the same bytes.
+ * @module
+ */
+
 import headless from "@xterm/headless";
 import {
   scrollbackLimit,

@@ -1,5 +1,10 @@
+/**
+ * Owner gateway operations for the durable agent registry.
+ *
+ * @module
+ */
+
 import type { SelectedModelProfile } from "../core/model_profile_selection.ts";
-/** Owner gateway operations for the durable agent registry. */
 import {
   agentProfilePromptVariables,
   isAgentProfileId,

@@ -1,3 +1,9 @@
+/**
+ * Creates a conversation branch and derives its title.
+ *
+ * @module
+ */
+
 import type { ConversationRecord } from "./conversation_types.ts";
 import { chatMessageText } from "../image/content.ts";
 import { redactCredentialText } from "../logger/redactor.ts";

@@ -1,4 +1,3 @@
-import type { CodingProjectConfig } from "./coding_config.ts";
 /**
  * Triggerfish YAML configuration type definitions.
  *
@@ -8,6 +7,7 @@ import type { CodingProjectConfig } from "./coding_config.ts";
  * @module
  */
 
+import type { CodingProjectConfig } from "./coding_config.ts";
 import type { ModelProfileAllowlists } from "./model_profile_selection.ts";
 import type { ProviderConnections } from "./model_connection_config.ts";
 import type { GenerationConnections } from "./generation_config.ts";

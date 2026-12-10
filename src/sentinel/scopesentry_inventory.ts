@@ -1,4 +1,8 @@
-/** Project retained ScopeSentry results into Sentinel's typed inventory. */
+/**
+ * Project retained ScopeSentry results into Sentinel's typed inventory.
+ * @module
+ */
+
 import {
   assetText,
   canonicalAssetDomain,

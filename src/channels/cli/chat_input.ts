@@ -19,6 +19,7 @@ import type {
   MessageContent,
 } from "../../core/image/content.ts";
 import { readClipboardImage } from "../../tools/image/clipboard.ts";
+import type { ClipboardImage } from "../../tools/image/clipboard.ts";
 import { saveInputHistory } from "../../cli/chat/history.ts";
 import type { ChatReplDeps } from "./chat_ws_types.ts";
 import {
@@ -82,41 +83,73 @@ export async function applyClipboardPaste(
 ): Promise<ImageContentBlock[]> {
   const clipResult = await readClipboardImage();
   if (clipResult.ok) {
-    if (pendingImages.length >= MAX_CHAT_ATTACHMENTS ||
-      pendingImages.reduce((total, image) => total + attachmentBytes(image), clipResult.value.data.length) > MAX_IMAGE_BYTES) {
-      screen.setStatus("Attach up to 16 files totaling 10 MB per message.");
-      setTimeout(() => screen.clearStatus(), 3000);
-      return pendingImages;
-    }
-    const imgResult = imageBlock(
-      clipResult.value.data,
-      clipResult.value.mimeType,
-    );
-    if (!imgResult.ok) {
-      log.warn("Clipboard image rejected: exceeds size limit", {
-        operation: "applyClipboardPaste",
-        byteLength: clipResult.value.data.length,
-        limitBytes: MAX_IMAGE_BYTES,
-      });
-      screen.setStatus(imgResult.error);
-      setTimeout(() => screen.clearStatus(), 3000);
-      return pendingImages;
-    }
-    const sizeKb = (clipResult.value.data.length / 1024).toFixed(1);
-    screen.setStatus(
-      "Image pasted (" + clipResult.value.mimeType + ", " + sizeKb +
-        "KB) \u2014 will send with next message",
-    );
-    setTimeout(() => screen.clearStatus(), 3000);
-    return [...pendingImages, {...imgResult.value,origin:"clipboard"}];
+    return appendClipboardImage(pendingImages, clipResult.value, {
+      screen,
+      log,
+    });
   }
   log.warn("Clipboard image read failed", {
     operation: "applyClipboardPaste",
     error: clipResult.error,
   });
-  screen.setStatus(clipResult.error);
-  setTimeout(() => screen.clearStatus(), 3000);
+  flashClipboardStatus(screen, clipResult.error);
   return pendingImages;
+}
+
+/** Screen and logger used to report clipboard paste outcomes. */
+interface ClipboardPasteReporter {
+  readonly screen: ScreenManager;
+  readonly log: Logger;
+}
+
+/** Show a clipboard paste status message that clears after three seconds. */
+function flashClipboardStatus(screen: ScreenManager, message: string): void {
+  screen.setStatus(message);
+  setTimeout(() => screen.clearStatus(), 3000);
+}
+
+/** Whether adding the clipboard bytes would exceed per-message attachment limits. */
+function exceedsAttachmentLimits(
+  pendingImages: readonly ImageContentBlock[],
+  byteLength: number,
+): boolean {
+  return pendingImages.length >= MAX_CHAT_ATTACHMENTS ||
+    pendingImages.reduce(
+        (total, image) => total + attachmentBytes(image),
+        byteLength,
+      ) > MAX_IMAGE_BYTES;
+}
+
+/** Validate a clipboard image and append it to the pending images. */
+function appendClipboardImage(
+  pendingImages: ImageContentBlock[],
+  image: ClipboardImage,
+  { screen, log }: ClipboardPasteReporter,
+): ImageContentBlock[] {
+  if (exceedsAttachmentLimits(pendingImages, image.data.length)) {
+    flashClipboardStatus(
+      screen,
+      "Attach up to 16 files totaling 10 MB per message.",
+    );
+    return pendingImages;
+  }
+  const imgResult = imageBlock(image.data, image.mimeType);
+  if (!imgResult.ok) {
+    log.warn("Clipboard image rejected: exceeds size limit", {
+      operation: "applyClipboardPaste",
+      byteLength: image.data.length,
+      limitBytes: MAX_IMAGE_BYTES,
+    });
+    flashClipboardStatus(screen, imgResult.error);
+    return pendingImages;
+  }
+  const sizeKb = (image.data.length / 1024).toFixed(1);
+  flashClipboardStatus(
+    screen,
+    "Image pasted (" + image.mimeType + ", " + sizeKb +
+      "KB) \u2014 will send with next message",
+  );
+  return [...pendingImages, { ...imgResult.value, origin: "clipboard" }];
 }
 
 /** Echo the submitted text into the output region with taint coloring. */
@@ -164,11 +197,8 @@ export function respondToEnterKeypress(
 ): EnterKeypressResult {
   const text = rs.editor.text.trim();
   if (!text && !rs.pendingImages.length) return { shouldExit: false };
-  if(deps.state.intakeNonce) {
-    const match=/^(ok|cancel|ignore classification)( remember)?$/i.exec(text);
-    if(!match) {deps.screen.writeOutput("Enter OK, Cancel, or Ignore Classification.");return {shouldExit:false};}
-    deps.ws.send(JSON.stringify({type:"input_decision",nonce:deps.state.intakeNonce,choice:match[1].toLowerCase().split(" ")[0],remember:!!match[2]}));
-    delete deps.state.intakeNonce;rs.editor=rs.editor.clear();deps.screen.redrawInput(rs.editor);return {shouldExit:false};
+  if (deps.state.intakeNonce) {
+    return sendIntakeDecision(rs, text, deps);
   }
   if (typeof content === "string" && /^\/answer(?:\s|$)/.test(text)) {
     const answer = text.slice(7).trim();
@@ -204,6 +234,29 @@ export function respondToEnterKeypress(
   deps.screen.writeOutput(
     "  \x1b[2m(queued \u2014 will send after current response)\x1b[0m",
   );
+  return { shouldExit: false };
+}
+
+/** Reply to a pending input-classification prompt with the typed decision. */
+function sendIntakeDecision(
+  rs: ChatReplState,
+  text: string,
+  deps: ChatReplDeps,
+): EnterKeypressResult {
+  const match = /^(ok|cancel|ignore classification)( remember)?$/i.exec(text);
+  if (!match) {
+    deps.screen.writeOutput("Enter OK, Cancel, or Ignore Classification.");
+    return { shouldExit: false };
+  }
+  deps.ws.send(JSON.stringify({
+    type: "input_decision",
+    nonce: deps.state.intakeNonce,
+    choice: match[1].toLowerCase().split(" ")[0],
+    remember: !!match[2],
+  }));
+  delete deps.state.intakeNonce;
+  rs.editor = rs.editor.clear();
+  deps.screen.redrawInput(rs.editor);
   return { shouldExit: false };
 }
 

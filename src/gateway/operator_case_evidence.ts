@@ -1,4 +1,8 @@
-/** Search retained Sentinel sources under exact operator-selected case revisions. */
+/**
+ * Search retained Sentinel sources under exact operator-selected case revisions.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { dirname, join } from "@std/path";
 import { isDeepStrictEqual } from "node:util";

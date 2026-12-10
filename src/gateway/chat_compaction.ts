@@ -1,4 +1,8 @@
-/** Create a durable summary from the owner conversation's safe text projection. */
+/**
+ * Create a durable summary from the owner conversation's safe text projection.
+ * @module
+ */
+
 import { createCompactor } from "../agent/compactor/compactor.ts";
 import {
   compactionPolicy,
@@ -7,6 +11,7 @@ import {
 import type { HistoryEntry } from "../agent/orchestrator/orchestrator_types.ts";
 import type { ToolDefinition } from "../core/types/tool.ts";
 import type { SessionState } from "../core/types/session.ts";
+import type { ConversationRecord } from "../core/conversation/mod.ts";
 import {
   canFlowTo,
   type ClassificationLevel,
@@ -21,6 +26,80 @@ export const compactOwnerContext: ToolDefinition = {
 };
 
 export const ownerCompactionRequested = "Owner context compaction requested.";
+
+/** Records chosen for one checkpoint: the previous summary plus the next safe text messages. */
+interface CompactionSelection {
+  /** Every text message after the previous checkpoint and before the active turn. */
+  readonly candidates: readonly ConversationRecord[];
+  /** The candidates that this checkpoint summarizes. */
+  readonly messages: readonly ConversationRecord[];
+  /** The previous summary, if any, followed by `messages`. */
+  readonly source: readonly ConversationRecord[];
+}
+
+function historyRole(role: ConversationRecord["role"]): HistoryEntry["role"] {
+  return role === "assistant" ? "assistant" : "user";
+}
+
+function isCompactableText(record: ConversationRecord): boolean {
+  return record.role === "user" ||
+    (record.role === "assistant" && !record.reviewRedirected &&
+      !record.tool_calls?.length);
+}
+
+function hasMedia(record: ConversationRecord): boolean {
+  return !!(record.multimodal_content?.some((block) => block.type !== "text") ||
+    record.generatedImage);
+}
+
+/** Pick the records after the previous checkpoint that may be summarized. */
+function selectCompactionRecords(
+  records: readonly ConversationRecord[],
+  duringTurn: boolean | undefined,
+): CompactionSelection {
+  const last = records.findLast((record) =>
+    record.role === "compaction_summary" && record.compaction
+  );
+  const through = last?.compaction?.throughSequence ?? -1;
+  const activeSequence = duringTurn
+    ? records.findLast(({ role }) => role === "user")?.sequence ?? -1
+    : Infinity;
+  const candidates = records.filter((record) =>
+    record.sequence > through && record.sequence < activeSequence &&
+    isCompactableText(record)
+  );
+  // A through-sequence checkpoint must never hide an attachment or generated image.
+  const firstMedia = records.find((record) =>
+    record.sequence > through && hasMedia(record)
+  );
+  const messages = candidates.filter((record) =>
+    !firstMedia || record.sequence < firstMedia.sequence
+  ).slice(0, 128);
+  return { candidates, messages, source: last ? [last, ...messages] : messages };
+}
+
+/** Build the in-memory history that replaces the summarized records. */
+function buildReplacementHistory(
+  summary: string,
+  remaining: readonly ConversationRecord[],
+  taint: ClassificationLevel,
+): HistoryEntry[] {
+  return [
+    {
+      role: "user",
+      content: `[CONTEXT SUMMARY]\n${summary}`,
+    },
+    ...remaining
+      .filter(({ classification }) => canFlowTo(classification, taint))
+      .map((
+        { role, content, multimodal_content, image_model_route },
+      ): HistoryEntry => ({
+        role: historyRole(role),
+        content: multimodal_content ?? content,
+        ...(image_model_route && { imageModelRoute: image_model_route }),
+      })),
+  ];
+}
 
 export async function checkpointOwnerCompaction(
   config: Pick<ChatSessionConfig, "providerRegistry" | "hookRunner">,
@@ -37,28 +116,10 @@ export async function checkpointOwnerCompaction(
   const signal = options?.signal ?? new AbortController().signal;
   const records = (await store.loadActive(session.id))
     .sort((left, right) => left.sequence - right.sequence);
-  const last = records.findLast((record) =>
-    record.role === "compaction_summary" && record.compaction
+  const { candidates, messages, source } = selectCompactionRecords(
+    records,
+    options?.duringTurn,
   );
-  const through = last?.compaction?.throughSequence ?? -1;
-  const activeSequence = options?.duringTurn
-    ? records.findLast(({ role }) => role === "user")?.sequence ?? -1
-    : Infinity;
-  const candidates = records.filter((record) =>
-    record.sequence > through && record.sequence < activeSequence &&
-    (record.role === "user" ||
-      (record.role === "assistant" && !record.reviewRedirected && !record.tool_calls?.length))
-  );
-  // A through-sequence checkpoint must never hide an attachment or generated image.
-  const firstMedia = records.find((record) =>
-    record.sequence > through &&
-    (record.multimodal_content?.some((block) => block.type !== "text") ||
-      record.generatedImage)
-  );
-  const messages = candidates.filter((record) =>
-    !firstMedia || record.sequence < firstMedia.sequence
-  ).slice(0, 128);
-  const source = last ? [last, ...messages] : messages;
   const empty = {
     messagesBefore: source.length,
     messagesAfter: source.length,
@@ -83,7 +144,7 @@ export async function checkpointOwnerCompaction(
     return { result: empty, saved: false };
   }
   const projection: HistoryEntry[] = source.map((record) => ({
-    role: record.role === "assistant" ? "assistant" : "user",
+    role: historyRole(record.role),
     content: record.content,
   }));
   const histories = new Map([[session.id as string, projection]]);
@@ -122,20 +183,10 @@ export async function checkpointOwnerCompaction(
       throughSequence: latestSource.sequence,
     },
   });
-  const replacement: HistoryEntry[] = [
-    {
-      role: "user",
-      content: `[CONTEXT SUMMARY]\n${summary}`,
-    },
-    ...candidates.slice(messages.length)
-      .filter(({ classification }) => canFlowTo(classification, taint))
-      .map((
-        { role, content, multimodal_content, image_model_route },
-      ): HistoryEntry => ({
-        role: role === "assistant" ? "assistant" : "user",
-        content: multimodal_content ?? content,
-        ...(image_model_route && { imageModelRoute: image_model_route }),
-      })),
-  ];
+  const replacement = buildReplacementHistory(
+    summary,
+    candidates.slice(messages.length),
+    taint,
+  );
   return { result, saved: true, replacement };
 }

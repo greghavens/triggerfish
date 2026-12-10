@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 /**
  * Triggerfish Gateway API client functions.
  *
@@ -9,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
  * @module
  */
 
+import { setTimeout as delay } from "node:timers/promises";
 import type { Result } from "../core/types/classification.ts";
 
 /** Interval between device code polls (ms). */

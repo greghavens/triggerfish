@@ -1,4 +1,8 @@
-/** Exchange a RAM workspace with a short-lived, unprivileged Linux sandbox. */
+/**
+ * Exchange a RAM workspace with a short-lived, unprivileged Linux sandbox.
+ * @module
+ */
+
 import { relative } from "@std/path";
 import type { JailSnapshot, MemoryJail } from "./memory_jail.ts";
 import type { RunResult } from "./tools.ts";

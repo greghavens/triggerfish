@@ -1,4 +1,8 @@
-/** Reauthorize exact published peer coverage without granting a new source. */
+/**
+ * Reauthorize exact published peer coverage without granting a new source.
+ * @module
+ */
+
 import { isDeepStrictEqual } from "node:util";
 import {
   readSentinelAssessmentRevision,

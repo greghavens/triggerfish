@@ -1,6 +1,11 @@
+/**
+ * Operator-reviewed goal decomposition and formal amendments in Sentinel chat.
+ *
+ * @module
+ */
+
 import { notifyCommittedEvidence } from "../core/evidence_task_progression.ts";
 import { parseOperatorRunCategorySelection } from "../core/operator_run_categories.ts";
-/** Operator-reviewed goal decomposition and formal amendments in Sentinel chat. */
 import { createHash } from "node:crypto";
 import { locateSentinelCase } from "../sentinel/cases.ts";
 import {

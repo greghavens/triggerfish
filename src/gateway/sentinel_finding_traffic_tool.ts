@@ -1,4 +1,8 @@
-/** Exact leased-worker links from immutable findings to sanitized retained traffic. */
+/**
+ * Exact leased-worker links from immutable findings to sanitized retained traffic.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import type { ToolDefinition } from "../core/types/tool.ts";
 import {

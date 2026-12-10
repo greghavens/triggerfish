@@ -5,7 +5,6 @@ paths:
   - src/exec/**
   - tests/exec/**
   - src/models/**
-  - tests/models/**
   - src/routing/**
   - tests/routing/**
 ---

@@ -1,4 +1,8 @@
-/** Validate and apply the same file edit contract in both filesystem executors. */
+/**
+ * Validate and apply the same file edit contract in both filesystem executors.
+ * @module
+ */
+
 import type { Result } from "../../core/types/classification.ts";
 
 interface FileEdit {

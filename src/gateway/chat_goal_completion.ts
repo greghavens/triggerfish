@@ -1,4 +1,8 @@
-/** Owner-chat goal registration and evidence reporting. */
+/**
+ * Owner-chat goal registration and evidence reporting.
+ * @module
+ */
+
 import type {
   ConversationRecord,
   MessageStore,

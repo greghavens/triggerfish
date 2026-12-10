@@ -1,4 +1,8 @@
-/** Bind the Sentinel workflow reader to the configured case scope and credentials. */
+/**
+ * Bind the Sentinel workflow reader to the configured case scope and credentials.
+ * @module
+ */
+
 import type { TriggerFishConfig } from "../../../core/config_types.ts";
 import type { SecretStore } from "../../../core/secrets/keychain/keychain.ts";
 import { resolveGitHubToken } from "../../../integrations/github/auth.ts";

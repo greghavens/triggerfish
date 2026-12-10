@@ -1,4 +1,7 @@
-/** Import bounded CycloneDX component inventory and vulnerability assertions. */
+/**
+ * Import bounded CycloneDX component inventory and vulnerability assertions.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 import type { loadSentinelGraph } from "./graph.ts";

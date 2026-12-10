@@ -1,4 +1,8 @@
-/** Canonical worker inputs for request-bound discovery recovery. */
+/**
+ * Canonical worker inputs for request-bound discovery recovery.
+ * @module
+ */
+
 import { normalizeSentinelAssetDiscoveryClaim } from "./asset_discovery_store.ts";
 
 export const SENTINEL_ASSET_DISCOVERY_SUBMIT =

@@ -1,3 +1,5 @@
+/** @module core/operator_runs */
+
 import { createOperatorRunCategories } from "./operator_run_categories.ts";
 /** Shared owner run controls and immutable scoped evidence links. */
 /// <reference path="./sqlite_types.d.ts" />

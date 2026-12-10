@@ -1,3 +1,9 @@
+/**
+ * Reads document content within the requested limits.
+ *
+ * @module
+ */
+
 import { transcribeAttachment } from "./local_documents.ts";
 import {
   type AttachmentQuery,

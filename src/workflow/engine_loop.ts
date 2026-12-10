@@ -24,7 +24,7 @@ import type {
   EngineResult,
   ExecuteWorkflowOptions,
   TaskResult,
-} from "./engine.ts";
+} from "./engine_types.ts";
 
 const log = createLogger("workflow-engine");
 

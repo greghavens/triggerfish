@@ -1,4 +1,7 @@
-/** Discover named Sentinel assessment coordinators without sharing model workers. */
+/**
+ * Discover named Sentinel assessment coordinators without sharing model workers.
+ * @module
+ */
 
 import { MAX_SENTINEL_ASSESSMENT_CONCURRENCY } from "../core/config_types.ts";
 import {

@@ -1,3 +1,5 @@
+/** @module sentinel/finding_traffic_links */
+
 /** Case-local immutable references from verified finding reports to saved traffic. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

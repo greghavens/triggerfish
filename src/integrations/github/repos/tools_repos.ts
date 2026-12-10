@@ -13,6 +13,10 @@ import {
   assertValidRepoInput,
   formatGitHubError,
 } from "../tools_shared.ts";
+import {
+  assertOptionalBranchArg,
+  assertRequiredStringArg,
+} from "../tools_args.ts";
 
 // ─── List Repos ──────────────────────────────────────────────────────────────
 
@@ -84,16 +88,14 @@ export async function readGitHubRepositoryFile(
   const repoResult = assertValidRepoInput(input, "github_read_file");
   if (typeof repoResult === "string") return repoResult;
 
-  const path = input.path;
-  if (typeof path !== "string" || path.length === 0) {
-    return "Error: github_read_file requires a 'path' argument.";
-  }
+  const path = assertRequiredStringArg(input, "path", "github_read_file");
+  if (typeof path === "string") return path;
 
   const ref = typeof input.ref === "string" ? input.ref : undefined;
   const result = await client.readFile(
     repoResult.owner,
     repoResult.name,
-    path,
+    path.value,
     ref,
   );
   if (!result.ok) return formatGitHubError(result.error);
@@ -229,16 +231,14 @@ export async function createGitHubBranch(
     "github_create_branch",
   );
   if (typeof branchResult === "string") return branchResult;
-  const sha = input.sha;
-  if (typeof sha !== "string" || sha.length === 0) {
-    return "Error: github_create_branch requires a 'sha' argument.";
-  }
+  const sha = assertRequiredStringArg(input, "sha", "github_create_branch");
+  if (typeof sha === "string") return sha;
 
   const result = await client.createBranch(
     repoResult.owner,
     repoResult.name,
     branchResult.branch,
-    sha,
+    sha.value,
   );
   if (!result.ok) return formatGitHubError(result.error);
   return JSON.stringify({
@@ -292,22 +292,16 @@ export async function pullGitHubRepository(
   const repoResult = assertValidRepoInput(input, "github_pull");
   if (typeof repoResult === "string") return repoResult;
 
-  const path = input.path;
-  if (typeof path !== "string" || path.length === 0) {
-    return "Error: github_pull requires a 'path' argument.";
-  }
+  const path = assertRequiredStringArg(input, "path", "github_pull");
+  if (typeof path === "string") return path;
+  const branchResult = assertOptionalBranchArg(input, "github_pull");
+  if (typeof branchResult === "string") return branchResult;
 
-  let branch: string | undefined;
-  if (input.branch !== undefined) {
-    const branchResult = assertValidBranchName(input.branch, "github_pull");
-    if (typeof branchResult === "string") return branchResult;
-    branch = branchResult.branch;
-  }
   const result = await client.pullRepo(
     repoResult.owner,
     repoResult.name,
-    path,
-    { branch },
+    path.value,
+    { branch: branchResult.branch },
   );
   if (!result.ok) return formatGitHubError(result.error);
   return JSON.stringify({
@@ -332,22 +326,15 @@ export async function cloneGitHubRepository(
   const destPath = typeof input.path === "string" && input.path.length > 0
     ? input.path
     : repoResult.name;
-  let branch: string | undefined;
-  if (input.branch !== undefined) {
-    const branchResult = assertValidBranchName(
-      input.branch,
-      "github_clone_repo",
-    );
-    if (typeof branchResult === "string") return branchResult;
-    branch = branchResult.branch;
-  }
+  const branchResult = assertOptionalBranchArg(input, "github_clone_repo");
+  if (typeof branchResult === "string") return branchResult;
   const depth = typeof input.depth === "number" ? input.depth : undefined;
 
   const result = await client.cloneRepo(
     repoResult.owner,
     repoResult.name,
     destPath,
-    { branch, depth },
+    { branch: branchResult.branch, depth },
   );
   if (!result.ok) return formatGitHubError(result.error);
   return JSON.stringify({

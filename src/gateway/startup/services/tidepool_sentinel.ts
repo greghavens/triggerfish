@@ -1,3 +1,9 @@
+/**
+ * Authenticated Tidepool operations for the gateway-owned Sentinel assessment.
+ *
+ * @module
+ */
+
 import { workerNarrativeSources } from "../../../sentinel/worker_narratives.ts";
 import { dirname, join } from "@std/path";
 import { isDeepStrictEqual } from "node:util";
@@ -7,7 +13,6 @@ import { readSentinelWorkerEvidenceScope } from "../../sentinel_worker_evidence_
 import { scopedSentinelInventoryGraph } from "../../sentinel_agent.ts";
 import { sentinelOperatingConstraintsAllow } from "../../../sentinel/operating_constraints.ts";
 import type { ChatSession } from "../../chat_session_interface.ts";
-/** Authenticated Tidepool operations for the gateway-owned Sentinel assessment. */
 import {
   readScopedSentinelWorkerActivity,
   taskUpstreamCitations,

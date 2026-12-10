@@ -1,6 +1,11 @@
+/**
+ * Render a saved defensive assessment without writing files or fetching data.
+ *
+ * @module
+ */
+
 import { createSentinelFindingRemediationReader } from "./finding_remediation.ts";
 import { Buffer } from "node:buffer";
-/** Render a saved defensive assessment without writing files or fetching data. */
 import { createHash } from "node:crypto";
 
 import {

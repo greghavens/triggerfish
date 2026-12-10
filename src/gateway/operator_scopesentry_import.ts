@@ -1,4 +1,8 @@
-/** Review and publish a bounded selection from an existing classified inventory connector. */
+/**
+ * Review and publish a bounded selection from an existing classified inventory connector.
+ * @module
+ */
+
 import type { OperatorRunRef } from "../core/operator_runs.ts";
 import {
   canFlowTo,

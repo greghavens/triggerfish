@@ -1,3 +1,5 @@
+/** @module gateway/startup/services/source_settings */
+
 import { readConfigYaml, writeConfigYaml } from "../../../core/config_io.ts";
 import { authenticatedChatEndpoint } from "../../../core/owner_socket.ts";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";
@@ -24,7 +26,7 @@ export function editableSourceSettings(
   config: TriggerFishConfig,
   base: string,
   paths: Map<string, ClassificationLevel>,
-  inventory: () => Promise<ClassificationInventory> = async () => ({}),
+  inventory: () => Promise<ClassificationInventory> = () => Promise.resolve({}),
 ): TidepoolConfigHandler {
   const file = resolveConfigPath(base);
   function read() {

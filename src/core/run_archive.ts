@@ -1,4 +1,7 @@
-/** Verify and publish bounded private metadata archives without extracting paths. */
+/**
+ * Verify and publish bounded private metadata archives without extracting paths.
+ * @module
+ */
 
 import { dirname, join, resolve } from "@std/path";
 import { createHash } from "node:crypto";

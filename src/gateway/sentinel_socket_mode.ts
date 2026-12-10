@@ -1,8 +1,13 @@
+/**
+ * Select the agent and conversation context for an authenticated chat socket.
+ *
+ * @module
+ */
+
 import {deployedInputLevel} from "../core/security/chat_intake.ts";
 import { registerSentinelInteractiveTurn } from "./sentinel_interactive_turns.ts";
 import { readSentinelAssessment } from "../sentinel/assessment_store.ts";
 import { observeSentinelAssessmentInterruption } from "../sentinel/assessment_interruptions.ts";
-/** Select the agent and conversation context for an authenticated chat socket. */
 import {
   extractText,
   chatAttachments,

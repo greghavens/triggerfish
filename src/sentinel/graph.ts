@@ -1,4 +1,7 @@
-/** A read-only graph of imported defensive observations. */
+/**
+ * A read-only graph of imported defensive observations.
+ * @module
+ */
 
 import {
   alternateSentinelRelationshipPaths,

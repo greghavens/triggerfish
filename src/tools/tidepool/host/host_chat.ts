@@ -1,4 +1,3 @@
-import {replyToIntake} from "../../../core/security/chat_intake.ts";
 /**
  * A2UI chat message dispatch.
  *
@@ -9,6 +8,7 @@ import {replyToIntake} from "../../../core/security/chat_intake.ts";
  * @module
  */
 
+import {replyToIntake} from "../../../core/security/chat_intake.ts";
 import type { ChatClientMessage, ChatSession } from "../../../gateway/chat.ts";
 import type { ChatEvent } from "../../../core/types/chat_event.ts";
 import type { createSentinelSocketMode } from "../../../gateway/sentinel_socket_mode.ts";

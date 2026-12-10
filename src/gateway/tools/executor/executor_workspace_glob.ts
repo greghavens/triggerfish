@@ -1,3 +1,5 @@
+/** @module gateway/tools/executor/executor_workspace_glob */
+
 import {
   type ClassificationLevel,
   maxClassification,

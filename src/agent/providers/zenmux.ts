@@ -15,26 +15,12 @@ import type {
 } from "../llm.ts";
 import { modelSupportsThinking, resolveModelInfo } from "../models.ts";
 import { parseSseStream } from "./sse.ts";
-import type { ModelContentBlock } from "../../core/image/content.ts";
 import { withReasoningContent } from "./reasoning_history.ts";
-
-/** Convert content blocks to OpenAI-compatible multimodal format. */
-function toOpenAiContent(content: string | unknown): string | unknown[] {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ModelContentBlock[]).map((block) => {
-    if (block.type === "text") return { type: "text", text: block.text };
-    if (block.type === "image") {
-      return {
-        type: "image_url",
-        image_url: {
-          url: `data:${block.source.media_type};base64,${block.source.data}`,
-        },
-      };
-    }
-    return block;
-  });
-}
+import {
+  buildBearerJsonHeaders,
+  convertOpenAiContent,
+  parseChatCompletionResponse,
+} from "./openai_compat.ts";
 
 /** Configuration for the ZenMux provider. */
 export interface ZenMuxConfig {
@@ -74,7 +60,7 @@ function buildChatRequestBody(
       readonly tool_call_id?: string;
       readonly reasoning?: string;
     };
-    const converted = toOpenAiContent(m.content);
+    const converted = convertOpenAiContent(m.content);
     // OpenAI spec: assistant messages with tool_calls may have null content.
     // The in-memory representation uses a single space for tool-call-only
     // turns (see loop_iteration.ts) to discourage the model from mimicking
@@ -121,36 +107,6 @@ function buildChatRequestBody(
   return body;
 }
 
-function buildZenMuxHeaders(apiKey: string): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    "Authorization": `Bearer ${apiKey}`,
-  };
-}
-
-function parseCompletionResponse(
-  data: Record<string, unknown>,
-): LlmCompletionResult {
-  const choices = data.choices as Record<string, unknown>[] | undefined;
-  const message = choices?.[0]?.message as Record<string, unknown> | undefined;
-  const usage = data.usage as Record<string, unknown> | undefined;
-  const finishReason = choices?.[0]?.finish_reason as string | undefined;
-  return {
-    content: (message?.content as string) ?? "",
-    toolCalls: (message?.tool_calls as unknown[]) ?? [],
-    ...(message?.reasoning_content ?? message?.reasoning
-      ? {
-        reasoning: (message?.reasoning_content ?? message?.reasoning) as string,
-      }
-      : {}),
-    usage: {
-      inputTokens: (usage?.prompt_tokens as number) ?? 0,
-      outputTokens: (usage?.completion_tokens as number) ?? 0,
-    },
-    ...(finishReason ? { finishReason } : {}),
-  };
-}
-
 async function completeZenMux(
   apiKey: string,
   model: string,
@@ -164,7 +120,7 @@ async function completeZenMux(
 
   const response = await fetch(ZENMUX_API_URL, {
     method: "POST",
-    headers: buildZenMuxHeaders(apiKey),
+    headers: buildBearerJsonHeaders(apiKey),
     body: JSON.stringify(body),
     ...(signal ? { signal } : {}),
   });
@@ -174,7 +130,7 @@ async function completeZenMux(
     throw new Error(`ZenMux request failed (${response.status}): ${text}`);
   }
 
-  return parseCompletionResponse(await response.json());
+  return parseChatCompletionResponse(await response.json());
 }
 
 async function* streamZenMux(
@@ -190,7 +146,7 @@ async function* streamZenMux(
 
   const response = await fetch(ZENMUX_API_URL, {
     method: "POST",
-    headers: buildZenMuxHeaders(apiKey),
+    headers: buildBearerJsonHeaders(apiKey),
     body: JSON.stringify(body),
     ...(signal ? { signal } : {}),
   });

@@ -1,3 +1,5 @@
+/** @module exec/netns_seal */
+
 /**
  * Network-namespace seal primitives (runc veth pattern).
  *

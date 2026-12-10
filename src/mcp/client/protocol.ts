@@ -4,6 +4,16 @@
  * @module
  */
 
+import type {
+  McpClient,
+  McpInitializeResult,
+  McpPrompt,
+  McpPromptResult,
+  McpResource,
+  McpToolContent,
+  McpToolDefinition,
+  McpToolResult,
+} from "./protocol_types.ts";
 import type { Transport } from "./transport.ts";
 import type {
   JsonRpcNotification,
@@ -14,6 +24,19 @@ import {
   MCP_ERROR_CODES,
   parseMessage,
 } from "./protocol_jsonrpc.ts";
+
+export type {
+  McpCapabilities,
+  McpClient,
+  McpInitializeResult,
+  McpPrompt,
+  McpPromptResult,
+  McpResource,
+  McpServerInfo,
+  McpToolContent,
+  McpToolDefinition,
+  McpToolResult,
+} from "./protocol_types.ts";
 
 // ─── Barrel re-exports from protocol_jsonrpc.ts ─────────────────
 
@@ -31,114 +54,12 @@ export {
   parseMessage,
 } from "./protocol_jsonrpc.ts";
 
-// --- MCP Types ---
-
-/** Server information returned from MCP initialization. */
-export interface McpServerInfo {
-  readonly name: string;
-  readonly version: string;
-}
-
-/** MCP server capabilities. */
-export interface McpCapabilities {
-  readonly tools?: Record<string, unknown>;
-  readonly resources?: Record<string, unknown>;
-  readonly prompts?: Record<string, unknown>;
-}
-
-/** Result of MCP initialization handshake. */
-export interface McpInitializeResult {
-  readonly protocolVersion: string;
-  readonly capabilities: McpCapabilities;
-  readonly serverInfo: McpServerInfo;
-  readonly instructions?: string;
-}
-
-/** MCP tool definition. */
-export interface McpToolDefinition {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: Record<string, unknown>;
-}
-
-/** MCP tool content item. */
-export interface McpToolContent {
-  readonly type: string;
-  readonly text?: string;
-  readonly data?: string;
-  readonly mimeType?: string;
-}
-
-/** MCP tool call result. */
-export interface McpToolResult {
-  readonly content: readonly McpToolContent[];
-  readonly isError?: boolean;
-}
-
-/** MCP resource definition. */
-export interface McpResource {
-  readonly uri: string;
-  readonly name: string;
-  readonly description?: string;
-  readonly mimeType?: string;
-}
-
-/** Remote prompt metadata, available separately from executable tools. */
-export interface McpPrompt {
-  readonly name: string;
-  readonly description?: string;
-  readonly arguments?: readonly {
-    name: string;
-    description?: string;
-    required?: boolean;
-  }[];
-}
-
-/** A server-defined prompt returned for explicit review or use by the caller. */
-export interface McpPromptResult {
-  readonly description?: string;
-  readonly messages: readonly {
-    role: "user" | "assistant";
-    content: McpToolContent;
-  }[];
-}
-
-// --- MCP Client ---
-
-/** MCP Client interface for interacting with MCP servers. */
-export interface McpClient {
-  /** Perform the MCP initialization handshake. */
-  initialize(): Promise<McpInitializeResult>;
-  /** List available tools from the MCP server. */
-  listTools(): Promise<readonly McpToolDefinition[]>;
-  /** Call a tool on the MCP server. */
-  callTool(
-    name: string,
-    args: Record<string, unknown>,
-    isCurrent?: () => boolean,
-  ): Promise<McpToolResult>;
-  /** List available resources from the MCP server. */
-  listResources(): Promise<readonly McpResource[]>;
-  readResource?(uri: string): Promise<readonly McpToolContent[]>;
-  listPrompts?(): Promise<readonly McpPrompt[]>;
-  getPrompt?(
-    name: string,
-    args?: Readonly<Record<string, string>>,
-  ): Promise<McpPromptResult>;
-}
-
-/**
- * Create an MCP client that communicates via the given transport.
- *
- * @param transport - The transport layer to use for communication
- * @param timeoutMs - Timeout for requests in milliseconds (default 30000)
- */
-export function createMcpClient(
+/** Correlate requests on one transport and release their timers on settlement. */
+function bindRpcTransport(
   transport: Transport,
-  timeoutMs = 30000,
+  timeoutMs: number,
   signal?: AbortSignal,
-  protocolVersion = "2024-11-05",
-): McpClient {
+) {
   const pendingRequests = new Map<
     number,
     {
@@ -185,7 +106,7 @@ export function createMcpClient(
   /**
    * Send a JSON-RPC request and wait for the matching response.
    */
-  async function sendRequest(
+  return async function sendRequest(
     method: string,
     params?: Record<string, unknown>,
     isCurrent?: () => boolean,
@@ -212,7 +133,22 @@ export function createMcpClient(
       pendingRequests.delete(request.id);
       signal?.removeEventListener("abort", abort);
     }
-  }
+  };
+}
+
+/**
+ * Create an MCP client that communicates via the given transport.
+ *
+ * @param transport - The transport layer to use for communication
+ * @param timeoutMs - Timeout for requests in milliseconds (default 30000)
+ */
+export function createMcpClient(
+  transport: Transport,
+  timeoutMs = 30000,
+  signal?: AbortSignal,
+  protocolVersion = "2024-11-05",
+): McpClient {
+  const sendRequest = bindRpcTransport(transport, timeoutMs, signal);
 
   async function request<T>(
     method: string,
@@ -234,7 +170,7 @@ export function createMcpClient(
     const results: T[] = [];
     const cursors = new Set<string>();
     let cursor: string | undefined;
-    do {
+    while (true) {
       const page: Record<string, unknown> = await request(
         method,
         cursor ? { cursor } : {},
@@ -252,8 +188,7 @@ export function createMcpClient(
       ) throw new Error(`Invalid ${method} pagination.`);
       cursor = page.nextCursor;
       cursors.add(cursor);
-    } while (cursor);
-    return results;
+    }
   }
 
   return {

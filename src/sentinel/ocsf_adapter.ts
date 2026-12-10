@@ -1,4 +1,7 @@
-/** Normalize source-reported OCSF Detection Findings for defensive triage. */
+/**
+ * Normalize source-reported OCSF Detection Findings for defensive triage.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 

@@ -1,3 +1,9 @@
+/**
+ * Exact Sentinel case adapter for authenticated operator run control.
+ *
+ * @module
+ */
+
 import type { SentinelAssessmentTemplateBinding } from "../sentinel/assessment_store.ts";
 import type {
   OperatorRunCategory,
@@ -14,7 +20,6 @@ import type { SentinelCaseMembershipProof } from "../sentinel/case_membership.ts
 import { ensureSentinelFormalGoalContract } from "./sentinel_goal_completion.ts";
 import type { SentinelLinkedSeedTask } from "../sentinel/linked_seed_task.ts";
 import type { SentinelLinkedCaseSource } from "../sentinel/linked_case_sources.ts";
-/** Exact Sentinel case adapter for authenticated operator run control. */
 import type { SelectedModelProfile } from "../core/model_profile_selection.ts";
 import type {
   OperatorRunLinkInput,

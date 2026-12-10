@@ -1,4 +1,8 @@
-/** Prepare a classified file transfer without giving Chromium a host path. */
+/**
+ * Prepare a classified file transfer without giving Chromium a host path.
+ * @module
+ */
+
 import { basename, resolve } from "@std/path";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";

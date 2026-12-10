@@ -1,3 +1,5 @@
+/** @module core/durable_assignment */
+
 /** Storage and identity primitives for durable assignment execution. */
 /// <reference path="./sqlite_types.d.ts" />
 import { createHash } from "node:crypto";

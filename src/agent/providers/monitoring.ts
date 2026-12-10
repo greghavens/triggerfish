@@ -1,3 +1,9 @@
+/**
+ * Associates provider calls with their monitoring scope.
+ *
+ * @module
+ */
+
 import { parseClassification } from "../../core/types/classification.ts";
 import {
   type ModelCallScope,

@@ -5,15 +5,10 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
 use tauri::WebviewWindow;
 
-const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+use crate::MAX_ATTACHMENT_BYTES;
 
 fn is_chat_origin(window: &WebviewWindow) -> bool {
-    window.url().is_ok_and(|url| {
-        url.scheme() == "http"
-            && url.host_str() == Some("127.0.0.1")
-            && url.port() == Some(18790)
-            && url.path() == "/"
-    })
+    window.url().as_ref().is_ok_and(crate::chat_page::is_chat_url)
 }
 
 fn send_files(window: &WebviewWindow, files: Result<Vec<Value>, &'static str>) {
@@ -84,7 +79,7 @@ fn forward_clipboard_files(clipboard: &gtk::Clipboard, target: &WebviewWindow) -
             continue;
         }
         let files = clipboard.wait_for_contents(&gdk::Atom::intern(mime))
-            .filter(|data| (1..=MAX_IMAGE_BYTES as i32).contains(&data.length()))
+            .filter(|data| (1..=MAX_ATTACHMENT_BYTES as i32).contains(&data.length()))
             .map(|data| vec![json!({ "name": format!("clipboard.{ext}"), "data": STANDARD.encode(data.data()) })])
             .ok_or("Could not paste the document. Attachments can total up to 10 MB.");
         send_files(target, files);
@@ -122,11 +117,11 @@ pub fn connect(window: &WebviewWindow) -> tauri::Result<()> {
                 if forward_clipboard_files(&clipboard, &target) { return; }
                 clipboard.request_image(move |_, image| {
                     let Some(image) = image else { return };
-                    let data = if image.byte_length() <= MAX_IMAGE_BYTES * 4 {
+                    let data = if image.byte_length() <= MAX_ATTACHMENT_BYTES * 4 {
                         image
                             .save_to_bufferv("png", &[])
                             .ok()
-                            .filter(|png| png.len() <= MAX_IMAGE_BYTES)
+                            .filter(|png| png.len() <= MAX_ATTACHMENT_BYTES)
                             .map(|png| STANDARD.encode(png))
                     } else {
                         None

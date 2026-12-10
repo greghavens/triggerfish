@@ -1,11 +1,11 @@
+/** @module core/runtime/chromium_linux */
+
 import { dirname, join } from "@std/path";
 import { createLogger } from "../logger/mod.ts";
 
 const log = createLogger("chromium-runtime");
 
 const SYSTEM_BROWSER_DIR = "/usr/lib/triggerfish/chromium";
-const APPARMOR_USERNS =
-  "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
 interface ChromiumArchive {
   readonly runtimeKey: string;

@@ -1,4 +1,8 @@
-/** Report source archive references without modifying archived evidence. */
+/**
+ * Report source archive references without modifying archived evidence.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import { readSentinelSourceSnapshotReferences } from "./assessment_store.ts";
 import { readAdaptiveSourceSnapshotReferences } from "./adaptive_store.ts";

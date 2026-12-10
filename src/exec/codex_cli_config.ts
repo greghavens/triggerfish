@@ -1,3 +1,5 @@
+/** @module exec/codex_cli_config */
+
 import { join } from "@std/path";
 import { parse } from "@std/toml";
 import type { CodingCliSelection } from "../core/coding_cli_selection.ts";

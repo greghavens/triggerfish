@@ -1,3 +1,5 @@
+/** @module sentinel/traffic_receipts */
+
 /** Retained sanitized traffic receipts and exact archived assessment scope. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

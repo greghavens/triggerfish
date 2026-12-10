@@ -1,4 +1,8 @@
-/** Verify exact defensive graph relationships delivered to an assigned worker. */
+/**
+ * Verify exact defensive graph relationships delivered to an assigned worker.
+ * @module
+ */
+
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import type { AdaptiveTaskKind } from "./adaptive_store.ts";

@@ -1,4 +1,8 @@
-/** Search the workspace through the worker's own scoped filesystem permissions. */
+/**
+ * Search the workspace through the worker's own scoped filesystem permissions.
+ * @module
+ */
+
 import { basename, join } from "node:path";
 import { RE2JS } from "re2js";
 import { toRelativePath } from "./worker_paths.ts";
@@ -142,7 +146,7 @@ export async function searchNativeContent(
     let hits = 0, number = 0, lastHit = -Infinity, emitted = 0, contextSize = 0;
     let binary = false;
     const previous: { number: number; line: string }[] = [];
-    function emit(n: number, line: string, hit: boolean) {
+    const emit = (n: number, line: string, hit: boolean) => {
       if (n <= emitted) return;
       if ((before || after) && emitted > 0 && emitted + 1 !== n) append("--");
       const separator = hit ? ":" : "-";
@@ -151,8 +155,8 @@ export async function searchNativeContent(
           (input.line_numbers === false ? "" : n + separator) + line,
       );
       emitted = n;
-    }
-    function inspect(line: string) {
+    };
+    const inspect = (line: string) => {
       number++;
       const hit = regex.test(line);
       if (hit) {
@@ -174,7 +178,7 @@ export async function searchNativeContent(
           throw Error("Search context exceeds the size limit.");
         }
       }
-    }
+    };
     try {
       using file = await Deno.open(path);
       const chunk = new Uint8Array(32 * 1024);

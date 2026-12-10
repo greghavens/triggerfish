@@ -1,3 +1,9 @@
+/**
+ * Hold an exact live tool call while an operator reviews metadata in the inbox.
+ *
+ * @module
+ */
+
 import type { PendingApprovalAdvice } from "./policy/approval_advice.ts";
 import {
   parseSentinelScopeRuleIntent,
@@ -12,7 +18,6 @@ import {
   sentinelPlannerFindingToolName,
 } from "./sentinel_finding_review_intent.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-/** Hold an exact live tool call while an operator reviews metadata in the inbox. */
 import { createHmac, randomBytes } from "node:crypto";
 import { resolve } from "@std/path";
 import { parseMcpLifecycleIntent } from "./mcp_lifecycle_intent.ts";

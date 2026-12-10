@@ -1,4 +1,8 @@
-/** A cancelable pause within the active agent turn. */
+/**
+ * A cancelable pause within the active agent turn.
+ * @module
+ */
+
 import type { ToolDefinition } from "../../core/types/tool.ts";
 
 import {

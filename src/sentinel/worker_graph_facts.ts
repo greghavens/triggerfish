@@ -1,3 +1,5 @@
+/** @module sentinel/worker_graph_facts */
+
 /** Case-local immutable journal for defensive graph relationship receipts. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

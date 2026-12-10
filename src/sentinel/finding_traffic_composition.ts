@@ -1,4 +1,8 @@
-/** Immutable operator decisions about the active attachments on one finding. */
+/**
+ * Immutable operator decisions about the active attachments on one finding.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isSentinelCaseId } from "./cases.ts";
 

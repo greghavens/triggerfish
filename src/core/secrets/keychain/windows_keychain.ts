@@ -15,6 +15,7 @@ import { join } from "@std/path";
 import type { Result } from "../../types/classification.ts";
 import type { SecretStore } from "../backends/secret_store.ts";
 import { createEncryptedFileSecretStore } from "../encrypted/encrypted_file_provider.ts";
+import type { EncryptedFileSecretStoreOptions } from "../encrypted/encrypted_file_types.ts";
 import { createLogger } from "../../logger/logger.ts";
 import { probeWindowsDpapi } from "./dpapi_crypto.ts";
 import { buildDpapiSecretStore } from "./dpapi_store.ts";
@@ -37,11 +38,12 @@ export function resolveDpapiSecretsPath(): string {
   return join(resolveTriggerfishDataDir(), "dpapi_secrets.json");
 }
 
-/** Resolve encrypted-file secret store paths for DPAPI fallback. */
-function resolveEncryptedFilePaths(): {
-  readonly secretsPath: string;
-  readonly keyPath: string;
-} {
+/**
+ * Resolve the encrypted-file secret store paths (`secrets.json` + `secrets.key`)
+ * in the triggerfish data directory. Used as the DPAPI fallback store and as
+ * the legacy store source for DPAPI migration.
+ */
+export function resolveEncryptedFilePaths(): EncryptedFileSecretStoreOptions {
   const dataDir = resolveTriggerfishDataDir();
   return {
     secretsPath: join(dataDir, "secrets.json"),
@@ -59,7 +61,7 @@ function resolveEncryptedFilePaths(): {
  */
 function buildDualSecretStore(
   dpapiSecretsPath: string,
-  filePaths: { readonly secretsPath: string; readonly keyPath: string },
+  filePaths: EncryptedFileSecretStoreOptions,
 ): SecretStore {
   const dpapi = buildDpapiSecretStore(dpapiSecretsPath);
   const fileStore = createEncryptedFileSecretStore(filePaths);

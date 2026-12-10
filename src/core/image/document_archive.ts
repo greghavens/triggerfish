@@ -1,3 +1,9 @@
+/**
+ * Inspects archive entries while reading document attachments.
+ *
+ * @module
+ */
+
 import { Inflate } from "fflate";
 
 /** Check actual deflated sizes before an Office converter allocates its archive in memory. */

@@ -1,8 +1,3 @@
-import {
-  promptGatewayConnection,
-  storeGatewayConnection,
-} from "../gateway_connection.ts";
-import type { ProviderConnections } from "../../core/model_connection_config.ts";
 /**
  * LLM provider reconfiguration for the selective wizard.
  *
@@ -12,6 +7,11 @@ import type { ProviderConnections } from "../../core/model_connection_config.ts"
  * @module
  */
 
+import {
+  promptGatewayConnection,
+  storeGatewayConnection,
+} from "../gateway_connection.ts";
+import type { ProviderConnections } from "../../core/model_connection_config.ts";
 import { Input } from "@cliffy/prompt";
 
 import { readNestedConfigValue } from "./selective_config.ts";

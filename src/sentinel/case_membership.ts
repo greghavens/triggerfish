@@ -1,4 +1,8 @@
-/** Resolve explicitly selected defensive case members from one saved inventory. */
+/**
+ * Resolve explicitly selected defensive case members from one saved inventory.
+ * @module
+ */
+
 import { isDeepStrictEqual } from "node:util";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import { isSentinelCaseId } from "./cases.ts";

@@ -1,3 +1,9 @@
+/**
+ * Creates a language model backed by the Claude agent.
+ *
+ * @module
+ */
+
 import type {
   LanguageModelV3,
   LanguageModelV3CallOptions,

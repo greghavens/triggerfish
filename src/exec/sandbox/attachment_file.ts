@@ -1,4 +1,8 @@
-/** The restricted filesystem worker reads a single unchanged regular inode. */
+/**
+ * The restricted filesystem worker reads a single unchanged regular inode.
+ * @module
+ */
+
 import { Buffer } from "node:buffer";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import type { BigIntStats } from "node:fs";

@@ -1,4 +1,8 @@
-/** Bind the fixed visibility read to the operator's existing GitHub credential. */
+/**
+ * Bind the fixed visibility read to the operator's existing GitHub credential.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import type { TriggerFishConfig } from "../../../core/config_types.ts";
 import type { SecretStore } from "../../../core/secrets/keychain/keychain.ts";

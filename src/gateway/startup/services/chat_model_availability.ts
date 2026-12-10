@@ -1,3 +1,9 @@
+/**
+ * Checks whether the model selected for chat is available.
+ *
+ * @module
+ */
+
 import {
   MAX_INVENTORY_PAGE_BYTES,
   readInventoryJson,

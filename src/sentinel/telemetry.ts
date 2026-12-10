@@ -1,4 +1,7 @@
-/** Stateful detection from defensive telemetry supplied by an operator. */
+/**
+ * Stateful detection from defensive telemetry supplied by an operator.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 

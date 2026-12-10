@@ -1,4 +1,8 @@
-/** Capability tiers, operator grants, and bounded budgets for active Sentinel tools. */
+/**
+ * Capability tiers, operator grants, and bounded budgets for active Sentinel tools.
+ * @module
+ */
+
 import { dirname, join } from "node:path";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 

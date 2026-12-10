@@ -12,20 +12,14 @@
  */
 
 import type { ClassificationLevel } from "./classification.ts";
+import type { LlmUsage } from "./llm_usage.ts";
+
+export type { LlmUsage } from "./llm_usage.ts";
 
 /** A single message in a conversation. */
 export interface LlmMessage {
   readonly role: string;
   readonly content: string | unknown;
-}
-
-/** Token usage statistics from a completion. */
-export interface LlmUsage {
-  readonly inputTokens: number;
-  readonly outputTokens: number;
-  readonly cachedInputTokens?: number;
-  readonly reasoningTokens?: number;
-  readonly reportedCostUsd?: number;
 }
 
 /** The operator's rating of a gateway-backed assistant reply. */

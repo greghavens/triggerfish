@@ -1,3 +1,9 @@
+/**
+ * Defines connection presets for gateway providers.
+ *
+ * @module
+ */
+
 /** Defaults for the gateways and compatible runtimes offered by Dive. */
 export interface GatewayPreset {
   readonly label: string;

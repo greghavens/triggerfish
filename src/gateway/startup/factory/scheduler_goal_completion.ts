@@ -1,3 +1,9 @@
+/**
+ * Bind operator-configured scheduler criteria to persisted tool results.
+ *
+ * @module
+ */
+
 import {
   authorizeRecoveredObservationGoalEvidence,
   committedObservationProofTool,
@@ -28,7 +34,6 @@ import {
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Orchestrator } from "../../../core/types/orchestrator.ts";
 import type { ToolDefinition } from "../../../core/types/tool.ts";
-/** Bind operator-configured scheduler criteria to persisted tool results. */
 import { join } from "@std/path";
 import type { TriggerFishConfig } from "../../../core/config_types.ts";
 import type { MessageStore } from "../../../core/conversation/mod.ts";

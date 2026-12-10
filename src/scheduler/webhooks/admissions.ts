@@ -1,4 +1,8 @@
-/** Durable metadata for an already authenticated webhook delivery. */
+/**
+ * Durable metadata for an already authenticated webhook delivery.
+ * @module
+ */
+
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import { schedulerAdmissionDatabase } from "../admission_database.ts";

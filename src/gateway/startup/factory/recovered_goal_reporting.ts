@@ -1,3 +1,9 @@
+/**
+ * Durable handling for one recovered goal evidence submission.
+ *
+ * @module
+ */
+
 import {
   backgroundGoalStateArgs,
   backgroundGoalStateTool,
@@ -7,7 +13,6 @@ import {
   projectEmittedGoalState,
   readRecoveredGoalState,
 } from "./recovered_goal_state.ts";
-/** Durable handling for one recovered goal evidence submission. */
 import { join } from "@std/path";
 import type { AgentRecoveryPolicy } from "../../../core/agent_recovery.ts";
 import { GoalCompletionStore } from "../../../core/goal_completion.ts";

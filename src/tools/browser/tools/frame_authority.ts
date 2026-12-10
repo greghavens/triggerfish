@@ -1,3 +1,5 @@
+/** @module tools/browser/tools/frame_authority */
+
 import type { Frame, Page } from "puppeteer-core";
 import { BrowserCommandRefused, frameClient } from "./page_interactions.ts";
 

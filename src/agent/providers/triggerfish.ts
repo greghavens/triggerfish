@@ -1,4 +1,3 @@
-import { isGeneratedImage } from "../../core/image/generated_image.ts";
 /**
  * Triggerfish Gateway LLM provider implementation.
  *
@@ -8,6 +7,7 @@ import { isGeneratedImage } from "../../core/image/generated_image.ts";
  * @module
  */
 
+import { isGeneratedImage } from "../../core/image/generated_image.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 import type {
   LlmCompletionResult,

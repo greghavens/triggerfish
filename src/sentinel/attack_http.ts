@@ -1,4 +1,8 @@
-/** Stateful HTTP testing, crawling, discovery, and credential checks for Sentinel. */
+/**
+ * Stateful HTTP testing, crawling, discovery, and credential checks for Sentinel.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fetchPinnedTarget } from "../core/security/pinned_fetch.ts";

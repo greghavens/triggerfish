@@ -1,3 +1,9 @@
+/**
+ * Stores STL meshes for the Tidepool canvas.
+ *
+ * @module
+ */
+
 import { isAbsolute, join, relative, resolve } from "@std/path";
 import type { Result } from "../../core/types/classification.ts";
 import type { StorageProvider } from "../../core/storage/provider.ts";

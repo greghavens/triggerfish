@@ -1,4 +1,8 @@
-/** Owner-authorized admission and reattachment for previously captured team scopes. */
+/**
+ * Owner-authorized admission and reattachment for previously captured team scopes.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import type {
   SentinelObservationReference,

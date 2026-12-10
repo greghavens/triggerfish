@@ -1,4 +1,8 @@
-/** Retain metadata for approved Triggerfish web fetches in a private case feed. */
+/**
+ * Retain metadata for approved Triggerfish web fetches in a private case feed.
+ * @module
+ */
+
 import { dirname } from "@std/path";
 import { readSentinelChatSnapshot } from "./chat_mode.ts";
 import { loadSentinelGraph } from "./graph.ts";

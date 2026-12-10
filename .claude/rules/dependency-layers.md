@@ -23,8 +23,9 @@ Layer 1 — Single-dependency modules (import only core/)
 
 Layer 2 — Multi-dependency modules
   integrations/ → core/, mcp/
+  sentinel/     → core/, agent/, tools/
   gateway/      → core/, agent/, exec/, tools/, channels/, scheduler/,
-                   workflow/, mcp/, integrations/, cli/ (paths/constants only)
+                   workflow/, mcp/, integrations/, sentinel/, cli/ (paths/constants only)
   cli/          → core/, dive/, channels/ (cli/chat.ts only), gateway/ (startup only)
   dive/         → core/, cli/ (paths, config prompts)
 ```

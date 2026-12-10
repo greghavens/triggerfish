@@ -1,3 +1,9 @@
+/**
+ * Execute an agent turn with an explicit persistence policy and durable batch boundary.
+ *
+ * @module
+ */
+
 import { withCommittedRecoveryEvidence } from "./committed_recovery_evidence.ts";
 import {
   sleepResult,
@@ -9,7 +15,6 @@ import type { SavedSourceAuthorization } from "./types/orchestrator.ts";
 import { isDeepStrictEqual } from "node:util";
 import { assignmentRecoveryKey } from "./durable_assignment.ts";
 import type { ExecutionTraceApprovedPayload } from "./execution_traces.ts";
-/** Execute an agent turn with an explicit persistence policy and durable batch boundary. */
 import {
   AgentRecoveryStore,
   lockAgentRecovery,

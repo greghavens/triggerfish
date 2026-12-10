@@ -1,3 +1,5 @@
+/** @module cli/commands/coding */
+
 import { readGatewayToken } from "../config/paths.ts";
 
 type Flags = Readonly<Record<string, string | boolean>>;

@@ -1,3 +1,9 @@
+/**
+ * Defines the project messages exchanged with Tidepool.
+ *
+ * @module
+ */
+
 export const TIDEPOOL_PROJECTS_PATH = "/projects";
 
 export type ProjectReference =

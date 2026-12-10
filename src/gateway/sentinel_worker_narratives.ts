@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_worker_narratives */
+
 import {
   type SentinelWorkerNarrativeReceipt,
   type WorkerNarrativeFactSource,

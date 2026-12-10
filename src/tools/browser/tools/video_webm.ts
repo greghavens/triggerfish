@@ -1,3 +1,5 @@
+/** @module tools/browser/tools/video_webm */
+
 import type { Page } from "puppeteer-core";
 import { encodeBufferToBase64 } from "./tools_page.ts";
 import { BrowserCommandRefused } from "./page_interactions.ts";

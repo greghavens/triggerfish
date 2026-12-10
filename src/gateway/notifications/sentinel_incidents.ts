@@ -1,3 +1,5 @@
+/** @module gateway/notifications/sentinel_incidents */
+
 import type {
   ManagedSentinelIncidentScope,
   ManagedSentinelIncidentSource,

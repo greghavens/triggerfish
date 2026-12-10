@@ -14,6 +14,8 @@ import {
   evaluateExpression,
   resolveDotPath,
 } from "./expressions.ts";
+import { parseDotPath } from "./dot_path.ts";
+import type { PathSegment } from "./dot_path.ts";
 
 /** Immutable workflow data context. */
 export interface WorkflowContext {
@@ -64,37 +66,6 @@ function buildContext(
     ): Record<string, unknown> =>
       deepResolveExpressions(data, obj) as Record<string, unknown>,
   };
-}
-
-interface KeySegment {
-  readonly type: "key";
-  readonly value: string;
-}
-
-interface IndexSegment {
-  readonly type: "index";
-  readonly index: number;
-}
-
-type PathSegment = KeySegment | IndexSegment;
-
-/** Parse a dot-path string into segments, handling array indices. */
-function parseDotPath(path: string): readonly PathSegment[] {
-  const segments: PathSegment[] = [];
-  const parts = path.split(".");
-
-  for (const part of parts) {
-    if (part === "") continue;
-    const bracketMatch = part.match(/^(\w+)\[(\d+)\]$/);
-    if (bracketMatch) {
-      segments.push({ type: "key", value: bracketMatch[1] });
-      segments.push({ type: "index", index: parseInt(bracketMatch[2], 10) });
-    } else {
-      segments.push({ type: "key", value: part });
-    }
-  }
-
-  return segments;
 }
 
 /** Set a value at a dot-path in the data, returning a new data object. */

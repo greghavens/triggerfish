@@ -1,4 +1,8 @@
-/** Resolve an explicitly published finding at an exact linked source revision. */
+/**
+ * Resolve an explicitly published finding at an exact linked source revision.
+ * @module
+ */
+
 import { isDeepStrictEqual } from "node:util";
 import {
   readSentinelAssessmentRevision,

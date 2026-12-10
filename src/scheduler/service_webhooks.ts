@@ -107,7 +107,7 @@ export async function verifyWebhookRequest(
   if (maxAgeMs > 0) {
     const ts = Number(context.timestamp);
     const age = Date.now() - ts;
-    if (!context.timestamp || isNaN(age) || age > maxAgeMs || age < 0) {
+    if (isWebhookTimestampRejected(context.timestamp, age, maxAgeMs)) {
       log.warn(
         `Webhook timestamp rejected: source=${sourceId} timestamp=${context.timestamp} age=${age}ms maxAgeMs=${maxAgeMs}`,
       );
@@ -134,7 +134,7 @@ export async function verifyWebhookRequest(
 
   if (!await replayGuard.claimSignature(context.signature)) {
     log.warn(`Webhook replay detected: source=${sourceId}`);
-    return { ok: false, error: "Replay detected: duplicate webhook rejected" };
+    return webhookReplayRejection();
   }
 
   const parsed = parseWebhookBody(body, source.ceiling);
@@ -164,6 +164,23 @@ export async function verifyWebhookRequest(
   } catch {
     return { ok: false, error: "Webhook delivery could not be prepared" };
   }
+}
+
+/** Whether a webhook timestamp is missing, unparseable, expired or future. */
+function isWebhookTimestampRejected(
+  timestamp: string | undefined,
+  age: number,
+  maxAgeMs: number,
+): boolean {
+  return !timestamp || isNaN(age) || age > maxAgeMs || age < 0;
+}
+
+/** Fresh rejection result for a duplicate webhook delivery. */
+function webhookReplayRejection(): {
+  readonly ok: false;
+  readonly error: string;
+} {
+  return { ok: false, error: "Replay detected: duplicate webhook rejected" };
 }
 
 /** Parse a JSON webhook body into a WebhookEvent. */
@@ -276,10 +293,7 @@ export async function dispatchVerifiedWebhook(
       const history = openExecutionTraces(config.executionTracePath);
       try {
         if (scheduledExecutionDispatchError(history, execution.id)) {
-          return {
-            ok: false,
-            error: "Replay detected: duplicate webhook rejected",
-          };
+          return webhookReplayRejection();
         }
       } finally {
         history.close();
@@ -287,10 +301,7 @@ export async function dispatchVerifiedWebhook(
     }
     if (!recover || !execution || !config.webhookAdmissions) {
       if (execution && config.webhookAdmissions?.has(execution.id)) {
-        return {
-          ok: false,
-          error: "Replay detected: duplicate webhook rejected",
-        };
+        return webhookReplayRejection();
       }
       return {
         ok: true,
@@ -302,12 +313,7 @@ export async function dispatchVerifiedWebhook(
       return { ok: false, error: "Webhook delivery could not be admitted" };
     }
     const claim = config.webhookAdmissions.admit(admission);
-    if (!claim) {
-      return {
-        ok: false,
-        error: "Replay detected: duplicate webhook rejected",
-      };
-    }
+    if (!claim) return webhookReplayRejection();
     log.info("Recoverable webhook delivery admitted", {
       executionId: execution.id,
     });

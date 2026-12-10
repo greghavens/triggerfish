@@ -1,4 +1,7 @@
-/** Search exact authorized files from a sandbox-generated directory snapshot. */
+/**
+ * Search exact authorized files from a sandbox-generated directory snapshot.
+ * @module
+ */
 
 import { compareClassification } from "../../../core/types/classification.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";

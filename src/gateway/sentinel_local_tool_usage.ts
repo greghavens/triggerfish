@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_local_tool_usage */
+
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { canFlowTo } from "../core/types/classification.ts";

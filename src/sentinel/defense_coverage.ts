@@ -1,6 +1,10 @@
-import { redactCredentialText } from "../core/logger/redactor.ts";
-/** Assess defensive visibility by behavior, using imported Sentinel alert evidence. */
+/**
+ * Assess defensive visibility by behavior, using imported Sentinel alert evidence.
+ *
+ * @module
+ */
 
+import { redactCredentialText } from "../core/logger/redactor.ts";
 import { parseSentinelTelemetryAlert } from "./case_report.ts";
 import { loadSentinelGraph } from "./graph.ts";
 import {

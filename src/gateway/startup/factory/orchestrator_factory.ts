@@ -1,3 +1,12 @@
+/**
+ * Orchestrator factory for scheduler, trigger, and subagent sessions.
+ *
+ * Creates a fresh workspace, session, and orchestrator per call,
+ * capturing shared infrastructure (provider registry, policy engine,
+ * hook runner, tool definitions) for execution isolation.
+ * @module
+ */
+
 import { chatWorkerTools } from "../../../core/types/orchestrator.ts";
 import { recordedFileChange } from "../../../core/conversation/file_change.ts";
 import { backgroundAgent } from "../services/chat_workers.ts";
@@ -24,15 +33,6 @@ import {
 } from "../../scheduled_observation_tool.ts";
 import { buildExecutionTracePayloadAuthorizer } from "./agent_recovery.ts";
 import { configuredSentinelWorkflowReader } from "./sentinel_workflow_source.ts";
-/**
- * Orchestrator factory for scheduler, trigger, and subagent sessions.
- *
- * Creates a fresh workspace, session, and orchestrator per call,
- * capturing shared infrastructure (provider registry, policy engine,
- * hook runner, tool definitions) for execution isolation.
- * @module
- */
-
 import { dirname, join } from "@std/path";
 import { isCodingPath } from "../../../core/coding_config.ts";
 import { projectPath } from "../../project_instructions.ts";

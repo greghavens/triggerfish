@@ -1,3 +1,9 @@
+/**
+ * Reopen one observation explicitly granted to a trusted execution.
+ *
+ * @module
+ */
+
 import { readSentinelWorkflowGoalProof } from "./sentinel_goal_completion.ts";
 import { dirname, join } from "@std/path";
 import { readSentinelDedicatedRecheckSettlements } from "../sentinel/adaptive_store.ts";
@@ -12,7 +18,6 @@ import {
   readSentinelWorkerFindingHistory,
   type SentinelWorkerFindingJournalRecord,
 } from "../sentinel/worker_finding_store.ts";
-/** Reopen one observation explicitly granted to a trusted execution. */
 import {
   readSentinelAssessment,
   readSentinelAssessmentRevision,

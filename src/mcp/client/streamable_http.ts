@@ -1,3 +1,9 @@
+/**
+ * Implements the MCP streamable HTTP transport.
+ *
+ * @module
+ */
+
 import { safeFetchWithRedirects } from "../../core/security/mod.ts";
 import type { SsrfChecker } from "../../core/security/safe_fetch.ts";
 import type { Transport, UrlValidator } from "./transport.ts";

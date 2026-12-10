@@ -1,4 +1,8 @@
-/** Check whether a pinned assigned-target evidence read still describes another revision. */
+/**
+ * Check whether a pinned assigned-target evidence read still describes another revision.
+ * @module
+ */
+
 import { isDeepStrictEqual } from "node:util";
 import type { loadSentinelGraph } from "./graph.ts";
 

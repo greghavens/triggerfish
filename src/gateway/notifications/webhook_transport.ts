@@ -1,3 +1,9 @@
+/**
+ * Delivers notifications through the configured webhook transport.
+ *
+ * @module
+ */
+
 import type { ManagedNotificationChannel } from "../../core/managed_notification_channels.ts";
 import type { SecretStore } from "../../core/secrets/backends/secret_store.ts";
 import { fetchPinnedTarget } from "../../core/security/pinned_fetch.ts";

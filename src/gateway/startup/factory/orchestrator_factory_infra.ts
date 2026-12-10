@@ -1,7 +1,3 @@
-import { monitorProviderRegistry } from "../../../agent/providers/monitoring.ts";
-import { createApprovalAdvisor } from "../../../core/policy/approval_advice.ts";
-import { withReviewedToolRules } from "../../../core/policy/reviewed_tool_rules.ts";
-import { enableLiveProviderRoutes } from "../../../agent/providers/live_routes.ts";
 /**
  * Orchestrator factory infrastructure — shared setup utilities.
  *
@@ -11,6 +7,10 @@ import { enableLiveProviderRoutes } from "../../../agent/providers/live_routes.t
  * @module
  */
 
+import { monitorProviderRegistry } from "../../../agent/providers/monitoring.ts";
+import { createApprovalAdvisor } from "../../../core/policy/approval_advice.ts";
+import { withReviewedToolRules } from "../../../core/policy/reviewed_tool_rules.ts";
+import { enableLiveProviderRoutes } from "../../../agent/providers/live_routes.ts";
 import { join } from "@std/path";
 import { createToolApprovalService } from "../../../core/tool_approval_service.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";

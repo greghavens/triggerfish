@@ -1,4 +1,8 @@
-/** Review and commit one exact, source-scoped inventory batch. */
+/**
+ * Review and commit one exact, source-scoped inventory batch.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { OperatorRunRef } from "../core/operator_runs.ts";

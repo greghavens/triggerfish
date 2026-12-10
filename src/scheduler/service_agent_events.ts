@@ -1,4 +1,8 @@
-/** Execute durable event deliveries through the isolated scheduler factory. */
+/**
+ * Execute durable event deliveries through the isolated scheduler factory.
+ * @module
+ */
+
 import {
   readAgentProfile,
   renderAgentProfilePrompt,

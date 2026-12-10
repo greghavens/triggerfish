@@ -1,3 +1,5 @@
+/** @module gateway/operator_run_tool */
+
 import {
   assessDependencyChanges,
   type DependencyReviewSource,

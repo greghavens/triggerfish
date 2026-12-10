@@ -1,3 +1,9 @@
+/**
+ * Locates and provisions the bundled Chromium distribution.
+ *
+ * @module
+ */
+
 import sources from "./chromium_sources.json" with { type: "json" };
 import {
   installedSystemChromium,

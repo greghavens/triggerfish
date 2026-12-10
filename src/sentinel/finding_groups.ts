@@ -1,4 +1,8 @@
-/** Read one saved case's finding counts and independently bounded entry page. */
+/**
+ * Read one saved case's finding counts and independently bounded entry page.
+ * @module
+ */
+
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import {
   type FindingExportFilter,

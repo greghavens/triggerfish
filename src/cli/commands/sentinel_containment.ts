@@ -1,3 +1,5 @@
+/** @module cli/commands/sentinel_containment */
+
 import { dirname } from "@std/path";
 import { openSentinelContainment } from "../../sentinel/containment.ts";
 import { sentinelContainmentPath } from "../../sentinel/paths.ts";

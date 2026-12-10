@@ -1,4 +1,8 @@
-/** Apply gateway settings whose live consumers can be updated together. */
+/**
+ * Apply gateway settings whose live consumers can be updated together.
+ * @module
+ */
+
 import { dirname } from "@std/path";
 import { isDeepStrictEqual } from "node:util";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";

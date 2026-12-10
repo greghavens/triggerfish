@@ -1,3 +1,9 @@
+/**
+ * Reopen the exact scoped, immutable evidence used in a worker goal proof.
+ *
+ * @module
+ */
+
 import { readSentinelWorkerEvidenceScope } from "./sentinel_worker_evidence_scope.ts";
 import { MAX_SENTINEL_FINDING_RESULT_CHARS } from "../sentinel/worker_finding_recovery.ts";
 import { redactCredentialText } from "../core/logger/redactor.ts";
@@ -8,7 +14,6 @@ import {
   querySentinelWorkerObservations,
   readCommittedSentinelPeerWorkflowObservation,
 } from "../sentinel/adaptive_store.ts";
-/** Reopen the exact scoped, immutable evidence used in a worker goal proof. */
 import {
   SENTINEL_GOAL_GRAPH_FACT_READ,
   SENTINEL_INTERMEDIATE_WORKFLOW_READ,

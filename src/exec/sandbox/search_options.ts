@@ -1,4 +1,8 @@
-/** Shared validation and argument construction for workspace content search. */
+/**
+ * Shared validation and argument construction for workspace content search.
+ * @module
+ */
+
 import type { Result } from "../../core/types/classification.ts";
 
 /** Internal response requesting an individually authorized directory traversal. */

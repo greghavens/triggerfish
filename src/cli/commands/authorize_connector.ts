@@ -1,3 +1,5 @@
+/** @module cli/commands/authorize_connector */
+
 import {
   beginDeviceGrant,
   finishDeviceGrant,

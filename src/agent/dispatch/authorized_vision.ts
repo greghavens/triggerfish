@@ -1,3 +1,5 @@
+/** @module agent/dispatch/authorized_vision */
+
 import type { OrchestratorConfig } from "../orchestrator/orchestrator_types.ts";
 import type { SessionState } from "../../core/types/session.ts";
 import {

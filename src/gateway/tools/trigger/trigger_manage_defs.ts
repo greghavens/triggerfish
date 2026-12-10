@@ -1,4 +1,8 @@
-/** Tool definitions for owner-managed trigger instructions. */
+/**
+ * Tool definitions for owner-managed trigger instructions.
+ * @module
+ */
+
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 
 export function buildTriggerManageToolDefinitions(): readonly ToolDefinition[] {

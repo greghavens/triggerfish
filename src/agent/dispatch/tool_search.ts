@@ -1,4 +1,8 @@
-/** Read the schemas a chat session can currently use. */
+/**
+ * Read the schemas a chat session can currently use.
+ * @module
+ */
+
 import type { ToolDefinition } from "../../core/types/tool.ts";
 
 export const searchToolsDefinition: ToolDefinition = {

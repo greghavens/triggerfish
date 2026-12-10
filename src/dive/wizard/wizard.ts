@@ -1,5 +1,3 @@
-import { promptGatewayConnection } from "../gateway_connection.ts";
-import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
 /**
  * Interactive dive wizard for first-time Triggerfish setup.
  *
@@ -16,7 +14,9 @@ import type { ProviderConnectionConfig } from "../../core/model_connection_confi
  * @module
  */
 
-import { Confirm, Input, Select } from "@cliffy/prompt";
+import { promptGatewayConnection } from "../gateway_connection.ts";
+import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
+import { Confirm, Input } from "@cliffy/prompt";
 import { join } from "@std/path";
 import { createLogger } from "../../core/logger/mod.ts";
 
@@ -45,6 +45,7 @@ import {
 } from "./wizard_integrations.ts";
 
 import { writeWizardOutputFiles } from "./wizard_output.ts";
+import { promptAgentToneSelection } from "./wizard_tone.ts";
 
 // Re-export all public API from sub-modules for backward compatibility
 export type {
@@ -84,30 +85,6 @@ interface AgentIdentityResult {
 
 // ── Step 2: Agent Identity ────────────────────────────────────────────────────
 
-/** Prompt for communication tone choice. */
-async function selectAgentTone(): Promise<{
-  tone: ToneChoice;
-  customTone: string;
-}> {
-  const tone = (await Select.prompt({
-    message: "Communication tone",
-    options: [
-      { name: "Professional", value: "professional" },
-      { name: "Casual", value: "casual" },
-      { name: "Terse", value: "terse" },
-      { name: "Custom", value: "custom" },
-    ],
-  })) as ToneChoice;
-
-  let customTone = "";
-  if (tone === "custom") {
-    customTone = await Input.prompt({
-      message: "Describe the tone you want",
-    });
-  }
-  return { tone, customTone };
-}
-
 /** Run the agent identity wizard step (Step 2/8). */
 async function promptAgentIdentityStep(
   spinePath: string,
@@ -123,7 +100,7 @@ async function promptAgentIdentityStep(
     message: "Mission (one sentence)",
     default: "A helpful AI assistant that keeps my data safe.",
   });
-  const { tone, customTone } = await selectAgentTone();
+  const { tone, customTone } = await promptAgentToneSelection();
 
   console.log(`  \u2192 Will generate SPINE.md (edit anytime at ${spinePath})`);
   console.log("");

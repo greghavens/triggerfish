@@ -1,3 +1,5 @@
+/** @module core/security/egress_protocol */
+
 /** Bounded SOCKSv5 CONNECT parsing for the local egress proxy. */
 
 /** A requested TCP destination, before policy validation. */

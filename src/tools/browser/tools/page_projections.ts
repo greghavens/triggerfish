@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+/** @module tools/browser/tools/page_projections */
+
 import type { JSHandle, Page } from "puppeteer-core";
 import { runInNewContext } from "node:vm";
 import { redactCredentialText } from "../../../core/logger/redactor.ts";

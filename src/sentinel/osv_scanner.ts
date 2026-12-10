@@ -1,4 +1,8 @@
-/** Import existing OSV-Scanner JSON findings and their package relationships. */
+/**
+ * Import existing OSV-Scanner JSON findings and their package relationships.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { MAX_EDGES, MAX_NODES } from "./assessment.ts";
 import { loadSentinelGraph } from "./graph.ts";

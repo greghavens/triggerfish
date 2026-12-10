@@ -1,3 +1,5 @@
+/** @module core/storage/private_database */
+
 /** Open a private SQLite file under an operator-controlled directory. */
 /// <reference path="../sqlite_types.d.ts" />
 import { dirname } from "@std/path";

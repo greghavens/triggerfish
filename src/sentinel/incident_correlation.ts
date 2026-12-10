@@ -1,4 +1,7 @@
-/** Group imported defensive signals into incident candidates for human review. */
+/**
+ * Group imported defensive signals into incident candidates for human review.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 import { parseSentinelTelemetryAlert } from "./case_report.ts";

@@ -1,4 +1,8 @@
-/** Structured questions for the authenticated socket driving the current owner turn. */
+/**
+ * Structured questions for the authenticated socket driving the current owner turn.
+ * @module
+ */
+
 import {
   type BrowserAnnotationImage,
   parseBrowserAnnotation,

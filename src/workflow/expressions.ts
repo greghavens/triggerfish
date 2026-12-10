@@ -7,39 +7,10 @@
  * @module
  */
 
+import { parseDotPath } from "./dot_path.ts";
+
 /** Expression delimiter pattern: ${ expression } */
 const EXPR_PATTERN = /\$\{\s*([^}]+?)\s*\}/g;
-
-interface KeySegment {
-  readonly type: "key";
-  readonly value: string;
-}
-
-interface IndexSegment {
-  readonly type: "index";
-  readonly index: number;
-}
-
-type PathSegment = KeySegment | IndexSegment;
-
-/** Parse a dot-path string into segments, handling array indices. */
-function parseDotPath(path: string): readonly PathSegment[] {
-  const segments: PathSegment[] = [];
-  const parts = path.split(".");
-
-  for (const part of parts) {
-    if (part === "") continue;
-    const bracketMatch = part.match(/^(\w+)\[(\d+)\]$/);
-    if (bracketMatch) {
-      segments.push({ type: "key", value: bracketMatch[1] });
-      segments.push({ type: "index", index: parseInt(bracketMatch[2], 10) });
-    } else {
-      segments.push({ type: "key", value: part });
-    }
-  }
-
-  return segments;
-}
 
 /** Resolve a dot-path like `.result.items[0].name` against data. */
 export function resolveDotPath(

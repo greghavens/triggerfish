@@ -1,6 +1,10 @@
-import type { ArchiveDependency } from "../sentinel/archive_dependencies.ts";
-/** Reviewed purge of exact, non-current Sentinel archive packages. */
+/**
+ * Reviewed purge of exact, non-current Sentinel archive packages.
+ *
+ * @module
+ */
 
+import type { ArchiveDependency } from "../sentinel/archive_dependencies.ts";
 import { createHash } from "node:crypto";
 import { join } from "@std/path";
 import {

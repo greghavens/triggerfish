@@ -1,3 +1,9 @@
+/**
+ * Bind delegated goal criteria to tool results recorded during the exact turn.
+ *
+ * @module
+ */
+
 import type { ResolveManagedDelegatedObservationGrant } from "./managed_delegated_observation_grant.ts";
 import {
   authorizeRecoveredDelegatedObservationGoalEvidence,
@@ -30,7 +36,6 @@ import {
 } from "./recovered_goal_reporting.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ToolDefinition } from "../../../core/types/tool.ts";
-/** Bind delegated goal criteria to tool results recorded during the exact turn. */
 import { join } from "@std/path";
 import type { MessageStore } from "../../../core/conversation/mod.ts";
 import type { ConversationRecord } from "../../../core/conversation/conversation_types.ts";

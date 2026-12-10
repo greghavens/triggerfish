@@ -1,4 +1,8 @@
-/** Portable Sentinel approval history has no authority to dispatch tools. */
+/**
+ * Portable Sentinel approval history has no authority to dispatch tools.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import { isDeepStrictEqual } from "node:util";
 import { toolApprovalOwnerScope } from "../core/tool_approval_service.ts";

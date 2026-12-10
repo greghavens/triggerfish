@@ -1,5 +1,7 @@
+/** @module core/runtime/install */
+
 import { dirname, join } from "@std/path";
-import { UntarStream } from "jsr:@std/tar@0.1.10/untar-stream";
+import { UntarStream } from "@std/tar/untar-stream";
 import { resolveBaseDir } from "./data_dir.ts";
 
 export async function installBundledRuntime(

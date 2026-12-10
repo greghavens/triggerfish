@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+/** @module tools/browser/tools/page_preferences */
+
 import type { Page } from "puppeteer-core";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import {

@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+/** @module tools/browser/tools/system_one_control */
+
 import { isolatedMainDocument } from "./page_projections.ts";
 import type { ElementHandle, Page } from "puppeteer-core";
 import type { AskSystemOne } from "../../../core/types/system_one.ts";

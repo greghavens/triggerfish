@@ -1,4 +1,8 @@
-/** Bind local terminal sessions and asynchronous notices to their originating owner. */
+/**
+ * Bind local terminal sessions and asynchronous notices to their originating owner.
+ * @module
+ */
+
 import { createSavedSourceAuthorization } from "../agent/dispatch/saved_source_authorization.ts";
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
 import type { OrchestratorConfig } from "../agent/orchestrator/orchestrator_config.ts";

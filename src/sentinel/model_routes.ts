@@ -1,4 +1,8 @@
-/** Durable classified model selection and reviewed route edits for an assessment. */
+/**
+ * Durable classified model selection and reviewed route edits for an assessment.
+ * @module
+ */
+
 import { isDeepStrictEqual } from "node:util";
 import {
   isSelectedModelProfile,

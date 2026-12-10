@@ -1,5 +1,3 @@
-import { resolveCliChatContent } from "./chat_files.ts";
-import { chatMessageText, type MessageContent } from "../../core/image/content.ts";
 /**
  * Simple line-buffered REPL for non-TTY environments (piped input).
  *
@@ -8,6 +6,8 @@ import { chatMessageText, type MessageContent } from "../../core/image/content.t
  * @module
  */
 
+import { resolveCliChatContent } from "./chat_files.ts";
+import { chatMessageText, type MessageContent } from "../../core/image/content.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 import type { TriggerFishConfig } from "../../core/config.ts";
 import {

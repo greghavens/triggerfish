@@ -1,4 +1,8 @@
-/** Import package inventory and declared dependencies from SPDX JSON and compact JSON-LD. */
+/**
+ * Import package inventory and declared dependencies from SPDX JSON and compact JSON-LD.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { MAX_EDGES, MAX_NODES } from "./assessment.ts";
 import { loadSentinelGraph } from "./graph.ts";

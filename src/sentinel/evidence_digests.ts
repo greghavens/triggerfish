@@ -1,3 +1,5 @@
+/** @module sentinel/evidence_digests */
+
 /** Immutable bounded evidence member projections for exact saved Sentinel scopes. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

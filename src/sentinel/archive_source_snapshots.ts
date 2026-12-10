@@ -1,4 +1,8 @@
-/** Retain only source snapshots cited by the archived case run. */
+/**
+ * Retain only source snapshots cited by the archived case run.
+ * @module
+ */
+
 import { DatabaseSync } from "node:sqlite";
 import { join } from "@std/path";
 import { readSentinelAssessmentRevision } from "./assessment_store.ts";

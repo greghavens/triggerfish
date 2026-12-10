@@ -1,4 +1,8 @@
-/** A disposable Linux PTY with kernel-enforced isolation and bounded I/O. */
+/**
+ * A disposable Linux PTY with kernel-enforced isolation and bounded I/O.
+ * @module
+ */
+
 import { createLogger } from "../core/logger/mod.ts";
 import { getToolEgressProxyUrl, toolIsolationRequired } from "../core/security/tool_egress_proxy.ts";
 import {

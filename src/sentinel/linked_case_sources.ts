@@ -1,4 +1,8 @@
-/** Reviewed case revisions that may supply already-approved shared receipts. */
+/**
+ * Reviewed case revisions that may supply already-approved shared receipts.
+ * @module
+ */
+
 import { isSentinelCaseId } from "./cases.ts";
 
 export interface SentinelLinkedWorkerReview {

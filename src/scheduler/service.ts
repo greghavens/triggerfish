@@ -1,4 +1,3 @@
-import { createAgentEventScheduler } from "./service_agent_events.ts";
 /**
  * Scheduler service — ties together cron jobs, triggers, and webhooks.
  *
@@ -14,6 +13,7 @@ import { createAgentEventScheduler } from "./service_agent_events.ts";
  * @module
  */
 
+import { createAgentEventScheduler } from "./service_agent_events.ts";
 import { createCronManager } from "./cron/cron.ts";
 import type { CronManager } from "./cron/parser.ts";
 import { createTrigger } from "./triggers/trigger.ts";

@@ -1,3 +1,9 @@
+/**
+ * Reads model inventory JSON with limits on response size and model count.
+ *
+ * @module
+ */
+
 /** Bound decoded transfer size even when a server omits its content length. */
 export async function readInventoryJson(response: Response, maxBytes: number) {
   if (

@@ -17,7 +17,7 @@ import type { ReefSkillListing } from "../../core/types/skills.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 import type { ReefCatalog, ReefCatalogEntry } from "./registry_types.ts";
 import type { CatalogCache } from "./registry_types.ts";
-import { compareSemver } from "./registry_types.ts";
+import { compareSemver, findLatestVersionedEntry } from "../../core/semver.ts";
 
 const log = createLogger("reef-registry");
 
@@ -194,13 +194,7 @@ export function findLatestSkillEntry(
   catalog: ReefCatalog,
   name: string,
 ): ReefCatalogEntry | null {
-  const matches = catalog.entries.filter(
-    (e) => e.name.toLowerCase() === name.toLowerCase(),
-  );
-  if (matches.length === 0) return null;
-  return matches.reduce((latest, entry) =>
-    compareSemver(entry.version, latest.version) > 0 ? entry : latest
-  );
+  return findLatestVersionedEntry(catalog.entries, name);
 }
 
 /** Execute a catalog search with client-side filtering. */

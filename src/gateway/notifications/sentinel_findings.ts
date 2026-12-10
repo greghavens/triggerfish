@@ -1,3 +1,5 @@
+/** @module gateway/notifications/sentinel_findings */
+
 import type {
   ManagedSentinelFindingScope,
   ManagedSentinelFindingSource,

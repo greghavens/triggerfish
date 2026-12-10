@@ -46,8 +46,8 @@ function sanitizeGitStderr(stderr: string): string {
   return stderr.replace(/x-access-token:[^@]+@/g, "x-access-token:***@");
 }
 
-/** Run git clone and return stderr on failure. */
-async function runGitClone(args: readonly string[]): Promise<string | null> {
+/** Run a git subprocess and return sanitized stderr on failure. */
+async function runGitCommand(args: readonly string[]): Promise<string | null> {
   const cmd = new Deno.Command("git", {
     args: [...args],
     stdout: "piped",
@@ -92,7 +92,7 @@ export async function cloneRepoToPath(
     branch: opts?.branch ?? "default",
   });
 
-  const err = await runGitClone(args);
+  const err = await runGitCommand(args);
   if (!err) {
     return { ok: true, value: { clonedTo: destPath, classification } };
   }
@@ -128,7 +128,7 @@ async function retryCloneWithoutBranch(
       failedBranch: opts.branch,
     });
     const retryArgs = buildCloneArgs(cloneUrl, destPath, { depth: opts.depth });
-    const retryErr = await runGitClone(retryArgs);
+    const retryErr = await runGitCommand(retryArgs);
     if (!retryErr) {
       return { ok: true, value: { clonedTo: destPath, classification } };
     }
@@ -165,18 +165,6 @@ function buildPullArgs(
   return args;
 }
 
-/** Run git pull and return stderr on failure. */
-async function runGitPull(args: readonly string[]): Promise<string | null> {
-  const cmd = new Deno.Command("git", {
-    args: [...args],
-    stdout: "piped",
-    stderr: "piped",
-  });
-  const output = await cmd.output();
-  if (output.success) return null;
-  return sanitizeGitStderr(new TextDecoder().decode(output.stderr));
-}
-
 /** Pull latest changes in an already-cloned repo using authenticated remote. */
 export async function pullRepoAtPath(
   apiRequest: ApiRequestFn,
@@ -211,7 +199,7 @@ export async function pullRepoAtPath(
     branch: opts?.branch ?? "current",
   });
 
-  const err = await runGitPull(args);
+  const err = await runGitCommand(args);
   if (!err) {
     return { ok: true, value: { pulled: true, classification } };
   }

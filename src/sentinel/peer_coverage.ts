@@ -1,4 +1,8 @@
-/** Exact approved peer finding evidence used in a local coverage query. */
+/**
+ * Exact approved peer finding evidence used in a local coverage query.
+ * @module
+ */
+
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import { isSentinelCaseId } from "./cases.ts";
 import { readSentinelPublishedFindingSource } from "./graph.ts";

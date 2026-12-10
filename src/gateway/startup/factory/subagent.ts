@@ -1,4 +1,3 @@
-import { withExactToolApprovalRun } from "../../../core/tool_approval_service.ts";
 /**
  * Subagent factory builder.
  *
@@ -7,6 +6,7 @@ import { withExactToolApprovalRun } from "../../../core/tool_approval_service.ts
  * @module
  */
 
+import { withExactToolApprovalRun } from "../../../core/tool_approval_service.ts";
 import type { SubagentModelSelection } from "../../../agent/providers/subagent_model.ts";
 import { runCodingCliWorker } from "../../../exec/coding_cli_worker.ts";
 import type { CodingCliSelection } from "../../../core/coding_cli_selection.ts";

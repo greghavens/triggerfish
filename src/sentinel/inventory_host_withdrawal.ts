@@ -1,4 +1,8 @@
-/** Compute an exact host withdrawal against a supplied inventory snapshot. */
+/**
+ * Compute an exact host withdrawal against a supplied inventory snapshot.
+ * @module
+ */
+
 import { isIP } from "node:net";
 import { loadSentinelGraph } from "./graph.ts";
 import { digestSentinelSnapshot } from "./shared_inventory.ts";

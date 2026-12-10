@@ -1,4 +1,8 @@
-/** Bounded live HTTP recording proxy for one Sentinel case revision. */
+/**
+ * Bounded live HTTP recording proxy for one Sentinel case revision.
+ * @module
+ */
+
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 

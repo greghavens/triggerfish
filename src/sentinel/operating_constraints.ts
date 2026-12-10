@@ -1,4 +1,8 @@
-/** Typed restrictions for scheduling defensive assessment work. */
+/**
+ * Typed restrictions for scheduling defensive assessment work.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import type { AdaptiveTaskKind } from "./adaptive_store.ts";
 import type { loadSentinelGraph } from "./graph.ts";

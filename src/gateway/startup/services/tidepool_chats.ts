@@ -1,3 +1,5 @@
+/** @module gateway/startup/services/tidepool_chats */
+
 import { retryStorageCleanup } from "../../storage_cleanup.ts";
 import {approveChatIntake,approveDraftInput,clearIntakeChoices,parseDraftFileSources} from "../../../core/security/chat_intake.ts";
 import type { ChatSession } from "../../chat_types.ts";
@@ -567,7 +569,7 @@ export function registerTidepoolChats(options: {
       if (!current()) return;
       admission.level = taint;
       let observed = taint;
-      function recordToolAccess(level: ClassificationLevel) {
+      const recordToolAccess = (level: ClassificationLevel) => {
         if (canFlowTo(level, observed)) return;
         observed = level;
         // An orphaned tool can report its result after STOP. Its floor belongs
@@ -578,7 +580,7 @@ export function registerTidepoolChats(options: {
         const successor = active.get(id);
         if (successor && successor !== turn) successor.guardFloor(floorKey, level);
         else if (!successor && signal.aborted) stopNamedConversationTurns(baseDir, id);
-      }
+      };
       publish(id,{type:"model",...modelStatus(record,taint)});
       publish(id, {
         type: "started",
@@ -645,13 +647,13 @@ export function registerTidepoolChats(options: {
       };
       if (!current()) return;
       let titleStarted = false;
-      function startTitle() {
+      const startTitle = () => {
         if (titleStarted || record.version !== 1 || record.name !== untitled || !current()) return;
         titleStarted = true;
         const level = () => maxClassification(observed, runtime.getSessionTaint());
         void nameAfterReply(record, titleSubject, { ...runtime.session, taint: level() }, offered, signal,
           () => current() && canFlowTo(level(), "INTERNAL"));
-      }
+      };
       const readChatResults = async () => {
         const renders = await (await canvasFor(id,contextId)).read(runtime.getSessionTaint());
         return current() ? chatResults(renders,entries,selectedOutput) : undefined;

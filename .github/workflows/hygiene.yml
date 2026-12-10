@@ -51,4 +51,4 @@ jobs:
             {
               "model": "claude-opus-4-6"
             }
-          claude_args: "--max-turns 25 --allowedTools 'Bash(find:*),Bash(wc:*),Bash(grep:*),Bash(cat:*),Bash(head:*),Bash(gh issue create:*),Read,Glob,Grep'"
+          claude_args: "--max-turns 50 --allowedTools 'Bash(find:*),Bash(wc:*),Bash(grep:*),Bash(cat:*),Bash(head:*),Bash(gh issue create:*),Read,Glob,Grep'"

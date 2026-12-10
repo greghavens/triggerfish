@@ -1,4 +1,7 @@
-/** Run bounded, deterministic defensive assessment tasks against local data. */
+/**
+ * Run bounded, deterministic defensive assessment tasks against local data.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 import {

@@ -1,3 +1,9 @@
+/**
+ * Publishes chat output to its named Tidepool canvas.
+ *
+ * @module
+ */
+
 import type { StorageProvider } from "../../../core/storage/provider.ts";
 import {
   canFlowTo,

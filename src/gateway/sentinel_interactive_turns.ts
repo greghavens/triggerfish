@@ -1,4 +1,8 @@
-/** Live owner controls for Sentinel main-agent turns, independent of the background run. */
+/**
+ * Live owner controls for Sentinel main-agent turns, independent of the background run.
+ * @module
+ */
+
 import { resolve } from "@std/path";
 
 interface InteractiveTurn {

@@ -1,4 +1,3 @@
-import type { ModelProfileAllowlists } from "../../core/model_profile_selection.ts";
 /**
  * Provider configuration loader.
  *
@@ -8,6 +7,7 @@ import type { ModelProfileAllowlists } from "../../core/model_profile_selection.
  * @module
  */
 
+import type { ModelProfileAllowlists } from "../../core/model_profile_selection.ts";
 import type { LlmProvider, LlmProviderRegistry } from "../llm.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import { createLogger } from "../../core/logger/logger.ts";

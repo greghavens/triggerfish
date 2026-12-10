@@ -1,4 +1,8 @@
-/** Normalize selected events from trusted Windows and Okta log collectors. */
+/**
+ * Normalize selected events from trusted Windows and Okta log collectors.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 

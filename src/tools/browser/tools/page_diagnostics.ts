@@ -1,4 +1,8 @@
-/** Browser-generated network timing for a single committed document. */
+/**
+ * Browser-generated network timing for a single committed document.
+ * @module
+ */
+
 import type { CDPSession } from "puppeteer-core";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import { BrowserCommandRefused } from "./page_interactions.ts";

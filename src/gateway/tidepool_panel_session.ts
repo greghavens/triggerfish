@@ -1,3 +1,5 @@
+/** @module gateway/tidepool_panel_session */
+
 import { AsyncLocalStorage } from "node:async_hooks";
 import {
   captureOwnerSocket,

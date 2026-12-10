@@ -1,3 +1,9 @@
+/**
+ * Resolves model references and applies an owner-selected model in chat.
+ *
+ * @module
+ */
+
 import { readConfigYaml, writeConfigYaml } from "../core/config_io.ts";
 import type { PrimaryModelRef } from "../agent/providers/config.ts";
 import { createHash } from "node:crypto";

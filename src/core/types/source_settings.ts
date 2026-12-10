@@ -1,3 +1,5 @@
+/** @module core/types/source_settings */
+
 import type { ClassificationLevel } from "./classification.ts";
 export interface SourceSettings {
   clipboard: ClassificationLevel;

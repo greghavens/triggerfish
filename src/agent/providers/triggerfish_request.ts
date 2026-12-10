@@ -9,8 +9,8 @@
 
 import { createLogger } from "../../core/logger/mod.ts";
 import type { LlmCompletionResult, LlmMessage } from "../llm.ts";
-import type { ModelContentBlock } from "../../core/image/content.ts";
 import { withReasoningContent } from "./reasoning_history.ts";
+import { convertOpenAiContent } from "./openai_compat.ts";
 
 const log = createLogger("triggerfish-cloud");
 
@@ -36,26 +36,6 @@ const THINKING_TEMPERATURE = 1.0;
 /** Budget for thinking tokens when reasoning mode is active. */
 const THINKING_BUDGET_TOKENS = 4096;
 
-// ─── Content formatting ──────────────────────────────────────────────────────
-
-/** Convert content blocks to OpenAI-compatible multimodal format. */
-function toOpenAiContent(content: string | unknown): string | unknown[] {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ModelContentBlock[]).map((block) => {
-    if (block.type === "text") return { type: "text", text: block.text };
-    if (block.type === "image") {
-      return {
-        type: "image_url",
-        image_url: {
-          url: `data:${block.source.media_type};base64,${block.source.data}`,
-        },
-      };
-    }
-    return block;
-  });
-}
-
 // ─── Request building ────────────────────────────────────────────────────────
 
 /** Options for building a chat request body. */
@@ -77,7 +57,7 @@ export function buildChatRequestBody(
       readonly tool_call_id?: string;
       readonly reasoning?: string;
     };
-    const converted = toOpenAiContent(m.content);
+    const converted = convertOpenAiContent(m.content);
     // OpenAI spec: assistant messages with tool_calls may have null content.
     // The in-memory representation uses a single space for tool-call-only
     // turns (see loop_iteration.ts) to discourage the model from mimicking

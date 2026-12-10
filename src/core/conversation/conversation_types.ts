@@ -1,4 +1,3 @@
-import type { ManagedTranscriptIdentity } from "./managed_evidence.ts";
 /**
  * Conversation persistence types — message records, store interface,
  * and retention configuration.
@@ -10,6 +9,7 @@ import type { ManagedTranscriptIdentity } from "./managed_evidence.ts";
  * @module
  */
 
+import type { ManagedTranscriptIdentity } from "./managed_evidence.ts";
 import type { ClassificationLevel } from "../types/classification.ts";
 import type { ContentBlock } from "../image/content.ts";
 

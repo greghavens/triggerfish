@@ -1,3 +1,9 @@
+/**
+ * Read approved structured traffic receipts within an authorized Sentinel case.
+ *
+ * @module
+ */
+
 import {
   isSentinelTrafficPayloadByteLength,
   SENTINEL_TRAFFIC_BLOB,
@@ -6,7 +12,6 @@ import {
   sentinelTrafficPayloadOffsetParameter,
   sentinelTrafficPayloadPartParameter,
 } from "../sentinel/traffic_recovery.ts";
-/** Read approved structured traffic receipts within an authorized Sentinel case. */
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import type { ToolDefinition } from "../core/types/tool.ts";

@@ -1,4 +1,8 @@
-/** Canonical, bounded repository visibility evidence for one Sentinel assignment. */
+/**
+ * Canonical, bounded repository visibility evidence for one Sentinel assignment.
+ * @module
+ */
+
 import {
   type ExecutionTraceApprovedPayload,
   isApprovedHistoryBranchName,

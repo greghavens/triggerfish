@@ -1,39 +1,35 @@
 /**
- * GitHub client — repository query operations (list, get, branches, commits, files).
+ * GitHub client — repository metadata and file queries.
  * @module
  */
 
+import type { Result } from "../../../core/types/classification.ts";
 import type {
-  ClassificationLevel,
-  Result,
-} from "../../../core/types/classification.ts";
-import type {
-  GitHubBranch,
-  GitHubCommit,
   GitHubFileContent,
-  GitHubRelease,
   GitHubRepo,
   GitHubRepoDetail,
-  GitHubRepositoryPage,
   RepoVisibility,
 } from "../types.ts";
 import type { GitHubError } from "../types.ts";
 import type {
   ApiRequestFn,
   ClassifyRepoFn,
-  RawBranch,
-  RawCommit,
   RawContent,
-  RawRelease,
   RawRepo,
 } from "../client_http.ts";
 import {
   buildRepoPath,
   extractRepoVisibility,
   fetchRepoClassification,
-  fetchRepoClassificationIdentity,
 } from "../client_http.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
+
+export {
+  createRepoBranch,
+  deleteRepoBranch,
+  fetchRepoBranches,
+} from "./client_repos_branches.ts";
+export { fetchRepoCommits, fetchRepoReleases } from "./client_repos_history.ts";
 
 const log = createLogger("github-repos");
 
@@ -97,172 +93,6 @@ export async function fetchRepo(
       classification: classifyRepo(visibility, raw.full_name),
     },
   };
-}
-
-/** Read a page bound to the upstream repository ID when available. */
-async function fetchIdentityBoundPage<T>(
-  apiRequest: ApiRequestFn,
-  classifyRepo: ClassifyRepoFn,
-  owner: string,
-  repo: string,
-  resource: "branches" | "releases",
-  params: URLSearchParams,
-): Promise<
-  Result<{
-    data: readonly T[];
-    classification: ClassificationLevel;
-    repositoryId?: number;
-  }, GitHubError>
-> {
-  const identity = await fetchRepoClassificationIdentity(
-    apiRequest,
-    classifyRepo,
-    owner,
-    repo,
-  );
-  const repositoryId = identity?.repositoryId;
-  const exactIdentity = typeof repositoryId === "number" &&
-    Number.isSafeInteger(repositoryId) &&
-    repositoryId > 0 &&
-    identity?.fullName?.toLowerCase() === `${owner}/${repo}`.toLowerCase();
-  const bound = exactIdentity
-    ? await apiRequest<readonly T[]>(
-      `/repositories/${repositoryId}/${resource}?${params}`,
-    )
-    : undefined;
-  const result = bound?.ok ? bound : await apiRequest<readonly T[]>(
-    `${buildRepoPath(owner, repo)}/${resource}?${params}`,
-  );
-  if (!result.ok) return result;
-  const current = await fetchRepoClassificationIdentity(
-    apiRequest,
-    classifyRepo,
-    owner,
-    repo,
-  );
-  const confirmed = bound?.ok && current?.repositoryId === repositoryId &&
-    current?.fullName?.toLowerCase() === `${owner}/${repo}`.toLowerCase();
-  const classification = !bound?.ok || confirmed
-    ? current?.classification ?? "CONFIDENTIAL"
-    : "CONFIDENTIAL";
-  return {
-    ok: true,
-    value: {
-      data: result.value.data,
-      classification,
-      ...(confirmed && { repositoryId }),
-    },
-  };
-}
-
-/** Fetch branches from a GitHub repo. */
-export async function fetchRepoBranches(
-  apiRequest: ApiRequestFn,
-  classifyRepo: ClassifyRepoFn,
-  owner: string,
-  repo: string,
-  opts?: { readonly perPage?: number },
-): Promise<Result<GitHubRepositoryPage<GitHubBranch>, GitHubError>> {
-  const params = new URLSearchParams();
-  params.set("per_page", String(opts?.perPage ?? 30));
-
-  const page = await fetchIdentityBoundPage<RawBranch>(
-    apiRequest,
-    classifyRepo,
-    owner,
-    repo,
-    "branches",
-    params,
-  );
-  if (!page.ok) return page;
-  const { data, classification, repositoryId } = page.value;
-  const branches: readonly GitHubBranch[] = data.map((b) => ({
-    name: b.name,
-    protected: b.protected,
-    classification,
-  }));
-  return {
-    ok: true,
-    value: repositoryId === undefined
-      ? branches
-      : Object.assign(branches, { repositoryId }),
-  };
-}
-
-/** Create a branch on a GitHub repo via git refs API. */
-export async function createRepoBranch(
-  apiRequest: ApiRequestFn,
-  classifyRepo: ClassifyRepoFn,
-  owner: string,
-  repo: string,
-  branchName: string,
-  sha: string,
-): Promise<
-  Result<
-    {
-      readonly ref: string;
-      readonly sha: string;
-      readonly classification: ClassificationLevel;
-    },
-    GitHubError
-  >
-> {
-  const result = await apiRequest<{
-    ref: string;
-    object: { sha: string };
-  }>(
-    `${buildRepoPath(owner, repo)}/git/refs`,
-    { method: "POST", body: { ref: `refs/heads/${branchName}`, sha } },
-  );
-  if (!result.ok) return result;
-
-  const classification = await fetchRepoClassification(
-    apiRequest,
-    classifyRepo,
-    owner,
-    repo,
-  );
-  return {
-    ok: true,
-    value: {
-      ref: result.value.data.ref,
-      sha: result.value.data.object.sha,
-      classification,
-    },
-  };
-}
-
-/** Delete a branch on a GitHub repo via git refs API. */
-export async function deleteRepoBranch(
-  apiRequest: ApiRequestFn,
-  classifyRepo: ClassifyRepoFn,
-  owner: string,
-  repo: string,
-  branchName: string,
-): Promise<
-  Result<
-    {
-      readonly deleted: boolean;
-      readonly classification: ClassificationLevel;
-    },
-    GitHubError
-  >
-> {
-  const result = await apiRequest<undefined>(
-    `${buildRepoPath(owner, repo)}/git/refs/heads/${
-      encodeURIComponent(branchName)
-    }`,
-    { method: "DELETE" },
-  );
-  if (!result.ok) return result;
-
-  const classification = await fetchRepoClassification(
-    apiRequest,
-    classifyRepo,
-    owner,
-    repo,
-  );
-  return { ok: true, value: { deleted: true, classification } };
 }
 
 /** Fetch user repos from the GitHub API. */
@@ -342,97 +172,5 @@ export async function fetchRepoFile(
       htmlUrl: raw.html_url,
       classification,
     },
-  };
-}
-
-/** Map a raw commit to a GitHubCommit domain type. */
-function mapRawCommitToGitHubCommit(
-  c: RawCommit,
-  classification: ClassificationLevel,
-): GitHubCommit {
-  return {
-    sha: c.sha,
-    message: c.commit.message,
-    author: c.commit.author?.name ?? c.author?.login ?? "unknown",
-    date: c.commit.author?.date ?? "",
-    htmlUrl: c.html_url,
-    classification,
-  };
-}
-
-/** Fetch commits from a GitHub repo. */
-export async function fetchRepoCommits(
-  apiRequest: ApiRequestFn,
-  classifyRepo: ClassifyRepoFn,
-  owner: string,
-  repo: string,
-  opts?: { readonly sha?: string; readonly perPage?: number },
-): Promise<Result<readonly GitHubCommit[], GitHubError>> {
-  const params = new URLSearchParams();
-  if (opts?.sha) params.set("sha", opts.sha);
-  params.set("per_page", String(opts?.perPage ?? 20));
-
-  const result = await apiRequest<readonly RawCommit[]>(
-    `${buildRepoPath(owner, repo)}/commits?${params.toString()}`,
-  );
-  if (!result.ok) return result;
-
-  const classification = await fetchRepoClassification(
-    apiRequest,
-    classifyRepo,
-    owner,
-    repo,
-  );
-  const commits = result.value.data.map((c) =>
-    mapRawCommitToGitHubCommit(c, classification)
-  );
-  return { ok: true, value: commits };
-}
-
-/** Fetch releases from a GitHub repo. */
-export async function fetchRepoReleases(
-  apiRequest: ApiRequestFn,
-  classifyRepo: ClassifyRepoFn,
-  owner: string,
-  repo: string,
-  opts?: { readonly perPage?: number },
-): Promise<Result<GitHubRepositoryPage<GitHubRelease>, GitHubError>> {
-  const params = new URLSearchParams();
-  params.set("per_page", String(opts?.perPage ?? 10));
-
-  const page = await fetchIdentityBoundPage<RawRelease>(
-    apiRequest,
-    classifyRepo,
-    owner,
-    repo,
-    "releases",
-    params,
-  );
-  if (!page.ok) return page;
-  const { data, classification, repositoryId } = page.value;
-  const releases: readonly GitHubRelease[] = data.map((r) => ({
-    id: r.id,
-    tagName: r.tag_name,
-    name: r.name ?? null,
-    draft: r.draft,
-    prerelease: r.prerelease,
-    createdAt: r.created_at,
-    publishedAt: r.published_at ?? null,
-    htmlUrl: r.html_url,
-    assets: r.assets.map((a) => ({
-      name: a.name,
-      contentType: a.content_type,
-      size: a.size,
-      downloadCount: a.download_count,
-      downloadUrl: a.browser_download_url,
-      classification,
-    })),
-    classification,
-  }));
-  return {
-    ok: true,
-    value: repositoryId === undefined
-      ? releases
-      : Object.assign(releases, { repositoryId }),
   };
 }

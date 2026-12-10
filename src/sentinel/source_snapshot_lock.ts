@@ -1,4 +1,8 @@
-/** Serialize archive publication and audit across gateway processes. */
+/**
+ * Serialize archive publication and audit across gateway processes.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import {
   isTrustedWindowsDirectory,

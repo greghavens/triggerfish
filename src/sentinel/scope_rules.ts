@@ -1,4 +1,8 @@
-/** Match reviewed membership rules against properties of already retained assets. */
+/**
+ * Match reviewed membership rules against properties of already retained assets.
+ * @module
+ */
+
 import { BlockList, isIP } from "node:net";
 import {
   assetText,

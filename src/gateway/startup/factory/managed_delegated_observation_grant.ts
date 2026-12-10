@@ -1,4 +1,8 @@
-/** Reauthorize an exact owner-bound subagent or team observation grant. */
+/**
+ * Reauthorize an exact owner-bound subagent or team observation grant.
+ * @module
+ */
+
 import { join } from "@std/path";
 import { createHash } from "node:crypto";
 import { buildTeamRosterPrompt } from "../../../agent/team/roster.ts";

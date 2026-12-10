@@ -1,14 +1,3 @@
-import { sentinelIncidentRecommendationToolName } from "../../core/sentinel_incident_review_intent.ts";
-import { sentinelPlannerFindingToolName } from "../../core/sentinel_finding_review_intent.ts";
-import { sentinelScopeRuleToolName } from "../../core/sentinel_scope_rule_intent.ts";
-import { exactToolApprovalRun } from "../../core/tool_approval_service.ts";
-import { isTerminalTool } from "../../core/terminal_tool.ts";
-import { captureOwnerSocket } from "../../core/owner_socket.ts";
-import {
-  customToolManageName,
-  isCustomToolName,
-  parseCustomToolMutation,
-} from "../../core/custom_tool_intent.ts";
 /**
  * Security pipeline for tool calls — plan mode, taint escalation, policy hooks, bumpers.
  *
@@ -20,6 +9,17 @@ import {
  * @module
  */
 
+import { sentinelIncidentRecommendationToolName } from "../../core/sentinel_incident_review_intent.ts";
+import { sentinelPlannerFindingToolName } from "../../core/sentinel_finding_review_intent.ts";
+import { sentinelScopeRuleToolName } from "../../core/sentinel_scope_rule_intent.ts";
+import { exactToolApprovalRun } from "../../core/tool_approval_service.ts";
+import { isTerminalTool } from "../../core/terminal_tool.ts";
+import { captureOwnerSocket } from "../../core/owner_socket.ts";
+import {
+  customToolManageName,
+  isCustomToolName,
+  parseCustomToolMutation,
+} from "../../core/custom_tool_intent.ts";
 import { parseMcpLifecycleIntent } from "../../core/mcp_lifecycle_intent.ts";
 import { chatGoalMutation } from "../../core/chat_goal_intent.ts";
 import { isDeepStrictEqual } from "node:util";

@@ -1,3 +1,5 @@
+/** @module gateway/startup/services/model_management */
+
 import {
   beginDeviceGrant,
   finishDeviceGrant,

@@ -1,4 +1,8 @@
-/** Validate authenticated Sentinel assignment controls for native and Tidepool chat. */
+/**
+ * Validate authenticated Sentinel assignment controls for native and Tidepool chat.
+ * @module
+ */
+
 import { readSentinelAssessment } from "../sentinel/assessment_store.ts";
 import {
   readAdaptiveSentinel,

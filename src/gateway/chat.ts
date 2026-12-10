@@ -1,3 +1,15 @@
+/**
+ * Chat session factory — creates and returns the ChatSession interface.
+ *
+ * Owns the shared orchestrator and serializes access via a processing
+ * mutex. Both CLI (via gateway WebSocket) and Tidepool (via browser
+ * WebSocket) call into the same ChatSession instance.
+ *
+ * Types and interfaces live in `chat_types.ts`.
+ *
+ * @module
+ */
+
 import { acceptWorkerReport, backgroundAgent, workerReport } from "./startup/services/chat_workers.ts";
 import { isolateTidepoolPanelOperations } from "./tidepool_panel_session.ts";
 import { chatCommandName } from "../core/chat_command.ts";
@@ -73,18 +85,6 @@ import {
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
 import { withNonOutputHooks } from "../core/policy/hooks/hook_runner.ts";
 import { approveChatIntake, approveDraftInput, clearIntakeChoices } from "../core/security/chat_intake.ts";
-/**
- * Chat session factory — creates and returns the ChatSession interface.
- *
- * Owns the shared orchestrator and serializes access via a processing
- * mutex. Both CLI (via gateway WebSocket) and Tidepool (via browser
- * WebSocket) call into the same ChatSession instance.
- *
- * Types and interfaces live in `chat_types.ts`.
- *
- * @module
- */
-
 import {
   createSentinelAgent,
   createSentinelSubagent,

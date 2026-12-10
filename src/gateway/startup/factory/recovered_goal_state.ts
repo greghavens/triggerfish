@@ -1,3 +1,9 @@
+/**
+ * Restore only the exact derived goal status authorized for this execution.
+ *
+ * @module
+ */
+
 import {
   findRecoveredDelegatedObservationGoalEvidence,
   recoveredDelegatedObservationGoalSource,
@@ -7,7 +13,6 @@ import {
   findRecoveredObservationGoalEvidence,
   recoveredObservationGoalSource,
 } from "./recovered_observation_goal.ts";
-/** Restore only the exact derived goal status authorized for this execution. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "@std/path";
 import { committedRecoverySelectors } from "../../../core/committed_recovery_evidence.ts";

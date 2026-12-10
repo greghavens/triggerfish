@@ -7,23 +7,7 @@
  */
 
 import type { TasksService } from "../types.ts";
-
-/** Validate that a value is a non-empty string. */
-function requireNonEmptyString(
-  value: unknown,
-  field: string,
-  tool: string,
-): string | null {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    return `Error: ${tool} requires a non-empty '${field}' argument.`;
-  }
-  return null;
-}
-
-/** Read an optional string field from input. */
-function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
+import { readOptionalString, requireNonEmptyString } from "../tools_shared.ts";
 
 /** Format tasks list into a JSON string. */
 function formatTasksList(
@@ -52,7 +36,7 @@ export async function listGoogleTasks(
   input: Record<string, unknown>,
 ): Promise<string> {
   const result = await tasks.list({
-    taskListId: optionalString(input.task_list_id),
+    taskListId: readOptionalString(input.task_list_id),
     showCompleted: typeof input.show_completed === "boolean"
       ? input.show_completed
       : undefined,
@@ -79,9 +63,9 @@ export async function createGoogleTask(
 
   const result = await tasks.create({
     title: input.title as string,
-    notes: optionalString(input.notes),
-    due: optionalString(input.due),
-    taskListId: optionalString(input.task_list_id),
+    notes: readOptionalString(input.notes),
+    due: readOptionalString(input.due),
+    taskListId: readOptionalString(input.task_list_id),
   });
   if (!result.ok) return `Error: ${result.error.message}`;
 
@@ -105,7 +89,7 @@ export async function completeGoogleTask(
 
   const result = await tasks.complete(
     input.task_id as string,
-    optionalString(input.task_list_id),
+    readOptionalString(input.task_list_id),
   );
   if (!result.ok) return `Error: ${result.error.message}`;
 

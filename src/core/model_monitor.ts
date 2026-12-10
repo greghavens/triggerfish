@@ -1,5 +1,8 @@
+/** @module core/model_monitor */
+
 /** Classified routing stays in the provider registry. This ledger accepts model-call metadata only. */
 /// <reference path="./sqlite_types.d.ts" />
+import { withImmediateTransaction } from "./storage/sqlite_transaction.ts";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "@std/path";
@@ -155,8 +158,7 @@ export function modelMonitor(baseDir: string) {
           return fields.some(([column]) => !existing.includes(column));
         })
       ) {
-        db.exec("BEGIN IMMEDIATE");
-        try {
+        withImmediateTransaction(db, () => {
           for (const { table, fields } of migrations) {
             const current = columns(table);
             for (const [column, definition] of fields) {
@@ -167,11 +169,7 @@ export function modelMonitor(baseDir: string) {
               }
             }
           }
-          db.exec("COMMIT");
-        } catch (error) {
-          db.exec("ROLLBACK");
-          throw error;
-        }
+        });
       }
       return action(db);
     } finally {
@@ -180,17 +178,7 @@ export function modelMonitor(baseDir: string) {
   }
 
   function transaction<T>(action: (db: DatabaseSync) => T): T {
-    return access((db) => {
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const value = action(db);
-        db.exec("COMMIT");
-        return value;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    });
+    return access((db) => withImmediateTransaction(db, () => action(db)));
   }
 
   const scopeWhere =

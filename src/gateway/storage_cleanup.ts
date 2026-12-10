@@ -1,3 +1,9 @@
+/**
+ * Retries cleanup of stored gateway data.
+ *
+ * @module
+ */
+
 /** Retry a durably recorded, idempotent cleanup after transient storage failures. */
 export async function retryStorageCleanup<T>(
   action: () => Promise<T>,

@@ -1,3 +1,5 @@
+/** @module sentinel/archive_dependencies */
+
 import { DatabaseSync } from "node:sqlite";
 import { isSentinelCaseId } from "./cases.ts";
 import { parseSentinelLinkedCaseSources } from "./linked_case_sources.ts";

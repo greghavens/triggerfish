@@ -1,4 +1,8 @@
-/** Project committed Sentinel state into scheduler event metadata. */
+/**
+ * Project committed Sentinel state into scheduler event metadata.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import { openExecutionTraces } from "../core/execution_traces.ts";
 import { openSentinelAdaptiveStore } from "../sentinel/adaptive_store.ts";

@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_status_selection */
+
 import type { AskSystemOne } from "../core/types/system_one.ts";
 import type { ToolDefinition } from "../core/types/tool.ts";
 import {

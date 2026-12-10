@@ -1,3 +1,5 @@
+/** @module gateway/coding_projects */
+
 import type { StorageProvider } from "../core/storage/provider.ts";
 import { createMessageStore } from "../core/conversation/mod.ts";
 import { handleProjectTranscript, publishedProjectSession, recoverProjectTranscripts } from "./project_transcripts.ts";

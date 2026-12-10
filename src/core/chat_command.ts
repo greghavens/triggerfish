@@ -1,3 +1,9 @@
+/**
+ * Extracts the command name from a chat message.
+ *
+ * @module
+ */
+
 /** A leading command word, excluding ordinary filesystem paths. */
 export function chatCommandName(text: string): string | undefined {
   if (text.trim() === "/") return "/";

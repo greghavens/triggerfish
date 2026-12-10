@@ -1,8 +1,3 @@
-import type { ProviderConnections } from "../../core/model_connection_config.ts";
-import {
-  promptGatewayConnection,
-  storeGatewayConnection,
-} from "../gateway_connection.ts";
 /**
  * Individual section dispatchers for the selective reconfiguration wizard.
  *
@@ -12,6 +7,11 @@ import {
  * @module
  */
 
+import type { ProviderConnections } from "../../core/model_connection_config.ts";
+import {
+  promptGatewayConnection,
+  storeGatewayConnection,
+} from "../gateway_connection.ts";
 import { Confirm } from "@cliffy/prompt";
 
 import { reconfigureLlmProvider } from "./selective_llm.ts";

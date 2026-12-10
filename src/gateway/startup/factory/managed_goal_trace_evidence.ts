@@ -1,4 +1,8 @@
-/** Resolve typed, hook-authorized execution trace proof for managed goals. */
+/**
+ * Resolve typed, hook-authorized execution trace proof for managed goals.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import {
   executionTracePayloadResponse,

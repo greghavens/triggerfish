@@ -1,4 +1,8 @@
-/** Read local process names and listening TCP ports for defensive indicator matching. */
+/**
+ * Read local process names and listening TCP ports for defensive indicator matching.
+ * @module
+ */
+
 import { basename, join } from "@std/path";
 
 async function inventory(command: string, args: string[]) {

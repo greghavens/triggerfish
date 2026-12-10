@@ -1,9 +1,14 @@
+/**
+ * Derive bounded defensive work from graph evidence and prior worker observations.
+ *
+ * @module
+ */
+
 import { isWorkerNarrativeId } from "./worker_narratives.ts";
 import {
   parseSentinelPeerWorkerReview,
   type SentinelPeerWorkerReviewReference,
 } from "./linked_case_sources.ts";
-/** Derive bounded defensive work from graph evidence and prior worker observations. */
 import { createHash } from "node:crypto";
 import type { readSentinelAssessment } from "./assessment_store.ts";
 import {

@@ -1,27 +1,35 @@
 /// <reference lib="deno.worker" />
+/**
+ * Extracts document content and previews inside the parser worker.
+ *
+ * @module
+ */
+
+import { encodeImageBytes } from "./base64.ts";
 import { checkDocumentArchive } from "./document_archive.ts";
-import {visualAttachment,resizePixels} from "./visual_attachment.ts";
-import { PDFiumLibrary, type PDFiumPage } from "@hyzyla/pdfium/inline";
-import {OfficeParser} from "officeparser/slim";
+import { resizePixels, visualAttachment } from "./visual_attachment.ts";
+import {
+  PDFiumLibrary,
+  type PDFiumPage,
+  type PDFiumPageRender,
+} from "@hyzyla/pdfium/inline";
+import { OfficeParser } from "officeparser/slim";
 import { Ream } from "reamkit";
 import jpeg from "jpeg-js";
 import type { DocumentRequest, DocumentResult } from "./document_processing.ts";
 
-function base64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 8192) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  }
-  return btoa(binary);
-}
-
-async function renderPage(page: PDFiumPage, thumbnail: boolean) {
-  const { originalWidth: w, originalHeight: h } = page.getOriginalSize();
-  if (!(w > 0 && h > 0)) throw Error("Invalid page dimensions");
-  const scale = thumbnail
-    ? Math.min(244 / Math.min(w, h), 1600 / Math.max(w, h))
-    : 1440 / Math.max(w, h);
-  return page.render({ scale, colorSpace: "RGBA" });
+function renderPage(
+  page: PDFiumPage,
+  thumbnail: boolean,
+): Promise<PDFiumPageRender> {
+  return new Promise((resolve) => {
+    const { originalWidth: w, originalHeight: h } = page.getOriginalSize();
+    if (!(w > 0 && h > 0)) throw Error("Invalid page dimensions");
+    const scale = thumbnail
+      ? Math.min(244 / Math.min(w, h), 1600 / Math.max(w, h))
+      : 1440 / Math.max(w, h);
+    resolve(page.render({ scale, colorSpace: "RGBA" }));
+  });
 }
 
 async function thumbnail(page: PDFiumPage) {
@@ -37,49 +45,107 @@ async function thumbnail(page: PDFiumPage) {
   return { side, pixels: data };
 }
 
+function worksheetExcerpt(
+  workbook: NonNullable<ReturnType<typeof Ream.parse>["sheet"]>,
+  request: DocumentRequest,
+): string {
+  const sheet = request.sheet
+    ? workbook.sheets.find((s) => s.name === request.sheet)
+    : workbook.sheets[0];
+  if (!sheet) throw Error("Worksheet not found");
+  const cells = sheet.grid.cells;
+  const cellValue = (cell: typeof cells[number]) =>
+    cell.type === "s"
+      ? workbook.sharedStrings[Number(cell.rawValue)] ?? ""
+      : cell.inlineText ?? cell.rawValue;
+  const headerRow = cells.reduce((n, cell) => Math.min(n, cell.row), Infinity);
+  const column = request.column
+    ? cells.find((cell) =>
+      cell.row === headerRow && cellValue(cell) === request.column
+    )?.column
+    : undefined;
+  if (request.column && column === undefined) throw Error("Column not found");
+  const first = headerRow + (request.start ?? 1),
+    end = first + (request.count ?? 100);
+  const rows = new Map<number, string[]>();
+  for (const cell of cells) {
+    if (
+      (cell.row === headerRow || cell.row >= first && cell.row < end) &&
+      (column === undefined || column === cell.column)
+    ) {
+      const row = rows.get(cell.row) ?? [];
+      row.push(cellValue(cell));
+      rows.set(cell.row, row);
+    }
+  }
+  return [
+    sheet.name,
+    ...[...rows].map(([i, row]) =>
+      "Row " + (i + 1) + ": " + JSON.stringify(row)
+    ),
+  ].join("\n").slice(0, request.textLimit);
+}
+
 async function processDocument(
   request: DocumentRequest,
 ): Promise<DocumentResult> {
   const result: DocumentResult = { reading: { status: "read", pages: [] } };
-  if (request.data.length > Math.ceil(10 * 1024 * 1024 / 3) * 4) throw Error("Document exceeds upload limit.");
+  if (request.data.length > Math.ceil(10 * 1024 * 1024 / 3) * 4) {
+    throw Error("Document exceeds upload limit.");
+  }
   let data: Uint8Array = Uint8Array.fromBase64(request.data);
   checkDocumentArchive(data);
-  const extension=request.name?.split(".").at(-1)?.toLowerCase();
-  if(extension==="rtf" || extension==="odt" || extension==="ods" || extension==="odp"){
-    const ast=await OfficeParser.parseOffice(data,{fileType:extension,ocr:false,extractAttachments:true});
-    const converted=await ast.to(extension==="ods"?"xlsx":extension==="odp"?"pptx":"docx");
-    const value:unknown=converted.value; if(!(value instanceof Uint8Array))throw Error("Document conversion failed"); if (value.length > 32 * 1024 * 1024) throw Error("Converted document exceeds limit");
-    data=value; checkDocumentArchive(data);
+  const extension = request.name?.split(".").at(-1)?.toLowerCase();
+  if (
+    extension === "rtf" || extension === "odt" || extension === "ods" ||
+    extension === "odp"
+  ) {
+    const ast = await OfficeParser.parseOffice(data, {
+      fileType: extension,
+      ocr: false,
+      extractAttachments: true,
+    });
+    const converted = await ast.to(
+      extension === "ods" ? "xlsx" : extension === "odp" ? "pptx" : "docx",
+    );
+    const value: unknown = converted.value;
+    if (!(value instanceof Uint8Array)) {
+      throw Error("Document conversion failed");
+    }
+    if (value.length > 32 * 1024 * 1024) {
+      throw Error("Converted document exceeds limit");
+    }
+    data = value;
+    checkDocumentArchive(data);
   }
-  if(/\.(heic|heif|svg)$/i.test(request.name??"")){
-    const pixels=await visualAttachment(data,request);
-    const bitmap=resizePixels(pixels,request.mode==="thumbnail"?244:1440,request.mode==="thumbnail");
-    if(request.mode==="thumbnail") result.thumbnail={side:bitmap.width,pixels:bitmap.data};
-    else {const jpegData=base64(jpeg.encode(bitmap,82).data);if(jpegData.length<=request.imageLimit)result.reading.pages.push({number:1,jpeg:jpegData});else result.reading.status="limited";}
+  if (/\.(heic|heif|svg)$/i.test(request.name ?? "")) {
+    const pixels = await visualAttachment(data, request);
+    const bitmap = resizePixels(
+      pixels,
+      request.mode === "thumbnail" ? 244 : 1440,
+      request.mode === "thumbnail",
+    );
+    if (request.mode === "thumbnail") {
+      result.thumbnail = { side: bitmap.width, pixels: bitmap.data };
+    } else {
+      const jpegData = encodeImageBytes(jpeg.encode(bitmap, 82).data);
+      if (jpegData.length <= request.imageLimit) {
+        result.reading.pages.push({ number: 1, jpeg: jpegData });
+      } else result.reading.status = "limited";
+    }
     return result;
   }
   if (!new TextDecoder().decode(data.subarray(0, 1024)).includes("%PDF-")) {
     const office = Ream.parse(data);
     if (
-      request.mode === "read" && request.page===undefined &&
+      request.mode === "read" && request.page === undefined &&
       office.sheet?.sheets.some((sheet) =>
         sheet.grid.cells.some((cell) => cell.rawValue || cell.inlineText)
       )
     ) {
-      if(request.sheet || request.start || request.count || request.column){
-        const sheet=request.sheet?office.sheet.sheets.find(s=>s.name===request.sheet):office.sheet.sheets[0];
-        if(!sheet)throw Error("Worksheet not found");
-        const cells=sheet.grid.cells;
-        const value=(c:typeof cells[number])=>c.type==="s"?office.sheet!.sharedStrings[Number(c.rawValue)]??"":c.inlineText??c.rawValue;
-        const headerRow=cells.reduce((n,c)=>Math.min(n,c.row),Infinity);
-        const column=request.column?cells.find(c=>c.row===headerRow && value(c)===request.column)?.column:undefined;
-        if(request.column && column===undefined)throw Error("Column not found");
-        const first=headerRow+(request.start??1),end=first+(request.count??100);
-        const rows=new Map<number,string[]>();
-        for(const c of cells)if((c.row===headerRow || c.row>=first && c.row<end) && (column===undefined || column===c.column)){
-          const row=rows.get(c.row)??[];row.push(value(c));rows.set(c.row,row);
-        }
-        result.excerpt=[sheet.name,...[...rows].map(([i,row])=>"Row "+(i+1)+": "+JSON.stringify(row))].join("\n").slice(0,request.textLimit);return result;
+      if (request.sheet || request.start || request.count || request.column) {
+        result.excerpt = worksheetExcerpt(office.sheet, request);
+        return result;
       }
       const markdown = new TextDecoder().decode(await office.convert("md"));
       if (markdown.trim()) {
@@ -98,16 +164,31 @@ async function processDocument(
     const pdf = await pdfium.loadDocument(data);
     try {
       let text = "", imageBudget = request.imageLimit;
-      if(request.page && request.page>pdf.getPageCount()) throw Error("Page exceeds document length");
+      if (request.page && request.page > pdf.getPageCount()) {
+        throw Error("Page exceeds document length");
+      }
       const last = request.page ?? pdf.getPageCount();
       let checkpoint = 0;
-      for (let i = (request.page??1)-1; i < last; i++) {
-        if (request.mode === "read" && (i >= 256 && !request.page || text.length >= request.textLimit && text.length > 0)) {
+      for (let i = (request.page ?? 1) - 1; i < last; i++) {
+        if (
+          request.mode === "read" &&
+          (i >= 256 && !request.page ||
+            text.length >= request.textLimit && text.length > 0)
+        ) {
           result.reading.status = "limited";
           break;
         }
-        if (request.mode === "read" && (text || result.reading.pages.length) && performance.now() >= checkpoint) {
-          self.postMessage({partial: {...result, excerpt: text.trim(), reading: {...result.reading, status: "limited"}}});
+        if (
+          request.mode === "read" && (text || result.reading.pages.length) &&
+          performance.now() >= checkpoint
+        ) {
+          self.postMessage({
+            partial: {
+              ...result,
+              excerpt: text.trim(),
+              reading: { ...result.reading, status: "limited" },
+            },
+          });
           checkpoint = performance.now() + 750;
         }
         const page = pdf.getPage(i);
@@ -124,10 +205,13 @@ async function processDocument(
             if (entry.length > space) result.reading.status = "limited";
           }
           const overlay = words.length > 0 && words.length < 256 &&
-            (page.getObjectCount() > 2048 || Array.from(page.objects()).some(object => object.type === "image" || object.type === "form"));
+            (page.getObjectCount() > 2048 ||
+              Array.from(page.objects()).some((object) =>
+                object.type === "image" || object.type === "form"
+              ));
           if (!words || overlay || request.visual) {
             if (result.reading.pages.length < 8 && imageBudget > 0) {
-              const image = base64(
+              const image = encodeImageBytes(
                 jpeg.encode(await renderPage(page, false), 80).data,
               );
               if (image.length <= imageBudget) {

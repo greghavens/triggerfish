@@ -21,7 +21,11 @@ import type { SessionId } from "../../core/types/session.ts";
 import type { Result } from "../../core/types/classification.ts";
 import type { MemoryError, MemoryRecord } from "./types.ts";
 import type { MemorySearchProvider } from "./search/mod.ts";
-import { deserialiseRecord, serialiseRecord } from "./search/mod.ts";
+import {
+  applyShadowing,
+  deserialiseRecord,
+  serialiseRecord,
+} from "./search/mod.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 
 const log = createLogger("memory");
@@ -162,22 +166,6 @@ async function collectVisibleRecords(
     }
   }
   return records;
-}
-
-/** Apply classification shadowing: keep only the highest-classified version per key. */
-function applyShadowing(records: readonly MemoryRecord[]): MemoryRecord[] {
-  const byKey = new Map<string, MemoryRecord>();
-  for (const record of records) {
-    const existing = byKey.get(record.key);
-    if (
-      !existing ||
-      CLASSIFICATION_ORDER[record.classification] >
-        CLASSIFICATION_ORDER[existing.classification]
-    ) {
-      byKey.set(record.key, record);
-    }
-  }
-  return [...byKey.values()];
 }
 
 /**

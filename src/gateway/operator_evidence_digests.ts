@@ -1,7 +1,12 @@
+/**
+ * Save and reopen compact members of an exact Sentinel provenance revision.
+ *
+ * @module
+ */
+
 import { readSentinelWorkerEvidenceScope } from "./sentinel_worker_evidence_scope.ts";
 import { readSentinelRemediationReceipts } from "../sentinel/worker_finding_store.ts";
 import { digestSentinelSnapshot } from "../sentinel/shared_inventory.ts";
-/** Save and reopen compact members of an exact Sentinel provenance revision. */
 import { dirname, join } from "@std/path";
 import { createHash } from "node:crypto";
 import type { ToolDefinition } from "../core/types/tool.ts";

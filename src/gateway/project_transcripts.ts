@@ -1,3 +1,9 @@
+/**
+ * Publishes and recovers transcripts for project coding sessions.
+ *
+ * @module
+ */
+
 import { retryStorageCleanup } from "./storage_cleanup.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import type {

@@ -1,4 +1,8 @@
-/** Active pentest and red-team tools exposed to leased Sentinel workers. */
+/**
+ * Active pentest and red-team tools exposed to leased Sentinel workers.
+ * @module
+ */
+
 import { dirname } from "node:path";
 import type { ToolDefinition } from "../core/types/tool.ts";
 import { readSentinelAssessment } from "../sentinel/assessment_store.ts";

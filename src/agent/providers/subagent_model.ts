@@ -1,3 +1,9 @@
+/**
+ * Pins a model selection for a subagent.
+ *
+ * @module
+ */
+
 import { isOpenAiCodexModel } from "./openai_codex.ts";
 import {
   isSelectedModelProfile,

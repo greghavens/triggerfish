@@ -1,4 +1,7 @@
-/** Run a local Sentinel investigation from an imported graph snapshot. */
+/**
+ * Run a local Sentinel investigation from an imported graph snapshot.
+ * @module
+ */
 
 import { loadSentinelGraph } from "../../sentinel/graph.ts";
 import { detectSentinelRegressions } from "../../sentinel/monitor.ts";

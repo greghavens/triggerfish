@@ -1,9 +1,3 @@
-import {
-  encodeMcpToolName,
-  fingerprintToolJson,
-} from "../core/mcp_tool_binding.ts";
-export { encodeMcpToolName };
-import { captureOwnerSocket } from "../core/owner_socket.ts";
 /**
  * MCP Executor — tool dispatch and definition conversion for MCP servers.
  *
@@ -13,6 +7,12 @@ import { captureOwnerSocket } from "../core/owner_socket.ts";
  * @module
  */
 
+import {
+  encodeMcpToolName,
+  fingerprintToolJson,
+} from "../core/mcp_tool_binding.ts";
+export { encodeMcpToolName };
+import { captureOwnerSocket } from "../core/owner_socket.ts";
 import {
   isInventoryWrite,
   isInventoryWriteTool,

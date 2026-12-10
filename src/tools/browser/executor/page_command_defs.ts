@@ -1,3 +1,5 @@
+/** @module tools/browser/executor/page_command_defs */
+
 import { BROWSER_PREFERENCES } from "../../../core/security/browser_preferences.ts";
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 import type { BrowserPageCommand } from "../../../core/security/browser_page_commands.ts";

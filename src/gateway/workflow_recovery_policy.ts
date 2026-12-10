@@ -1,4 +1,8 @@
-/** Durable projection for an explicitly approved GitHub Actions status read. */
+/**
+ * Durable projection for an explicitly approved GitHub Actions status read.
+ * @module
+ */
+
 import {
   branchProtectionCountsValid,
   isApprovedHistoryBranchName,

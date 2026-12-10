@@ -1,3 +1,5 @@
+/** @module scheduler/agent_events */
+
 /** Durable admission of classified, metadata-only events to configured agents. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

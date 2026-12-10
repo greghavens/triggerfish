@@ -1,4 +1,8 @@
-/** Exact review subject scope for an operator-recorded graph finding. */
+/**
+ * Exact review subject scope for an operator-recorded graph finding.
+ * @module
+ */
+
 import {
   readSentinelAssessmentRevision,
   readSentinelLatestRunRevision,

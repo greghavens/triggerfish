@@ -1,3 +1,9 @@
+/**
+ * Resolves project files and reads project instructions.
+ *
+ * @module
+ */
+
 import { join } from "@std/path";
 import { isCodingPath } from "../core/coding_config.ts";
 

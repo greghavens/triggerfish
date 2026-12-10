@@ -1,3 +1,9 @@
+/**
+ * Validates reference paths and parses the documents supplied with a skill.
+ *
+ * @module
+ */
+
 /** Documents embedded in the exact, reviewed workspace skill digest. */
 
 export interface SkillReferenceDocument {

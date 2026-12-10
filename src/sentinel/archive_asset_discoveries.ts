@@ -1,4 +1,8 @@
-/** Case-local copies of cited inventory approvals and the evidence that supported them. */
+/**
+ * Case-local copies of cited inventory approvals and the evidence that supported them.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import { openSentinelAdaptiveStore } from "./adaptive_store.ts";
 import { verifySentinelAssetDiscovery } from "./asset_discovery_evidence.ts";

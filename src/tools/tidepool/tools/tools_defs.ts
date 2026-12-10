@@ -5,8 +5,8 @@
  * tidepool_render_html, tidepool_render_file, tidepool_update,
  * tidepool_clear) and the LLM system prompt section.
  *
- * Separated from the tools and executor in `tools.ts` for lighter
- * type-only imports.
+ * Separated from the tools (`tools_canvas.ts`, `tools_legacy.ts`) and
+ * executor (`tools_executor.ts`) for lighter type-only imports.
  *
  * @module
  */

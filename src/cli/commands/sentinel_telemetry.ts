@@ -1,4 +1,8 @@
-/** Read a bounded JSON Lines feed from a security event exporter. */
+/**
+ * Read a bounded JSON Lines feed from a security event exporter.
+ * @module
+ */
+
 import {
   createTelemetryDetector,
   normalizeSentinelTelemetryEvent,

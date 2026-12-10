@@ -1,4 +1,8 @@
-/** Resolve historic incident membership within a specific case revision. */
+/**
+ * Resolve historic incident membership within a specific case revision.
+ * @module
+ */
+
 import {
   readSentinelAssessmentAlerts,
   readSentinelAssessmentRevision,

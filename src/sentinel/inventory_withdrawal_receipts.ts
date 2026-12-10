@@ -1,4 +1,8 @@
-/** Durable operator receipts for exact published inventory withdrawal. */
+/**
+ * Durable operator receipts for exact published inventory withdrawal.
+ * @module
+ */
+
 import { isSentinelCaseId } from "./cases.ts";
 import { normalizeSentinelWithdrawalHost } from "./inventory_host_withdrawal.ts";
 import { openSentinelInventoryPublicationReceipts } from "./inventory_publication_receipts.ts";

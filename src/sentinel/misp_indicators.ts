@@ -1,4 +1,7 @@
-/** Import supported exact indicators from an operator-supplied MISP JSON export. */
+/**
+ * Import supported exact indicators from an operator-supplied MISP JSON export.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 import { createSentinelIndicatorDetector } from "./indicators.ts";

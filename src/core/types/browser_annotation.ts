@@ -1,3 +1,5 @@
+/** @module core/types/browser_annotation */
+
 /** Pixel coordinates refer to the immutable PNG displayed to the owner. */
 export interface BrowserAnnotationImage {
   readonly png: string;

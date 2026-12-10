@@ -1,3 +1,5 @@
+/** @module gateway/operator_model_monitor */
+
 import { join } from "@std/path";
 import { openExecutionTraces } from "../core/execution_traces.ts";
 import {
@@ -15,6 +17,7 @@ import {
 } from "../sentinel/assessment_store.ts";
 import { readSentinelWorkerEvidenceScope } from "./sentinel_worker_evidence_scope.ts";
 import { modelMonitor } from "../core/model_monitor.ts";
+import { isRecordVersion, isSafeIntegerInRange } from "../core/safe_integer.ts";
 import type { OperatorRunToolContext } from "./operator_run_tool.ts";
 
 function modelCallMetadata(record: Record<string, unknown>) {
@@ -46,15 +49,6 @@ export const modelMonitoringActions = [
 ] as const;
 type ModelMonitoringAction = typeof modelMonitoringActions[number];
 
-function exactInteger(
-  value: unknown,
-  min: number,
-  max: number,
-): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) &&
-    value >= min && value <= max;
-}
-
 const recordRequestId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 async function executeModelCallScope(
@@ -78,7 +72,7 @@ async function executeModelCallScope(
   if (
     kind !== "sentinel" || typeof id !== "string" || !isSentinelCaseId(id) ||
     typeof runId !== "string" || !recordRequestId.test(runId) ||
-    !exactInteger(revision, 1, Number.MAX_SAFE_INTEGER) ||
+    !isSafeIntegerInRange(revision, 1, Number.MAX_SAFE_INTEGER) ||
     (taskId !== undefined &&
       (typeof taskId !== "string" ||
         !/^adaptive:[0-9a-f]{64}$/.test(taskId))) ||
@@ -240,11 +234,11 @@ export async function executeOperatorModelMonitor(
   }
   if (writeRetry) {
     if (
-      !exactInteger(expectedVersion, 0, Number.MAX_SAFE_INTEGER - 1) ||
+      !isRecordVersion(expectedVersion) ||
       typeof requestId !== "string" ||
       !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(requestId) ||
-      !exactInteger(modelRetryCount, 0, 8) ||
-      !exactInteger(modelRetryDelayMs, 0, 5000)
+      !isSafeIntegerInRange(modelRetryCount, 0, 8) ||
+      !isSafeIntegerInRange(modelRetryDelayMs, 0, 5000)
     ) return;
     const current = monitor.retryPolicy(retryScope);
     const request = requestId.toLowerCase();
@@ -285,7 +279,7 @@ export async function executeOperatorModelMonitor(
   if (action === "model_usage_totals" || action === "tool_usage_totals") {
     const days = modelUsageDays ?? 7;
     if (
-      !exactInteger(days, 1, 30) ||
+      !isSafeIntegerInRange(days, 1, 30) ||
       !canFlowTo(_classification, context.ceiling ?? "PUBLIC")
     ) return;
     const date = new Date();
@@ -353,7 +347,7 @@ export async function executeOperatorModelMonitor(
   }
   if (action === "reset_model_health") {
     if (
-      !exactInteger(expectedVersion, 1, Number.MAX_SAFE_INTEGER - 1) ||
+      !isSafeIntegerInRange(expectedVersion, 1, Number.MAX_SAFE_INTEGER - 1) ||
       monitor.health(level, modelProfile, modelRouteModel).version !==
         expectedVersion ||
       !await confirm(
@@ -367,7 +361,7 @@ export async function executeOperatorModelMonitor(
   }
   if (action === "model_usage") {
     const days = modelUsageDays ?? 7;
-    if (!exactInteger(days, 1, 30)) return;
+    if (!isSafeIntegerInRange(days, 1, 30)) return;
     const date = new Date();
     date.setUTCDate(date.getUTCDate() - days + 1);
     return {
@@ -382,7 +376,7 @@ export async function executeOperatorModelMonitor(
   }
   if (action === "model_call_records") {
     const before = modelRecordId ?? Number.MAX_SAFE_INTEGER;
-    if (!exactInteger(before, 1, Number.MAX_SAFE_INTEGER)) return;
+    if (!isSafeIntegerInRange(before, 1, Number.MAX_SAFE_INTEGER)) return;
     const records = monitor.page(
       level,
       modelProfile,
@@ -397,7 +391,9 @@ export async function executeOperatorModelMonitor(
     };
   }
   if (action === "model_call_record") {
-    if (!exactInteger(modelRecordId, 1, Number.MAX_SAFE_INTEGER)) return;
+    if (!isSafeIntegerInRange(modelRecordId, 1, Number.MAX_SAFE_INTEGER)) {
+      return;
+    }
     const record = monitor.get(
       level,
       modelProfile,
@@ -409,7 +405,7 @@ export async function executeOperatorModelMonitor(
       : undefined;
   }
   if (
-    !exactInteger(modelRecordId, 1, Number.MAX_SAFE_INTEGER) ||
+    !isSafeIntegerInRange(modelRecordId, 1, Number.MAX_SAFE_INTEGER) ||
     !await confirm(
       `Delete metadata record ${modelRecordId} for ${level} ${modelProfile}/${modelRouteModel}?`,
     ) ||

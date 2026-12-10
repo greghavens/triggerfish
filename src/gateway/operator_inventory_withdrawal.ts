@@ -1,4 +1,8 @@
-/** Publish an approved inventory host withdrawal without discarding source evidence. */
+/**
+ * Publish an approved inventory host withdrawal without discarding source evidence.
+ * @module
+ */
+
 import type { OperatorRunRef } from "../core/operator_runs.ts";
 import { refreshSentinelAssessment } from "../sentinel/assessment_store.ts";
 import { resolveSentinelCasePath } from "../sentinel/cases.ts";

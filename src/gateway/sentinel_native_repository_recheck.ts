@@ -1,4 +1,8 @@
-/** Verify a fresh, same-assignment repository observation against reviewed control evidence. */
+/**
+ * Verify a fresh, same-assignment repository observation against reviewed control evidence.
+ * @module
+ */
+
 import { isDeepStrictEqual } from "node:util";
 import { dirname, join } from "@std/path";
 import { branchExecutionEvidenceId } from "../sentinel/case_execution_evidence.ts";

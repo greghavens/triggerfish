@@ -1,3 +1,5 @@
+/** @module agent/dispatch/system_one */
+
 import { maxClassification } from "../../core/types/classification.ts";
 import type { OrchestratorConfig } from "../orchestrator/orchestrator_types.ts";
 import type { SessionState } from "../../core/types/session.ts";

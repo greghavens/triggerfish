@@ -1,5 +1,8 @@
 #[cfg(target_os = "linux")]
 mod chat_clipboard;
+pub(crate) const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+
+mod chat_page;
 mod file_drop;
 mod health;
 #[cfg(target_os = "linux")]

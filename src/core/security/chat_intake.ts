@@ -1,3 +1,5 @@
+/** @module core/security/chat_intake */
+
 import { isAbsolute, join, relative, SEPARATOR } from "@std/path";
 import { authenticatedChatEndpoint } from "../owner_socket.ts";
 import {

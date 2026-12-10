@@ -1,3 +1,5 @@
+/** @module core/chat_goal_intent */
+
 /** Identify model requests that mutate the owner chat goal registration or decision. */
 export function chatGoalMutation(
   name: string,

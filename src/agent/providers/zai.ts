@@ -22,24 +22,10 @@ import { parseSseStream } from "./sse.ts";
 import type { ModelContentBlock } from "../../core/image/content.ts";
 import { hasImages } from "../../core/image/content.ts";
 import { withReasoningContent } from "./reasoning_history.ts";
-
-/** Convert content blocks to OpenAI-compatible multimodal format. */
-function toOpenAiContent(content: string | unknown): string | unknown[] {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ModelContentBlock[]).map((block) => {
-    if (block.type === "text") return { type: "text", text: block.text };
-    if (block.type === "image") {
-      return {
-        type: "image_url",
-        image_url: {
-          url: `data:${block.source.media_type};base64,${block.source.data}`,
-        },
-      };
-    }
-    return block;
-  });
-}
+import {
+  buildBearerJsonHeaders,
+  convertOpenAiContent,
+} from "./openai_compat.ts";
 
 /** Check if a Z.AI model name indicates vision support (ends with "v"). */
 function isVisionModel(model: string): boolean {
@@ -118,7 +104,7 @@ function prepareZaiPayload(
       readonly tool_call_id?: string;
       readonly reasoning?: string;
     };
-    const converted = toOpenAiContent(m.content);
+    const converted = convertOpenAiContent(m.content);
     // OpenAI spec: assistant messages with tool_calls may have null content.
     // The in-memory representation uses a single space for tool-call-only
     // turns (see loop_iteration.ts) to discourage the model from mimicking
@@ -165,14 +151,6 @@ function prepareZaiPayload(
   return JSON.stringify(payload);
 }
 
-/** Build the standard Z.AI request headers. */
-function buildZaiHeaders(apiKey: string): Record<string, string> {
-  return {
-    "Content-Type": "application/json",
-    "Authorization": `Bearer ${apiKey}`,
-  };
-}
-
 /** Extract a completion result from a parsed Z.AI API response. */
 function parseZaiCompletionResult(
   data: ZaiApiResponse,
@@ -205,7 +183,7 @@ async function fetchZaiResponse(
 ): Promise<Response> {
   const response = await fetch(ZAI_API_URL, {
     method: "POST",
-    headers: buildZaiHeaders(apiKey),
+    headers: buildBearerJsonHeaders(apiKey),
     body,
     ...(signal ? { signal } : {}),
   });

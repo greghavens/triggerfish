@@ -1,3 +1,5 @@
+/** @module sentinel/native_workflow_evidence */
+
 import { createHash } from "node:crypto";
 import { dirname, join } from "@std/path";
 import { openSentinelAdaptiveStore } from "./adaptive_store.ts";

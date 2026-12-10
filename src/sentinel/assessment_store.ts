@@ -1,3 +1,5 @@
+/** @module sentinel/assessment_store */
+
 import {
   parseReviewedToolRule,
   type ReviewedToolRule,

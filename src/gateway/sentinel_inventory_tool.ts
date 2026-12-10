@@ -1,4 +1,8 @@
-/** Root-dispatched, case-scoped asset and review coverage queries. */
+/**
+ * Root-dispatched, case-scoped asset and review coverage queries.
+ * @module
+ */
+
 import type { ToolDefinition } from "../core/types/tool.ts";
 import {
   readSentinelAssessment,

@@ -1,4 +1,8 @@
-/** Verify a reported discovery against exact evidence in an assigned graph. */
+/**
+ * Verify a reported discovery against exact evidence in an assigned graph.
+ * @module
+ */
+
 import { assetIdentityIndex, type loadSentinelGraph } from "./graph.ts";
 import {
   normalizeSentinelAssetDiscoveryClaim,

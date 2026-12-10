@@ -37,7 +37,7 @@
 | ~~18~~ | SUPERSEDED by Phase A3 |
 | 19 | `deno task test tests/voice/ tests/tidepool/` |
 | 20 | `deno task test tests/tools/skills/` |
-| 21 | `deno task test tests/routing/ tests/models/ tests/dive/` |
+| 21 | `deno task test tests/routing/ tests/dive/` |
 | B1 | `deno task test tests/integrations/google/` |
 | B3 | `deno task test tests/tools/obsidian/` |
 | B4 | `deno task test tests/log_poisoning/` |

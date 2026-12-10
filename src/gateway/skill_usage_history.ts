@@ -1,4 +1,8 @@
-/** Owner skill history for exact, retained background execution scopes. */
+/**
+ * Owner skill history for exact, retained background execution scopes.
+ * @module
+ */
+
 import type { MessageStore } from "../core/conversation/conversation_types.ts";
 import { openExecutionTraces } from "../core/execution_traces.ts";
 import {

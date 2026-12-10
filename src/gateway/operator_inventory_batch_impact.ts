@@ -1,4 +1,8 @@
-/** Authorized current case references for a versioned inventory change. */
+/**
+ * Authorized current case references for a versioned inventory change.
+ * @module
+ */
+
 import { canFlowTo } from "../core/types/classification.ts";
 import { matchSentinelInventoryAssets } from "../sentinel/asset_discovery_evidence.ts";
 import {

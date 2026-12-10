@@ -1,3 +1,5 @@
+/** @module exec/coding_cli_worker */
+
 import { createLogger } from "../core/logger/mod.ts";
 import type { CodingCliSelection } from "../core/coding_cli_selection.ts";
 import { CodexCliConfigError, configureCodexCli } from "./codex_cli_config.ts";

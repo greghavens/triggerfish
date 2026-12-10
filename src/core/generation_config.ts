@@ -1,3 +1,9 @@
+/**
+ * Defines and validates image and mesh generation connections.
+ *
+ * @module
+ */
+
 import { modelInventoryURL, validModelId } from "./model_connection_config.ts";
 import {
   CLASSIFICATION_ORDER,

@@ -1,4 +1,8 @@
-/** Operator commands for the gateway's shared defensive assessment. */
+/**
+ * Operator commands for the gateway's shared defensive assessment.
+ * @module
+ */
+
 import { isSentinelReportLanguage } from "../../sentinel/report_language.ts";
 import {
   advanceAdaptiveSentinel,

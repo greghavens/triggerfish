@@ -1,4 +1,3 @@
-import { validManagedTranscriptIdentity } from "./managed_evidence.ts";
 /**
  * Conversation store — persists and queries conversation records
  * backed by a {@link StorageProvider}.
@@ -9,6 +8,7 @@ import { validManagedTranscriptIdentity } from "./managed_evidence.ts";
  * @module
  */
 
+import { validManagedTranscriptIdentity } from "./managed_evidence.ts";
 import type { Result } from "../types/classification.ts";
 import type { StorageProvider } from "../storage/provider.ts";
 import { createLogger } from "../logger/mod.ts";

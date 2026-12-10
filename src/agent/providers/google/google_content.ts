@@ -57,15 +57,7 @@ export function convertContentToGeminiParts(
 }
 
 /** Extract system instruction string from messages. */
-export function extractGeminiSystemInstruction(
-  messages: readonly LlmMessage[],
-): string | undefined {
-  const systemMessage = messages.find((m) => m.role === "system");
-  if (!systemMessage) return undefined;
-  return typeof systemMessage.content === "string"
-    ? systemMessage.content
-    : JSON.stringify(systemMessage.content);
-}
+export { extractFirstSystemPrompt as extractGeminiSystemInstruction } from "../system_prompt.ts";
 
 /**
  * Convert a single LLM message into Gemini-compatible parts.

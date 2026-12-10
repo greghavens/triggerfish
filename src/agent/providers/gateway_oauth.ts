@@ -1,3 +1,9 @@
+/**
+ * Manages provider device authorization grants and OAuth access.
+ *
+ * @module
+ */
+
 import type { ProviderOAuthConfig } from "../../core/model_connection_config.ts";
 import {
   createKeychain,

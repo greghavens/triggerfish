@@ -1,10 +1,3 @@
-import {
-  SOURCE_READ_REQUIRED,
-  SOURCE_RECOVERY_UNAVAILABLE,
-} from "./source_bound_turn.ts";
-import { isDeepStrictEqual } from "node:util";
-import type { ToolDefinition } from "../../core/types/tool.ts";
-import type { WorkerBoundary } from "../../core/types/orchestrator.ts";
 /**
  * Tool call dispatch pipeline.
  *
@@ -15,6 +8,13 @@ import type { WorkerBoundary } from "../../core/types/orchestrator.ts";
  * @module
  */
 
+import {
+  SOURCE_READ_REQUIRED,
+  SOURCE_RECOVERY_UNAVAILABLE,
+} from "./source_bound_turn.ts";
+import { isDeepStrictEqual } from "node:util";
+import type { ToolDefinition } from "../../core/types/tool.ts";
+import type { WorkerBoundary } from "../../core/types/orchestrator.ts";
 import {
   canFlowTo,
   type ClassificationLevel,

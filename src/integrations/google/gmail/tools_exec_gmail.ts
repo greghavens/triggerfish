@@ -7,24 +7,7 @@
  */
 
 import type { GmailService } from "../types.ts";
-
-/** Validate that a value is a non-empty string. */
-function requireNonEmptyString(
-  value: unknown,
-  field: string,
-  tool: string,
-): string | null {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    return `Error: ${tool} requires a non-empty '${field}' argument.`;
-  }
-  return null;
-}
-
-/** Parse a comma-separated string into a trimmed, non-empty array. */
-function parseCommaSeparated(value: unknown): string[] | undefined {
-  if (typeof value !== "string") return undefined;
-  return value.split(",").map((s) => s.trim()).filter(Boolean);
-}
+import { parseCommaSeparated, requireNonEmptyString } from "../tools_shared.ts";
 
 /** Format gmail_search results into a JSON string. */
 function formatSearchResults(

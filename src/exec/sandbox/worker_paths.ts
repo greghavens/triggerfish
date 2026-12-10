@@ -1,4 +1,8 @@
-/** Filesystem worker paths use the native separator on disk and slash-separated workspace labels. */
+/**
+ * Filesystem worker paths use the native separator on disk and slash-separated workspace labels.
+ * @module
+ */
+
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 
 export const parentDir = dirname;

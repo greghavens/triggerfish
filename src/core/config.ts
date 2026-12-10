@@ -1,4 +1,3 @@
-import { codingNamePattern, isCodingProject } from "./coding_config.ts";
 /**
  * Triggerfish configuration loading, validation, and secret resolution.
  *
@@ -7,15 +6,11 @@ import { codingNamePattern, isCodingProject } from "./coding_config.ts";
  * @module
  */
 
+import { codingNamePattern, isCodingProject } from "./coding_config.ts";
 import { parse as parseYaml } from "@std/yaml";
-import { validateGenerationConnections } from "./generation_config.ts";
+import { modelRecord, validateModelsConfig } from "./model_config_validation.ts";
 import { validPlannerHeartbeatSeconds } from "./evidence_task_progression.ts";
-import {
-  isProviderOAuthConfig,
-  retiredCopilotConnection,
-  modelInventoryURL,
-  validModelId,
-} from "./model_connection_config.ts";
+import { retiredCopilotConnection } from "./model_connection_config.ts";
 import { isModelProfileName } from "./model_profile_selection.ts";
 import { resolveConfigSecrets } from "./secrets/resolver.ts";
 import type { SecretStore } from "./secrets/keychain/keychain.ts";
@@ -104,35 +99,8 @@ export function enforceConfig(
   }
 
   const models = obj.models as Record<string, unknown>;
-  const primaryResult = validatePrimaryModel(models);
-  if (!primaryResult.ok) return primaryResult;
-
-  const connectionError = validateModelConnections(models.providers) ??
-    validateGenerationConnections(models);
-  if (connectionError) return { ok: false, error: connectionError };
-
-  const systemOne = models.system_one;
-  if (systemOne !== undefined && (!modelRecord(systemOne) ||
-    (systemOne.enabled !== undefined && typeof systemOne.enabled !== "boolean") ||
-    (systemOne.model !== undefined && !validModelId(systemOne.model)) ||
-    (systemOne.provider !== undefined && !isModelProfileName(systemOne.provider)))) {
-    return {ok: false, error: "Invalid models.system_one provider, model or enabled setting"};
-  }
-
-  const compaction = models.public_compaction_model;
-  if (
-    compaction !== undefined && (!modelRecord(compaction) ||
-      !isModelProfileName(compaction.provider) ||
-      !validModelId(compaction.model))
-  ) {
-    return {
-      ok: false,
-      error: "models.public_compaction_model requires a provider and model ID",
-    };
-  }
-
-  const classResult = validateClassificationModels(models);
-  if (!classResult.ok) return classResult;
+  const modelsResult = validateModelsConfig(models);
+  if (!modelsResult.ok) return modelsResult;
 
   const sentinel = obj.sentinel as Record<string, unknown> | undefined;
   const allowModelAccess = sentinel?.allow_model_access;
@@ -402,205 +370,6 @@ function validDependencyPair(value: unknown): boolean {
   return Object.keys(value).length === 2 && typeof base === "string" &&
     typeof head === "string" && /^[a-f0-9]{40}$/.test(base) &&
     /^[a-f0-9]{40}$/.test(head) && base !== head;
-}
-
-function modelRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function validateModelConnections(providers: unknown): string | undefined {
-  if (providers === undefined) return;
-  if (!modelRecord(providers)) return "models.providers must be an object";
-  for (const [provider, entry] of Object.entries(providers)) {
-    const path = `models.providers.${provider}`;
-    if (!isModelProfileName(provider) || !modelRecord(entry)) {
-      return `Invalid provider entry: ${path}`;
-    }
-    if (entry.catalogProvider !== undefined && !isModelProfileName(entry.catalogProvider)) {
-      return `${path}.catalogProvider must be a provider ID`;
-    }
-    if (entry.oauth !== undefined && !isProviderOAuthConfig(entry.oauth)) {
-      return `${path}.oauth must describe a registered HTTPS device application`;
-    }
-    if (entry.account !== undefined && entry.account !== "chatgpt" && entry.account !== "copilot") {
-      return `${path}.account must select a supported account connection`;
-    }
-    if (entry.account === "chatgpt" && entry.oauth !== undefined) {
-      return `${path}.account uses the built-in ChatGPT authorization flow`;
-    }
-    if (
-      entry.account === "copilot" && isProviderOAuthConfig(entry.oauth) &&
-      (entry.oauth.deviceUrl !== "https://github.com/login/device/code" ||
-        entry.oauth.tokenUrl !== "https://github.com/login/oauth/access_token" ||
-        entry.oauth.audience !== "https://api.github.com")
-    ) {
-      return `${path}.oauth must point to the legacy GitHub authorization endpoints`;
-    }
-    if (entry.modelsURL !== undefined && !modelInventoryURL(entry.modelsURL)) {
-      return `${path}.modelsURL must be an HTTPS or loopback HTTP URL`;
-    }
-    if (entry.model !== undefined && !validModelId(entry.model)) {
-      return `${path}.model must be a model ID`;
-    }
-    if (entry.package !== undefined && !validModelId(entry.package)) {
-      return `${path}.package must be a provider package name`;
-    }
-    if (
-      entry.env !== undefined && (!Array.isArray(entry.env) ||
-        !entry.env.every((name) =>
-          typeof name === "string" && /^[a-zA-Z_][a-zA-Z_0-9]*$/.test(name)
-        ))
-    ) {
-      return `${path}.env must be a list of environment variable names`;
-    }
-    if (entry.settings !== undefined && !modelRecord(entry.settings)) {
-      return `${path}.settings must be an object`;
-    }
-    if (entry.models === undefined) continue;
-    if (!modelRecord(entry.models)) return `${path}.models must be an object`;
-    for (const [id, model] of Object.entries(entry.models)) {
-      const modelPath = `${path}.models.${id}`;
-      if (
-        !validModelId(id) || !modelRecord(model) ||
-        (model.modelID !== undefined && !validModelId(model.modelID)) ||
-        (model.package !== undefined && !validModelId(model.package)) ||
-        (model.settings !== undefined && !modelRecord(model.settings))
-      ) {
-        return `Invalid model entry: ${modelPath}`;
-      }
-      if (
-        model.variants !== undefined &&
-        (!modelRecord(model.variants) ||
-          Object.entries(model.variants).some(([name, variant]) =>
-            !isModelProfileName(name) || !modelRecord(variant) ||
-            Object.keys(variant).some((field) =>
-              !["contextWindow", "maxTokens", "temperature", "providerOptions"]
-                .includes(field)
-            ) ||
-            (variant.contextWindow !== undefined &&
-              (typeof variant.contextWindow !== "number" ||
-                !Number.isSafeInteger(variant.contextWindow) ||
-                variant.contextWindow <= 0)) ||
-            (variant.providerOptions !== undefined &&
-              !modelRecord(variant.providerOptions)) ||
-            (variant.maxTokens !== undefined &&
-              (typeof variant.maxTokens !== "number" ||
-                !Number.isSafeInteger(variant.maxTokens) ||
-                variant.maxTokens <= 0)) ||
-            (variant.temperature !== undefined &&
-              (typeof variant.temperature !== "number" ||
-                !Number.isFinite(variant.temperature) ||
-                variant.temperature < 0 || variant.temperature > 2))
-          ))
-      ) return `${modelPath}.variants is invalid`;
-      for (const limit of ["contextWindow", "maxTokens"]) {
-        const value = model[limit];
-        if (
-          value !== undefined && (typeof value !== "number" ||
-            !Number.isSafeInteger(value) || value <= 0)
-        ) {
-          return `${modelPath}.${limit} must be a positive integer`;
-        }
-      }
-    }
-  }
-}
-
-/** Validate the models.primary field (string or structured object). */
-function validatePrimaryModel(
-  models: Record<string, unknown>,
-): Result<void, string> {
-  if (typeof models.primary === "string") {
-    if (models.primary.length === 0) {
-      return { ok: false, error: "models.primary must not be empty" };
-    }
-  } else if (typeof models.primary === "object" && models.primary !== null) {
-    const primary = models.primary as Record<string, unknown>;
-    if (typeof primary.provider !== "string" || primary.provider.length === 0) {
-      return {
-        ok: false,
-        error: "Missing required field: models.primary.provider",
-      };
-    }
-    // The Triggerfish Gateway selects models internally; the agent does not
-    // send a model field. All other providers require an explicit model.
-    if (primary.variant !== undefined && (typeof primary.variant !== "string" || !primary.variant.trim())) {
-      return { ok: false, error: "models.primary.variant must be a non-empty string" };
-    }
-    if (primary.provider !== "triggerfish") {
-      if (typeof primary.model !== "string" || primary.model.length === 0) {
-        return {
-          ok: false,
-          error: "Missing required field: models.primary.model",
-        };
-      }
-    }
-  } else {
-    return {
-      ok: false,
-      error:
-        "models.primary must be a string or object with provider and model",
-    };
-  }
-  return { ok: true, value: undefined };
-}
-
-/** Validate the optional models.classification_models block. */
-function validateClassificationModels(
-  models: Record<string, unknown>,
-): Result<void, string> {
-  if (
-    models.classification_models === undefined ||
-    models.classification_models === null
-  ) {
-    return { ok: true, value: undefined };
-  }
-
-  if (typeof models.classification_models !== "object") {
-    return {
-      ok: false,
-      error: "models.classification_models must be an object",
-    };
-  }
-  const validLevels = new Set([
-    "RESTRICTED",
-    "CONFIDENTIAL",
-    "INTERNAL",
-    "PUBLIC",
-  ]);
-  const classModels = models.classification_models as Record<string, unknown>;
-  for (const [level, ref] of Object.entries(classModels)) {
-    if (!validLevels.has(level)) {
-      return {
-        ok: false,
-        error:
-          `models.classification_models: invalid classification level "${level}"`,
-      };
-    }
-    if (typeof ref !== "object" || ref === null) {
-      return {
-        ok: false,
-        error:
-          `models.classification_models.${level} must be an object with provider and model`,
-      };
-    }
-    const entry = ref as Record<string, unknown>;
-    if (typeof entry.provider !== "string" || entry.provider.length === 0) {
-      return {
-        ok: false,
-        error:
-          `models.classification_models.${level}: missing required field "provider"`,
-      };
-    }
-    if (typeof entry.model !== "string" || entry.model.length === 0) {
-      return {
-        ok: false,
-        error:
-          `models.classification_models.${level}: missing required field "model"`,
-      };
-    }
-  }
-  return { ok: true, value: undefined };
 }
 
 /** @deprecated Use enforceConfig instead */

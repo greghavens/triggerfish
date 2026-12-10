@@ -1,4 +1,7 @@
-/** HTTP transport pinned to a validated TCP address, with end-to-end TLS. */
+/**
+ * HTTP transport pinned to a validated TCP address, with end-to-end TLS.
+ * @module
+ */
 
 import { createEgressProxy } from "./egress_proxy.ts";
 import type { EgressProxy } from "./egress_proxy.ts";

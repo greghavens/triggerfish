@@ -1,3 +1,5 @@
+/** @module sentinel/company_scope */
+
 /** Reviewed shared asset attribution, independent of case authorization. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

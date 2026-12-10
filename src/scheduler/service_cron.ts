@@ -188,6 +188,16 @@ async function executeCronJob(ctx: CronJobContext): Promise<boolean> {
   }
 }
 
+/** Unix-minute bucket used as a cron occurrence key. */
+function cronMinuteBucket(epochMs: number): number {
+  return Math.floor(epochMs / 60_000);
+}
+
+/** Whether a recovery state forbids starting another cron attempt. */
+function isCronRecoveryBlocked(state: string | undefined): boolean {
+  return state === "paused" || state === "busy";
+}
+
 function promptDigest(job: CronJob): string {
   const source = job.workflowName
     ? JSON.stringify(
@@ -209,7 +219,7 @@ function matchesAdmission(
     admission.promptSha256 !== promptDigest(job)
   ) return false;
   if (job.runAt !== undefined) {
-    return admission.occurrence === Math.floor(job.runAt / 60_000);
+    return admission.occurrence === cronMinuteBucket(job.runAt);
   }
   const schedule = parseCronExpression(job.expression);
   return schedule.ok &&
@@ -224,9 +234,7 @@ async function executeCronAdmission(
   resumePaused = false,
 ): Promise<boolean> {
   const state = config.recoveryState?.(id);
-  if (
-    resumePaused ? state !== "paused" : state === "paused" || state === "busy"
-  ) {
+  if (resumePaused ? state !== "paused" : isCronRecoveryBlocked(state)) {
     return false;
   }
   const claim = admissions.claim(id);
@@ -281,8 +289,7 @@ async function executeCronAdmission(
       : execution,
     closeAdmission: (succeeded) => {
       if (!succeeded) {
-        const current = config.recoveryState?.(id);
-        if (current === "paused" || current === "busy") {
+        if (isCronRecoveryBlocked(config.recoveryState?.(id))) {
           admissions.release(claim);
           return false;
         }
@@ -295,13 +302,11 @@ async function executeCronAdmission(
 
 function dueCronOccurrence(job: CronJob, now: Date): number | undefined {
   if (job.runAt !== undefined) {
-    return job.runAt <= now.getTime()
-      ? Math.floor(job.runAt / 60_000)
-      : undefined;
+    return job.runAt <= now.getTime() ? cronMinuteBucket(job.runAt) : undefined;
   }
   const schedule = parseCronExpression(job.expression);
   return schedule.ok && matchesNow(schedule.value, now)
-    ? Math.floor(now.getTime() / 60_000)
+    ? cronMinuteBucket(now.getTime())
     : undefined;
 }
 
@@ -382,8 +387,7 @@ export function tickCronJobs(
         if (
           !canRecoverScheduledSource(config, { kind: "cron", sourceId: jobId })
         ) return false;
-        const status = config.recoveryState?.(id);
-        return status !== "paused" && status !== "busy";
+        return !isCronRecoveryBlocked(config.recoveryState?.(id));
       })
     ) due.set(pending.id, pending);
   } catch {

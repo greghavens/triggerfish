@@ -1,5 +1,10 @@
+/**
+ * Reauthorize an approved local checklist read as its original machine role.
+ *
+ * @module
+ */
+
 import { computeContentHash } from "../../../core/session/lineage_serde.ts";
-/** Reauthorize an approved local checklist read as its original machine role. */
 import { createSavedSourceAuthorization } from "../../../agent/dispatch/saved_source_authorization.ts";
 import type { OrchestratorConfig } from "../../../agent/orchestrator/orchestrator_config.ts";
 import type { ConversationRecord } from "../../../core/conversation/mod.ts";

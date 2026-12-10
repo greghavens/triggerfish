@@ -1,4 +1,3 @@
-import type { ModelProfileAllowlists } from "../core/model_profile_selection.ts";
 /**
  * ChatSessionConfig and channel registration config types.
  *
@@ -9,6 +8,7 @@ import type { ModelProfileAllowlists } from "../core/model_profile_selection.ts"
  * @module
  */
 
+import type { ModelProfileAllowlists } from "../core/model_profile_selection.ts";
 import type { SentinelOutputLanguage } from "../core/config_types.ts";
 import type { ManagedGoalTraceAccess } from "../core/goal_completion.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";

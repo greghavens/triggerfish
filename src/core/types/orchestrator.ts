@@ -1,5 +1,3 @@
-import type { LlmProviderRegistry } from "./llm.ts";
-import type { ExecutionTraceApprovedPayload } from "../execution_traces.ts";
 /**
  * Orchestrator interface and related message-processing types.
  *
@@ -9,6 +7,8 @@ import type { ExecutionTraceApprovedPayload } from "../execution_traces.ts";
  * @module
  */
 
+import type { LlmProviderRegistry } from "./llm.ts";
+import type { ExecutionTraceApprovedPayload } from "../execution_traces.ts";
 import type { ClassificationLevel, Result } from "./classification.ts";
 import type { SessionId, SessionState } from "./session.ts";
 import type { MessageContent } from "../image/content.ts";

@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_tool_configuration */
+
 /** Reviewed Sentinel built-in settings. Runtime role bindings remain authoritative. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

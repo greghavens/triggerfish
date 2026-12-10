@@ -1,3 +1,9 @@
+/**
+ * Locates the Python runtime used by the reply reviewer.
+ *
+ * @module
+ */
+
 import { installBundledRuntime } from "../core/runtime/install.ts";
 import { reviewerDistribution } from "./reviewer_distribution.ts";
 

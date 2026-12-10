@@ -1,4 +1,10 @@
 /// <reference lib="dom" />
+/**
+ * Validates document requests and supervises the disposable parser worker.
+ *
+ * @module
+ */
+
 import { basename, fromFileUrl } from "@std/path";
 import {
   type DocumentRequest,

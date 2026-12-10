@@ -1,4 +1,8 @@
-/** Ingest bounded HTTP and DNS observations from trusted collectors. */
+/**
+ * Ingest bounded HTTP and DNS observations from trusted collectors.
+ * @module
+ */
+
 import { dirname } from "@std/path";
 import { readSentinelChatSnapshot } from "../../sentinel/chat_mode.ts";
 import { importSentinelSuricataDns } from "../../sentinel/feed_adapters.ts";

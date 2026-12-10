@@ -1,4 +1,8 @@
-/** In-process notification after a durable assessment interruption commits. */
+/**
+ * In-process notification after a durable assessment interruption commits.
+ * @module
+ */
+
 import { resolve } from "@std/path";
 
 export interface SentinelAssessmentInterruption {

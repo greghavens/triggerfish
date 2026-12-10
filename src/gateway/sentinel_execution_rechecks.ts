@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_execution_rechecks */
+
 import { dirname, join } from "@std/path";
 import { isDeepStrictEqual } from "node:util";
 import { openSentinelAdaptiveStore } from "../sentinel/adaptive_store.ts";

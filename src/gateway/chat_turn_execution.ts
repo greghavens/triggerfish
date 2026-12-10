@@ -1,11 +1,3 @@
-import type { ProcessMessageOptions } from "../core/types/orchestrator.ts";
-import { withExactToolApprovalRun } from "../core/tool_approval_service.ts";
-import { assignmentRecoveryKey } from "../core/durable_assignment.ts";
-import {
-  type ExecutionTraceScope,
-  openExecutionTraces,
-} from "../core/execution_traces.ts";
-import type { ToolDispatchOutcome } from "../core/types/orchestrator.ts";
 /**
  * Turn execution and taint management for chat sessions.
  *
@@ -16,6 +8,14 @@ import type { ToolDispatchOutcome } from "../core/types/orchestrator.ts";
  * @module
  */
 
+import type { ProcessMessageOptions } from "../core/types/orchestrator.ts";
+import { withExactToolApprovalRun } from "../core/tool_approval_service.ts";
+import { assignmentRecoveryKey } from "../core/durable_assignment.ts";
+import {
+  type ExecutionTraceScope,
+  openExecutionTraces,
+} from "../core/execution_traces.ts";
+import type { ToolDispatchOutcome } from "../core/types/orchestrator.ts";
 import type {
   Orchestrator,
   OrchestratorConfig,

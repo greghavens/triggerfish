@@ -1,5 +1,10 @@
+/**
+ * Build recovery dispatch and admission scopes for trusted scheduler sources.
+ *
+ * @module
+ */
+
 import { schedulerAdmissionArchive } from "../../../scheduler/admission_archive.ts";
-/** Build recovery dispatch and admission scopes for trusted scheduler sources. */
 import { join } from "@std/path";
 import {
   type ScheduledObservationSource,

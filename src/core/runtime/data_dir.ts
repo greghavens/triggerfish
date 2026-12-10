@@ -1,3 +1,5 @@
+/** @module core/runtime/data_dir */
+
 import { join } from "@std/path";
 import { isDockerEnvironment } from "../env.ts";
 import { createLogger } from "../logger/mod.ts";

@@ -1,4 +1,8 @@
-/** Persistent terminal tools attached to an eligible owner chat session. */
+/**
+ * Persistent terminal tools attached to an eligible owner chat session.
+ * @module
+ */
+
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 import { TERMINAL_TOOL_NAMES } from "../../../core/terminal_tool.ts";
 

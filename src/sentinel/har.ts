@@ -1,4 +1,7 @@
-/** Read capture metadata from an operator-supplied HTTP Archive. */
+/**
+ * Read capture metadata from an operator-supplied HTTP Archive.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";

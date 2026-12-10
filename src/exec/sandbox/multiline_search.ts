@@ -1,4 +1,8 @@
-/** Match across physical lines in one authorized file. */
+/**
+ * Match across physical lines in one authorized file.
+ * @module
+ */
+
 import { contentSearchArgs } from "./search_options.ts";
 import { RE2JS } from "re2js";
 

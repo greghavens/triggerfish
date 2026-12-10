@@ -1,3 +1,5 @@
+/** @module core/agent_recovery_store */
+
 import { isModelRouteIdentity } from "./model_route_identity.ts";
 /** Durable, fail-closed state for trusted agent continuation adapters. */
 /// <reference path="./sqlite_types.d.ts" />

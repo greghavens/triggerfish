@@ -1,4 +1,8 @@
-/** Reviewed owner admission for shared agent event subscriptions. */
+/**
+ * Reviewed owner admission for shared agent event subscriptions.
+ * @module
+ */
+
 import { readAgentProfile } from "../core/agent_profiles.ts";
 import { canFlowTo } from "../core/types/classification.ts";
 import {

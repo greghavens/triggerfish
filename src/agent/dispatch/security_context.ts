@@ -1,4 +1,3 @@
-import { parseCustomToolMutation } from "../../core/custom_tool_intent.ts";
 /**
  * Security context assembly and policy error rendering.
  *
@@ -9,6 +8,7 @@ import { parseCustomToolMutation } from "../../core/custom_tool_intent.ts";
  * @module
  */
 
+import { parseCustomToolMutation } from "../../core/custom_tool_intent.ts";
 import { parseMcpLifecycleIntent } from "../../core/mcp_lifecycle_intent.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import {

@@ -1,3 +1,5 @@
+/** @module tools/browser/tools/page_routes */
+
 import type { HTTPRequest, Page } from "puppeteer-core";
 import { RE2JS } from "re2js";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";

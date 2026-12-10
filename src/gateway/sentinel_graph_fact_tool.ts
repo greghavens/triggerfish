@@ -1,4 +1,8 @@
-/** Broker exact relationship facts from post-authorized assigned-target reads. */
+/**
+ * Broker exact relationship facts from post-authorized assigned-target reads.
+ * @module
+ */
+
 import {
   controlEvidenceKey,
   notifyCommittedEvidence,

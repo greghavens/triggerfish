@@ -1,6 +1,3 @@
-import type { PendingApprovalAdvice } from "../approval_advice.ts";
-import type { ToolApprovalService } from "../../tool_approval_service.ts";
-
 /**
  * Type definitions for enforcement hooks.
  *
@@ -13,6 +10,9 @@ import type { ToolApprovalService } from "../../tool_approval_service.ts";
  *
  * @module
  */
+
+import type { PendingApprovalAdvice } from "../approval_advice.ts";
+import type { ToolApprovalService } from "../../tool_approval_service.ts";
 
 import type { SessionId, SessionState, UserId } from "../../types/session.ts";
 import type { HookType, PolicyAction } from "../rules.ts";

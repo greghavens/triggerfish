@@ -1,3 +1,9 @@
+/**
+ * Canonical arguments retained for request-bound Sentinel goal proposals.
+ *
+ * @module
+ */
+
 import {
   isSentinelLiveRepositoryRead,
   SENTINEL_SAVED_REPOSITORY_VISIBILITY,
@@ -24,7 +30,6 @@ import { createHash } from "node:crypto";
 import { isSentinelCaseId } from "./cases.ts";
 import { isSentinelGraphFactCursor } from "./worker_graph_facts.ts";
 import { redactCredentialText } from "../core/logger/redactor.ts";
-/** Canonical arguments retained for request-bound Sentinel goal proposals. */
 import { normalizeSentinelFormalGoals } from "./formal_goals.ts";
 
 export const SENTINEL_GOAL_PROPOSE = "sentinel_propose_goal";

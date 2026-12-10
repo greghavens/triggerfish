@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_linked_worker_reviews */
+
 import { createHash } from "node:crypto";
 import { dirname, join } from "@std/path";
 import { redactCredentialText } from "../core/logger/redactor.ts";

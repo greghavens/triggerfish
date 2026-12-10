@@ -1,4 +1,8 @@
-/** Refresh opt-in cross-case topology overlays from published inventories. */
+/**
+ * Refresh opt-in cross-case topology overlays from published inventories.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import {
   listSentinelCaseIds,

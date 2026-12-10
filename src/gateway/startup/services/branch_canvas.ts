@@ -1,3 +1,9 @@
+/**
+ * Copies canvas state for a conversation branch.
+ *
+ * @module
+ */
+
 import type { ConversationRecord } from "../../../core/conversation/mod.ts";
 import {
   type CanvasWorkspace,

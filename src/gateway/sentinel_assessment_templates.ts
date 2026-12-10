@@ -1,3 +1,9 @@
+/**
+ * Operator-reviewed reusable metadata for exact Sentinel linked starts.
+ *
+ * @module
+ */
+
 import { parseSentinelTemplateToolRules } from "../sentinel/assessment_store.ts";
 import {
   parseOperatorRunAdmissionCategory,
@@ -9,8 +15,6 @@ import {
   withOperatorRunLinks,
 } from "../core/operator_runs.ts";
 import { isDeepStrictEqual } from "node:util";
-/** Operator-reviewed reusable metadata for exact Sentinel linked starts. */
-
 import { join } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
 import { redactCredentialText } from "../core/logger/redactor.ts";

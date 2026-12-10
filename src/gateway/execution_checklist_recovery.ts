@@ -1,4 +1,7 @@
-/** Bind recoverable turns to their classified, exact execution checklists. */
+/**
+ * Bind recoverable turns to their classified, exact execution checklists.
+ * @module
+ */
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { type AgentRecoveryPolicy } from "../core/agent_recovery.ts";

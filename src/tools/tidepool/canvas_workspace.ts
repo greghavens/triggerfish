@@ -1,3 +1,9 @@
+/**
+ * Loads saved canvas outputs and records changes to the workspace.
+ *
+ * @module
+ */
+
 import type { CanvasMessage, CanvasOutput } from "./canvas_protocol.ts";
 import {
   canFlowTo,

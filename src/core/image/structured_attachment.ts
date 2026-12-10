@@ -1,5 +1,11 @@
-import { parse } from "jsr:@std/csv@1/parse";
-import pngjs from "npm:pngjs@5.0.0";
+/**
+ * Reads selected archive members and structured data from chat attachments.
+ *
+ * @module
+ */
+
+import { parse } from "@std/csv/parse";
+import pngjs from "pngjs";
 import jpeg from "jpeg-js";
 import { isGeneratedImage } from "./generated_image.ts";
 import { inflateSync } from "node:zlib";

@@ -1,3 +1,5 @@
+/** @module gateway/startup/services/tidepool_management */
+
 import { AsyncLocalStorage } from "node:async_hooks";
 import { captureOwnerSocket } from "../../../core/owner_socket.ts";
 import { isCustomToolName } from "../../../core/custom_tool_intent.ts";

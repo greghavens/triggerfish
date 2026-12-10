@@ -1,4 +1,8 @@
-/** Apply Sentinel policy to the URL host and the SSRF-approved connection IP. */
+/**
+ * Apply Sentinel policy to the URL host and the SSRF-approved connection IP.
+ * @module
+ */
+
 import type { SsrfChecker } from "../core/security/safe_fetch.ts";
 import { resolveAndCheck } from "../core/security/ssrf.ts";
 import { checkSentinelContainment } from "./containment.ts";

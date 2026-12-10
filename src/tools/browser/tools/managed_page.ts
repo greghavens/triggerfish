@@ -1,3 +1,5 @@
+/** @module tools/browser/tools/managed_page */
+
 import type { CDPSession, Page } from "puppeteer-core";
 import {
   isBrowserStorageCommand,

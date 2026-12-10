@@ -1,3 +1,5 @@
+/** @module core/managed_notification_channels */
+
 import { isDeepStrictEqual } from "node:util";
 import type { StorageProvider } from "./storage/provider.ts";
 import type { ClassificationLevel } from "./types/classification.ts";

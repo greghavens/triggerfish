@@ -1,3 +1,9 @@
+/**
+ * Persists named model profiles and changes to live provider routes.
+ *
+ * @module
+ */
+
 /** Durable reviewed overrides of the operator's approved route file. */
 /// <reference path="../../core/sqlite_types.d.ts" />
 import { join } from "@std/path";

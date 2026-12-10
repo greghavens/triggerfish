@@ -1,4 +1,8 @@
-/** Bind an opt-in workspace's named adaptive work to its current coordinator. */
+/**
+ * Bind an opt-in workspace's named adaptive work to its current coordinator.
+ * @module
+ */
+
 import { resolve } from "@std/path";
 import { readSentinelAssessmentAdmission } from "../sentinel/assessment_store.ts";
 import { locateSentinelCase } from "../sentinel/cases.ts";

@@ -10,7 +10,7 @@ import type {
   EngineResult,
   ExecuteWorkflowOptions,
   TaskResult,
-} from "./engine.ts";
+} from "./engine_types.ts";
 import type { SubWorkflowExecutor } from "./task_runners.ts";
 import { parseToolResult } from "./task_runners.ts";
 import { createLogger } from "../core/logger/logger.ts";

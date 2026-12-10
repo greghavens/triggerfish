@@ -1,6 +1,9 @@
+/** @module core/run_archive_actions */
+
 /** Private admission and outcome records for authorized run archive operations. */
 /// <reference path="./sqlite_types.d.ts" />
 
+import { withImmediateTransaction } from "./storage/sqlite_transaction.ts";
 import { dirname, join, resolve } from "@std/path";
 import { DatabaseSync } from "node:sqlite";
 import type { RunArchiveIdentity } from "./run_archive.ts";
@@ -80,18 +83,6 @@ function normalize(
     action: raw.action,
     identity,
   };
-}
-
-function transaction<T>(db: DatabaseSync, operation: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = operation();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
 }
 
 export interface RunArchiveRestoreKey {
@@ -263,7 +254,7 @@ export function openRunArchiveActions(path: string, now = Date.now) {
   const db = privateDatabase(path);
   try {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA trusted_schema = OFF");
-    transaction(db, () => {
+    withImmediateTransaction(db, () => {
       const id = db.prepare("PRAGMA application_id").get()?.application_id;
       const version = db.prepare("PRAGMA user_version").get()?.user_version;
       if (id === applicationId && version === 5) return;
@@ -371,7 +362,7 @@ export function openRunArchiveActions(path: string, now = Date.now) {
       ) {
         return;
       }
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const source = archived.get(archive.archiveId);
         if (
           !source || JSON.stringify(project(source)) !== JSON.stringify(archive)
@@ -485,7 +476,7 @@ export function openRunArchiveActions(path: string, now = Date.now) {
       const input = normalize(raw);
       if (!input) return undefined;
       const binding = JSON.stringify(input);
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         if (
           db.prepare("SELECT 1 FROM run_archive_purges WHERE requestId = ?")
             .get(input.requestId)

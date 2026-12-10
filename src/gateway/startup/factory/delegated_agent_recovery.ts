@@ -1,4 +1,8 @@
-/** Derive recovery identities from trusted delegated dispatch anchors. */
+/**
+ * Derive recovery identities from trusted delegated dispatch anchors.
+ * @module
+ */
+
 import { computeContentHash } from "../../../core/session/lineage_serde.ts";
 import type { Orchestrator } from "../../../core/types/orchestrator.ts";
 import type { SessionId, SessionState } from "../../../core/types/session.ts";

@@ -1,3 +1,9 @@
+/**
+ * Handles ChatGPT account sign-in, access tokens, and connection status.
+ *
+ * @module
+ */
+
 import {
   createKeychain,
   type SecretStore,

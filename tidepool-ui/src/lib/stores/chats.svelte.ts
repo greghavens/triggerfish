@@ -5,9 +5,9 @@ import type { ChatEvent, ChatMessage, ClassificationLevel, ToolCall } from "../t
 import { isConnected, offTopic, onTopic, send } from "./websocket.svelte.js";
 import { replaceOwnerTranscript, showChatAction } from "./chat.svelte.js";
 
-export const OWNER_CHAT = "owner";
-const storageKey = "triggerfish.tidepool.chatTabs";
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+import { OWNER_CHAT, isNamedChatId, persistTabs, savedTabs, selectedTab } from "./chat_tabs.js";
+
+export { OWNER_CHAT };
 
 export interface ChatSummary {
   id: string;
@@ -49,18 +49,6 @@ interface Thread {
   taint: ClassificationLevel;
   jailed: boolean;
   jailEntries: JailEntry[];
-}
-
-function savedTabs(): { tabs: string[]; selected?: string } {
-  try {
-    const value = JSON.parse(localStorage.getItem(storageKey) ?? "null");
-    if (Array.isArray(value?.tabs)) {
-      const tabs = [...new Set<string>(value.tabs.filter((id: unknown) =>
-        typeof id === "string" && (id === OWNER_CHAT || uuid.test(id))))];
-      return { tabs, selected: tabs.includes(value.selected) ? value.selected : tabs[0] };
-    }
-  } catch { /* Storage can be unavailable in a browser profile. */ }
-  return { tabs: [OWNER_CHAT], selected: OWNER_CHAT };
 }
 
 let restoreTabs: ReturnType<typeof savedTabs> | undefined = savedTabs();
@@ -109,9 +97,7 @@ export function chatName(id: string) {
 
 function saveTabs() {
   const saved = tabs.filter(id => !getThread(id)?.jailed);
-  try {
-    localStorage.setItem(storageKey, JSON.stringify({ tabs: saved, selected: selected && saved.includes(selected) ? selected : saved[0] }));
-  } catch { /* In-memory tabs still work. */ }
+  persistTabs(saved, selected);
 }
 
 function request(action: string, chatId?: string, fields: Record<string, unknown> = {}) {
@@ -396,7 +382,7 @@ onTopic("chats", (message) => {
     const available = new Set(getChatHistory().map(({ id }) => id));
     tabs = (restoreTabs?.tabs ?? tabs).filter((id) => id === OWNER_CHAT || available.has(id));
     const previous = restoreTabs?.selected ?? selected;
-    selected = previous && tabs.includes(previous) ? previous : tabs[0];
+    selected = selectedTab(tabs, previous);
     restoreTabs = undefined;
     for (const id of tabs) if (id !== OWNER_CHAT && !getThread(id)?.loaded) request("open", id);
     saveTabs();
@@ -432,7 +418,7 @@ onTopic("chats", (message) => {
   const id = message.chatId;
   if (message.type === "history_edited") {
     if (id === OWNER_CHAT && Array.isArray(message.messages)) replaceOwnerTranscript(message.messages);
-    else if (typeof id === "string" && uuid.test(id)) {
+    else if (typeof id === "string" && isNamedChatId(id)) {
       const chat = thread(id);
       const through = message.throughSequence;
       if (typeof through === "number") {
@@ -446,7 +432,7 @@ onTopic("chats", (message) => {
     }
     return;
   }
-  if (typeof id !== "string" || !uuid.test(id)) {
+  if (typeof id !== "string" || !isNamedChatId(id)) {
     if (message.type === "error") {
       creating = false;
       problem = String(message.message);

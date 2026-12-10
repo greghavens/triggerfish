@@ -1,4 +1,8 @@
-/** Reopen a pinned scheduled observation with the original grant policy. */
+/**
+ * Reopen a pinned scheduled observation with the original grant policy.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import {
   selectSentinelScheduledObservationRead,

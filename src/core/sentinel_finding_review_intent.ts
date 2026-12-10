@@ -1,3 +1,5 @@
+/** @module core/sentinel_finding_review_intent */
+
 import { redactCredentialText } from "./logger/redactor.ts";
 
 export const sentinelPlannerFindingToolName = "sentinel_request_finding_review";

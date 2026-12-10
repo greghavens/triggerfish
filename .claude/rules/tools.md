@@ -112,9 +112,11 @@ Speech-to-text and text-to-speech provider abstractions.
 
 ## Explore (`src/tools/explore/`)
 
-Structured codebase understanding via parallel sub-agents.
+Single-agent codebase exploration.
 
-- `tools.ts` — Spawns focused sub-agents to investigate facets (tree, patterns, dependencies), assembles unified ExploreResult.
+- `executor.ts` — Spawns one subagent with a depth-aware prompt and a pre-computed iteration budget.
+- `prompts.ts` — Depth-aware exploration prompt builder.
+- `budget.ts` — Deterministic iteration budget from directory entry count and depth.
 - `tools_defs.ts` — Tool definitions, types, system prompt.
 - `mod.ts` — Barrel exports.
 

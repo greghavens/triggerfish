@@ -1,3 +1,5 @@
+/** @module sentinel/local_tool_usage */
+
 /** Metadata-only counts for exact local Sentinel tool receipts. */
 /// <reference path="../core/sqlite_types.d.ts" />
 import { dirname, join } from "@std/path";

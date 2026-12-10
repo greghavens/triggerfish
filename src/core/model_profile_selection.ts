@@ -1,4 +1,8 @@
-/** Exact model routing for runs with an approved provider binding. */
+/**
+ * Exact model routing for runs with an approved provider binding.
+ * @module
+ */
+
 import type { ClassificationLevel } from "./types/classification.ts";
 import type { LlmProviderRegistry } from "./types/llm.ts";
 
@@ -29,7 +33,16 @@ export function isSelectedModelProfile(
     isModelProfileName(record.provider) &&
     (record.model === undefined ||
       (typeof record.model === "string" && record.model.length > 0 &&
-        record.model.length <= 256 && !/[\x00-\x1f\x7f]/.test(record.model)));
+        record.model.length <= 256 && !hasAsciiControl(record.model)));
+}
+
+/** True when any UTF-16 code unit is an ASCII C0 control (U+0000–U+001F) or DEL (U+007F). */
+function hasAsciiControl(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
 }
 
 export function listSelectableModelProfiles(

@@ -1,3 +1,9 @@
+/**
+ * Reads and writes the files associated with a conversation branch.
+ *
+ * @module
+ */
+
 import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "@std/path";

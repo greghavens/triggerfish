@@ -1,5 +1,3 @@
-import { retireCopilotAccounts } from "./retired_copilot.ts";
-import {configureChatIntake} from "../../core/security/chat_intake.ts";
 /**
  * Configuration bootstrap phase for gateway startup.
  *
@@ -9,6 +7,8 @@ import {configureChatIntake} from "../../core/security/chat_intake.ts";
  * @module
  */
 
+import { retireCopilotAccounts } from "./retired_copilot.ts";
+import {configureChatIntake} from "../../core/security/chat_intake.ts";
 import { namedConversations } from "../../core/named_records.ts";
 import { isDeepStrictEqual } from "node:util";
 import { createProviderRegistry } from "../../agent/llm.ts";

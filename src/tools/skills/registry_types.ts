@@ -143,25 +143,7 @@ export function enforceSkillVersion(version: string): Result<string, string> {
   return { ok: true, value: version };
 }
 
-// ─── Semver comparison ───────────────────────────────────────────────────────
-
-/**
- * Compare two semver version strings.
- *
- * @returns 1 if a > b, -1 if a < b, 0 if equal
- */
-export function compareSemver(a: string, b: string): -1 | 0 | 1 {
-  const stripPre = (v: string) => v.replace(/-.*$/, "");
-  const partsA = stripPre(a).split(".").map(Number);
-  const partsB = stripPre(b).split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    const va = partsA[i] ?? 0;
-    const vb = partsB[i] ?? 0;
-    if (va > vb) return 1;
-    if (va < vb) return -1;
-  }
-  return 0;
-}
+export { compareSemver } from "../../core/semver.ts";
 
 /** @deprecated Use enforceSkillName instead */
 export const validateSkillName = enforceSkillName;

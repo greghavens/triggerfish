@@ -1,3 +1,9 @@
+/**
+ * Prepares visual previews for document attachments.
+ *
+ * @module
+ */
+
 import heif from "libheif-js/wasm-bundle";
 import { Resvg, initWasm } from "@resvg/resvg-wasm";
 import type { DocumentRequest } from "./document_processing.ts";

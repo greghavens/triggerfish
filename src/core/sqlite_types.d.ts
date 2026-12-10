@@ -1,3 +1,5 @@
+/** @module core/sqlite_types.d */
+
 // Runtime module: node:sqlite. The repository's transitive Node 18 type
 // package predates this built-in, so declare the subset Triggerfish uses.
 declare module "node:sqlite" {

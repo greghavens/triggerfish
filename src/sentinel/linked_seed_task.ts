@@ -1,3 +1,5 @@
+/** @module sentinel/linked_seed_task */
+
 /** One operator-approved graph investigation or live objective for a newly linked case. */
 export interface SentinelLinkedSeedTask {
   readonly kind: "trace" | "impact" | "exploit";

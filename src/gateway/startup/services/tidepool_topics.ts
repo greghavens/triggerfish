@@ -1,3 +1,12 @@
+/**
+ * Tidepool topic handler registration and supporting providers.
+ *
+ * Wires screen-specific WebSocket topic handlers (logs, health,
+ * agents, memory, settings) into the Tidepool host.
+ *
+ * @module
+ */
+
 import {
   resolvePluginsRoot,
   scanPluginsDirectory,
@@ -14,15 +23,6 @@ import type { OrchestratorFactory } from "../../../scheduler/service_types.ts";
 import type { CronManager } from "../../../scheduler/cron/parser.ts";
 import type { WorkflowRunRegistry } from "../../../workflow/registry_types.ts";
 import type { A2UIHost } from "../../../tools/tidepool/host/host_types.ts";
-/**
- * Tidepool topic handler registration and supporting providers.
- *
- * Wires screen-specific WebSocket topic handlers (logs, health,
- * agents, memory, settings) into the Tidepool host.
- *
- * @module
- */
-
 import type { SentinelCoordinatorLookup } from "../../sentinel_case_manager.ts";
 import {
   createTidepoolAgentsHandler,

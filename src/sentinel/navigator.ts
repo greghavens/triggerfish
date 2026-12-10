@@ -1,4 +1,8 @@
-/** Export operator-mapped evidence as a MITRE ATT&CK Navigator layer. */
+/**
+ * Export operator-mapped evidence as a MITRE ATT&CK Navigator layer.
+ * @module
+ */
+
 import { parseSentinelTelemetryAlert } from "./case_report.ts";
 import {
   isSentinelTelemetryAction,

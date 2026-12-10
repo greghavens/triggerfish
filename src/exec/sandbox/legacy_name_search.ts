@@ -1,4 +1,8 @@
-/** Enumerate legacy find-name matches for caller-side authorization. */
+/**
+ * Enumerate legacy find-name matches for caller-side authorization.
+ * @module
+ */
+
 import { isWithinWorkspace, toRelativePath } from "./worker_paths.ts";
 
 const MAX_NAMES = 2000;

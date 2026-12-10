@@ -6,7 +6,10 @@
 
 import type { Result } from "../../core/types/classification.ts";
 import { createLogger } from "../../core/logger/logger.ts";
-import { safeFetchWithRedirects } from "../../core/security/mod.ts";
+import {
+  extractHostnameForLog,
+  safeFetchWithRedirects,
+} from "../../core/security/mod.ts";
 import type { SsrfChecker } from "../../core/security/mod.ts";
 
 const log = createLogger("mcp");
@@ -139,15 +142,6 @@ export class StdioTransport implements Transport {
 
 /** Delay before re-establishing a dropped SSE stream (EventSource parity). */
 const SSE_RECONNECT_DELAY_MS = 3_000;
-
-/** Extract a hostname for logging without exposing the full URL. */
-function sseHostnameForLog(urlStr: string): string {
-  try {
-    return new URL(urlStr).hostname;
-  } catch {
-    return "<unparseable>";
-  }
-}
 
 /** Validate an SSE response and return its body stream, or throw. */
 function extractEventStreamBody(
@@ -315,7 +309,7 @@ export class SSETransport implements Transport {
     if (!result.ok) {
       log.warn("MCP SSE stream blocked by per-hop SSRF check", {
         operation: "openValidatedEventStream",
-        hostname: sseHostnameForLog(this.#url),
+        hostname: extractHostnameForLog(this.#url),
         reason: result.error,
       });
       throw new Error(`SSE connection blocked: ${result.error}`);
@@ -338,7 +332,7 @@ export class SSETransport implements Transport {
       }
     } catch (err) {
       log.debug("MCP SSE stream read terminated", {
-        hostname: sseHostnameForLog(this.#url),
+        hostname: extractHostnameForLog(this.#url),
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -349,7 +343,7 @@ export class SSETransport implements Transport {
   #scheduleReconnect(): void {
     log.warn("MCP SSE stream ended unexpectedly; scheduling reconnect", {
       operation: "scheduleReconnect",
-      hostname: sseHostnameForLog(this.#url),
+      hostname: extractHostnameForLog(this.#url),
       delayMs: SSE_RECONNECT_DELAY_MS,
     });
     this.#reconnectTimer = setTimeout(() => {
@@ -358,7 +352,7 @@ export class SSETransport implements Transport {
       this.connect().catch((err) => {
         log.warn("MCP SSE reconnect attempt failed", {
           operation: "scheduleReconnect",
-          hostname: sseHostnameForLog(this.#url),
+          hostname: extractHostnameForLog(this.#url),
           err,
         });
         if (!this.#closed) this.#scheduleReconnect();
@@ -396,7 +390,7 @@ export class SSETransport implements Transport {
     if (!result.ok) {
       log.warn("MCP SSE send blocked by per-hop SSRF check", {
         operation: "send",
-        hostname: sseHostnameForLog(this.#url),
+        hostname: extractHostnameForLog(this.#url),
         reason: result.error,
       });
       throw new Error(`SSE send blocked: ${result.error}`);

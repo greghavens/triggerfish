@@ -1,4 +1,7 @@
-/** Decode trusted collector output into Sentinel's normalized telemetry records. */
+/**
+ * Decode trusted collector output into Sentinel's normalized telemetry records.
+ * @module
+ */
 
 import { isIP } from "node:net";
 import { createHash } from "node:crypto";

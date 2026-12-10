@@ -1,3 +1,9 @@
+/**
+ * Resolves the configured System One model.
+ *
+ * @module
+ */
+
 import {
   buildJevRequest,
   DEFAULT_MODEL,

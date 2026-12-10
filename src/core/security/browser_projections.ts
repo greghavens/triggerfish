@@ -1,3 +1,5 @@
+/** @module core/security/browser_projections */
+
 /** Exact model-visible expressions mapped to native, read-only page projections. */
 export const browserProjections = {
   "document.title": "title",

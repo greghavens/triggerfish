@@ -1,3 +1,5 @@
+/** @module core/types/classification_settings */
+
 import type { ClassificationLevel } from "./classification.ts";
 
 /** The gateway publishes selectors, never writable configuration paths. */

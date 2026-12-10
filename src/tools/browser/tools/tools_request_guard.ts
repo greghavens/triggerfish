@@ -23,6 +23,7 @@ import {
 import { frameClient } from "./page_interactions.ts";
 import type { Result } from "../../../core/types/classification.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
+import { extractHostnameForLog } from "../../../core/security/mod.ts";
 import { isPrivateIp } from "../../web/domains.ts";
 import type { DomainPolicy } from "../domains.ts";
 import type { DnsChecker } from "./tools_types.ts";
@@ -236,15 +237,6 @@ function isIpLiteralHostname(hostname: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.startsWith("[");
 }
 
-/** Extract a hostname for logging without exposing the full URL. */
-function extractRequestHostname(rawUrl: string): string {
-  try {
-    return new URL(rawUrl).hostname;
-  } catch {
-    return "<unparseable>";
-  }
-}
-
 /** Run SSRF and domain policy checks for an http(s) request host. */
 async function enforceRequestHostPolicy(
   parsed: URL,
@@ -359,7 +351,7 @@ async function dispatchInterceptedRequest(
   }
   log.warn("Browser request blocked at interception", {
     operation: "enforceBrowserRequestPolicy",
-    hostname: extractRequestHostname(request.url()),
+    hostname: extractHostnameForLog(request.url()),
     reason: verdict.error,
   });
   await abortInterceptedRequest(request);

@@ -1,3 +1,9 @@
+/**
+ * Validates raster textures embedded in binary glTF attachments.
+ *
+ * @module
+ */
+
 import { isGeneratedImage } from "./generated_image.ts";
 
 /** Accept only bounded raster data embedded directly in a GLB image URI. */

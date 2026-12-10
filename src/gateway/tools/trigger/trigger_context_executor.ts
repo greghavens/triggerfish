@@ -22,6 +22,7 @@ import type {
   TriggerStore,
 } from "../../../scheduler/triggers/store.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
+import { formatTriggerOutput } from "./trigger_output_format.ts";
 
 const log = createLogger("security");
 
@@ -109,21 +110,6 @@ function applyTaintEscalation(
     });
     ctx.escalateTaint?.(result.classification);
   }
-}
-
-/** Format the trigger result for injection into conversation context. */
-function formatTriggerOutput(result: TriggerResult): string {
-  const firedAt = result.firedAt
-    ? new Date(result.firedAt).toLocaleString()
-    : "unknown time";
-
-  return (
-    `[Trigger output loaded into context]\n` +
-    `Source: ${result.source}\n` +
-    `Classification: ${result.classification}\n` +
-    `Fired at: ${firedAt}\n\n` +
-    result.message
-  );
 }
 
 /**

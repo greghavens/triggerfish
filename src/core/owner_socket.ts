@@ -1,4 +1,8 @@
-/** The authenticated chat endpoint and session that received a socket message. */
+/**
+ * The authenticated chat endpoint and session that received a socket message.
+ * @module
+ */
+
 import { AsyncLocalStorage } from "node:async_hooks";
 
 const route = new AsyncLocalStorage<{

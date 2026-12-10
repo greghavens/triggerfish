@@ -1,3 +1,9 @@
+/**
+ * Assemble the opt-in recovery policy from operator settings.
+ *
+ * @module
+ */
+
 import { withDelegatedDiagnosticRecoveryPolicy } from "../../custom_tool_bindings.ts";
 import { managedObservationGrantDigest } from "./managed_scheduled_observation_grant.ts";
 import {
@@ -51,7 +57,6 @@ import {
   scheduledObservationTool,
 } from "../../scheduled_observation_tool.ts";
 import type { AgentRecoveryPolicy } from "../../../core/agent_recovery.ts";
-/** Assemble the opt-in recovery policy from operator settings. */
 import { join } from "@std/path";
 import type { TriggerFishConfig } from "../../../core/config_types.ts";
 import {

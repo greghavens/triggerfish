@@ -1,4 +1,7 @@
-/** Read one operator-staged MCP proposal from the protected config directory. */
+/**
+ * Read one operator-staged MCP proposal from the protected config directory.
+ * @module
+ */
 
 import { dirname, join } from "@std/path";
 import { parse as parseYaml } from "@std/yaml";
@@ -8,6 +11,7 @@ import {
   parseClassification,
 } from "../../../core/types/classification.ts";
 import { isRealPathWithinJail } from "../../../core/security/path_jail.ts";
+import { isSafeIntegerInRange } from "../../../core/safe_integer.ts";
 import {
   parseInventoryWriteRequests,
   parseOptionalInventoryReads,
@@ -58,11 +62,6 @@ function allowedUrl(value: unknown): boolean {
   } catch {
     return false;
   }
-}
-
-function boundedInteger(value: unknown, min: number, max: number): boolean {
-  return typeof value === "number" && Number.isSafeInteger(value) &&
-    value >= min && value <= max;
 }
 
 function parseProposal(
@@ -118,8 +117,9 @@ function parseProposal(
   ) return;
   if (
     raw.tool_call_timeout_ms !== undefined &&
-      !boundedInteger(raw.tool_call_timeout_ms, 1_000, 60_000) ||
-    raw.max_retries !== undefined && !boundedInteger(raw.max_retries, 1, 10)
+      !isSafeIntegerInRange(raw.tool_call_timeout_ms, 1_000, 60_000) ||
+    raw.max_retries !== undefined &&
+      !isSafeIntegerInRange(raw.max_retries, 1, 10)
   ) return;
   return {
     source,

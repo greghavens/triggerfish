@@ -1,4 +1,7 @@
-/** Identify the reviewed authenticated transport for retained inventory. */
+/**
+ * Identify the reviewed authenticated transport for retained inventory.
+ * @module
+ */
 
 import { isDeepStrictEqual } from "node:util";
 

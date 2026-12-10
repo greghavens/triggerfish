@@ -1,4 +1,8 @@
-/** Bind live workflow telemetry to an operator-configured Sentinel assignment. */
+/**
+ * Bind live workflow telemetry to an operator-configured Sentinel assignment.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import type { TriggerFishConfig } from "../core/config_types.ts";
 import type { SsrfChecker } from "../core/security/safe_fetch.ts";

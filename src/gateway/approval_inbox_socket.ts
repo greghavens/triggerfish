@@ -1,3 +1,9 @@
+/**
+ * Owner-only inbox controls shared by authenticated chat transports.
+ *
+ * @module
+ */
+
 import {
   parseSentinelScopeRuleIntent,
   sentinelScopeRuleToolName,
@@ -8,9 +14,9 @@ import {
   sentinelIncidentRecommendationToolName,
 } from "../core/sentinel_incident_review_intent.ts";
 import { parseSentinelFindingReview } from "../core/sentinel_finding_review_intent.ts";
-/** Owner-only inbox controls shared by authenticated chat transports. */
 import type { ApprovalInboxRecord } from "../core/approval_inbox.ts";
 import { parseChatGoalApprovalReview } from "../core/chat_goal_intent.ts";
+import { isSafeIntegerInRange } from "../core/safe_integer.ts";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -60,15 +66,6 @@ export type ApprovalInboxSocketReply =
 
 function opaqueId(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9:_-]{1,128}$/.test(value);
-}
-
-function numberWithin(
-  value: unknown,
-  min: number,
-  max: number,
-): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) &&
-    value >= min && value <= max;
 }
 
 function project(record: ApprovalInboxRecord): ApprovalInboxRecord {
@@ -155,9 +152,9 @@ export function routeApprovalInboxSocketRequest(
     : ["type", "requestId", "approvalId", "approved"];
   if (
     !requestId || Object.keys(msg).some((key) => !fields.includes(key)) ||
-    !numberWithin(limit, 1, 100) ||
+    !isSafeIntegerInRange(limit, 1, 100) ||
     (before !== undefined &&
-      !numberWithin(before, 1, Number.MAX_SAFE_INTEGER)) ||
+      !isSafeIntegerInRange(before, 1, Number.MAX_SAFE_INTEGER)) ||
     (operation === "decide" && (typeof approvalId !== "string" ||
       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(approvalId) ||
       typeof approved !== "boolean"))

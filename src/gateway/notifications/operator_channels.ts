@@ -1,3 +1,5 @@
+/** @module gateway/notifications/operator_channels */
+
 import { isDeepStrictEqual } from "node:util";
 import {
   canRetryManagedNotificationDelivery,

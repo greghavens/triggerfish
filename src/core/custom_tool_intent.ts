@@ -1,3 +1,5 @@
+/** @module core/custom_tool_intent */
+
 /** Exact owner-approved declarative binding updates. */
 export const customToolManageName = "custom_tool_manage";
 export const customToolNamePattern = /^custom_[a-z][a-z0-9_]{0,47}$/;

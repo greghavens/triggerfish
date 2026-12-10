@@ -1,3 +1,12 @@
+/**
+ * Agent turn — entry point and preconditions.
+ *
+ * Validates preconditions, prepares context (system prompt, history,
+ * vision fallback), and delegates to the agent loop.
+ *
+ * @module
+ */
+
 import { requestedSearchLocations } from "../dispatch/workspace_search.ts";
 import {
   generateImageTool,
@@ -14,15 +23,6 @@ import {readAttachmentTool} from "../../core/image/attachment_inspection.ts";
 import { toolIsAvailable } from "../dispatch/session_tools.ts";
 import { imageModelRoute, resolveActiveToolList } from "./loop_types.ts";
 import { createSavedSourceAuthorization } from "../dispatch/saved_source_authorization.ts";
-/**
- * Agent turn — entry point and preconditions.
- *
- * Validates preconditions, prepares context (system prompt, history,
- * vision fallback), and delegates to the agent loop.
- *
- * @module
- */
-
 import type {
   ClassificationLevel,
   Result,

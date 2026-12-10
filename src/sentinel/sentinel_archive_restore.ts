@@ -1,3 +1,5 @@
+/** @module sentinel/sentinel_archive_restore */
+
 import { matchesPortableSentinelProvenanceNode } from "./portable_provenance.ts";
 import { readSentinelIncidentRecommendationEvidence } from "../core/sentinel_incident_review_intent.ts";
 import {

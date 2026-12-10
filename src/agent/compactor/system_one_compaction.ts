@@ -1,3 +1,5 @@
+/** @module agent/compactor/system_one_compaction */
+
 import { formEvidenceRedactor, isFormInput } from "./form_evidence.ts";
 import {
   collectToolCalls,

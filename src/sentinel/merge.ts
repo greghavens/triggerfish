@@ -1,4 +1,8 @@
-/** Merge independently valid Sentinel graph snapshots into a canonical union. */
+/**
+ * Merge independently valid Sentinel graph snapshots into a canonical union.
+ * @module
+ */
+
 import { loadSentinelGraph } from "./graph.ts";
 
 type Snapshot = ReturnType<ReturnType<typeof loadSentinelGraph>["snapshot"]>;

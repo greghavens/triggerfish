@@ -24,7 +24,7 @@ pub fn copy_chat_response(
         "data:image/webp;base64" => "image/webp",
         _ => return Err("Unsupported clipboard image.".into()),
     };
-    if data.len() > (10 * 1024 * 1024_usize).div_ceil(3) * 4 {
+    if data.len() > crate::MAX_ATTACHMENT_BYTES.div_ceil(3) * 4 {
         return Err("Image too large.".into());
     }
     let bytes = STANDARD.decode(data).map_err(|_| "Invalid image.")?;

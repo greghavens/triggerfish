@@ -1,4 +1,7 @@
-/** Bounded Streamable HTTP requests for a reviewed retained-inventory endpoint. */
+/**
+ * Bounded Streamable HTTP requests for a reviewed retained-inventory endpoint.
+ * @module
+ */
 
 import { safeFetchWithRedirects } from "../../core/security/mod.ts";
 import {

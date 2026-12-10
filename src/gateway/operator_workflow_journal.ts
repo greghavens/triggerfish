@@ -1,3 +1,5 @@
+/** @module gateway/operator_workflow_journal */
+
 import { validControlEvidenceId } from "../core/evidence_task_progression.ts";
 /** Private metadata-only journal for admitted ordinary operator workflows. */
 /// <reference path="../core/sqlite_types.d.ts" />

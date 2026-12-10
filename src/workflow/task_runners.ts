@@ -34,7 +34,7 @@ import type {
   EngineResult,
   ExecuteWorkflowOptions,
   TaskResult,
-} from "./engine.ts";
+} from "./engine_types.ts";
 
 /** Callback signature for executing a sub-workflow without circular imports. */
 export type SubWorkflowExecutor = (

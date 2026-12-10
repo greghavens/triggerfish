@@ -1,3 +1,9 @@
+/**
+ * Selects a language model factory for a gateway transport package.
+ *
+ * @module
+ */
+
 import type { LanguageModelV3 } from "@ai-sdk/provider";
 import { openCodePackage } from "./opencode_packages.ts";
 

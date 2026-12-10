@@ -1,4 +1,8 @@
-/** One reviewed local investigation on an already completed assessment. */
+/**
+ * One reviewed local investigation on an already completed assessment.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { executeSentinelTask } from "./adaptive_planner.ts";
 import {

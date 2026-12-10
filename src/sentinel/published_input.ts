@@ -1,4 +1,8 @@
-/** Atomically publish bounded, private operator-managed Sentinel data. */
+/**
+ * Atomically publish bounded, private operator-managed Sentinel data.
+ * @module
+ */
+
 import { dirname } from "@std/path";
 import { MAX_SNAPSHOT_BYTES } from "./chat_mode.ts";
 

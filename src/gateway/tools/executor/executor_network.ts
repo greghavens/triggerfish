@@ -1,4 +1,8 @@
-/** Host and service scanner for the model-facing tool registry. */
+/**
+ * Host and service scanner for the model-facing tool registry.
+ * @module
+ */
+
 import { createLogger } from "../../../core/logger/mod.ts";
 
 const log = createLogger("network-scan");

@@ -7,29 +7,11 @@
  */
 
 import type { CalendarService } from "../types.ts";
-
-/** Validate that a value is a non-empty string. */
-function requireNonEmptyString(
-  value: unknown,
-  field: string,
-  tool: string,
-): string | null {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    return `Error: ${tool} requires a non-empty '${field}' argument.`;
-  }
-  return null;
-}
-
-/** Parse a comma-separated string into a trimmed, non-empty array. */
-function parseCommaSeparated(value: unknown): string[] | undefined {
-  if (typeof value !== "string") return undefined;
-  return value.split(",").map((s) => s.trim()).filter(Boolean);
-}
-
-/** Read an optional string field from input. */
-function optionalString(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
+import {
+  parseCommaSeparated,
+  readOptionalString,
+  requireNonEmptyString,
+} from "../tools_shared.ts";
 
 /** Read an optional number field from input with a default. */
 function optionalNumber(value: unknown, fallback: number): number {
@@ -65,10 +47,10 @@ export async function listGoogleCalendarEvents(
   input: Record<string, unknown>,
 ): Promise<string> {
   const result = await calendar.list({
-    timeMin: optionalString(input.time_min),
-    timeMax: optionalString(input.time_max),
+    timeMin: readOptionalString(input.time_min),
+    timeMax: readOptionalString(input.time_max),
     maxResults: optionalNumber(input.max_results, 10),
-    calendarId: optionalString(input.calendar_id),
+    calendarId: readOptionalString(input.calendar_id),
   });
   if (!result.ok) return `Error: ${result.error.message}`;
 
@@ -109,10 +91,10 @@ export async function createGoogleCalendarEvent(
     summary: input.summary as string,
     start: input.start as string,
     end: input.end as string,
-    description: optionalString(input.description),
-    location: optionalString(input.location),
+    description: readOptionalString(input.description),
+    location: readOptionalString(input.location),
     attendees: parseCommaSeparated(input.attendees),
-    calendarId: optionalString(input.calendar_id),
+    calendarId: readOptionalString(input.calendar_id),
   });
   if (!result.ok) return `Error: ${result.error.message}`;
 
@@ -143,13 +125,13 @@ export async function updateGoogleCalendarEvent(
 
   const result = await calendar.update({
     eventId: input.event_id as string,
-    summary: optionalString(input.summary),
-    start: optionalString(input.start),
-    end: optionalString(input.end),
-    description: optionalString(input.description),
-    location: optionalString(input.location),
+    summary: readOptionalString(input.summary),
+    start: readOptionalString(input.start),
+    end: readOptionalString(input.end),
+    description: readOptionalString(input.description),
+    location: readOptionalString(input.location),
     attendees: parseCommaSeparated(input.attendees),
-    calendarId: optionalString(input.calendar_id),
+    calendarId: readOptionalString(input.calendar_id),
   });
   if (!result.ok) return `Error: ${result.error.message}`;
 

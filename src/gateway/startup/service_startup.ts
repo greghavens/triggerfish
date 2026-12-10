@@ -1,3 +1,13 @@
+/**
+ * Service startup phase — builds chat session and launches network services.
+ *
+ * Creates the main chat session, starts Tidepool and Gateway servers,
+ * wires messaging channels, starts the scheduler, and assembles
+ * shutdown dependencies.
+ *
+ * @module
+ */
+
 import { namedConversations } from "../../core/named_records.ts";
 import { readJailedConversationIds, readNamedConversationContext } from "../named_conversation_turns.ts";
 import { createCodingProjects } from "../coding_projects.ts";
@@ -29,16 +39,6 @@ import type { ModelsConfig } from "../../agent/providers/config.ts";
 import { readSentinelAdmissionSettings } from "../sentinel_admission_settings.ts";
 import { createWorkflowObservationVerifier } from "../scheduled_observation_tool.ts";
 import { listEffectiveModelProfiles } from "../../agent/llm.ts";
-/**
- * Service startup phase — builds chat session and launches network services.
- *
- * Creates the main chat session, starts Tidepool and Gateway servers,
- * wires messaging channels, starts the scheduler, and assembles
- * shutdown dependencies.
- *
- * @module
- */
-
 import type { SentinelCoordinatorLookup } from "../sentinel_case_manager.ts";
 import { dirname, join } from "@std/path";
 import { openSentinelAdaptiveStore } from "../../sentinel/adaptive_store.ts";

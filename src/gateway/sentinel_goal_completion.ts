@@ -1,3 +1,9 @@
+/**
+ * Bind shared goal completion to exact Sentinel case evidence and lifecycle.
+ *
+ * @module
+ */
+
 import { canFlowTo } from "../core/types/classification.ts";
 import { sentinelOperatingConstraintsAllow } from "../sentinel/operating_constraints.ts";
 import { readSentinelChatSnapshot } from "../sentinel/chat_mode.ts";
@@ -9,7 +15,6 @@ import {
   sentinelGraphFactScopeFilter,
 } from "../sentinel/worker_graph_facts.ts";
 import { digestSentinelSnapshot } from "../sentinel/shared_inventory.ts";
-/** Bind shared goal completion to exact Sentinel case evidence and lifecycle. */
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "@std/path";
 import { GoalCompletionStore } from "../core/goal_completion.ts";

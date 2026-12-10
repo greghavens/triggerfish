@@ -1,3 +1,5 @@
+/** @module core/execution_checklists */
+
 /** Exact, classified task lists stored with their execution traces. */
 
 /// <reference path="./sqlite_types.d.ts" />

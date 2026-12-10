@@ -1,4 +1,8 @@
-/** Read published assets across cases without importing other cases' evidence. */
+/**
+ * Read published assets across cases without importing other cases' evidence.
+ * @module
+ */
+
 import { MAX_EDGES, MAX_NODES } from "./assessment.ts";
 import { dirname, join, resolve } from "@std/path";
 import { createHash } from "node:crypto";

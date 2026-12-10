@@ -1,4 +1,10 @@
-import type { FileContentBlock } from "./content.ts";
+/**
+ * Document reader requests, results, and attachment preview eligibility.
+ *
+ * @module
+ */
+
+import type { FileContentBlock } from "./content_blocks.ts";
 
 /** A document's model input, derived only from the attached bytes. */
 export interface DocumentReading {

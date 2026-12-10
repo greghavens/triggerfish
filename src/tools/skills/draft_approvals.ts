@@ -1,3 +1,5 @@
+/** @module tools/skills/draft_approvals */
+
 /** Durable owner approval receipts for workspace-authored skill drafts. */
 
 /// <reference path="../../core/sqlite_types.d.ts" />

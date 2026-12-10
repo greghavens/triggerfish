@@ -1,8 +1,3 @@
-import {
-  applyCanvasMessage,
-  changeCanvasOutput,
-  loadCanvasWorkspace,
-} from "../canvas_workspace.ts";
 /**
  * Tide Pool host for A2UI (Agent-to-UI) protocol.
  *
@@ -17,6 +12,11 @@ import {
  * @module
  */
 
+import {
+  applyCanvasMessage,
+  changeCanvasOutput,
+  loadCanvasWorkspace,
+} from "../canvas_workspace.ts";
 import { chatResults } from "../../../core/conversation/chat_results.ts";
 import { canFlowTo } from "../../../core/types/classification.ts";
 import { authenticatedChatEndpoint } from "../../../core/owner_socket.ts";

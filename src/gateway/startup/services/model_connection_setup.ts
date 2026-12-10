@@ -1,3 +1,9 @@
+/**
+ * Manages setup of language model provider connections.
+ *
+ * @module
+ */
+
 import { gatewayPresets } from "../../../agent/providers/gateway_presets.ts";
 import { gatewayPackage } from "../../../agent/providers/gateway_packages.ts";
 import {

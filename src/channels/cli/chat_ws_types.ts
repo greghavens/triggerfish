@@ -1,5 +1,3 @@
-import { chatMessageText } from "../../core/image/content.ts";
-import type { MessageContent } from "../../core/image/content.ts";
 /**
  * Shared types and queue logic for the CLI WebSocket message router.
  *
@@ -10,6 +8,8 @@ import type { MessageContent } from "../../core/image/content.ts";
  * @module
  */
 
+import { chatMessageText } from "../../core/image/content.ts";
+import type { MessageContent } from "../../core/image/content.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 import type { Logger } from "../../core/logger/logger.ts";

@@ -1,3 +1,9 @@
+/**
+ * Inspects the content of chat attachments.
+ *
+ * @module
+ */
+
 import type { ToolDefinition } from "../types/tool.ts";
 import type { FileContentBlock, ImageContentBlock } from "./content.ts";
 import { chatImageMediaType } from "./content.ts";

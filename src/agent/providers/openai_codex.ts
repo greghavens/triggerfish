@@ -1,3 +1,9 @@
+/**
+ * Sends model completion requests through the OpenAI Codex provider.
+ *
+ * @module
+ */
+
 import type OpenAI from "openai";
 import type { ModelContentBlock } from "../../core/image/content.ts";
 import type { LlmCompletionResult, LlmMessage } from "../../core/types/llm.ts";

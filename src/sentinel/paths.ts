@@ -1,3 +1,5 @@
+/** @module sentinel/paths */
+
 import { dirname, join } from "@std/path";
 
 /** Shared location for the CLI and gateway containment policy. */

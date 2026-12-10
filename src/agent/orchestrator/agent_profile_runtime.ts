@@ -1,4 +1,8 @@
-/** Apply reviewed agent settings by intersecting the existing runtime policy. */
+/**
+ * Apply reviewed agent settings by intersecting the existing runtime policy.
+ * @module
+ */
+
 import {
   type AgentProfileRevision,
   renderAgentProfilePrompt,

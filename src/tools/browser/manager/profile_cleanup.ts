@@ -1,4 +1,8 @@
-/** Erase the one native profile beneath a configured agent directory on Linux. */
+/**
+ * Erase the one native profile beneath a configured agent directory on Linux.
+ * @module
+ */
+
 import {
   closeSync,
   constants,

@@ -1,6 +1,10 @@
 /// <reference path="../core/sqlite_types.d.ts" />
+/**
+ * Persistent exact-host quarantine decisions and their audit history.
+ *
+ * @module
+ */
 
-/** Persistent exact-host quarantine decisions and their audit history. */
 
 import { DatabaseSync } from "node:sqlite";
 import { resolve } from "@std/path";

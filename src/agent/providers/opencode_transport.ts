@@ -1,3 +1,9 @@
+/**
+ * Creates language model transports for OpenCode providers.
+ *
+ * @module
+ */
+
 import type {
   LanguageModelV3,
   LanguageModelV3CallOptions,

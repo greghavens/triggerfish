@@ -15,7 +15,7 @@ import type {
   LlmStreamChunk,
 } from "../llm.ts";
 import { resolveModelInfo } from "../models.ts";
-import type { ModelContentBlock } from "../../core/image/content.ts";
+import { convertOpenAiContent } from "./openai_compat.ts";
 
 /** Configuration for the OpenAI provider. */
 export interface OpenAiConfig {
@@ -29,24 +29,6 @@ export interface OpenAiConfig {
 
 /** Frequency penalty applied to all OpenAI requests to discourage repetition loops. */
 const FREQUENCY_PENALTY = 0.3;
-
-/** Convert content blocks to OpenAI's multimodal format. */
-function convertOpenAiContent(content: string | unknown): string | unknown[] {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ModelContentBlock[]).map((block) => {
-    if (block.type === "text") return { type: "text", text: block.text };
-    if (block.type === "image") {
-      return {
-        type: "image_url",
-        image_url: {
-          url: `data:${block.source.media_type};base64,${block.source.data}`,
-        },
-      };
-    }
-    return block;
-  });
-}
 
 /** Convert LLM messages to OpenAI chat format. */
 // deno-lint-ignore no-explicit-any

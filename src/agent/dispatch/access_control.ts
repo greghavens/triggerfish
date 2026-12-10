@@ -1,7 +1,3 @@
-export class ProtectedToolExecutionError extends Error {}
-import type { ToolExecutionContext } from "../../core/types/tool.ts";
-import { chatGoalMutation } from "../../core/chat_goal_intent.ts";
-import { resolve } from "@std/path";
 /**
  * Tool access control and enforcement wrapper.
  *
@@ -15,6 +11,10 @@ import { resolve } from "@std/path";
  * @module
  */
 
+export class ProtectedToolExecutionError extends Error {}
+import type { ToolExecutionContext } from "../../core/types/tool.ts";
+import { chatGoalMutation } from "../../core/chat_goal_intent.ts";
+import { resolve } from "@std/path";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import {
   canFlowTo,

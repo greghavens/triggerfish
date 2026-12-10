@@ -1,3 +1,5 @@
+/** @module gateway/startup/services/tidepool_proposal_store */
+
 import { createHash } from "node:crypto";
 import { join } from "@std/path";
 import { isRealPathWithinJail } from "../../../core/security/path_jail.ts";

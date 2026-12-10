@@ -47,6 +47,7 @@ src/
 ├── gateway/         # WebSocket server (server/), startup (startup/), notifications/, tools/
 ├── skills/          # Bundled skill definitions (SKILL.md files)
 ├── workflow/        # CNCF Serverless Workflow DSL engine, store, registry
+├── sentinel/        # Security assessments, findings, and supporting evidence
 ├── routing/         # Multi-agent routing
 ├── dive/            # Onboarding wizard + patrol diagnostics
 └── cli/             # Entry point, chat/, terminal/, config/, daemon/, commands/

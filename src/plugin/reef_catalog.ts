@@ -9,6 +9,7 @@
 
 import type { Result } from "../core/types/classification.ts";
 import { createLogger } from "../core/logger/logger.ts";
+import { findLatestVersionedEntry } from "../core/semver.ts";
 
 /** Catalog entry for a published plugin. */
 export interface ReefPluginCatalogEntry {
@@ -86,17 +87,7 @@ export function parseRegistryUrl(
 /** @deprecated Use {@link parseRegistryUrl} instead. */
 export const validateRegistryUrl = parseRegistryUrl;
 
-/** Compare semver versions. Returns 1 if a > b, -1 if a < b, 0 if equal. */
-export function compareSemver(a: string, b: string): -1 | 0 | 1 {
-  const strip = (v: string) => v.replace(/-.*$/, "");
-  const pa = strip(a).split(".").map(Number);
-  const pb = strip(b).split(".").map(Number);
-  for (let i = 0; i < 3; i++) {
-    if ((pa[i] ?? 0) > (pb[i] ?? 0)) return 1;
-    if ((pa[i] ?? 0) < (pb[i] ?? 0)) return -1;
-  }
-  return 0;
-}
+export { compareSemver } from "../core/semver.ts";
 
 async function fetchRemoteCatalog(
   catalogUrl: string,
@@ -179,11 +170,5 @@ export function findLatestEntry(
   catalog: ReefPluginCatalog,
   name: string,
 ): ReefPluginCatalogEntry | null {
-  const matches = catalog.entries.filter(
-    (e) => e.name.toLowerCase() === name.toLowerCase(),
-  );
-  if (matches.length === 0) return null;
-  return matches.reduce((latest, entry) =>
-    compareSemver(entry.version, latest.version) > 0 ? entry : latest
-  );
+  return findLatestVersionedEntry(catalog.entries, name);
 }

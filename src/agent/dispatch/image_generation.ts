@@ -1,3 +1,5 @@
+/** @module agent/dispatch/image_generation */
+
 import type { LlmProviderRegistry } from "../../core/types/llm.ts";
 import {
   canFlowTo,

@@ -1,4 +1,7 @@
-/** SOCKSv5 client CONNECT for literal-address upstreams (e.g. a local tor). */
+/**
+ * SOCKSv5 client CONNECT for literal-address upstreams (e.g. a local tor).
+ * @module
+ */
 
 import { writeEgressFrame } from "./egress_protocol.ts";
 

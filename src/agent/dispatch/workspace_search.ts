@@ -1,3 +1,5 @@
+/** @module agent/dispatch/workspace_search */
+
 import { win32 } from "node:path";
 import { resolve } from "@std/path";
 import {

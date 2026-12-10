@@ -1,6 +1,3 @@
-import { zipSync } from "npm:fflate@0.8.3";
-import { basename } from "@std/path";
-import {safeMember} from "../../../core/image/structured_attachment.ts";
 /**
  * Tidepool tool executor for orchestrator wiring.
  *
@@ -10,6 +7,9 @@ import {safeMember} from "../../../core/image/structured_attachment.ts";
  * @module
  */
 
+import { zipSync } from "fflate";
+import { basename } from "@std/path";
+import {safeMember} from "../../../core/image/structured_attachment.ts";
 import type { TidePoolTools } from "./tools_canvas.ts";
 import type { ComponentTree } from "../components.ts";
 
@@ -154,7 +154,6 @@ function executeTidepoolUpdate(
 export function createTidepoolToolExecutor(
   getTools: () => TidePoolTools | undefined,
 ): (name: string, input: Record<string, unknown>) => Promise<string | null> {
-  // deno-lint-ignore require-await
   return async (
     name: string,
     input: Record<string, unknown>,

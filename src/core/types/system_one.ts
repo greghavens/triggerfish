@@ -1,3 +1,5 @@
+/** @module core/types/system_one */
+
 import type { JevQuestions, JevResponse, JevState } from "fast-jev-compaction";
 
 export type AskSystemOne = (

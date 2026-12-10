@@ -1,4 +1,8 @@
-/** Transfer exact delivery admission without granting live team membership. */
+/**
+ * Transfer exact delivery admission without granting live team membership.
+ * @module
+ */
+
 import { join } from "@std/path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ExecutionTraceScope } from "../../../core/execution_traces.ts";

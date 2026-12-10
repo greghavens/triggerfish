@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_worker_evidence_scope */
+
 import { dirname, join } from "@std/path";
 import { readSentinelEvidenceTaskRecipients } from "../sentinel/adaptive_store.ts";
 import {

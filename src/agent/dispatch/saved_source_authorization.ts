@@ -1,4 +1,8 @@
-/** Re-authorize an original, typed tool exchange without calling its handler. */
+/**
+ * Re-authorize an original, typed tool exchange without calling its handler.
+ * @module
+ */
+
 import {
   canFlowTo,
   type ClassificationLevel,

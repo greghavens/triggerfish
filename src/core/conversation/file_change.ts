@@ -1,3 +1,9 @@
+/**
+ * Represents recorded file changes in conversation history.
+ *
+ * @module
+ */
+
 /** A successful filesystem mutation reported by a built-in chat tool. */
 export interface ChatFileChange {
   readonly path: string;

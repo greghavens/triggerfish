@@ -1,4 +1,7 @@
-/** Normalize interactive and workload Microsoft Entra sign-in records exported by Azure Monitor. */
+/**
+ * Normalize interactive and workload Microsoft Entra sign-in records exported by Azure Monitor.
+ * @module
+ */
 
 import type { EntraRoleGrantContext } from "./telemetry.ts";
 import { createHash } from "node:crypto";

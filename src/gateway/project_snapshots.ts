@@ -1,17 +1,27 @@
-import { dirname, join } from "@std/path";
+/**
+ * Journals project file edits and lists saved snapshots.
+ *
+ * @module
+ */
+
+import { join } from "@std/path";
 import { isCodingPath } from "../core/coding_config.ts";
 import { checkConfigManaged } from "./tools/executor/executor_filesystem.ts";
 import { WRITE_PROTECTED_BASENAMES } from "../core/security/constants.ts";
 import { basename } from "@std/path";
 import { applyFileEdits, parseFileEdits } from "../exec/sandbox/file_edits.ts";
 
-interface FileVersion {
-  readonly content: string;
-  readonly executable: boolean;
-  readonly mode?: number;
-}
+import {
+  type FileVersion,
+  isFileVersion,
+  MAX_SNAPSHOT_BYTES,
+  type ProjectFiles,
+  readFileVersion,
+  sameFileVersion,
+  writeFileVersion,
+} from "./project_file_versions.ts";
 
-export type ProjectFiles = ReadonlyMap<string, FileVersion>;
+export type { ProjectFiles } from "./project_file_versions.ts";
 
 interface SnapshotChange {
   readonly path: string;
@@ -19,62 +29,7 @@ interface SnapshotChange {
   readonly after: FileVersion | null;
 }
 
-const maxBytes = 12 * 1024 * 1024;
 const snapshotId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-
-function equal(a: FileVersion | null, b: FileVersion | null): boolean {
-  return a?.content === b?.content && a?.executable === b?.executable &&
-    (a?.mode === undefined || b?.mode === undefined || a.mode === b.mode);
-}
-
-async function readVersion(
-  repo: string,
-  path: string,
-): Promise<FileVersion | null> {
-  if (!isCodingPath(path)) throw new Error("Invalid repository path.");
-  const target = join(repo, path);
-  try {
-    if (await Deno.realPath(dirname(target)) !== dirname(target)) {
-      throw new Error("Repository path contains a symbolic link.");
-    }
-    const info = await Deno.lstat(target);
-    if (
-      !info.isFile || info.isSymlink || (info.nlink ?? 1) !== 1 ||
-      info.size > maxBytes
-    ) {
-      throw new Error(
-        "Only bounded, regular repository files can be restored.",
-      );
-    }
-    using file = await Deno.open(target);
-    const readInfo = await file.stat();
-    if (
-      readInfo.ino !== info.ino || readInfo.dev !== info.dev ||
-      readInfo.size !== info.size
-    ) {
-      throw new Error("A workspace file changed while being read.");
-    }
-    const bytes = new Uint8Array(info.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const count = await file.read(bytes.subarray(length));
-      if (count === null) break;
-      length += count;
-    }
-    if (length !== info.size) {
-      throw new Error("A workspace file changed while being read.");
-    }
-    const mode = info.mode !== null ? info.mode & 0o777 : undefined;
-    return {
-      content: bytes.subarray(0, length).toBase64(),
-      executable: !!((mode ?? 0) & 0o100),
-      mode,
-    };
-  } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return null;
-    throw error;
-  }
-}
 
 /** Journal the first version of each file that a coding turn attempts to edit. */
 export function projectChangeJournal(repo: string, storage: string) {
@@ -87,9 +42,10 @@ export function projectChangeJournal(repo: string, storage: string) {
       const pending = reading.get(path);
       if (pending) return pending;
       if (paths.has(path)) return Promise.resolve();
-      const result = readVersion(repo, path).then((version) => {
+      const result = readFileVersion(repo, path).then((version) => {
         if (
-          paths.size >= 512 || bytes + (version?.content.length ?? 0) > maxBytes
+          paths.size >= 512 ||
+          bytes + (version?.content.length ?? 0) > MAX_SNAPSHOT_BYTES
         ) {
           throw new Error("The turn exceeds the snapshot limit.");
         }
@@ -106,10 +62,10 @@ export function projectChangeJournal(repo: string, storage: string) {
       const after = new Map<string, FileVersion>();
       let bytes = 0;
       for (const path of paths) {
-        const version = await readVersion(repo, path);
+        const version = await readFileVersion(repo, path);
         if (!version) continue;
         bytes += version.content.length;
-        if (bytes > maxBytes) {
+        if (bytes > MAX_SNAPSHOT_BYTES) {
           throw new Error("The turn exceeds the snapshot limit.");
         }
         after.set(path, version);
@@ -139,7 +95,7 @@ export async function applyProjectEdits(
       checkConfigManaged(edit.path) ||
       WRITE_PROTECTED_BASENAMES.has(basename(edit.path))
     ) throw new Error("Invalid patch path.");
-    const version = await readVersion(repo, edit.path);
+    const version = await readFileVersion(repo, edit.path);
     if (!version) throw new Error("Patch targets an unavailable file.");
     const changes = parseFileEdits(edit);
     if (!changes.ok) throw new Error(changes.error);
@@ -151,7 +107,7 @@ export async function applyProjectEdits(
     if (!updated.ok) throw new Error(updated.error);
     const content = new TextEncoder().encode(updated.value).toBase64();
     bytes += version.content.length + content.length;
-    if (bytes > maxBytes) {
+    if (bytes > MAX_SNAPSHOT_BYTES) {
       throw new Error("The patch exceeds the snapshot limit.");
     }
     before.set(edit.path, version);
@@ -205,7 +161,9 @@ export async function saveProjectSnapshot(
   for (const path of new Set([...before.keys(), ...after.keys()])) {
     const first = before.get(path) ?? null;
     const last = after.get(path) ?? null;
-    if (!equal(first, last)) changes.push({ path, before: first, after: last });
+    if (!sameFileVersion(first, last)) {
+      changes.push({ path, before: first, after: last });
+    }
   }
   if (!changes.length) return;
   const id = crypto.randomUUID();
@@ -234,51 +192,6 @@ export async function saveProjectSnapshot(
   return id;
 }
 
-function validVersion(value: unknown): value is FileVersion | null {
-  if (value === null) return true;
-  if (!value || typeof value !== "object") return false;
-  const file = value as Partial<FileVersion>;
-  return typeof file.executable === "boolean" &&
-    typeof file.content === "string" &&
-    file.content.length <= maxBytes &&
-    /^[A-Za-z0-9+/]*={0,2}$/.test(file.content) &&
-    (file.mode === undefined ||
-      (Number.isSafeInteger(file.mode) && file.mode >= 0 &&
-        file.mode <= 0o777));
-}
-
-async function writeVersion(
-  repo: string,
-  path: string,
-  value: FileVersion | null,
-) {
-  const target = join(repo, path);
-  if (value === null) {
-    await Deno.remove(target);
-    return;
-  }
-  let dir = repo;
-  for (const part of path.split("/").slice(0, -1)) {
-    dir = join(dir, part);
-    await Deno.mkdir(dir).catch((error) => {
-      if (!(error instanceof Deno.errors.AlreadyExists)) throw error;
-    });
-    if (await Deno.realPath(dir) !== dir) {
-      throw new Error("Unsafe restore directory.");
-    }
-  }
-  const stage = await Deno.makeTempFile({ dir: dirname(target) });
-  try {
-    await Deno.writeFile(stage, Uint8Array.fromBase64(value.content));
-    if (Deno.build.os !== "windows") {
-      await Deno.chmod(stage, value.mode ?? (value.executable ? 0o700 : 0o600));
-    }
-    await Deno.rename(stage, target);
-  } finally {
-    await Deno.remove(stage).catch(() => {});
-  }
-}
-
 export async function restoreProjectSnapshot(
   repo: string,
   storageDir: string,
@@ -294,7 +207,7 @@ export async function restoreProjectSnapshot(
   const info = await Deno.lstat(source);
   if (
     !info.isFile || info.isSymlink || (info.nlink ?? 1) !== 1 ||
-    info.size > 2 * maxBytes + 2_000_000
+    info.size > 2 * MAX_SNAPSHOT_BYTES + 2_000_000
   ) {
     throw new Error("Invalid snapshot data.");
   }
@@ -303,7 +216,7 @@ export async function restoreProjectSnapshot(
     !Array.isArray(changes) || changes.length > 8000 ||
     changes.some((change) =>
       !change || !isCodingPath(change.path) ||
-      !validVersion(change.before) || !validVersion(change.after)
+      !isFileVersion(change.before) || !isFileVersion(change.after)
     ) ||
     new Set(changes.map(({ path }) => path)).size !== changes.length
   ) throw new Error("Invalid snapshot data.");
@@ -314,12 +227,12 @@ export async function restoreProjectSnapshot(
   }));
   const report: { path: string; action: string }[] = [];
   for (const entry of entries) {
-    const current = await readVersion(repo, entry.path);
+    const current = await readFileVersion(repo, entry.path);
     report.push({
       path: entry.path,
-      action: equal(current, entry.to)
+      action: sameFileVersion(current, entry.to)
         ? "unchanged"
-        : !equal(current, entry.from)
+        : !sameFileVersion(current, entry.from)
         ? "conflict"
         : !entry.from
         ? "create"
@@ -335,18 +248,18 @@ export async function restoreProjectSnapshot(
   try {
     for (const entry of entries) {
       authorize();
-      const current = await readVersion(repo, entry.path);
-      if (equal(current, entry.to)) continue;
-      if (!equal(current, entry.from)) {
+      const current = await readFileVersion(repo, entry.path);
+      if (sameFileVersion(current, entry.to)) continue;
+      if (!sameFileVersion(current, entry.from)) {
         throw new Error("A file changed after the preview.");
       }
-      await writeVersion(repo, entry.path, entry.to);
+      await writeFileVersion(repo, entry.path, entry.to);
       written.push(entry);
     }
   } catch (error) {
     for (const entry of written.reverse()) {
-      if (equal(await readVersion(repo, entry.path), entry.to)) {
-        await writeVersion(repo, entry.path, entry.from);
+      if (sameFileVersion(await readFileVersion(repo, entry.path), entry.to)) {
+        await writeFileVersion(repo, entry.path, entry.from);
       }
     }
     throw error;

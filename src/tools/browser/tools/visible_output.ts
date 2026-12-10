@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+/** @module tools/browser/tools/visible_output */
+
 import { RE2JS } from "re2js";
 import { isSimpleBrowserSelector } from "../../../core/security/browser_projections.ts";
 import type { Page } from "puppeteer-core";

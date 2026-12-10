@@ -1,4 +1,7 @@
-/** Resolve named Sentinel data paths under an operator-owned directory. */
+/**
+ * Resolve named Sentinel data paths under an operator-owned directory.
+ * @module
+ */
 
 import { basename, dirname, join, resolve } from "@std/path";
 import { isTrustedWindowsDirectory } from "./windows_acl.ts";

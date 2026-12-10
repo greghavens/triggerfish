@@ -1,4 +1,7 @@
-/** Manage the periodic trigger instructions in TRIGGER.md. */
+/**
+ * Manage the periodic trigger instructions in TRIGGER.md.
+ * @module
+ */
 
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import type { TriggerStore } from "../../../scheduler/triggers/store.ts";

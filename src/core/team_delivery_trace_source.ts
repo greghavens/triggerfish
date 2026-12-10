@@ -1,4 +1,8 @@
-/** Canonical identity of a trusted team delivery trace. */
+/**
+ * Canonical identity of a trusted team delivery trace.
+ * @module
+ */
+
 import type { SessionId } from "./types/session.ts";
 
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";

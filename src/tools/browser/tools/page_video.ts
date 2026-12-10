@@ -1,3 +1,5 @@
+/** @module tools/browser/tools/page_video */
+
 import type { Page } from "puppeteer-core";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import {

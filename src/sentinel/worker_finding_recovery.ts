@@ -1,4 +1,8 @@
-/** Canonical input and output for finding writes verified by their journal. */
+/**
+ * Canonical input and output for finding writes verified by their journal.
+ * @module
+ */
+
 import { dirname, join } from "@std/path";
 import { readAdaptiveOperatorTrafficHint } from "./adaptive_store.ts";
 import { redactCredentialText } from "../core/logger/redactor.ts";

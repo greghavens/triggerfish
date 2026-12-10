@@ -1,4 +1,8 @@
-/** Explicit operator approval for sharing a verified local worker finding. */
+/**
+ * Explicit operator approval for sharing a verified local worker finding.
+ * @module
+ */
+
 import { isDeepStrictEqual } from "node:util";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import type { ExecutionTraceApprovedPayload } from "../core/execution_traces.ts";

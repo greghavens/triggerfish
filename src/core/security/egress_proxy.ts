@@ -1,4 +1,7 @@
-/** Local TCP egress mediation. Resolve, validate, then connect to the literal IP. */
+/**
+ * Local TCP egress mediation. Resolve, validate, then connect to the literal IP.
+ * @module
+ */
 
 import type { Result } from "../types/classification.ts";
 import { createLogger } from "../logger/mod.ts";

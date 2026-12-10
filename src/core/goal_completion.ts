@@ -1,3 +1,6 @@
+/** @module core/goal_completion */
+
+import { withImmediateTransaction } from "./storage/sqlite_transaction.ts";
 import type { ManagedTranscriptGrantReader } from "./conversation/managed_evidence.ts";
 import type { ConversationRecord } from "./conversation/conversation_types.ts";
 /** Durable evidence-gated goal completion shared by trusted application adapters. */
@@ -365,18 +368,6 @@ export class GoalCompletionStore {
     }
   }
 
-  #transaction<T>(action: () => T): T {
-    this.#db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = action();
-      this.#db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      this.#db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
   hasScopePrefix(prefix: string): boolean {
     prefix = text(prefix, "scope prefix", 256);
     return !!this.#db.prepare(
@@ -390,7 +381,7 @@ export class GoalCompletionStore {
     criteria: readonly GoalCriterion[],
     policy: GoalCompletionPolicy,
   ): GoalCompletionRecord {
-    return this.#transaction(() => {
+    return withImmediateTransaction(this.#db, () => {
       return this.#register(scope, goal, criteria, policy);
     });
   }
@@ -509,7 +500,7 @@ export class GoalCompletionStore {
       throw new Error("Invalid goal registration classification");
     }
     const id = requestId ?? "legacy";
-    return this.#transaction(() => {
+    return withImmediateTransaction(this.#db, () => {
       const prior = this.readRegistration(family, id);
       if (prior) {
         if (!canFlowTo(prior.classification, classification)) {
@@ -673,7 +664,7 @@ export class GoalCompletionStore {
       operatorConfirmed && requestId !== "legacy" &&
       expectedDecisionSha256 === undefined
     ) throw new Error("This goal requires an exact confirmation decision");
-    return this.#transaction(() => {
+    return withImmediateTransaction(this.#db, () => {
       const current = this.readRegistration(family, requestId);
       if (!current || !canFlowTo(current.classification, classification)) {
         throw new Error(
@@ -720,7 +711,7 @@ export class GoalCompletionStore {
     ) {
       throw new Error("Goal completion requires a trusted evidence verifier");
     }
-    return this.#transaction(() => {
+    return withImmediateTransaction(this.#db, () => {
       const previous = this.read(scope);
       if (
         expectedCurrentDigest !== undefined &&
@@ -752,7 +743,7 @@ export class GoalCompletionStore {
       !/^[a-f0-9]{64}$/.test(digest) || typeof verify !== "function" ||
       !parseClassification(ceiling).ok
     ) throw new Error("Invalid managed goal confirmation");
-    return this.#transaction(() => {
+    return withImmediateTransaction(this.#db, () => {
       const current = this.read(scope);
       if (!current || !canFlowTo(managedGoalClassification(current), ceiling)) {
         throw new Error("Goal decision is unavailable at this classification");
@@ -835,7 +826,7 @@ export class GoalCompletionStore {
     ) {
       throw new Error("Invalid goal evidence submission");
     }
-    return this.#transaction(() => {
+    return withImmediateTransaction(this.#db, () => {
       const existing = this.readEvidenceSubmission(scope, request.requestId);
       if (existing) {
         if (existing.binding !== request.binding) {

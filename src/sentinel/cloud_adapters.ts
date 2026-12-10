@@ -1,3 +1,5 @@
+/** @module sentinel/cloud_adapters */
+
 /** Read exported GuardDuty and Security Command Center finding notifications. */
 
 export type SentinelCloudFeedFormat = "guardduty" | "scc";

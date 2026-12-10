@@ -1,3 +1,5 @@
+/** @module gateway/operator_named_records */
+
 import { isAgentProfileId } from "../core/agent_profiles.ts";
 import {
   namedConversations,
@@ -5,6 +7,7 @@ import {
   parseDisplayName,
 } from "../core/named_records.ts";
 import { canFlowTo } from "../core/types/classification.ts";
+import { isRecordVersion, isSafeIntegerInRange } from "../core/safe_integer.ts";
 import type { OperatorRunToolContext } from "./operator_run_tool.ts";
 import { stopNamedConversationTurns } from "./named_conversation_turns.ts";
 
@@ -20,11 +23,6 @@ export const namedRecordActions = [
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const unavailable = "Error: The named record operation is unavailable.";
 
-function version(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) &&
-    value >= 0 && value < Number.MAX_SAFE_INTEGER;
-}
-
 function parseConversationAgentProfile(raw: unknown) {
   if (
     raw && typeof raw === "object" && Object.keys(raw).length === 1 &&
@@ -32,7 +30,9 @@ function parseConversationAgentProfile(raw: unknown) {
   ) return null;
   if (!raw || typeof raw !== "object" || Object.keys(raw).length !== 2) return;
   const { id, version: revision } = raw as Record<string, unknown>;
-  if (!isAgentProfileId(id) || !version(revision) || revision < 1) return;
+  if (!isAgentProfileId(id) || !isRecordVersion(revision) || revision < 1) {
+    return;
+  }
   return { id, version: revision };
 }
 
@@ -46,7 +46,7 @@ function orderedChange(
   const agentProfile = parseConversationAgentProfile(conversationAgentProfile);
   const name = parseDisplayName(displayName);
   if (
-    !version(expectedVersion) || (displayName !== undefined && !name) ||
+    !isRecordVersion(expectedVersion) || (displayName !== undefined && !name) ||
     (pinned !== undefined && typeof pinned !== "boolean") ||
     (conversationAgentProfile !== undefined && agentProfile === undefined) ||
     (!name && pinned === undefined && agentProfile === undefined) ||
@@ -85,7 +85,8 @@ export async function executeNamedRecordAction(
     if (action === "named_conversations" && only("limit", "offset")) {
       const { limit = 20, offset = 0 } = args;
       if (
-        !version(limit) || limit < 1 || limit > 30 || !version(offset) ||
+        !isSafeIntegerInRange(limit, 1, 30) ||
+        !isSafeIntegerInRange(offset, 0, Number.MAX_SAFE_INTEGER - 1) ||
         !await authorize(args)
       ) return unavailable;
       const excluded = await readJailedConversationIds?.() ?? [];
@@ -124,7 +125,7 @@ export async function executeNamedRecordAction(
           Object.keys(entry).length !== 2 ||
           typeof entry.id !== "string" || !uuid.test(entry.id) ||
           entry.id === owner ||
-          !version(entry.expectedVersion) || entry.expectedVersion === 0
+          !isRecordVersion(entry.expectedVersion) || entry.expectedVersion === 0
         ) return unavailable;
         validated.push({
           id: entry.id,

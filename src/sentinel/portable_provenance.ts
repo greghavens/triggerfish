@@ -1,3 +1,5 @@
+/** @module sentinel/portable_provenance */
+
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {

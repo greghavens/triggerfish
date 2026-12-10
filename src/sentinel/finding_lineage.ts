@@ -1,4 +1,8 @@
-/** Page the authorized retained evidence path of one exact graph finding. */
+/**
+ * Page the authorized retained evidence path of one exact graph finding.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import {

@@ -1,6 +1,9 @@
+/** @module core/evidence_task_progression */
+
 /** Commit an evidence-qualified assignment without dispatching a worker. */
 /// <reference path="./sqlite_types.d.ts" />
 import type { DatabaseSync } from "node:sqlite";
+import { isSafeIntegerInRange } from "./safe_integer.ts";
 
 interface EvidenceSatisfaction {
   readonly revision: string;
@@ -40,8 +43,7 @@ export function createEvidenceTaskSettler(
 }
 
 export function validPlannerHeartbeatSeconds(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) &&
-    value >= 600 && value <= 86_400;
+  return isSafeIntegerInRange(value, 600, 86_400);
 }
 
 /** Coalesce planner wakeups and retry the latest inputs when a cooldown ends. */

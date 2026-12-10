@@ -1,3 +1,5 @@
+/** @module tools/browser/tools/page_annotation */
+
 import type { Page } from "puppeteer-core";
 import type {
   BrowserAnnotationImage,

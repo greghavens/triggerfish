@@ -1,4 +1,8 @@
-/** Operator-configured evidence bindings for delegated agent goal contracts. */
+/**
+ * Operator-configured evidence bindings for delegated agent goal contracts.
+ * @module
+ */
+
 import type { GoalCompletionPolicy } from "./goal_completion.ts";
 
 export type DelegatedAgentKind = "subagent" | "team";

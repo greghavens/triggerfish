@@ -1,3 +1,5 @@
+/** @module core/sentinel_scope_rule_intent */
+
 import { assetText } from "../sentinel/asset_properties.ts";
 import { isSentinelCaseId } from "../sentinel/cases.ts";
 import {

@@ -1,7 +1,12 @@
+/**
+ * Bind trusted scheduled occurrences to durable isolated agent turns.
+ *
+ * @module
+ */
+
 import { withExactToolApprovalRun } from "../core/tool_approval_service.ts";
 import type { SchedulerGoalSource } from "./service_goal_completion.ts";
 import { assignmentRecoveryKey } from "../core/durable_assignment.ts";
-/** Bind trusted scheduled occurrences to durable isolated agent turns. */
 import {
   AgentRecoveryStore,
   lockAgentRecovery,

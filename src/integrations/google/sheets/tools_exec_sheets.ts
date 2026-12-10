@@ -7,18 +7,7 @@
  */
 
 import type { SheetsService } from "../types.ts";
-
-/** Validate that a value is a non-empty string. */
-function requireNonEmptyString(
-  value: unknown,
-  field: string,
-  tool: string,
-): string | null {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    return `Error: ${tool} requires a non-empty '${field}' argument.`;
-  }
-  return null;
-}
+import { requireNonEmptyString } from "../tools_shared.ts";
 
 /** Parse a JSON string into a 2D string array. Returns an error string on failure. */
 function parseValuesArray(valuesStr: string): string[][] | string {

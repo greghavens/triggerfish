@@ -1,3 +1,5 @@
+/** @module plugin/reply_review */
+
 import { formEvidenceRedactor, isFormInput } from "../agent/compactor/form_evidence.ts";
 import { evaluatePreOutputHook } from "../agent/dispatch/response_handling.ts";
 import { createThinkingFilter } from "../core/streaming/think_filter.ts";

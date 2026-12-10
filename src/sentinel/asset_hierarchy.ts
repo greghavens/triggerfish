@@ -1,3 +1,5 @@
+/** @module sentinel/asset_hierarchy */
+
 /** Validate operator-declared inventory hierarchy without inferring remote assets. */
 
 export const sentinelAssetTypes = [

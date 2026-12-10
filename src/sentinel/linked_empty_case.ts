@@ -1,4 +1,8 @@
-/** Stage the fixed empty graph for one reviewed linked case creation. */
+/**
+ * Stage the fixed empty graph for one reviewed linked case creation.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { dirname, join } from "@std/path";
 import {

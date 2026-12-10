@@ -125,6 +125,28 @@ function deserializePairingCode(raw: string): PairingCode {
   };
 }
 
+/** Storage key for looking up a pairing code by channel type and code. */
+function pairingCodeKey(channelType: string, code: string): string {
+  return `${PAIRING_PREFIX}${channelType}:${code}`;
+}
+
+/** Storage key for the current pending pairing code of a channel type. */
+function pendingPairingCodeKey(channelType: string): string {
+  return `${PAIRING_PREFIX}pending:${channelType}`;
+}
+
+/**
+ * Write a serialized pairing code under the given key.
+ * Returns the storage write promise directly (no extra await boundary).
+ */
+function writePairingCode(
+  storage: StorageProvider,
+  key: string,
+  pairingCode: PairingCode,
+): Promise<void> {
+  return storage.set(key, serializePairingCode(pairingCode));
+}
+
 /** Persisted per-sender failed-attempt window. */
 interface PairingAttemptRecord {
   readonly count: number;
@@ -228,7 +250,7 @@ async function checkSubmittedPairingCode(opts: {
   readonly nowMs: number;
 }): Promise<Result<PairingCode, string>> {
   const raw = await opts.storage.get(
-    `${PAIRING_PREFIX}${opts.channelType}:${opts.code}`,
+    pairingCodeKey(opts.channelType, opts.code),
   );
   if (raw === null) return { ok: false, error: "Invalid pairing code" };
   const pairingCode = deserializePairingCode(raw);
@@ -269,14 +291,12 @@ async function consumeVerifiedPairingCode(opts: {
   const { storage, pairingCode } = opts;
   const channelType = pairingCode.channelType;
   const usedCode: PairingCode = { ...pairingCode, used: true };
-  await storage.set(
-    `${PAIRING_PREFIX}${channelType}:${pairingCode.code}`,
-    serializePairingCode(usedCode),
+  await writePairingCode(
+    storage,
+    pairingCodeKey(channelType, pairingCode.code),
+    usedCode,
   );
-  await storage.set(
-    `${PAIRING_PREFIX}pending:${channelType}`,
-    serializePairingCode(usedCode),
-  );
+  await writePairingCode(storage, pendingPairingCodeKey(channelType), usedCode);
   const result: PairingResult = {
     channelType,
     platformUserId: opts.platformUserId,
@@ -301,23 +321,16 @@ export function createPairingService(
 
   return {
     async generateCode(channelType: string): Promise<PairingCode> {
-      const code = generateSixDigitCode();
-      const expiresAt = new Date(now() + PAIRING_CODE_TTL_MS);
       const pairingCode: PairingCode = {
-        code,
+        code: generateSixDigitCode(),
         channelType,
-        expiresAt,
+        expiresAt: new Date(now() + PAIRING_CODE_TTL_MS),
         used: false,
       };
-
-      // Store under pairing:<channelType>:<code> for lookup by code,
-      // and pairing:pending:<channelType> for lookup by channel type.
-      const codeKey = `${PAIRING_PREFIX}${channelType}:${code}`;
-      const pendingKey = `${PAIRING_PREFIX}pending:${channelType}`;
-
-      await storage.set(codeKey, serializePairingCode(pairingCode));
-      await storage.set(pendingKey, serializePairingCode(pairingCode));
-
+      const codeKey = pairingCodeKey(channelType, pairingCode.code);
+      const pendingKey = pendingPairingCodeKey(channelType);
+      await writePairingCode(storage, codeKey, pairingCode);
+      await writePairingCode(storage, pendingKey, pairingCode);
       return pairingCode;
     },
 
@@ -376,8 +389,7 @@ export function createPairingService(
     },
 
     async getPending(channelType: string): Promise<PairingCode | null> {
-      const pendingKey = `${PAIRING_PREFIX}pending:${channelType}`;
-      const raw = await storage.get(pendingKey);
+      const raw = await storage.get(pendingPairingCodeKey(channelType));
 
       if (raw === null) {
         return null;

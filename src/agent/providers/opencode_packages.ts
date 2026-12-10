@@ -1,3 +1,9 @@
+/**
+ * Resolves model provider packages for OpenCode.
+ *
+ * @module
+ */
+
 import type { LanguageModel } from "@opencode/ai";
 import type { TransportSettings } from "./gateway_packages.ts";
 

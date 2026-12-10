@@ -1,4 +1,8 @@
-/** Publish one reviewed organization declaration for an exact saved inventory asset. */
+/**
+ * Publish one reviewed organization declaration for an exact saved inventory asset.
+ * @module
+ */
+
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import type { OperatorRunRef } from "../core/operator_runs.ts";
 import { refreshSentinelAssessment } from "../sentinel/assessment_store.ts";

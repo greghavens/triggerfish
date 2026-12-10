@@ -1,3 +1,9 @@
+/**
+ * Creates gateway-backed model providers and checks their connections.
+ *
+ * @module
+ */
+
 import { providerOAuthAccess } from "./gateway_oauth.ts";
 import { chatGptAccess, chatGptAPI } from "./chatgpt_account.ts";
 import {

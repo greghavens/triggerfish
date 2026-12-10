@@ -18,6 +18,7 @@ import type {
   LlmStreamChunk,
 } from "../llm.ts";
 import { resolveModelInfo } from "../models.ts";
+import { extractFirstSystemPrompt } from "./system_prompt.ts";
 
 /** Configuration for the Anthropic provider. */
 export interface AnthropicConfig {
@@ -56,17 +57,6 @@ function convertToolsToAnthropicFormat(
       description: t.function.description,
       input_schema: t.function.parameters,
     }));
-}
-
-/** Extract system prompt string from LLM messages. */
-function extractAnthropicSystemPrompt(
-  messages: readonly LlmMessage[],
-): string | undefined {
-  const systemMessage = messages.find((m) => m.role === "system");
-  if (!systemMessage) return undefined;
-  return typeof systemMessage.content === "string"
-    ? systemMessage.content
-    : JSON.stringify(systemMessage.content);
 }
 
 /**
@@ -209,7 +199,7 @@ function buildAnthropicRequestParams(
   messages: readonly LlmMessage[],
   tools: readonly unknown[],
 ): MessageCreateParamsNonStreaming {
-  const systemPrompt = extractAnthropicSystemPrompt(messages);
+  const systemPrompt = extractFirstSystemPrompt(messages);
   const anthropicMessages = convertToAnthropicMessages(messages);
   const anthropicTools = convertToolsToAnthropicFormat(tools);
   return {

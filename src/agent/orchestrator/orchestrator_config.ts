@@ -1,6 +1,3 @@
-import type { ManagedTranscriptIdentity } from "../../core/conversation/managed_evidence.ts";
-import type { ToolApprovalContext } from "../../core/tool_approval_service.ts";
-
 /**
  * Orchestrator configuration types and constants.
  *
@@ -10,6 +7,9 @@ import type { ToolApprovalContext } from "../../core/tool_approval_service.ts";
  *
  * @module
  */
+
+import type { ManagedTranscriptIdentity } from "../../core/conversation/managed_evidence.ts";
+import type { ToolApprovalContext } from "../../core/tool_approval_service.ts";
 
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import type { ToolDefinition, ToolExecutor } from "../../core/types/tool.ts";

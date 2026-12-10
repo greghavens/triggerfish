@@ -1,4 +1,8 @@
-/** Project a retained control-check verdict independently of analyst disposition. */
+/**
+ * Project a retained control-check verdict independently of analyst disposition.
+ * @module
+ */
+
 import { repositoryControlOutcome } from "./github_repository_visibility.ts";
 import { dirname, join } from "@std/path";
 import { isDeepStrictEqual } from "node:util";

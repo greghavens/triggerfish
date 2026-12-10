@@ -1,6 +1,11 @@
+/**
+ * Operator-owned provider selection from the already configured provider registry.
+ *
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isModelRouteIdentity } from "../../core/model_route_identity.ts";
-/** Operator-owned provider selection from the already configured provider registry. */
 import { dirname, join } from "@std/path";
 import {
   isModelProfileName,

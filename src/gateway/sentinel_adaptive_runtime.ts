@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_adaptive_runtime */
+
 import { readReviewedModelRetryPolicy } from "../core/model_monitor.ts";
 import {
   DEFAULT_BASE_DELAY_MS,

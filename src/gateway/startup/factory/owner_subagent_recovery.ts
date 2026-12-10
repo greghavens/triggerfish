@@ -1,4 +1,8 @@
-/** Authenticated owner command adapter for the existing subagent factory. */
+/**
+ * Authenticated owner command adapter for the existing subagent factory.
+ * @module
+ */
+
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import type { DelegatedObservationSource } from "../../../core/config_types.ts";
 import type { SessionState } from "../../../core/types/session.ts";

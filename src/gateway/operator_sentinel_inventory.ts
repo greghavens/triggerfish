@@ -1,4 +1,8 @@
-/** Exact saved inventory reads for an authorized Sentinel operator run. */
+/**
+ * Exact saved inventory reads for an authorized Sentinel operator run.
+ * @module
+ */
+
 import type { OperatorRunRef } from "../core/operator_runs.ts";
 import {
   canFlowTo,

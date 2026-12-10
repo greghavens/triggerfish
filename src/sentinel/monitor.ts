@@ -1,4 +1,8 @@
-/** Detect defensive regressions between successive graph snapshots. */
+/**
+ * Detect defensive regressions between successive graph snapshots.
+ * @module
+ */
+
 import type { loadSentinelGraph } from "./graph.ts";
 
 type Finding = ReturnType<

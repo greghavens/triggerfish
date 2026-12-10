@@ -1,3 +1,5 @@
+/** @module core/security/browser_page_commands */
+
 import { BROWSER_COOKIE_COMMANDS } from "./browser_cookie_preferences.ts";
 import {
   BROWSER_STORAGE_COMMANDS,

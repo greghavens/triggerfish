@@ -1,4 +1,8 @@
-/** RAM-only files shared by a jailed chat's tools and contained commands. */
+/**
+ * RAM-only files shared by a jailed chat's tools and contained commands.
+ * @module
+ */
+
 import { posix } from "node:path";
 import type { Result } from "../core/types/classification.ts";
 

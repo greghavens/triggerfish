@@ -1,3 +1,5 @@
+/** @module gateway/startup/retired_copilot */
+
 import { isDeepStrictEqual } from "node:util";
 import { providerOAuthSecretName } from "../../agent/providers/gateway_oauth.ts";
 import { loadConfig } from "../../core/config.ts";

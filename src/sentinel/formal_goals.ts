@@ -1,4 +1,8 @@
-/** Normalize operator-approved Sentinel goals and their discrete acceptance criteria. */
+/**
+ * Normalize operator-approved Sentinel goals and their discrete acceptance criteria.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isSentinelGraphRelation } from "./graph.ts";
 

@@ -11,6 +11,7 @@
 import { createLogger } from "../../../core/logger/logger.ts";
 import type { Result } from "../../../core/types/classification.ts";
 import { resolveSignalCliBinDir } from "../setup/setup_resolver.ts";
+import { raceSignalProcessWithTimeout } from "./process_timeout.ts";
 
 const log = createLogger("signal");
 
@@ -27,24 +28,6 @@ function validateJavaVersion(versionText: string): Result<string, string> {
   };
 }
 
-/** Race a spawned process against a 15-second timeout to prevent hanging. */
-async function raceJavaProcessWithTimeout(
-  child: Deno.ChildProcess,
-): Promise<Deno.CommandOutput | null> {
-  const result = await Promise.race([
-    child.output(),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000)),
-  ]);
-  if (result === null) {
-    try {
-      child.kill();
-    } catch (_err: unknown) {
-      log.debug("Process cleanup: already terminated");
-    }
-  }
-  return result;
-}
-
 /** Try running a java binary and verify it's 21+. */
 export async function tryJava(path: string): Promise<Result<string, string>> {
   try {
@@ -54,7 +37,7 @@ export async function tryJava(path: string): Promise<Result<string, string>> {
       stderr: "piped",
     });
     const child = cmd.spawn();
-    const output = await raceJavaProcessWithTimeout(child);
+    const output = await raceSignalProcessWithTimeout(child);
     if (output === null) return { ok: false, error: "timed out" };
     if (!output.success) {
       return { ok: false, error: "java returned non-zero exit code" };

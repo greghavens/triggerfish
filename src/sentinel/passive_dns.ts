@@ -1,4 +1,8 @@
-/** Interpret addresses already observed by a trusted DNS collector. */
+/**
+ * Interpret addresses already observed by a trusted DNS collector.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import type { loadSentinelGraph } from "./graph.ts";

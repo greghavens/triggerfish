@@ -1,4 +1,8 @@
-/** Owner-only recovery of a committed Sentinel assignment intent. */
+/**
+ * Owner-only recovery of a committed Sentinel assignment intent.
+ * @module
+ */
+
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import { createHash } from "node:crypto";
 import type { AgentRecoveryPolicy } from "../core/agent_recovery.ts";

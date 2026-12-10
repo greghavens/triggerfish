@@ -1,4 +1,8 @@
-/** Resolve explicit file references and paths inserted by terminal file drops. */
+/**
+ * Resolve explicit file references and paths inserted by terminal file drops.
+ * @module
+ */
+
 import { basename, isAbsolute } from "@std/path";
 import { Buffer } from "node:buffer";
 import { chatCommandName } from "../../core/chat_command.ts";

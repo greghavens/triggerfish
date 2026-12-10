@@ -1,3 +1,5 @@
+/** @module core/agent_profiles */
+
 /** Durable owner-reviewed agent definitions and prompt revisions. */
 /// <reference path="./sqlite_types.d.ts" />
 

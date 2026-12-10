@@ -1,3 +1,5 @@
+/** @module gateway/named_conversation_turns */
+
 import { resolve } from "@std/path";
 import type { SessionId } from "../core/types/session.ts";
 import type { StorageProvider } from "../core/storage/provider.ts";

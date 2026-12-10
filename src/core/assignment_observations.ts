@@ -1,3 +1,5 @@
+/** @module core/assignment_observations */
+
 /** Committed assignment evidence, independently of the producer's completion. */
 /// <reference path="./sqlite_types.d.ts" />
 import { createHash } from "node:crypto";

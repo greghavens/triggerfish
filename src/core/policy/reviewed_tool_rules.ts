@@ -1,4 +1,6 @@
 /// <reference path="../sqlite_types.d.ts" />
+/** @module core/policy/reviewed_tool_rules */
+
 
 import { DatabaseSync } from "node:sqlite";
 import { join } from "@std/path";

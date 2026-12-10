@@ -1,4 +1,8 @@
-/** Link captured HTTP origins to hostnames observed by passive DNS collectors. */
+/**
+ * Link captured HTTP origins to hostnames observed by passive DNS collectors.
+ * @module
+ */
+
 import type { loadSentinelGraph } from "./graph.ts";
 
 type Snapshot = ReturnType<ReturnType<typeof loadSentinelGraph>["snapshot"]>;

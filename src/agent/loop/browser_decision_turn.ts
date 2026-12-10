@@ -1,3 +1,5 @@
+/** @module agent/loop/browser_decision_turn */
+
 import { authorizedSystemOne } from "../dispatch/system_one.ts";
 import { deliverFinalResponse } from "../dispatch/response_handling.ts";
 import { dispatchDecisionTool } from "./loop_iteration.ts";

@@ -1,3 +1,5 @@
+/** @module sentinel/attack_identity */
+
 /** LDAP, SMB, Kerberos, and email posture checks for Sentinel. */
 
 // ─── Minimal BER/LDAP client ────────────────────────────────────────────────

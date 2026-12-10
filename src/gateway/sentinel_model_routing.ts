@@ -1,3 +1,9 @@
+/**
+ * Select an assessment model using the session's fixed data classification.
+ *
+ * @module
+ */
+
 import {
   isTransientModelAvailabilityError,
   ModelFailoverExhausted,
@@ -6,7 +12,6 @@ import { readAgentProfile } from "../core/agent_profiles.ts";
 import { locateSentinelCase } from "../sentinel/cases.ts";
 import { sentinelModelRoleProfile } from "../sentinel/model_routes.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";
-/** Select an assessment model using the session's fixed data classification. */
 import {
   listSelectableModelProfiles,
   type ModelProfileAllowlists,

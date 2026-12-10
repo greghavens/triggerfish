@@ -64,7 +64,6 @@ function normaliseExecutorOptions(
 // ─── Dispatch Router ────────────────────────────────────────────────────────
 
 /** Route a browser_* tool call to its handler. Returns null for unknown tools. */
-// deno-lint-ignore require-await
 async function routeBrowserToolCall(
   name: string,
   input: Record<string, unknown>,

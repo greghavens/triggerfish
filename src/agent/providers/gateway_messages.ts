@@ -1,3 +1,9 @@
+/**
+ * Converts chat messages and model output for gateway providers.
+ *
+ * @module
+ */
+
 import type {
   LanguageModelV3Content,
   LanguageModelV3Prompt,

@@ -1,4 +1,8 @@
-/** Apply one reviewed pause or resume to exact authorized runs. */
+/**
+ * Apply one reviewed pause or resume to exact authorized runs.
+ * @module
+ */
+
 import {
   type openOperatorRunLinkStore,
   type OperatorRunBatchItem,

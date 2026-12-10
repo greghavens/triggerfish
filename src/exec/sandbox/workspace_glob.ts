@@ -1,4 +1,7 @@
-/** Bounded, symlink-free enumeration for filesystem metadata reads. */
+/**
+ * Bounded, symlink-free enumeration for filesystem metadata reads.
+ * @module
+ */
 
 import { join } from "node:path";
 import { resolveSafePath, toRelativePath } from "./worker_paths.ts";

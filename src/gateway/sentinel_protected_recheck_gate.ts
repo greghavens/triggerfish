@@ -1,4 +1,8 @@
-/** Authorize an exact protected recheck before it can satisfy a queued gate. */
+/**
+ * Authorize an exact protected recheck before it can satisfy a queued gate.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AdaptiveTask } from "../sentinel/adaptive_store.ts";

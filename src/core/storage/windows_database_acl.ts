@@ -1,5 +1,10 @@
+/**
+ * Validate the Windows DACLs protecting private SQLite databases.
+ *
+ * @module
+ */
+
 import { trustedWindowsPath } from "./windows_path_acl.ts";
-/** Validate the Windows DACLs protecting private SQLite databases. */
 import { dirname, join } from "@std/path";
 
 const inspect = `

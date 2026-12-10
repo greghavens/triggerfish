@@ -1,6 +1,11 @@
 /// <reference path="../core/sqlite_types.d.ts" />
+/**
+ * Read local process and TCP listener metadata for exact indicator matching.
+ *
+ * @module
+ */
 
-/** Read local process and TCP listener metadata for exact indicator matching. */
+
 import { localProcesses, systemListenerPorts } from "./host_inventory.ts";
 import { isAbsolute, resolve, toFileUrl } from "@std/path";
 import { DatabaseSync } from "node:sqlite";

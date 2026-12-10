@@ -1,3 +1,5 @@
+/** @module sentinel/path_search */
+
 export type SentinelPathDirection = "both" | "outgoing" | "incoming";
 
 /** Collect a bounded set of equally short paths through recorded relationships. */

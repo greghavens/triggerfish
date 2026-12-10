@@ -1,4 +1,3 @@
-import { isChatModelCommand } from "./chat_models.ts";
 /**
  * Channel message routing and registration for chat sessions.
  *
@@ -8,6 +7,7 @@ import { isChatModelCommand } from "./chat_models.ts";
  * @module
  */
 
+import { isChatModelCommand } from "./chat_models.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import type { Orchestrator } from "../agent/orchestrator/orchestrator.ts";
 import type { SessionState } from "../core/types/session.ts";

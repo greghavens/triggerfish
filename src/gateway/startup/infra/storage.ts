@@ -1,6 +1,3 @@
-import type { LlmProviderRegistry } from "../../../core/types/llm.ts";
-import { createApprovalAdvisor } from "../../../core/policy/approval_advice.ts";
-import { withReviewedToolRules } from "../../../core/policy/reviewed_tool_rules.ts";
 /**
  * Persistent storage, session infrastructure, and LLM provider initialization.
  *
@@ -10,6 +7,9 @@ import { withReviewedToolRules } from "../../../core/policy/reviewed_tool_rules.
  * @module
  */
 
+import type { LlmProviderRegistry } from "../../../core/types/llm.ts";
+import { createApprovalAdvisor } from "../../../core/policy/approval_advice.ts";
+import { withReviewedToolRules } from "../../../core/policy/reviewed_tool_rules.ts";
 import { join } from "@std/path";
 import { createToolApprovalService } from "../../../core/tool_approval_service.ts";
 import { createSqliteStorage } from "../../../core/storage/sqlite.ts";

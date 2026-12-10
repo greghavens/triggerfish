@@ -1,4 +1,8 @@
-/** Persist trigger identity, hashes and lease state without recording prompt text. */
+/**
+ * Persist trigger identity, hashes and lease state without recording prompt text.
+ * @module
+ */
+
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import { schedulerAdmissionDatabase } from "../admission_database.ts";
 

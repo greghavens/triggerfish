@@ -1,4 +1,8 @@
-/** Strict receipt format for a recheck that could not produce a verified verdict. */
+/**
+ * Strict receipt format for a recheck that could not produce a verified verdict.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import { isSentinelCaseId } from "./cases.ts";

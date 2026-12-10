@@ -1,3 +1,9 @@
+/**
+ * Owner-confirmed archival and paused restoration of exact operator runs.
+ *
+ * @module
+ */
+
 import { readRunArchivePlanDependencies } from "../sentinel/archive_dependencies.ts";
 import {
   decodeArchivedToolDecisions,
@@ -21,7 +27,6 @@ import { readSentinelChatSnapshot } from "../sentinel/chat_mode.ts";
 import { stageArchivedSourceSnapshots } from "../sentinel/archive_source_snapshots.ts";
 import { schedulerAdmissionArchive } from "../scheduler/admission_archive.ts";
 import { createHash } from "node:crypto";
-/** Owner-confirmed archival and paused restoration of exact operator runs. */
 import { join } from "@std/path";
 import {
   type RunArchiveIdentity,

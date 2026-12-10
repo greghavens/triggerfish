@@ -7,11 +7,12 @@
  * @module
  */
 
-import { Input, Select } from "@cliffy/prompt";
+import { Input } from "@cliffy/prompt";
 
 import { generateSpine } from "../wizard/wizard_generators.ts";
+import { promptAgentToneSelection } from "../wizard/wizard_tone.ts";
 
-import type { ToneChoice, WizardAnswers } from "../wizard/wizard_types.ts";
+import type { WizardAnswers } from "../wizard/wizard_types.ts";
 
 // ── SPINE.md parsing ──────────────────────────────────────────────────────────
 
@@ -47,32 +48,6 @@ function parseSpineDefaults(
   };
 }
 
-// ── Tone prompt ───────────────────────────────────────────────────────────────
-
-/** Prompt for communication tone and optional custom description. */
-async function promptToneSelection(): Promise<{
-  tone: ToneChoice;
-  customTone: string;
-}> {
-  const tone = (await Select.prompt({
-    message: "Communication tone",
-    options: [
-      { name: "Professional", value: "professional" },
-      { name: "Casual", value: "casual" },
-      { name: "Terse", value: "terse" },
-      { name: "Custom", value: "custom" },
-    ],
-  })) as ToneChoice;
-
-  let customTone = "";
-  if (tone === "custom") {
-    customTone = await Input.prompt({
-      message: "Describe the tone you want",
-    });
-  }
-  return { tone, customTone };
-}
-
 // ── Public entry point ────────────────────────────────────────────────────────
 
 /** Reconfigure agent name, mission, and tone, writing an updated SPINE.md. */
@@ -94,7 +69,7 @@ export async function reconfigureAgentIdentity(
     message: "Mission (one sentence)",
     default: defaults.mission,
   });
-  const { tone, customTone } = await promptToneSelection();
+  const { tone, customTone } = await promptAgentToneSelection();
 
   const spineContent = generateSpine({
     agentName,

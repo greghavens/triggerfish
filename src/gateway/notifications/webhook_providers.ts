@@ -1,3 +1,9 @@
+/**
+ * Builds provider-specific notification requests and interprets their responses.
+ *
+ * @module
+ */
+
 import { createHmac } from "node:crypto";
 import type { ManagedNotificationProvider } from "../../core/managed_notification_channels.ts";
 import {

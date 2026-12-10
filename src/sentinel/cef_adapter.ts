@@ -1,4 +1,7 @@
-/** Normalize explicitly selected CEF alerts from a trusted syslog collector. */
+/**
+ * Normalize explicitly selected CEF alerts from a trusted syslog collector.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 

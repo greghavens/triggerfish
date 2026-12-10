@@ -1,3 +1,5 @@
+/** @module sentinel/inventory_publication_receipts */
+
 /** Durable admission and outcome for operator-reviewed inventory publication. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

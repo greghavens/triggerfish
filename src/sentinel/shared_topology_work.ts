@@ -1,4 +1,7 @@
-/** Identify exact, digest-backed shared topology evidence for local investigations. */
+/**
+ * Identify exact, digest-backed shared topology evidence for local investigations.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 import type { loadSentinelGraph } from "./graph.ts";

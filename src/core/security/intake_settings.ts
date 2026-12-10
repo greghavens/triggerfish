@@ -1,3 +1,5 @@
+/** @module core/security/intake_settings */
+
 import { isAbsolute } from "@std/path";
 import { parseClassification, type ClassificationLevel } from "../types/classification.ts";
 import type { TriggerFishConfig } from "../config_types.ts";

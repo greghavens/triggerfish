@@ -1,4 +1,8 @@
-/** Report verified evidence from scheduler runs through configured source bindings. */
+/**
+ * Report verified evidence from scheduler runs through configured source bindings.
+ * @module
+ */
+
 import type { GoalCompletionStore } from "../core/goal_completion.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";

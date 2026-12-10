@@ -1,4 +1,8 @@
-/** Typed properties of an observed asset and bounded Boolean inventory selectors. */
+/**
+ * Typed properties of an observed asset and bounded Boolean inventory selectors.
+ * @module
+ */
+
 import { isIP } from "node:net";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import { isSentinelCaseId } from "./cases.ts";

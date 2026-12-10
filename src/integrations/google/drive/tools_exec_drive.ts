@@ -7,18 +7,7 @@
  */
 
 import type { DriveService } from "../types.ts";
-
-/** Validate that a value is a non-empty string. */
-function requireNonEmptyString(
-  value: unknown,
-  field: string,
-  tool: string,
-): string | null {
-  if (typeof value !== "string" || value.trim().length === 0) {
-    return `Error: ${tool} requires a non-empty '${field}' argument.`;
-  }
-  return null;
-}
+import { requireNonEmptyString } from "../tools_shared.ts";
 
 /** Format drive search results into a JSON string. */
 function formatDriveResults(

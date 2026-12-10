@@ -1,4 +1,8 @@
-/** Case-local copies of the exact approved projections cited by imported evidence. */
+/**
+ * Case-local copies of the exact approved projections cited by imported evidence.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { dirname, join } from "@std/path";

@@ -1,4 +1,8 @@
-/** Query explicitly published defensive asset inventory and review evidence. */
+/**
+ * Query explicitly published defensive asset inventory and review evidence.
+ * @module
+ */
+
 import { isSentinelCaseId } from "./cases.ts";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import { createHash } from "node:crypto";

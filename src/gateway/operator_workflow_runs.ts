@@ -1,3 +1,9 @@
+/**
+ * Operator-admitted deterministic plans using the ordinary workflow runtime.
+ *
+ * @module
+ */
+
 import {
   controlEvidenceKey,
   validControlEvidenceId,
@@ -8,8 +14,6 @@ import type {
   ArchivedOperatorRunLink,
   OperatorRunLinkInput,
 } from "../core/operator_runs.ts";
-/** Operator-admitted deterministic plans using the ordinary workflow runtime. */
-
 import type { RunArchiveRestoreKey } from "../core/run_archive_actions.ts";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "@std/path";

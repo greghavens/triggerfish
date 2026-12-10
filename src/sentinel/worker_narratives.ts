@@ -1,4 +1,8 @@
-/** Bounded worker context derived from a saved local evidence read. */
+/**
+ * Bounded worker context derived from a saved local evidence read.
+ * @module
+ */
+
 import { redactCredentialText } from "../core/logger/redactor.ts";
 
 export const SENTINEL_WORKER_NARRATIVE_READ = "sentinel_worker_narrative";

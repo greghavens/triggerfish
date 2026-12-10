@@ -16,9 +16,12 @@ import type {
 import { resolveModelInfo } from "../models.ts";
 import { parseSseStream } from "./sse.ts";
 import { discoverFireworksModelLimits } from "./fireworks_discovery.ts";
-import type { ModelContentBlock } from "../../core/image/content.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 import { withReasoningContent } from "./reasoning_history.ts";
+import {
+  convertOpenAiContent,
+  parseChatCompletionResponse,
+} from "./openai_compat.ts";
 
 const log = createLogger("fireworks");
 
@@ -35,24 +38,6 @@ export interface FireworksConfig {
 /** Fireworks AI API endpoint. */
 const FIREWORKS_API_URL =
   "https://api.fireworks.ai/inference/v1/chat/completions";
-
-/** Convert content blocks to OpenAI-compatible multimodal format. */
-function toOpenAiContent(content: string | unknown): string | unknown[] {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return JSON.stringify(content);
-  return (content as ModelContentBlock[]).map((block) => {
-    if (block.type === "text") return { type: "text", text: block.text };
-    if (block.type === "image") {
-      return {
-        type: "image_url",
-        image_url: {
-          url: `data:${block.source.media_type};base64,${block.source.data}`,
-        },
-      };
-    }
-    return block;
-  });
-}
 
 /**
  * Frequency penalty applied to Fireworks requests in text-only / thinking mode.
@@ -96,7 +81,7 @@ function buildChatRequestBody(
     };
     return withReasoningContent({
       role: m.role,
-      content: toOpenAiContent(m.content),
+      content: convertOpenAiContent(m.content),
       ...(ext.tool_calls ? { tool_calls: ext.tool_calls } : {}),
       ...(ext.tool_call_id ? { tool_call_id: ext.tool_call_id } : {}),
     }, ext.reasoning);
@@ -153,31 +138,6 @@ function buildFireworksHeaders(
   return headers;
 }
 
-function parseCompletionResponse(
-  data: Record<string, unknown>,
-): LlmCompletionResult {
-  const choices = data.choices as Record<string, unknown>[] | undefined;
-  const message = choices?.[0]?.message as
-    | Record<string, unknown>
-    | undefined;
-  const usage = data.usage as Record<string, unknown> | undefined;
-  const finishReason = choices?.[0]?.finish_reason as string | undefined;
-  return {
-    content: (message?.content as string) ?? "",
-    toolCalls: (message?.tool_calls as unknown[]) ?? [],
-    ...(message?.reasoning_content ?? message?.reasoning
-      ? {
-        reasoning: (message?.reasoning_content ?? message?.reasoning) as string,
-      }
-      : {}),
-    usage: {
-      inputTokens: (usage?.prompt_tokens as number) ?? 0,
-      outputTokens: (usage?.completion_tokens as number) ?? 0,
-    },
-    ...(finishReason ? { finishReason } : {}),
-  };
-}
-
 async function completeFireworks(
   apiKey: string,
   model: string,
@@ -204,7 +164,7 @@ async function completeFireworks(
     );
   }
 
-  return parseCompletionResponse(await response.json());
+  return parseChatCompletionResponse(await response.json());
 }
 
 async function* streamFireworks(

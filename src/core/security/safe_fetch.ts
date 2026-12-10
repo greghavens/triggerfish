@@ -82,8 +82,13 @@ async function resolveOutboundTarget(
   return { ok: true, value: { url: parsed.href, address: ssrfResult.value } };
 }
 
-/** Extract a hostname for logging without exposing the full URL. */
-function extractHostnameForLog(urlStr: string): string {
+/**
+ * Extract a hostname for logging without exposing the full URL.
+ *
+ * @param urlStr - The URL whose hostname should be logged
+ * @returns The parsed hostname, or `"<unparseable>"` if the URL is invalid
+ */
+export function extractHostnameForLog(urlStr: string): string {
   try {
     return new URL(urlStr).hostname;
   } catch {

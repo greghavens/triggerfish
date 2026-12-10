@@ -1,3 +1,9 @@
+/**
+ * Opens the database used for scheduler admissions.
+ *
+ * @module
+ */
+
 /** Open scheduler admission files only from an operator-controlled directory. */
 /// <reference path="../core/sqlite_types.d.ts" />
 import type { DatabaseSync } from "node:sqlite";

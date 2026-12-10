@@ -1,11 +1,3 @@
-import {
-  pruneToolHistory,
-  selectCheckpointText,
-} from "./system_one_compaction.ts";
-import { authorizedSystemOne } from "../dispatch/system_one.ts";
-import type { OrchestratorConfig } from "../orchestrator/orchestrator_types.ts";
-import type { LlmMessage } from "../../core/types/llm.ts";
-import type { SessionState } from "../../core/types/session.ts";
 /**
  * Session history compaction strategies.
  *
@@ -15,6 +7,14 @@ import type { SessionState } from "../../core/types/session.ts";
  * @module
  */
 
+import {
+  pruneToolHistory,
+  selectCheckpointText,
+} from "./system_one_compaction.ts";
+import { authorizedSystemOne } from "../dispatch/system_one.ts";
+import type { OrchestratorConfig } from "../orchestrator/orchestrator_types.ts";
+import type { LlmMessage } from "../../core/types/llm.ts";
+import type { SessionState } from "../../core/types/session.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import type { SessionId } from "../../core/types/session.ts";
 import type { LlmProvider, LlmProviderRegistry } from "../llm.ts";

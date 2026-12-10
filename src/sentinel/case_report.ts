@@ -1,4 +1,7 @@
-/** Assemble evidence for a defensive investigation from local Sentinel data. */
+/**
+ * Assemble evidence for a defensive investigation from local Sentinel data.
+ * @module
+ */
 
 import type { loadSentinelGraph } from "./graph.ts";
 import {

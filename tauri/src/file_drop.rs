@@ -11,18 +11,13 @@ use tauri::{webview::Webview, Wry};
 #[cfg(not(target_os = "linux"))]
 use tauri::{DragDropEvent, WebviewEvent};
 
-const MAX_BYTES: usize = 10 * 1024 * 1024;
+use crate::MAX_ATTACHMENT_BYTES;
 const MAX_FILES: usize = 16;
 static NEXT_DROP: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) fn is_chat_page(webview: &Webview<Wry>) -> bool {
     webview.label() == "main"
-        && webview.url().is_ok_and(|url| {
-            url.scheme() == "http"
-                && url.host_str() == Some("127.0.0.1")
-                && url.port() == Some(18790)
-                && url.path() == "/"
-        })
+        && webview.url().as_ref().is_ok_and(crate::chat_page::is_chat_url)
 }
 
 fn dispatch(webview: &Webview<Wry>, detail: Value) {
@@ -40,7 +35,7 @@ pub(crate) fn read_files(paths: Vec<PathBuf>) -> Result<Vec<Value>, &'static str
     if paths.len() > MAX_FILES {
         return Err(LIMIT);
     }
-    let mut remaining = MAX_BYTES;
+    let mut remaining = MAX_ATTACHMENT_BYTES;
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {
         let name = path

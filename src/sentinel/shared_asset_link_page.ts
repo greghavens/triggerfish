@@ -1,4 +1,8 @@
-/** Bounded projection shared by live reads, trace readback, and archival. */
+/**
+ * Bounded projection shared by live reads, trace readback, and archival.
+ * @module
+ */
+
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import { createHash } from "node:crypto";
 import type {

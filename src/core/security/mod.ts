@@ -58,6 +58,7 @@ export {
 } from "./ssrf.ts";
 export {
   createSsrfCheckedFetch,
+  extractHostnameForLog,
   safeFetch,
   safeFetchWithRedirects,
   validateOutboundUrl,

@@ -1,4 +1,8 @@
-/** Deterministic assessment controls for the authenticated Sentinel mode. */
+/**
+ * Deterministic assessment controls for the authenticated Sentinel mode.
+ * @module
+ */
+
 import {
   hasPendingSentinelInputs,
   pauseSentinelAssessment,

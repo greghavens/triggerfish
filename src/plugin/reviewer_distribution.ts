@@ -1,3 +1,9 @@
+/**
+ * Describes the packaged reply reviewer distribution for each supported platform.
+ *
+ * @module
+ */
+
 /** Pinned relocatable CPython runtimes for the gateway release matrix. */
 const digests: Record<string, string> = {
   "x86_64-unknown-linux-gnu":

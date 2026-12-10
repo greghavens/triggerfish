@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_agent */
+
 import {
   sentinelGitHubWorkflowMetadataUrl,
   sentinelGitHubWorkflowRunsUrl,

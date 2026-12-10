@@ -1,3 +1,5 @@
+/** @module gateway/custom_tool_bindings */
+
 /** Owner-staged, declarative aliases for local read-only Triggerfish diagnostics. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

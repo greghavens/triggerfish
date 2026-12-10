@@ -1,3 +1,5 @@
+/** @module core/mcp_lifecycle_intent */
+
 /** Redacted, exact review metadata for a configured MCP lifecycle action. */
 
 export interface McpLifecycleReview {

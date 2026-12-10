@@ -1,4 +1,8 @@
-/** HTTP and DNS out-of-band callback listeners for Sentinel. */
+/**
+ * HTTP and DNS out-of-band callback listeners for Sentinel.
+ * @module
+ */
+
 import { join } from "node:path";
 import { dirname } from "node:path";
 import { recordSentinelAttackEvidence } from "./attack_evidence.ts";

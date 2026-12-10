@@ -1,4 +1,8 @@
-/** Confirm the exact set of verified shared discoveries to withdraw. */
+/**
+ * Confirm the exact set of verified shared discoveries to withdraw.
+ * @module
+ */
+
 import { withSentinelSourceSnapshotLock } from "../sentinel/source_snapshot_lock.ts";
 import type { OperatorRunRef } from "../core/operator_runs.ts";
 import {

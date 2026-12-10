@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+/** @module tools/browser/tools/page_interactions */
+
 import type {
   CDPSession,
   ElementHandle,

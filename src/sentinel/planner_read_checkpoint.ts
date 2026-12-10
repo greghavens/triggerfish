@@ -1,4 +1,8 @@
-/** Durable planner continuation for explicitly projected read-only exchanges. */
+/**
+ * Durable planner continuation for explicitly projected read-only exchanges.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { SENTINEL_SAVED_REPOSITORY_VISIBILITY } from "./github_repository_visibility.ts";
 import { isModelRouteIdentity } from "../core/model_route_identity.ts";

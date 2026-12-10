@@ -1,3 +1,5 @@
+/** @module gateway/startup/services/chat_workers */
+
 import type { MessageStore } from "../../../core/conversation/mod.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import {

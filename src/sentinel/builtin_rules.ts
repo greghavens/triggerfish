@@ -1,4 +1,8 @@
-/** Sigma correlation pack for normalized Sentinel telemetry. */
+/**
+ * Sigma correlation pack for normalized Sentinel telemetry.
+ * @module
+ */
+
 import { sentinelUpstreamChecks } from "./defense_coverage.ts";
 import { stringify } from "@std/yaml";
 import {

@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+/** @module tools/browser/tools/page_file_transfer */
+
 import type { ElementHandle, Frame, JSHandle, Page } from "puppeteer-core";
 import { isSimpleBrowserSelector } from "../../../core/security/browser_projections.ts";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";

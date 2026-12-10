@@ -1,3 +1,5 @@
+/** @module agent/dispatch/source_bound_turn */
+
 /** A live source grant cannot be serialized into conversation history or a checkpoint. */
 export const SOURCE_READ_REQUIRED =
   "Reopen this tool result to verify the current source permissions.";

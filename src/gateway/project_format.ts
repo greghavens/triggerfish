@@ -1,3 +1,5 @@
+/** @module gateway/project_format */
+
 import { extname } from "@std/path";
 import { applyFileEdits, parseFileEdits } from "../exec/sandbox/file_edits.ts";
 import { readProjectText } from "./project_instructions.ts";

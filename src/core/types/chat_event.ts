@@ -52,7 +52,7 @@ export type ChatEvent =
     readonly session?: string;
     readonly text: string;
     readonly snapshot?: string;
-    readonly usage?: import("./llm.ts").LlmUsage;
+    readonly usage?: import("./llm_usage.ts").LlmUsage;
     readonly elapsedMs?: number;
     readonly code?: number;
   }

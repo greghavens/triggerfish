@@ -1,4 +1,8 @@
-/** Reviewed named profiles over currently configured live model routes. */
+/**
+ * Reviewed named profiles over currently configured live model routes.
+ * @module
+ */
+
 import type { liveProviderRouteSettings } from "../agent/providers/live_routes.ts";
 import {
   isModelProfileName,
@@ -10,6 +14,7 @@ import {
   maxClassification,
   parseClassification,
 } from "../core/types/classification.ts";
+import { isRecordVersion } from "../core/safe_integer.ts";
 import type { OperatorRunToolContext } from "./operator_run_tool.ts";
 
 export const namedModelProfileActions = [
@@ -21,11 +26,6 @@ export const namedModelProfileActions = [
 ] as const;
 type NamedModelProfileAction = typeof namedModelProfileActions[number];
 const requestPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
-
-function validVersion(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) &&
-    value >= 0 && value < Number.MAX_SAFE_INTEGER;
-}
 
 export async function executeNamedModelProfileAction(
   action: NamedModelProfileAction,
@@ -75,7 +75,7 @@ export async function executeNamedModelProfileAction(
   }
   if (
     typeof requestId !== "string" || !requestPattern.test(requestId) ||
-    !validVersion(expectedVersion) ||
+    !isRecordVersion(expectedVersion) ||
     !canFlowTo(context.inputClassification ?? "INTERNAL", label)
   ) return;
   const request = requestId.toLowerCase();

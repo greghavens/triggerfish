@@ -1,4 +1,8 @@
-/** Digest-addressed evidence for active Sentinel attack tools. */
+/**
+ * Digest-addressed evidence for active Sentinel attack tools.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { redactCredentialText } from "../core/logger/redactor.ts";

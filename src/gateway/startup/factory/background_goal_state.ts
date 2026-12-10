@@ -1,4 +1,8 @@
-/** Project only the goal criteria and retained receipts authorized for this turn. */
+/**
+ * Project only the goal criteria and retained receipts authorized for this turn.
+ * @module
+ */
+
 import type { MessageStore } from "../../../core/conversation/mod.ts";
 import type { GoalCompletionRecord } from "../../../core/goal_completion.ts";
 import { computeContentHash } from "../../../core/session/lineage_serde.ts";

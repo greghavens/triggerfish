@@ -1,3 +1,9 @@
+/**
+ * Registers project operations with the Tidepool host.
+ *
+ * @module
+ */
+
 import { join } from "@std/path";
 import { createLogger } from "../../../core/logger/mod.ts";
 import {

@@ -1,4 +1,8 @@
-/** Edit the owner’s periodic trigger instructions without rewriting other entries. */
+/**
+ * Edit the owner’s periodic trigger instructions without rewriting other entries.
+ * @module
+ */
+
 import { dirname } from "@std/path";
 
 export function readTriggerFile(path: string): string | null {

@@ -1,3 +1,5 @@
+/** @module sentinel/report_language */
+
 const spanish = {
   "Case hint": "Pista del caso",
   "Finding decision": "Decisión sobre el hallazgo",

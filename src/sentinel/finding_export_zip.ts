@@ -1,3 +1,5 @@
+/** @module sentinel/finding_export_zip */
+
 /** Build a bounded, deterministic ZIP containing inert finding reports and attachment manifests. */
 const LOCAL_HEADER = 30;
 const CENTRAL_HEADER = 46;

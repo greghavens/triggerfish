@@ -1,3 +1,9 @@
+/**
+ * Exact case/lease gate for worker findings and retained remediation evidence.
+ *
+ * @module
+ */
+
 import {
   nativeRepositoryVisibilityEvidenceId,
   type SentinelRepositoryVisibilityReference,
@@ -33,7 +39,6 @@ import {
   MAX_SENTINEL_FINDING_RESULT_CHARS,
   parseSentinelInitialTrafficSelection,
 } from "../sentinel/worker_finding_recovery.ts";
-/** Exact case/lease gate for worker findings and retained remediation evidence. */
 import type { ToolDefinition } from "../core/types/tool.ts";
 import {
   readCurrentSentinelEvidenceConstraints,

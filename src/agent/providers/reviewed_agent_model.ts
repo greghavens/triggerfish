@@ -1,4 +1,8 @@
-/** Classify and pin reviewed agent model bindings without a fallback route. */
+/**
+ * Classify and pin reviewed agent model bindings without a fallback route.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import type { AgentProfileRevision } from "../../core/agent_profiles.ts";
 import {

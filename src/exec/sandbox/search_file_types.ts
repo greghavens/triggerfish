@@ -1,3 +1,5 @@
+/** @module exec/sandbox/search_file_types */
+
 /** Resolve content search types to the filename extensions they include. */
 
 const FILE_TYPE_EXTENSIONS: Readonly<Record<string, readonly string[]>> = {

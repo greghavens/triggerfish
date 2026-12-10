@@ -1,3 +1,5 @@
+/** @module sentinel/restore_reservation */
+
 /** Atomically publish a prepared restore reservation on GNU Linux. */
 
 const atCurrentDirectory = -100;

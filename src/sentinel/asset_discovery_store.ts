@@ -1,3 +1,5 @@
+/** @module sentinel/asset_discovery_store */
+
 /** Private workspace journal for exact, operator-reviewed asset discoveries. */
 /// <reference path="../core/sqlite_types.d.ts" />
 

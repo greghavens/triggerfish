@@ -8,32 +8,19 @@
  * @module
  */
 
-import { join } from "@std/path";
 import type { Result } from "../../types/classification.ts";
 import type { SecretStore } from "../backends/secret_store.ts";
 import { createEncryptedFileSecretStore } from "../encrypted/encrypted_file_provider.ts";
+import type { EncryptedFileSecretStoreOptions } from "../encrypted/encrypted_file_types.ts";
 import { createLogger } from "../../logger/logger.ts";
-import { resolveTriggerfishDataDir } from "./windows_keychain.ts";
+import { resolveEncryptedFilePaths } from "./windows_keychain.ts";
 
 const log = createLogger("secrets");
 
-/** Resolve the paths for the legacy encrypted-file store. */
-function resolveLegacyPaths(): {
-  readonly secretsPath: string;
-  readonly keyPath: string;
-} {
-  const dataDir = resolveTriggerfishDataDir();
-  return {
-    secretsPath: join(dataDir, "secrets.json"),
-    keyPath: join(dataDir, "secrets.key"),
-  };
-}
-
 /** Check if the legacy encrypted-file store files exist. */
-async function legacyStoreExists(paths: {
-  readonly secretsPath: string;
-  readonly keyPath: string;
-}): Promise<boolean> {
+async function legacyStoreExists(
+  paths: EncryptedFileSecretStoreOptions,
+): Promise<boolean> {
   try {
     await Deno.stat(paths.secretsPath);
     await Deno.stat(paths.keyPath);
@@ -86,7 +73,7 @@ async function migrateOneSecret(
 export async function migrateEncryptedFileToDpapi(
   dpapiStore: SecretStore,
 ): Promise<Result<number, string>> {
-  const legacyPaths = resolveLegacyPaths();
+  const legacyPaths = resolveEncryptedFilePaths();
 
   if (!(await legacyStoreExists(legacyPaths))) {
     log.debug("DPAPI migration skipped: no legacy encrypted-file store found");

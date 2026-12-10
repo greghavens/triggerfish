@@ -1,3 +1,5 @@
+/** @module core/conversation/chat_results */
+
 import type { CanvasMessage } from "../../tools/tidepool/canvas_protocol.ts";
 import type { ToolDefinition } from "../types/tool.ts";
 import type { ChatFileChange } from "./file_change.ts";

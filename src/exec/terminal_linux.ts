@@ -1,3 +1,5 @@
+/** @module exec/terminal_linux */
+
 /** Fixed Linux bootstrap programs, embedded for both Deno and compiled releases. */
 export const prepareTerminal = String.raw`
 import os, sys, resource, select, termios, signal, struct, fcntl

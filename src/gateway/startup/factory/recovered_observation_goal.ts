@@ -1,6 +1,11 @@
+/**
+ * Exact opaque proof for one committed, grant-authorized scheduled receipt.
+ *
+ * @module
+ */
+
 import type { DelegatedAgentKind } from "../../../core/delegated_goal_config.ts";
 import type { ResolveManagedDelegatedObservationGrant } from "./managed_delegated_observation_grant.ts";
-/** Exact opaque proof for one committed, grant-authorized scheduled receipt. */
 import { join } from "@std/path";
 import { readCommittedManagedObservation } from "../../../core/committed_recovery_evidence.ts";
 import { openExecutionTraces } from "../../../core/execution_traces.ts";

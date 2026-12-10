@@ -8,6 +8,7 @@ import type { Result } from "../../../core/types/classification.ts";
 import { resolveBaseDir } from "../../../cli/config/paths.ts";
 
 import { resolveJavaHome as resolveJavaHomeImpl } from "../install/setup_java.ts";
+import { raceSignalProcessWithTimeout } from "../install/process_timeout.ts";
 
 // ─── Re-exports from install/setup_java.ts ──────────────────────
 export {
@@ -80,24 +81,6 @@ export function warnIfOldVersion(versionOutput: string): void {
   }
 }
 
-/** Race a spawned process against a 15-second timeout to prevent hanging. */
-async function raceProcessWithTimeout(
-  child: Deno.ChildProcess,
-): Promise<Deno.CommandOutput | null> {
-  const result = await Promise.race([
-    child.output(),
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000)),
-  ]);
-  if (result === null) {
-    try {
-      child.kill();
-    } catch (_err: unknown) {
-      log.debug("Process cleanup: already terminated");
-    }
-  }
-  return result;
-}
-
 /** Spawn a signal-cli process with optional env overrides. */
 function spawnSignalCliVersion(
   path: string,
@@ -119,7 +102,7 @@ export async function trySignalCli(
 ): Promise<Result<{ version: string; path: string }, string>> {
   try {
     const child = spawnSignalCliVersion(path, env);
-    const result = await raceProcessWithTimeout(child);
+    const result = await raceSignalProcessWithTimeout(child);
     if (result === null) return { ok: false, error: "timed out" };
     if (result.success) {
       const version = new TextDecoder().decode(result.stdout).trim();

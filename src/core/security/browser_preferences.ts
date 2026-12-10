@@ -1,3 +1,5 @@
+/** @module core/security/browser_preferences */
+
 /** Finite UI settings that can be read from or written to managed browser state. */
 export const BROWSER_PREFERENCES = {
   theme: ["light", "dark", "system"],

@@ -1,3 +1,5 @@
+/** @module agent/compactor/form_evidence */
+
 import type { HistoryEntry } from "../orchestrator/orchestrator_types.ts";
 import { extractText } from "../../core/image/content.ts";
 

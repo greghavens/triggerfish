@@ -1,3 +1,5 @@
+/** @module sentinel/sarif */
+
 /** Import inline SARIF 2.1.0 findings as a Sentinel graph. */
 
 type JsonObject = Record<string, unknown>;

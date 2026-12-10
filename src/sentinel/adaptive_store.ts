@@ -1,3 +1,5 @@
+/** @module sentinel/adaptive_store */
+
 import type { retainedBranchExecutionProjection } from "./case_execution_evidence.ts";
 import {
   parsePlannerReadCheckpoint,

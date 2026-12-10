@@ -1,3 +1,6 @@
+/** @module core/approval_inbox */
+
+import { withImmediateTransaction } from "./storage/sqlite_transaction.ts";
 import {
   parseSentinelScopeRuleIntent,
   type SentinelScopeRuleIntent,
@@ -194,18 +197,6 @@ export function decodeArchivedToolDecisions(
   return raw as ArchivedToolDecision[];
 }
 
-function transaction<T>(db: DatabaseSync, work: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const value = work();
-    db.exec("COMMIT");
-    return value;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
 function openPrivateDatabase(path: string) {
   const dbPath = resolve(path);
   const directory = dirname(dbPath);
@@ -383,7 +374,7 @@ export function openApprovalInbox(path: string, now = Date.now) {
   const db = openPrivateDatabase(path);
   try {
     db.exec("PRAGMA busy_timeout = 5000; PRAGMA trusted_schema = OFF");
-    transaction(db, () => {
+    withImmediateTransaction(db, () => {
       const id = db.prepare("PRAGMA application_id").get()?.application_id;
       const version = db.prepare("PRAGMA user_version").get()?.user_version;
       if (id === applicationId && version === 10) return;
@@ -617,7 +608,7 @@ export function openApprovalInbox(path: string, now = Date.now) {
         typeof binding !== "string" || !tokenPattern.test(binding) ||
         !Number.isSafeInteger(expiresAt) || expiresAt < 1
       ) return undefined;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const at = now();
         expired.run(at, scope, at);
         const previous = read.get(scope, id);
@@ -737,7 +728,7 @@ export function openApprovalInbox(path: string, now = Date.now) {
         !id || !exactReference(scope) ||
         (decision !== "approved" && decision !== "denied")
       ) return undefined;
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const at = now();
         expired.run(at, scope, at);
         const row = db.prepare(`
@@ -757,7 +748,7 @@ export function openApprovalInbox(path: string, now = Date.now) {
         !tokenPattern.test(binding)
       ) return undefined;
       const token = crypto.randomUUID();
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const at = now();
         expired.run(at, scope, at);
         const row = db.prepare(`
@@ -805,7 +796,7 @@ export function openApprovalInbox(path: string, now = Date.now) {
         !tokenPattern.test(retainedRead.binding) ||
         !tokenPattern.test(retainedRead.resultSha256)
       ) return project(finish());
-      return transaction(db, () => {
+      return withImmediateTransaction(db, () => {
         const row = finish();
         if (
           row?.decision === "approved" &&

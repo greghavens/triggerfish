@@ -1,3 +1,5 @@
+/** @module tools/browser/tools/page_console */
+
 import type { CDPSession } from "puppeteer-core";
 import { BrowserCommandRefused } from "./page_interactions.ts";
 

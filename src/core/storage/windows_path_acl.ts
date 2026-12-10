@@ -1,3 +1,5 @@
+/** @module core/storage/windows_path_acl */
+
 /** Inspect the current Win32 owner and DACL without caching path-based verdicts. */
 function loadSecurity() {
   const kernel = Deno.dlopen("kernel32.dll", {

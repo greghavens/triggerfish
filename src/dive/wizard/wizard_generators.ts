@@ -1,4 +1,3 @@
-import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
 /**
  * Pure functions for generating config files from wizard answers.
  *
@@ -7,6 +6,7 @@ import type { ProviderConnectionConfig } from "../../core/model_connection_confi
  * @module
  */
 
+import type { ProviderConnectionConfig } from "../../core/model_connection_config.ts";
 import { join } from "@std/path";
 import { stringify as stringifyYaml } from "@std/yaml";
 

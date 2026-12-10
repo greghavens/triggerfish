@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+/** @module tools/browser/tools/decision_observation */
+
 import type { ElementHandle, Page } from "puppeteer-core";
 import { isolatedMainDocument } from "./page_projections.ts";
 import {

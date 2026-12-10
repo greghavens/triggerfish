@@ -1,10 +1,14 @@
+/**
+ * Reviewed admission of exact Sentinel run archival and restoration.
+ *
+ * @module
+ */
+
 import type { OperatorRunRef } from "../core/operator_runs.ts";
 import {
   type ArchiveDependency,
   readRunArchivePlanDependencies,
 } from "../sentinel/archive_dependencies.ts";
-/** Reviewed admission of exact Sentinel run archival and restoration. */
-
 import { createHash } from "node:crypto";
 import { dirname, join } from "@std/path";
 import { withVerifiedRunArchive } from "../core/run_archive.ts";

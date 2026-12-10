@@ -1,3 +1,9 @@
+/**
+ * Parses chat provider connection requests and opens the selected connection.
+ *
+ * @module
+ */
+
 import { retireCopilotAccounts } from "./startup/retired_copilot.ts";
 import { modelCredentialDestination, validateCatalogCredentialReuse } from "../agent/providers/gateway_catalog.ts";
 import { gatewayPackage } from "../agent/providers/gateway_packages.ts";

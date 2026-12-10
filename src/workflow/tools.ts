@@ -14,7 +14,7 @@ import type {
 } from "../core/types/tool.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";
 import type { WorkflowStore } from "./store.ts";
-import type { WorkflowToolExecutor } from "./engine.ts";
+import type { WorkflowToolExecutor } from "./engine_types.ts";
 import type { WorkflowDefinition } from "./types.ts";
 import {
   dispatchWorkflowControlAction,

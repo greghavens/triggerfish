@@ -1,6 +1,11 @@
+/**
+ * Approved identity fields for reauthorizing a local managed-goal proof.
+ *
+ * @module
+ */
+
 import type { SavedSourceAuthorization } from "../types/orchestrator.ts";
 import type { ConversationRecord } from "./conversation_types.ts";
-/** Approved identity fields for reauthorizing a local managed-goal proof. */
 import {
   canFlowTo,
   type ClassificationLevel,

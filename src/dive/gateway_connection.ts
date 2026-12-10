@@ -1,3 +1,5 @@
+/** @module dive/gateway_connection */
+
 import { Confirm, Input, Secret, Select } from "@cliffy/prompt";
 import { verifyGatewayConnection } from "../agent/providers/gateway.ts";
 import {

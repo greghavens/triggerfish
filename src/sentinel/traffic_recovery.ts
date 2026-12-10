@@ -1,4 +1,8 @@
-/** Approved arguments for recovering exact retained traffic and finding links. */
+/**
+ * Approved arguments for recovering exact retained traffic and finding links.
+ * @module
+ */
+
 import {
   type SentinelTrafficReceiptQuery,
   validSentinelTrafficReceiptQuery,

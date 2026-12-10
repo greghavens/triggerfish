@@ -1,4 +1,8 @@
-/** Resolve a retained defensive-alert observation within its exact saved asset scope. */
+/**
+ * Resolve a retained defensive-alert observation within its exact saved asset scope.
+ * @module
+ */
+
 import {
   readSentinelAssessmentAlerts,
   readSentinelAssessmentRevision,

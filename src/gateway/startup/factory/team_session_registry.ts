@@ -1,4 +1,3 @@
-import { withExactToolApprovalRun } from "../../../core/tool_approval_service.ts";
 /**
  * Live team member session registry and message delivery.
  *
@@ -9,6 +8,7 @@ import { withExactToolApprovalRun } from "../../../core/tool_approval_service.ts
  * @module
  */
 
+import { withExactToolApprovalRun } from "../../../core/tool_approval_service.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import type { Result } from "../../../core/types/classification.ts";
 import { canFlowTo } from "../../../core/types/classification.ts";

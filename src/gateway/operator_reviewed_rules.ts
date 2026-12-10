@@ -1,3 +1,5 @@
+/** @module gateway/operator_reviewed_rules */
+
 import { approvalAdviceStore } from "../core/policy/approval_advice.ts";
 import {
   isSelectedModelProfile,

@@ -1,4 +1,8 @@
-/** Reauthorize and query one exact operator-configured GitHub repository. */
+/**
+ * Reauthorize and query one exact operator-configured GitHub repository.
+ * @module
+ */
+
 import { canFlowTo } from "../core/types/classification.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";
 import type { TriggerFishConfig } from "../core/config_types.ts";

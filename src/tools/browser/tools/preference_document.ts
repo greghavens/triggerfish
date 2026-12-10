@@ -1,3 +1,5 @@
+/** @module tools/browser/tools/preference_document */
+
 import type { Page } from "puppeteer-core";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
 import { BrowserCommandRefused, frameClient } from "./page_interactions.ts";

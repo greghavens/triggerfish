@@ -1,4 +1,8 @@
-/** Resolve every component against its open parent. Never follow a model-selected link. */
+/**
+ * Resolve every component against its open parent. Never follow a model-selected link.
+ * @module
+ */
+
 import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import { attachmentStamp } from "./sandbox/attachment_file.ts";
 import { PROTECTED_BASENAMES } from "../core/security/constants.ts";

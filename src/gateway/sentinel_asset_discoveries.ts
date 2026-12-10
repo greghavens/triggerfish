@@ -1,4 +1,8 @@
-/** Gateway authorization and source verification for shared asset discoveries. */
+/**
+ * Gateway authorization and source verification for shared asset discoveries.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {

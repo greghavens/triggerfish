@@ -1,3 +1,5 @@
+/** @module sentinel/indicators */
+
 /** Passive correlation against an operator-supplied indicator catalog. */
 
 const fieldsByKind = {

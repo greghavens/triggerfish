@@ -1,5 +1,10 @@
+/**
+ * Recovery for an approved cancellation of a single configured GitHub Actions run.
+ *
+ * @module
+ */
+
 import { createHash } from "node:crypto";
-/** Recovery for an approved cancellation of a single configured GitHub Actions run. */
 import type { AgentRecoveryPolicy } from "../core/agent_recovery.ts";
 import type { PendingRecoveryCall } from "../core/agent_recovery_store.ts";
 import type { TriggerFishConfig } from "../core/config_types.ts";

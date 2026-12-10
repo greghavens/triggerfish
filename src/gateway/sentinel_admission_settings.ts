@@ -1,3 +1,5 @@
+/** @module gateway/sentinel_admission_settings */
+
 /** Review and persist the configured named-assessment admission limit. */
 /// <reference path="../core/sqlite_types.d.ts" />
 import { join } from "@std/path";

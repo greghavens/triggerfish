@@ -1,4 +1,8 @@
-/** Overlay the active chat's RAM files onto its existing read-only workspace. */
+/**
+ * Overlay the active chat's RAM files onto its existing read-only workspace.
+ * @module
+ */
+
 import { posix } from "node:path";
 import type { MemoryJail } from "../memory_jail.ts";
 import type { FilesystemSandbox } from "./client.ts";

@@ -13,32 +13,21 @@ import type { ClassificationLevel } from "../core/types/classification.ts";
 import { canFlowTo } from "../core/types/classification.ts";
 import type { SessionState } from "../core/types/session.ts";
 import type { Orchestrator } from "../agent/orchestrator/orchestrator.ts";
-import type { TriggerResult } from "../scheduler/triggers/store.ts";
 import type { ChatEventSender, ChatSessionConfig } from "./chat_types.ts";
 import type { ChatSessionMutableState } from "./chat_turn_execution.ts";
 import { orchestrateOwnerAgentTurn } from "./chat_turn_execution.ts";
+import { formatTriggerOutput } from "./tools/trigger/trigger_output_format.ts";
+
+export { formatTriggerOutput };
 
 const chatLog = createLogger("chat");
-
-/** Format a trigger result for injection into conversation context. */
-export function formatTriggerOutput(result: TriggerResult): string {
-  const firedAt = result.firedAt
-    ? new Date(result.firedAt).toLocaleString()
-    : "unknown time";
-
-  return (
-    `[Trigger output loaded into context]\n` +
-    `Source: ${result.source}\n` +
-    `Classification: ${result.classification}\n` +
-    `Fired at: ${firedAt}\n\n` +
-    result.message
-  );
-}
 
 /** Options for accepting a trigger result into the chat session. */
 export interface AcceptTriggerOptions {
   readonly source: string;
-  readonly readChatResults?: () => Promise<import("../core/conversation/chat_results.ts").ChatResults | undefined>;
+  readonly readChatResults?: () => Promise<
+    import("../core/conversation/chat_results.ts").ChatResults | undefined
+  >;
   readonly config: ChatSessionConfig;
   readonly state: ChatSessionMutableState;
   readonly orchestrator: Orchestrator;

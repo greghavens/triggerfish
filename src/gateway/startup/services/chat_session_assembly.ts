@@ -1,9 +1,3 @@
-import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
-import { decodePluginToolName } from "../../../plugin/mod.ts";
-import { authenticatedChatEndpoint } from "../../../core/owner_socket.ts";
-import { publishMeshToCanvas } from "./tidepool_chat_canvas.ts";
-import { TOOL_GROUPS } from "../../tools/defs/tool_groups.ts";
-import { resolveConfigPath } from "../../../cli/config/paths.ts";
 /**
  * Chat session lifecycle callbacks and assembly.
  *
@@ -13,6 +7,12 @@ import { resolveConfigPath } from "../../../cli/config/paths.ts";
  * @module
  */
 
+import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
+import { decodePluginToolName } from "../../../plugin/mod.ts";
+import { authenticatedChatEndpoint } from "../../../core/owner_socket.ts";
+import { publishMeshToCanvas } from "./tidepool_chat_canvas.ts";
+import { TOOL_GROUPS } from "../../tools/defs/tool_groups.ts";
+import { resolveConfigPath } from "../../../cli/config/paths.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import { createSession, updateTaint } from "../../../core/types/session.ts";
 import type { ChannelId, UserId } from "../../../core/types/session.ts";

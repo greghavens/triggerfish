@@ -1,3 +1,5 @@
+/** @module core/sleep_deadline */
+
 export const sleepToolName = "sleep";
 export const maximumWaitSeconds = 3600;
 

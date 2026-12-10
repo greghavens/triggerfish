@@ -1,3 +1,9 @@
+/**
+ * Represents generated image results for chat.
+ *
+ * @module
+ */
+
 import { base64ByteLength, MAX_IMAGE_BYTES } from "./content.ts";
 
 export interface GeneratedImage {

@@ -1,4 +1,7 @@
-/** Refresh a persisted Sentinel assessment and optionally start isolated reviews. */
+/**
+ * Refresh a persisted Sentinel assessment and optionally start isolated reviews.
+ * @module
+ */
 
 import type { ManagedSentinelIncidentSource } from "../core/managed_notification_channels.ts";
 import { subscribeCommittedEvidence } from "../core/evidence_task_progression.ts";

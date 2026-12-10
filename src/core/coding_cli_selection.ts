@@ -1,3 +1,9 @@
+/**
+ * Parses the coding CLI agent and model selection.
+ *
+ * @module
+ */
+
 import type { ClassificationLevel } from "./types/classification.ts";
 
 /** Installed coding assistants supported by Triggerfish subagents. */

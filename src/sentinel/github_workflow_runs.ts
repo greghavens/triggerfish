@@ -1,4 +1,8 @@
-/** Read minimized evidence from one operator-configured GitHub Actions workflow. */
+/**
+ * Read minimized evidence from one operator-configured GitHub Actions workflow.
+ * @module
+ */
+
 import { isApprovedHistoryBranchName } from "../core/execution_traces.ts";
 import {
   safeFetchWithRedirects,

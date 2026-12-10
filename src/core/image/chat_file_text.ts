@@ -1,3 +1,9 @@
+/**
+ * Builds model-facing chat text from file attachments.
+ *
+ * @module
+ */
+
 import { previewableDocument } from "./document_processing.ts";
 import { readDocument } from "./read_document.ts";
 import type {

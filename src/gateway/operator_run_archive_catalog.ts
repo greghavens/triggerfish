@@ -1,4 +1,7 @@
-/** Exact, classified archive receipt discovery without reopening archive artifacts. */
+/**
+ * Exact, classified archive receipt discovery without reopening archive artifacts.
+ * @module
+ */
 
 import { createHash } from "node:crypto";
 import { join } from "@std/path";

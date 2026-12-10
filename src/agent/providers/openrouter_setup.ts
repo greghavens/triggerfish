@@ -1,3 +1,9 @@
+/**
+ * Authorizes OpenRouter connections and lists models during setup.
+ *
+ * @module
+ */
+
 import { listGatewayModels } from "./gateway_inventory.ts";
 import { validModelId } from "../../core/model_connection_config.ts";
 

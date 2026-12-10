@@ -1,7 +1,3 @@
-import { sentinelAgentEventSources } from "../../sentinel_agent_event_sources.ts";
-import { configuredSentinelWorkflowReader } from "../factory/sentinel_workflow_source.ts";
-import { buildManagedScheduledObservationGrant } from "../factory/managed_scheduled_observation_grant.ts";
-import { buildExecutionTracePayloadAuthorizer } from "../factory/agent_recovery.ts";
 /**
  * Core infrastructure initialization phase.
  *
@@ -11,6 +7,10 @@ import { buildExecutionTracePayloadAuthorizer } from "../factory/agent_recovery.
  * @module
  */
 
+import { sentinelAgentEventSources } from "../../sentinel_agent_event_sources.ts";
+import { configuredSentinelWorkflowReader } from "../factory/sentinel_workflow_source.ts";
+import { buildManagedScheduledObservationGrant } from "../factory/managed_scheduled_observation_grant.ts";
+import { buildExecutionTracePayloadAuthorizer } from "../factory/agent_recovery.ts";
 import { resolveSentinelCasePath } from "../../../sentinel/cases.ts";
 import {
   readSentinelNotificationState,

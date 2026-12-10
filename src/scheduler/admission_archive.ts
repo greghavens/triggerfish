@@ -1,4 +1,8 @@
-/** Archive the exact metadata needed to revalidate one scheduler occurrence. */
+/**
+ * Archive the exact metadata needed to revalidate one scheduler occurrence.
+ * @module
+ */
+
 import { join } from "@std/path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ExecutionTraceScope } from "../core/execution_traces.ts";

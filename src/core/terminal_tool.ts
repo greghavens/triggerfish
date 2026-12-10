@@ -1,3 +1,5 @@
+/** @module core/terminal_tool */
+
 /** Native terminal operations reserved for the interactive owner. */
 export const TERMINAL_TOOL_NAMES = [
   "shell_open",

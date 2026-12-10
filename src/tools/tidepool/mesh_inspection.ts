@@ -1,3 +1,9 @@
+/**
+ * Renders a mesh for inspection in Tidepool.
+ *
+ * @module
+ */
+
 import puppeteer from "puppeteer-core";
 import { isGeneratedImage } from "../../core/image/generated_image.ts";
 import { bundledChromium } from "../../core/runtime/chromium.ts";

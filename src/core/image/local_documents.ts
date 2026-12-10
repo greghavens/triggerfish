@@ -1,3 +1,9 @@
+/**
+ * Transcribes audio attachments with the local decoder.
+ *
+ * @module
+ */
+
 import { join } from "@std/path";
 import { resolveBaseDir } from "../../cli/config/paths.ts";
 import type { FileContentBlock } from "./content.ts";

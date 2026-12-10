@@ -1,4 +1,7 @@
-/** Enumerate verified publications of one exact, case-scoped source asset. */
+/**
+ * Enumerate verified publications of one exact, case-scoped source asset.
+ * @module
+ */
 
 import { join } from "@std/path";
 import { isSentinelCaseId, resolveSentinelCasePath } from "./cases.ts";

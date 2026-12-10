@@ -1,4 +1,8 @@
-/** Synchronous GitHub dependency assessment for a configured active Sentinel case asset. */
+/**
+ * Synchronous GitHub dependency assessment for a configured active Sentinel case asset.
+ * @module
+ */
+
 import type { TriggerFishConfig } from "../core/config_types.ts";
 import {
   canFlowTo,

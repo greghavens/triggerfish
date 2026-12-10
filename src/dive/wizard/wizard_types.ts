@@ -1,13 +1,13 @@
-import type {
-  ProviderConnectionConfig,
-  ProviderConnections,
-} from "../../core/model_connection_config.ts";
 /**
  * Type definitions and constants for the dive wizard.
  *
  * @module
  */
 
+import type {
+  ProviderConnectionConfig,
+  ProviderConnections,
+} from "../../core/model_connection_config.ts";
 /** Result returned by the dive wizard. */
 export interface DiveResult {
   readonly configPath: string;

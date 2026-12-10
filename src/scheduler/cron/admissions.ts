@@ -1,4 +1,8 @@
-/** Lease durable cron occurrences without retaining prompt text. */
+/**
+ * Lease durable cron occurrences without retaining prompt text.
+ * @module
+ */
+
 import { schedulerAdmissionDatabase } from "../admission_database.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 

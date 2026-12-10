@@ -1,4 +1,8 @@
-/** Discover, read and confirm scoped managed goal decisions from owner chat. */
+/**
+ * Discover, read and confirm scoped managed goal decisions from owner chat.
+ * @module
+ */
+
 import {
   type GoalCompletionRecord,
   goalConfirmationDigest,

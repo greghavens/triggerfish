@@ -1,4 +1,8 @@
-/** Attach approved historical execution evidence to a case asset. */
+/**
+ * Attach approved historical execution evidence to a case asset.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { OperatorRunRef } from "../core/operator_runs.ts";

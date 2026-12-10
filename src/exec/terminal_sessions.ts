@@ -1,4 +1,8 @@
-/** Owner-scoped, ephemeral local PTYs. The only production launcher is the isolated terminal transport. */
+/**
+ * Owner-scoped, ephemeral local PTYs. The only production launcher is the isolated terminal transport.
+ * @module
+ */
+
 import type { RE2JS } from "re2js";
 import {
   startTerminal,

@@ -1,4 +1,8 @@
-/** Workspace taxonomy for operator run display metadata. */
+/**
+ * Workspace taxonomy for operator run display metadata.
+ * @module
+ */
+
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";

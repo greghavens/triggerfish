@@ -1,9 +1,14 @@
+/**
+ * Session-bound model-facing tools. Each registered callable owns its complete policy lifecycle.
+ *
+ * @module
+ */
+
 import { describeAuthorizedPage } from "./authorized_vision.ts";
 import { imageGenerationHandler, meshGenerationHandler } from "./image_generation.ts";
 import { renderMeshInspection } from "../../tools/tidepool/mesh_inspection.ts";
 import { authorizedSystemOne } from "./system_one.ts";
 import {inspectFile} from "../../core/image/attachment_inspection.ts";
-/** Session-bound model-facing tools. Each registered callable owns its complete policy lifecycle. */
 import { captureOwnerSocket } from "../../core/owner_socket.ts";
 import { needsBrowserProfileAuthority } from "../../core/security/browser_preferences.ts";
 import { prepareWorkspaceBrowserFiles } from "./browser_file_transfer.ts";
