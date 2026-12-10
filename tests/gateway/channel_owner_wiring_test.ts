@@ -19,7 +19,10 @@ import type {
 } from "../../src/channels/types.ts";
 import type { ChannelRegistrationConfig } from "../../src/gateway/chat_types.ts";
 import type { ChannelWiringDeps } from "../../src/gateway/startup/channels/channels_shared.ts";
-import { wireTelegramChannel } from "../../src/gateway/startup/channels/channels_telegram.ts";
+import {
+  resolveTelegramOwnerIdentity,
+  wireTelegramChannel,
+} from "../../src/gateway/startup/channels/channels_telegram.ts";
 import { wireDiscordChannel } from "../../src/gateway/startup/channels/channels_discord.ts";
 import { wireWhatsAppChannel } from "../../src/gateway/startup/channels/channels_whatsapp.ts";
 import { wireGoogleChatChannel } from "../../src/gateway/startup/channels/channels_googlechat.ts";
@@ -423,7 +426,37 @@ const INVALID: ReadonlyArray<
     "non-numeric string",
     (deps) => wireTelegramChannel({ botToken: "t", ownerId: "abc" }, deps),
   ],
+  [
+    "telegram",
+    "channels.telegram.ownerId",
+    "out-of-range numeric string",
+    // 2^53 + 1: Number() would round it, so gateway and adapter would differ.
+    (deps) =>
+      wireTelegramChannel({ botToken: "t", ownerId: "9007199254740993" }, deps),
+  ],
 ];
+
+Deno.test("resolveTelegramOwnerIdentity: rejection reports the precise value type", () => {
+  const cases: ReadonlyArray<readonly [unknown, string]> = [
+    ["abc", "non-numeric string"],
+    ["12a", "non-numeric string"],
+    ["9007199254740993", "out-of-range numeric string"],
+    ["99999999999999999999", "out-of-range numeric string"],
+    [9007199254740993, "out-of-range or non-integer number"],
+    [-5, "out-of-range or non-integer number"],
+    [1.5, "out-of-range or non-integer number"],
+    [true, "boolean"],
+  ];
+  for (const [raw, valueType] of cases) {
+    const result = resolveTelegramOwnerIdentity(raw);
+    assert(!result.ok, `${JSON.stringify(raw)} must be rejected`);
+    assertEquals(result.error.valueType, valueType, JSON.stringify(raw));
+  }
+  assertEquals(resolveTelegramOwnerIdentity("9007199254740991"), {
+    ok: true,
+    value: "9007199254740991",
+  });
+});
 
 for (const [channel, key, valueType, wire] of INVALID) {
   Deno.test({

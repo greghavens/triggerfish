@@ -73,18 +73,34 @@ function canonicalTelegramUserId(digits: string): string | undefined {
   return stripped === "" ? undefined : stripped;
 }
 
-/** Classify a raw YAML ownerId value as a digit string, absent, or invalid. */
-function telegramOwnerIdDigits(raw: unknown): string | null | undefined {
-  if (raw === undefined || raw === null) return undefined;
-  if (typeof raw === "number") {
-    return Number.isSafeInteger(raw) && raw >= 0 ? String(raw) : null;
-  }
-  if (typeof raw !== "string") return null;
+/** A raw YAML ownerId classified as absent, a digit string, or invalid. */
+type TelegramOwnerIdInput =
+  | { readonly kind: "absent" }
+  | { readonly kind: "digits"; readonly digits: string }
+  | { readonly kind: "invalid"; readonly valueType: string };
+
+/** Classify a quoted ownerId string (digits must fit a safe integer). */
+function classifyTelegramOwnerIdString(raw: string): TelegramOwnerIdInput {
   const trimmed = raw.trim();
-  if (trimmed === "") return undefined;
-  return /^\d+$/.test(trimmed) && Number.isSafeInteger(Number(trimmed))
-    ? trimmed
-    : null;
+  if (trimmed === "") return { kind: "absent" };
+  if (!/^\d+$/.test(trimmed)) {
+    return { kind: "invalid", valueType: "non-numeric string" };
+  }
+  return Number.isSafeInteger(Number(trimmed))
+    ? { kind: "digits", digits: trimmed }
+    : { kind: "invalid", valueType: "out-of-range numeric string" };
+}
+
+/** Classify a raw YAML ownerId value as absent, a digit string, or invalid. */
+function classifyTelegramOwnerId(raw: unknown): TelegramOwnerIdInput {
+  if (raw === undefined || raw === null) return { kind: "absent" };
+  if (typeof raw === "string") return classifyTelegramOwnerIdString(raw);
+  if (typeof raw !== "number") {
+    return { kind: "invalid", valueType: typeof raw };
+  }
+  return Number.isSafeInteger(raw) && raw >= 0
+    ? { kind: "digits", digits: String(raw) }
+    : { kind: "invalid", valueType: "out-of-range or non-integer number" };
 }
 
 /**
@@ -98,19 +114,19 @@ function telegramOwnerIdDigits(raw: unknown): string | null | undefined {
 export function resolveTelegramOwnerIdentity(
   raw: unknown,
 ): Result<string | undefined, OwnerIdentityRejection> {
-  const digits = telegramOwnerIdDigits(raw);
-  if (digits === undefined) return { ok: true, value: undefined };
-  if (digits === null) {
+  const input = classifyTelegramOwnerId(raw);
+  if (input.kind === "absent") return { ok: true, value: undefined };
+  if (input.kind === "invalid") {
     return {
       ok: false,
       error: {
         key: "channels.telegram.ownerId",
-        valueType: typeof raw === "string" ? "non-numeric string" : typeof raw,
+        valueType: input.valueType,
         fix: "set ownerId to your numeric Telegram user id (from @getmyid_bot)",
       },
     };
   }
-  return { ok: true, value: canonicalTelegramUserId(digits) };
+  return { ok: true, value: canonicalTelegramUserId(input.digits) };
 }
 
 /**
