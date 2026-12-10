@@ -18,8 +18,10 @@ import {
   validModelId,
 } from "../../core/model_connection_config.ts";
 import {
+  type EnteredCredentials,
   findPreviousConnection,
   type GatewayConnectionAnswer,
+  placeDiveConnection,
   promptConnectionName,
   promptDeploymentSettings,
   type SettingsPrompt,
@@ -40,9 +42,12 @@ interface PresetConnectionChoices {
   readonly model: string;
   readonly settings: Readonly<Record<string, unknown>>;
   readonly oauth: ProviderOAuthConfig | undefined;
+  /** The OAuth application configured in this prompt, if one was. */
+  readonly enteredOAuth: ProviderOAuthConfig | undefined;
   readonly apiKey: string | undefined;
 }
 
+/** Prompt for a preset or custom connection and place it by the entry rule. */
 export async function promptPresetAnswer(
   presetId: string,
   existing: ProviderConnections,
@@ -50,6 +55,37 @@ export async function promptPresetAnswer(
   const preset = gatewayPresets.get(presetId);
   const provider = await promptConnectionName(preset ? presetId : undefined);
   const previous = findPreviousConnection(existing, provider);
+  const source = { presetId, preset, provider, previous };
+  const choices = await promptPresetChoices(source);
+  const placed = placeDiveConnection(existing, {
+    name: provider,
+    model: choices.model,
+    connection: presetDraftConnection(source, choices),
+    entryType: preset ? { catalogProvider: presetId } : {},
+    entered: presetEnteredCredentials(choices),
+  });
+  return {
+    provider: placed.provider,
+    model: choices.model,
+    connection: placed.connection,
+  };
+}
+
+/** The credentials the user typed in a preset prompt, not its defaults. */
+function presetEnteredCredentials(
+  choices: PresetConnectionChoices,
+): EnteredCredentials {
+  return {
+    ...(choices.apiKey && { apiKey: choices.apiKey }),
+    ...(choices.enteredOAuth && { oauth: choices.enteredOAuth }),
+  };
+}
+
+/** Ask for the transport, model, endpoint and credential of a preset connection. */
+async function promptPresetChoices(
+  source: PresetConnectionSource,
+): Promise<PresetConnectionChoices> {
+  const { presetId, preset, previous } = source;
   const packageName = preset
     ? previous?.package ?? preset.package
     : await promptModelTransport(previous);
@@ -57,14 +93,15 @@ export async function promptPresetAnswer(
   const baseURL = await promptPresetBaseURL(previous, preset, packageName);
   const settings = presetBaseSettings(previous, baseURL);
   await promptPresetEndpointSettings(presetId, baseURL, settings);
-  const { oauth } = await promptPresetOAuth(preset, settings, previous);
+  const { oauth, entered } = await promptPresetOAuth(
+    preset,
+    settings,
+    previous,
+  );
   const apiKey = preset?.account === "chatgpt" || oauth
     ? undefined
     : await promptPresetApiKey();
-  const source = { presetId, preset, provider, previous };
-  const choices = { packageName, model, settings, oauth, apiKey };
-  const connection = assemblePresetConnection(source, choices);
-  return { provider, model, connection };
+  return { packageName, model, settings, oauth, enteredOAuth: entered, apiKey };
 }
 
 function promptModelTransport(
@@ -212,6 +249,13 @@ function oauthApplicationBaseURL(
     : undefined;
 }
 
+/** The OAuth application a preset connection uses, and whether it was entered now. */
+interface PresetOAuthChoice {
+  readonly oauth: ProviderOAuthConfig | undefined;
+  /** The application configured in this prompt, if one was. */
+  readonly entered: ProviderOAuthConfig | undefined;
+}
+
 /**
  * Offer to configure an OAuth device application when the endpoint allows
  * one; otherwise keep the previous connection's application. Resolves with a
@@ -221,13 +265,13 @@ async function promptPresetOAuth(
   preset: GatewayPreset | undefined,
   settings: Readonly<Record<string, unknown>>,
   previous: ProviderConnectionConfig | undefined,
-): Promise<{ readonly oauth: ProviderOAuthConfig | undefined }> {
+): Promise<PresetOAuthChoice> {
   const previousOAuth = previous?.oauth;
   const baseURL = oauthApplicationBaseURL(preset, settings);
-  const oauth = baseURL && await promptOAuthApplicationChoice()
+  const entered = baseURL && await promptOAuthApplicationChoice()
     ? await promptOAuthApplication(baseURL, previousOAuth)
-    : previousOAuth;
-  return { oauth };
+    : undefined;
+  return { oauth: entered ?? previousOAuth, entered };
 }
 
 function promptOAuthApplicationChoice(): Promise<boolean> {
@@ -275,18 +319,15 @@ function promptPresetApiKey(): Promise<string> {
   });
 }
 
-function assemblePresetConnection(
+/** The preset answers as a connection, before it is placed. */
+function presetDraftConnection(
   source: PresetConnectionSource,
   choices: PresetConnectionChoices,
 ): ProviderConnectionConfig {
-  const { preset, previous } = source;
+  const { preset } = source;
   const { packageName, model, settings, oauth, apiKey } = choices;
   return {
-    ...previous,
     model,
-    ...(previous?.model && previous.model !== model && {
-      models: { [previous.model]: {}, ...previous.models },
-    }),
     package: packageName,
     ...presetAccountFields(preset, oauth),
     ...presetSettingsField(source, settings),

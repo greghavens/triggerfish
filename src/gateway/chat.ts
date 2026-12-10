@@ -205,6 +205,26 @@ export { buildSendEvent } from "./chat_event_sender.ts";
 
 const chatLog = createLogger("chat");
 
+/**
+ * After a chat connect saved a connection, rebuild the registry from the
+ * saved models section so the shared gateway config matches it. A failed
+ * sync is logged; the config watcher still applies the saved file.
+ */
+async function syncModelsAfterConnect(
+  config: Pick<ChatSessionConfig, "reloadModels">,
+  current: () => boolean,
+): Promise<void> {
+  if (!current() || !config.reloadModels) return;
+  try {
+    await config.reloadModels(current);
+  } catch (err: unknown) {
+    chatLog.warn("Models config sync after connect failed", {
+      operation: "syncModelsAfterConnect",
+      err,
+    });
+  }
+}
+
 /** Compact conversation history and emit status events. */
 async function compactChatHistory(
   orchestrator: ReturnType<typeof createOrchestrator>,
@@ -1518,6 +1538,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         current,
         signal,
       );
+      await syncModelsAfterConnect(config, current);
       if (current()) send(result);
     } catch {
       if (current()) {

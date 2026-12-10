@@ -78,6 +78,8 @@ export interface FactoryInfra {
     repoFullName: string,
   ) => ClassificationLevel | null;
   readonly visionProvider: ReturnType<typeof resolveVisionProvider>;
+  /** The vision provider of the current configuration. */
+  readonly getVisionProvider?: () => ReturnType<typeof resolveVisionProvider>;
   readonly skillLoader: ReturnType<typeof createSkillLoader>;
 }
 

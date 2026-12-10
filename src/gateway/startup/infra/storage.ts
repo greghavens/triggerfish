@@ -25,9 +25,9 @@ import { createPolicyEngine } from "../../../core/policy/engine.ts";
 import {
   createDefaultRules,
   createHookRunner,
-  createToolApprovalRules,
 } from "../../../core/policy/hooks/hooks.ts";
 import type { createLogger } from "../../../core/logger/mod.ts";
+import { installToolApprovalRules } from "./tool_approval_reload.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 
 /** Initialize persistent storage, pairing service, and cron manager. */
@@ -83,14 +83,8 @@ export function initializeLlmProviders(
     Deno.exit(1);
   }
   const engine = createPolicyEngine();
-  for (
-    const rule of [
-      ...createDefaultRules(),
-      ...createToolApprovalRules(config.tool_approval),
-    ]
-  ) {
-    engine.addRule(rule);
-  }
+  for (const rule of createDefaultRules()) engine.addRule(rule);
+  installToolApprovalRules(engine, config.tool_approval);
   const hookRunner = {
     ...withReviewedToolRules(createHookRunner(engine), baseDir),
     reviewApprovalAdvice: createApprovalAdvisor(
@@ -102,5 +96,5 @@ export function initializeLlmProviders(
       join(baseDir, "tool-approvals.db"),
     ),
   };
-  return { registry, hookRunner };
+  return { registry, hookRunner, policyEngine: engine };
 }

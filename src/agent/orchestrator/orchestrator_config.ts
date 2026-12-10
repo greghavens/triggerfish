@@ -102,10 +102,22 @@ export interface OrchestratorConfig {
   readonly planManager?: PlanManager;
   /** Enable streaming responses from the LLM provider. Default: true. */
   readonly enableStreaming?: boolean;
+  /**
+   * The current streaming preference, read at the start of each turn so a
+   * configuration reload applies to the next turn. Overrides `enableStreaming`.
+   */
+  readonly getEnableStreaming?: () => boolean | undefined;
   /** Enable verbose logging of LLM responses and tool calls to stderr. */
   readonly debug?: boolean;
+  /** The current debug setting, read per turn so a reload applies. Overrides `debug`. */
+  readonly getDebug?: () => boolean;
   /** Vision-capable LLM provider for describing images when the primary model lacks vision. */
   readonly visionProvider?: LlmProvider;
+  /**
+   * The current vision provider, read at the start of each turn so a
+   * configuration reload applies to the next turn. Overrides `visionProvider`.
+   */
+  readonly getVisionProvider?: () => LlmProvider | undefined;
   /** Tool prefix -> classification level. Enforced before every tool dispatch. */
   readonly toolClassifications?: ReadonlyMap<string, ClassificationLevel>;
   /** Integration prefix -> default resource classification. Used for write-down checks on integration tools. */

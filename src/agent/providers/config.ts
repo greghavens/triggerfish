@@ -48,7 +48,8 @@ export interface ClassificationModelRef {
 export interface ModelsConfig {
   readonly primary: PrimaryModelRef;
   readonly live_route_allowlists?: ModelProfileAllowlists;
-  readonly system_one?: import("../../core/model_connection_config.ts").SystemOneConfig;
+  readonly system_one?:
+    import("../../core/model_connection_config.ts").SystemOneConfig;
   readonly public_compaction_model?: ClassificationModelRef;
   /** Optional vision model for describing images when the primary model lacks vision. */
   readonly vision?: string;
@@ -132,48 +133,7 @@ export function loadProvidersFromConfig(
     });
   }
 
-  // Register per-classification provider overrides
-  if (modelsConfig.classification_models) {
-    for (
-      const [level, ref] of Object.entries(modelsConfig.classification_models)
-    ) {
-      if (!ref) continue;
-      const providerConfig = Object.hasOwn(providers ?? {}, ref.provider)
-        ? providers[ref.provider]
-        : undefined;
-      if (!providerConfig) {
-        log.warn("Classification model provider not configured", {
-          operation: "loadClassificationOverride",
-          level,
-          provider: ref.provider,
-        });
-        continue;
-      }
-      const overrideProvider = createProviderByName(
-        ref.provider,
-        providerConfig,
-        ref.model,
-      );
-      if (overrideProvider) {
-        registry.registerClassificationOverride(
-          level as ClassificationLevel,
-          retryProvider(overrideProvider),
-        );
-        log.info("Classification model override registered", {
-          operation: "loadClassificationOverride",
-          level,
-          provider: ref.provider,
-          model: ref.model,
-        });
-      } else {
-        log.warn("Classification model provider creation failed", {
-          operation: "loadClassificationOverride",
-          level,
-          provider: ref.provider,
-        });
-      }
-    }
-  }
+  registerClassificationOverrides(modelsConfig, registry, retryProvider);
   const compaction = modelsConfig.public_compaction_model;
   if (compaction) {
     const selected = registry.listModels?.().find((provider) =>
@@ -195,6 +155,58 @@ export function loadProvidersFromConfig(
 }
 
 /**
+ * Register the per-classification provider overrides. Fails closed: a route
+ * to a provider that is not configured, or that cannot be created, throws
+ * instead of silently falling back to the primary model. Startup and config
+ * reload both load providers through here, so they reject the same configs.
+ */
+function registerClassificationOverrides(
+  modelsConfig: ModelsConfig,
+  registry: LlmProviderRegistry,
+  retryProvider: (provider: LlmProvider) => LlmProvider,
+): void {
+  const routes = Object.entries(modelsConfig.classification_models ?? {});
+  for (const [level, ref] of routes) {
+    if (!ref) continue;
+    registry.registerClassificationOverride(
+      level as ClassificationLevel,
+      retryProvider(createClassificationOverride(modelsConfig, level, ref)),
+    );
+    createLogger("providers").info("Classification model override registered", {
+      operation: "registerClassificationOverrides",
+      level,
+      provider: ref.provider,
+      model: ref.model,
+    });
+  }
+}
+
+/** Create one classification route's provider, or throw when it is unavailable. */
+function createClassificationOverride(
+  modelsConfig: ModelsConfig,
+  level: string,
+  ref: ClassificationModelRef,
+): LlmProvider {
+  const providers = modelsConfig.providers ?? {};
+  const connection = Object.hasOwn(providers, ref.provider)
+    ? providers[ref.provider]
+    : undefined;
+  const override = connection &&
+    createProviderByName(ref.provider, connection, ref.model);
+  if (override) return override;
+  createLogger("providers").error(
+    "Classification model route rejected: provider unavailable",
+    {
+      operation: "registerClassificationOverrides",
+      level,
+      provider: ref.provider,
+      reason: connection ? "creation failed" : "not configured",
+    },
+  );
+  throw new Error(`A configured provider is required for ${level}.`);
+}
+
+/**
  * Create a provider instance by name with a specific model override.
  *
  * Dispatches to the appropriate factory function based on provider name,
@@ -207,7 +219,11 @@ export function createProviderByName(
   model?: string,
 ): LlmProvider | undefined {
   if (providerConfig.account === "copilot") {
-    return createGatewayProvider(providerName, model ?? "copilot", providerConfig);
+    return createGatewayProvider(
+      providerName,
+      model ?? "copilot",
+      providerConfig,
+    );
   }
   const { apiKey, endpoint } = providerConfig;
   if (providerName === "triggerfish") {
@@ -276,4 +292,27 @@ export function resolveVisionProvider(
     visionModel,
   );
   return provider ? withRetry(provider) : undefined;
+}
+
+/**
+ * Resolve the vision provider from the models section that is current when
+ * called. A reloaded models section yields a new provider; the same section
+ * keeps returning the same instance.
+ *
+ * @param currentModels - Returns the active models section
+ * @returns A function returning the current vision provider, if configured
+ */
+export function createLiveVisionResolver(
+  currentModels: () => ModelsConfig,
+): () => LlmProvider | undefined {
+  let resolvedFor: ModelsConfig | undefined;
+  let provider: LlmProvider | undefined;
+  return () => {
+    const models = currentModels();
+    if (models !== resolvedFor) {
+      provider = resolveVisionProvider(models);
+      resolvedFor = models;
+    }
+    return provider;
+  };
 }

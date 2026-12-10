@@ -23,7 +23,10 @@ import {
   openRouterKeyIsValid,
 } from "../../../agent/providers/openrouter_setup.ts";
 import { isModelProfileName } from "../../../core/model_profile_selection.ts";
-import { validModelId } from "../../../core/model_connection_config.ts";
+import {
+  type ProviderConnectionConfig,
+  validModelId,
+} from "../../../core/model_connection_config.ts";
 import { loadConfigWithSecrets } from "../../../core/config.ts";
 import type { SecretStore } from "../../../core/secrets/keychain/keychain.ts";
 import type { LlmProviderRegistry, LlmUsage } from "../../../core/types/llm.ts";
@@ -134,6 +137,55 @@ async function authorizeTriggerfishAccount(
   } finally {
     await callback.close();
   }
+}
+
+/** The model inventory URL a saved connection uses. */
+function savedInventoryURL(
+  saved: ProviderConnectionConfig,
+  source: NonNullable<ReturnType<typeof gatewayInventoryPreset>>,
+  presetBaseURL: string | undefined,
+): URL | undefined {
+  const savedBaseURL = (saved.model
+    ? saved.models?.[saved.model]?.settings?.baseURL
+    : undefined) ?? saved.settings?.baseURL ?? saved.endpoint;
+  return gatewayInventoryURL(
+    source,
+    savedBaseURL === presetBaseURL ? undefined : savedBaseURL,
+  );
+}
+
+/** The key a saved connection uses for its own inventory. */
+function savedConnectionKey(
+  name: string,
+  saved: ProviderConnectionConfig,
+): string | undefined {
+  const legacyCatalog = catalogIdentity(saved, name, saved.model ?? "");
+  return saved.apiKey ?? (!legacyCatalog
+    ? saved.env?.map((variable) => Deno.env.get(variable)).find(Boolean)
+    : undefined);
+}
+
+/**
+ * The saved key of a connection of this provider type whose model inventory
+ * is at this URL. Each saved entry keeps its own key bound to its own URL.
+ */
+function savedInventoryKey(
+  providers: Readonly<Record<string, ProviderConnectionConfig>>,
+  type: string,
+  url: URL,
+): string | undefined {
+  const source = gatewayInventoryPreset(type);
+  if (!source) return undefined;
+  const presetBaseURL = gatewayPresets.get(type)?.baseURL;
+  for (const [name, saved] of Object.entries(providers)) {
+    if (name !== type && saved.catalogProvider !== type) continue;
+    if (savedInventoryURL(saved, source, presetBaseURL)?.href !== url.href) {
+      continue;
+    }
+    const key = savedConnectionKey(name, saved);
+    if (key) return key;
+  }
+  return undefined;
 }
 
 export function createModelConnectionSetup(
@@ -300,22 +352,9 @@ export function createModelConnectionSetup(
         }
         if (!key) {
           const config = await loadConfigWithSecrets(path, secrets);
-          const saved = config.ok &&
-              Object.hasOwn(config.value.models.providers, name)
-            ? config.value.models.providers[name]
+          key = config.ok
+            ? savedInventoryKey(config.value.models.providers, name, url)
             : undefined;
-          const savedBaseURL = (saved?.model ? saved.models?.[saved.model]?.settings?.baseURL : undefined) ??
-            saved?.settings?.baseURL ?? saved?.endpoint;
-          const savedURL = gatewayInventoryURL(
-            source,
-            savedBaseURL === preset?.baseURL ? undefined : savedBaseURL,
-          );
-          if (savedURL?.href === url.href) {
-            const legacyCatalog = saved && catalogIdentity(saved, name, saved.model ?? "");
-            key = saved?.apiKey ?? (!legacyCatalog
-              ? saved?.env?.map(variable => Deno.env.get(variable)).find(Boolean)
-              : undefined);
-          }
           if (!key && gatewayInventoryURL(source)?.href === url.href) {
             key = source.env?.map((variable) => Deno.env.get(variable))
               .find(Boolean);
@@ -412,6 +451,7 @@ export function createModelConnectionSetup(
           throw new Error(error);
         }
       }
+      let entry = name;
       await connectChatProvider(
         path,
         registry,
@@ -422,8 +462,9 @@ export function createModelConnectionSetup(
           model: name === "triggerfish" ? undefined : request.model as string,
           baseURL,
           catalog,
+          onConnected: (saved) => entry = saved,
           onVerified: (usage, elapsed) =>
-            record(name, request.model as string, usage, elapsed),
+            record(entry, request.model as string, usage, elapsed),
         },
         key,
         allowed,
@@ -435,7 +476,9 @@ export function createModelConnectionSetup(
       drafts.delete(socket);
       send({
         type: "setup_connected",
-        reference: name === "triggerfish" ? name : name + "/" + request.model,
+        reference: entry === "triggerfish"
+          ? entry
+          : entry + "/" + request.model,
         needsSignIn: gatewayPresets.get(name)?.account === "chatgpt",
       });
     } catch {

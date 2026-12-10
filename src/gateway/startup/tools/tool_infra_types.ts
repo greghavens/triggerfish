@@ -4,6 +4,8 @@
  * @module
  */
 
+import type { PendingRestartSections } from "../services/config_reload_sections.ts";
+import type { PolicyEngine } from "../../../core/policy/engine.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import type { createProviderRegistry } from "../../../agent/llm.ts";
@@ -42,10 +44,16 @@ export type TidepoolToolsRef = {
 export interface ToolInfraResult {
   readonly registry: ReturnType<typeof createProviderRegistry>;
   readonly hookRunner: ReturnType<typeof createHookRunner>;
+  /** Every gateway policy engine; config reload swaps their tool-approval rules. */
+  readonly policyEngines: readonly PolicyEngine[];
+  /** Startup-bound config changes saved but waiting for a restart. */
+  readonly pendingRestart: PendingRestartSections;
   readonly spinePath: string;
   readonly mainWorkspace: Awaited<ReturnType<typeof createWorkspace>>;
   readonly pathClassifier: ReturnType<typeof createPathClassifier>;
   readonly visionProvider: ReturnType<typeof resolveVisionProvider>;
+  /** The vision provider of the current configuration. */
+  readonly getVisionProvider: () => ReturnType<typeof resolveVisionProvider>;
   readonly state: MainSessionState;
   readonly cliSecretPrompt: SecretPromptCallback;
   readonly cliCredentialPrompt: CredentialPromptCallback;

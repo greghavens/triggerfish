@@ -197,6 +197,7 @@ export function buildMainChatSession(
     toolInfra.mainKeychain,
   );
   return assembleChatSession({
+    reloadModels: (current) => models.reload(current),
     executeCodingAction: async (input, send, signal) => {
       if (
         input && typeof input === "object" && "action" in input &&
@@ -439,9 +440,9 @@ export function buildMainChatSession(
     triggersPrompt: toolInfra.triggersPrompt,
     mainKeychain: toolInfra.mainKeychain,
     state: toolInfra.state,
-    streamingPref: bootstrap.config.models.streaming,
     config: bootstrap.config,
     visionProvider: toolInfra.visionProvider,
+    getVisionProvider: toolInfra.getVisionProvider,
     toolClassifications: toolInfra.toolClassifications,
     integrationClassifications: toolInfra.integrationClassifications,
     classifyGitHubRepo: toolInfra.classifyGitHubRepo,

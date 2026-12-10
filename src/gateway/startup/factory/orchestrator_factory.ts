@@ -138,7 +138,11 @@ export function createOrchestratorFactory(
   serviceAvailability?: ServiceAvailability,
   scheduledGoals?: SchedulerGoalController,
   workflowRunRegistry?: WorkflowRunRegistry,
-): OrchestratorFactory & { registry: ReturnType<typeof initializeFactoryInfra>["registry"] } {
+): OrchestratorFactory & {
+  registry: ReturnType<typeof initializeFactoryInfra>["registry"];
+  /** The factory's policy engine; config reload swaps its tool-approval rules. */
+  policyEngine: ReturnType<typeof initializeFactoryInfra>["policyEngine"];
+} {
   const infra = initializeFactoryInfra(config, baseDir);
   const ownerMemory = storage && createMemoryStore({ storage });
   const triggerStore = storage && createTriggerStore(storage);
@@ -162,6 +166,7 @@ export function createOrchestratorFactory(
 
   return {
     registry: infra.registry,
+    policyEngine: infra.policyEngine,
     ...(delegatedGoals && {
       runDelegatedGoalCommand: delegatedGoals.runCommand,
     }),
@@ -781,6 +786,7 @@ export function createOrchestratorFactory(
             wouldBumpersBlock(session, level) ? BUMPER_BLOCK_MESSAGE : null,
         }),
         visionProvider: infra.visionProvider,
+        getVisionProvider: infra.getVisionProvider,
         toolClassifications: readObservation
           ? new Map([...infra.toolClassifications ?? [], [
             scheduledObservationTool.name,

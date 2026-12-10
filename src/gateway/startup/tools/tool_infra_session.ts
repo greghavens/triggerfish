@@ -18,7 +18,7 @@ import { createSession, restoreSession } from "../../../core/types/session.ts";
 import type { StorageProvider } from "../../../core/storage/provider.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
 import type { createProviderRegistry } from "../../../agent/llm.ts";
-import { resolveVisionProvider } from "../../../agent/providers/config.ts";
+import { createLiveVisionResolver } from "../../../agent/providers/config.ts";
 import type { ModelsConfig } from "../../../agent/providers/config.ts";
 import type { createSqliteStorage } from "../../../core/storage/sqlite.ts";
 import type {
@@ -191,14 +191,15 @@ export function buildMediaExecutors(
   registry: ReturnType<typeof createProviderRegistry>,
   getActiveSkillDomains?: () => readonly string[] | null,
 ) {
-  const visionProvider = resolveVisionProvider(config.models as ModelsConfig);
+  const getVisionProvider = createLiveVisionResolver(() =>
+    config.models as ModelsConfig
+  );
+  const visionProvider = getVisionProvider();
   const browserHandle = initializeBrowserExecutor(
     config,
     dataDir,
     storage,
     () => state.session.taint,
-    visionProvider,
-    registry.getDefault(),
     getActiveSkillDomains,
   );
   // deno-lint-ignore prefer-const
@@ -206,9 +207,10 @@ export function buildMediaExecutors(
   const tidepoolExecutor = createTidepoolToolExecutor(
     () => tidepoolToolsRef.value,
   );
-  const imageExecutor = createImageToolExecutor(registry, visionProvider);
+  const imageExecutor = createImageToolExecutor(registry, getVisionProvider);
   return {
     visionProvider,
+    getVisionProvider,
     browserHandle,
     tidepoolToolsRef,
     tidepoolExecutor,

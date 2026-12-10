@@ -36,7 +36,9 @@ export async function describeAuthorizedPage(
         : registry.getClassificationOverride?.(level);
     const provider = explicit(taint) ?? (
       taint === "PUBLIC" && !registry.requireExactClassification
-        ? config.visionProvider ?? registry.getDefault()
+        ? (config.getVisionProvider
+          ? config.getVisionProvider()
+          : config.visionProvider) ?? registry.getDefault()
         : undefined
     );
     if (!provider) return;

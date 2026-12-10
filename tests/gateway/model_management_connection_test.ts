@@ -273,3 +273,70 @@ Deno.test("protected local inventory probes use the configured credential only a
     globalThis.fetch = original;
   }
 });
+
+Deno.test("model management reload keeps the shared models config in step and leaves startup-only allowlists pending", async () => {
+  const root = await Deno.makeTempDir();
+  try {
+    const connection = (port: number, model: string) => ({
+      model,
+      package: "openai-compatible",
+      settings: { baseURL: `http://127.0.0.1:${port}/v1` },
+    });
+    const config: TriggerFishConfig = {
+      models: {
+        primary: { provider: "vllm", model: "model-a" },
+        providers: { vllm: connection(8000, "model-a") },
+      },
+      channels: {},
+      classification: { mode: "personal" },
+    };
+    const path = resolveConfigPath(root);
+    await Deno.writeTextFile(path, stringify(config));
+    const registry = createProviderRegistry();
+    loadProvidersFromConfig(config.models, registry);
+    const keys = new Map<string, string>();
+    const store: SecretStore = {
+      getSecret: (key) =>
+        Promise.resolve({ ok: true, value: keys.get(key) ?? "" }),
+      setSecret: (key, value) => {
+        keys.set(key, value);
+        return Promise.resolve({ ok: true, value: true });
+      },
+      deleteSecret: (key) => {
+        keys.delete(key);
+        return Promise.resolve({ ok: true, value: true });
+      },
+      listSecrets: () => Promise.resolve({ ok: true, value: [...keys.keys()] }),
+    };
+    const management = createModelManagement(root, config, registry, store);
+    // What a connect saves: a second, independent connection on :8001, plus
+    // a pending reviewed-route allowlist edit that only a restart applies.
+    const saved = {
+      ...config,
+      models: {
+        ...config.models,
+        primary: { provider: "model-b", model: "model-b" },
+        providers: {
+          vllm: connection(8000, "model-a"),
+          "model-b": {
+            ...connection(8001, "model-b"),
+            catalogProvider: "vllm",
+          },
+        },
+        live_route_allowlists: { PUBLIC: ["vllm"] },
+      },
+    };
+    await Deno.writeTextFile(path, stringify(saved));
+    await management.reload(() => true);
+    assertEquals(registry.getDefault()?.name, "model-b");
+    assertEquals(Object.keys(config.models.providers).sort(), [
+      "model-b",
+      "vllm",
+    ]);
+    assertEquals(config.models.primary.provider, "model-b");
+    assertEquals(config.models.providers.vllm, connection(8000, "model-a"));
+    assertEquals(config.models.live_route_allowlists, undefined);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});

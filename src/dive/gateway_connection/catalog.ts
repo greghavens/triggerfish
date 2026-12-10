@@ -26,6 +26,7 @@ import {
   findPreviousConnection,
   type GatewayConnectionAnswer,
   keepAnswerIfConfirmed,
+  placeDiveConnection,
   promptConnectionName,
   promptDeploymentSettings,
   validateEndpointURL,
@@ -49,7 +50,6 @@ interface CatalogEndpointPlan {
 
 /** The inputs merged into a catalog connection. */
 interface CatalogConnectionParts {
-  readonly previous: ProviderConnectionConfig | undefined;
   readonly model: string;
   readonly selected: ProviderConnectionConfig;
   readonly apiKey: string;
@@ -142,8 +142,10 @@ async function promptCatalogAnswer(
     : undefined;
   const selected = resolveCatalogConnection(selection, endpoint, settings);
   const apiKey = await promptCatalogApiKey();
-  const parts = { previous, model, selected, apiKey };
-  return await keepAnswerIfConfirmed(assembleCatalogAnswer(provider, parts));
+  const parts = { model, selected, apiKey };
+  return await keepAnswerIfConfirmed(
+    assembleCatalogAnswer(provider, existing, parts),
+  );
 }
 
 /** Ask for the deployment settings or fields a catalog provider needs. */
@@ -232,38 +234,44 @@ function promptCatalogApiKey(): Promise<string> {
   });
 }
 
-/** Build the catalog answer, rejecting credentials that would follow a new endpoint. */
+/**
+ * Build the catalog answer, placed by the shared entry rule, and reject
+ * credentials that would follow a new endpoint.
+ */
 function assembleCatalogAnswer(
   provider: string,
+  existing: ProviderConnections,
   parts: CatalogConnectionParts,
 ): GatewayConnectionAnswer {
-  const { previous, model, apiKey } = parts;
-  const connection = assembleCatalogConnection(parts);
+  const { model, apiKey } = parts;
+  const placed = placeDiveConnection(existing, {
+    name: provider,
+    model,
+    connection: catalogDraftConnection(parts),
+    entryType: {},
+    entered: apiKey ? { apiKey } : {},
+  });
   validateCatalogCredentialReuse(
-    provider,
-    previous,
-    connection,
+    placed.provider,
+    placed.previous,
+    placed.connection,
     model,
     !!apiKey,
   );
-  return { provider, model, connection };
+  return { provider: placed.provider, model, connection: placed.connection };
 }
 
-function assembleCatalogConnection(
+/** The catalog answers as a connection, before it is placed. */
+function catalogDraftConnection(
   parts: CatalogConnectionParts,
 ): ProviderConnectionConfig {
-  const { previous, model, selected, apiKey } = parts;
+  const { model, selected, apiKey } = parts;
   return {
-    ...previous,
     model,
     catalogProvider: selected.catalogProvider,
     env: selected.env,
     settings: selected.settings,
-    models: {
-      ...(previous?.model && { [previous.model]: {} }),
-      ...previous?.models,
-      ...selected.models,
-    },
+    ...(selected.models && { models: selected.models }),
     ...(apiKey && { apiKey }),
   };
 }

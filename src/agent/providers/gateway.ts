@@ -23,19 +23,8 @@ import { resolveModelInfo } from "../models.ts";
 import { gatewayMessages, gatewayOutput } from "./gateway_messages.ts";
 import { gatewayPackage, type TransportSettings } from "./gateway_packages.ts";
 import { gatewayPresets } from "./gateway_presets.ts";
+import { legacyProviders } from "./legacy_providers.ts";
 import { catalogCredentialNames, catalogDefaultSettings, catalogEndpointPolicy, catalogIdentity, modelCredentialDestination, requiresGatewayBaseURL } from "./gateway_catalog.ts";
-
-const legacyProviders = new Set([
-  "anthropic",
-  "fireworks",
-  "google",
-  "lmstudio",
-  "ollama",
-  "openai",
-  "openrouter",
-  "zai",
-  "zenmux",
-]);
 
 export function usesGatewayTransport(
   name: string,

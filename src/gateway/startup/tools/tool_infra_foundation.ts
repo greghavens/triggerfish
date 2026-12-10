@@ -7,6 +7,7 @@
  * @module
  */
 
+import { createPendingRestartSections } from "../services/config_reload_sections.ts";
 import { createExecTools } from "../../../exec/tools.ts";
 import { createTodoManager } from "../../../tools/mod.ts";
 import { mapToolPrefixClassifications } from "../../../agent/orchestrator/orchestrator_types.ts";
@@ -28,7 +29,7 @@ export async function buildLlmAndWorkspaceFoundation(
   bootstrap: BootstrapResult,
   registrySource: CoreInfraResult["factory"]["registry"],
 ) {
-  const { registry, hookRunner } = initializeLlmProviders(
+  const { registry, hookRunner, policyEngine } = initializeLlmProviders(
     bootstrap.config,
     bootstrap.log,
     bootstrap.baseDir,
@@ -37,7 +38,7 @@ export async function buildLlmAndWorkspaceFoundation(
   const { spinePath, mainWorkspace } = await initializeMainWorkspace(
     bootstrap.baseDir,
   );
-  return { registry, hookRunner, spinePath, mainWorkspace };
+  return { registry, hookRunner, policyEngine, spinePath, mainWorkspace };
 }
 
 /** Initialize LLM providers, workspace, and base tool dependencies. */
@@ -103,5 +104,6 @@ export async function initializeBaseToolDeps(
       };
     })(),
     classifyGitHubRepo: getCachedRepoClassification,
+    pendingRestart: createPendingRestartSections(),
   };
 }

@@ -100,6 +100,11 @@ export interface ChatSessionConfig {
     import("./chat_session_interface.ts").ChatSession["executeCodingAction"];
 
   readonly customToolsBaseDir?: string;
+  /**
+   * Rebuild the provider registry from the saved models section and bring the
+   * shared gateway config in step with it (used after a chat connect).
+   */
+  readonly reloadModels?: (current: () => boolean) => Promise<void>;
   readonly enableOwnerContextCompaction?: boolean;
   readonly sideQuestionTracePath?: string;
   readonly ownerRecoveryTracePath?: string;
@@ -156,10 +161,16 @@ export interface ChatSessionConfig {
   readonly replyReviewer?: OrchestratorConfig["replyReviewer"];
   /** Enable streaming responses from the LLM provider. Default: true. */
   readonly enableStreaming?: boolean;
+  /** The current streaming preference, read per turn so a reload applies. */
+  readonly getEnableStreaming?: () => boolean | undefined;
   /** Enable verbose logging of LLM responses to stderr. */
   readonly debug?: boolean;
+  /** The current debug setting, read per turn so a reload applies. */
+  readonly getDebug?: () => boolean;
   /** Vision-capable LLM provider for image fallback. */
   readonly visionProvider?: LlmProvider;
+  /** The current vision provider, read per turn so a reload applies. */
+  readonly getVisionProvider?: () => LlmProvider | undefined;
   /** Tool prefix → classification level. Enforced before every tool dispatch. */
   readonly toolClassifications?: ReadonlyMap<string, ClassificationLevel>;
   /** Integration prefix → default resource classification. Used for write-down checks on integration tools. */

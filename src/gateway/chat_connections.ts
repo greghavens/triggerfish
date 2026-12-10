@@ -5,6 +5,11 @@
  */
 
 import { retireCopilotAccounts } from "./startup/retired_copilot.ts";
+import {
+  type ConnectionEntryType,
+  type GuidedConnectionTarget,
+  resolveGuidedConnectionTarget,
+} from "./chat_connection_identity.ts";
 import { modelCredentialDestination, validateCatalogCredentialReuse } from "../agent/providers/gateway_catalog.ts";
 import { gatewayPackage } from "../agent/providers/gateway_packages.ts";
 import { gatewayPresets } from "../agent/providers/gateway_presets.ts";
@@ -35,7 +40,15 @@ export interface ChatConnectionRequest {
   readonly baseURL?: string;
   readonly catalog?: ProviderConnectionConfig;
   readonly guided?: boolean;
+  /** Provider type for a new model entry saved under a model-derived name. */
+  readonly entryType?: ConnectionEntryType;
+  /** Reuse a matching saved entry without rewriting it. */
+  readonly keepSaved?: boolean;
+  /** Saved entry whose credential reference a new entry reuses. */
+  readonly sharedKeyFrom?: string;
   readonly onVerified?: (usage: LlmUsage, elapsed: number) => void;
+  /** Receives the saved entry name once the connection is written. */
+  readonly onConnected?: (entry: string) => void;
 }
 
 export function parseChatConnection(content: string) {
@@ -49,7 +62,66 @@ export function parseChatConnection(content: string) {
   return { name, model, promptForKey: flag === "--key" };
 }
 
-export async function connectChatProvider(
+/** Resolve a guided request to its own model entry before connecting. */
+function resolveGuidedRequest(
+  path: string,
+  request: ChatConnectionRequest,
+  key: string | undefined,
+): ChatConnectionRequest {
+  if (!request.guided) return request;
+  const target = resolveGuidedConnectionTarget(savedConnections(path), {
+    name: request.name,
+    model: request.model,
+    baseURL: request.baseURL,
+    catalog: request.catalog,
+    hasNewKey: key !== undefined,
+  });
+  return applyGuidedTarget(request, target);
+}
+
+/** The saved connections in the configuration file. */
+function savedConnections(
+  path: string,
+): Record<string, ProviderConnectionConfig> {
+  const parsed = readConfigYaml(path);
+  if (!parsed.ok) throw new Error("Configuration unavailable.");
+  const models = parsed.value.models as TriggerFishConfig["models"] | undefined;
+  return (models?.providers ?? {}) as Record<string, ProviderConnectionConfig>;
+}
+
+/** The request rewritten to save under (or reuse) the resolved entry. */
+function applyGuidedTarget(
+  request: ChatConnectionRequest,
+  target: GuidedConnectionTarget,
+): ChatConnectionRequest {
+  return {
+    ...request,
+    name: target.name,
+    keepSaved: target.reuse,
+    ...(target.sharedKeyFrom && { sharedKeyFrom: target.sharedKeyFrom }),
+    ...(target.name !== request.name && !request.catalog && {
+      baseURL: request.baseURL ?? gatewayPresets.get(request.name)?.baseURL,
+    }),
+    ...(target.entryType && { entryType: target.entryType }),
+  };
+}
+
+/** The credential reference a new entry reuses from a saved entry, if any. */
+function sharedCredentialRef(
+  prior: ProviderConnectionConfig | undefined,
+  providers: Readonly<Record<string, ProviderConnectionConfig>> | undefined,
+  source: string | undefined,
+): string | undefined {
+  if (prior || !source || !Object.hasOwn(providers ?? {}, source)) return;
+  const ref = providers?.[source]?.apiKey;
+  return typeof ref === "string" && ref.startsWith("secret:") ? ref : undefined;
+}
+
+/**
+ * Connect a model. A guided connect saves each model at its URL as its own
+ * entry and never rewrites an existing entry's connection configuration.
+ */
+export function connectChatProvider(
   path: string,
   registry: LlmProviderRegistry,
   secrets: SecretStore,
@@ -58,12 +130,35 @@ export async function connectChatProvider(
   current: () => boolean,
   signal?: AbortSignal,
 ): Promise<string> {
+  return connectResolvedProvider(
+    path,
+    registry,
+    secrets,
+    { request: resolveGuidedRequest(path, request, key), key, current, signal },
+  );
+}
+
+/** Inputs for {@link connectResolvedProvider} beyond the shared services. */
+interface ResolvedConnectInputs {
+  readonly request: ChatConnectionRequest;
+  readonly key: string | undefined;
+  readonly current: () => boolean;
+  readonly signal?: AbortSignal;
+}
+
+async function connectResolvedProvider(
+  path: string,
+  registry: LlmProviderRegistry,
+  secrets: SecretStore,
+  { request, key, current, signal }: ResolvedConnectInputs,
+): Promise<string> {
   const { name, model } = request;
   if (
     !isModelProfileName(name) ||
     (name !== "triggerfish" && !validModelId(model)) ||
     (name !== "triggerfish" && !gatewayPresets.has(name) &&
-      !gatewayPackage(name) && !request.baseURL && !request.catalog)
+      !gatewayPackage(name) && !request.baseURL && !request.catalog &&
+      !request.entryType)
   ) {
     throw new Error("Select a provider and model.");
   }
@@ -106,7 +201,10 @@ export async function connectChatProvider(
     return "That provider is already configured. Use /models or update the connection in triggerfish dive.";
   }
   if (!current()) return "The connection request expired.";
-  const loaded = prior ? await loadConfigWithSecrets(path, secrets) : undefined;
+  const sharedRef = sharedCredentialRef(prior, providers, request.sharedKeyFrom);
+  const loaded = prior || sharedRef
+    ? await loadConfigWithSecrets(path, secrets)
+    : undefined;
   if (loaded && !loaded.ok) {
     throw new Error("The saved model configuration could not be read.");
   }
@@ -119,6 +217,9 @@ export async function connectChatProvider(
     }
   }
   const existing = loaded?.value.models.providers[name];
+  const sharedKey = sharedRef && request.sharedKeyFrom
+    ? loaded?.value.models.providers[request.sharedKeyFrom]?.apiKey
+    : undefined;
   const officialOpenRouter = name === "openrouter" && request.guided;
   const connectionSettings = (
     previous: ProviderConnectionConfig["settings"],
@@ -163,6 +264,7 @@ export async function connectChatProvider(
     ...(request.catalog?.catalogProvider &&
       { catalogProvider: request.catalog.catalogProvider }),
     ...(request.catalog?.env && { env: request.catalog.env }),
+    ...request.entryType,
     ...(connectionModels && { models: connectionModels }),
     // Explicit settings select the shared transport even for a legacy provider name.
     settings,
@@ -186,7 +288,11 @@ export async function connectChatProvider(
   if (name !== "triggerfish") {
     validateCatalogCredentialReuse(name, prior, connection, model!, !!key);
     const target = modelCredentialDestination(name, connection, model);
-    const changedDestination = target !== modelCredentialDestination(name, prior ?? {}, prior?.model);
+    const changedDestination = target !== modelCredentialDestination(
+      name,
+      prior ?? { ...request.entryType },
+      prior?.model,
+    );
     for (const entry of [undefined, ...Object.values(connection.models ?? {})]) {
       const base = entry?.settings?.baseURL ?? settings?.baseURL ?? connection.endpoint;
       if (base && !modelInventoryURL(base)) throw Error("Enter an HTTPS or loopback model API URL.");
@@ -196,14 +302,15 @@ export async function connectChatProvider(
       }
       if (key && entry?.settings?.apiKey) throw Error("Remove model-specific credential overrides before rotating the connection key.");
     }
-    if (changedDestination && !key && (prior?.settings?.apiKey || prior?.env?.length ||
-      (!request.catalog && gatewayPresets.get(name)?.env?.length))) {
+    if (changedDestination && !key && !sharedKey && (prior?.settings?.apiKey || prior?.env?.length ||
+      (!request.catalog && gatewayPresets.get(request.entryType?.catalogProvider ?? name)?.env
+        ?.length))) {
       throw Error("Enter a credential for the selected model endpoint.");
     }
   }
   const verified = {
     ...connection,
-    apiKey: key ?? existing?.apiKey,
+    apiKey: key ?? existing?.apiKey ?? sharedKey,
     settings: connectionSettings(existing?.settings),
   };
   const provider = name === "triggerfish"
@@ -251,7 +358,7 @@ export async function connectChatProvider(
     models: {
       ...models,
       primary: { provider: name, ...(model && { model }) },
-      providers: {
+      providers: request.keepSaved ? providers : {
         ...providers,
         [name]: {
           ...configuration,
@@ -262,8 +369,11 @@ export async function connectChatProvider(
               ? "secret:cloud:licenseKey"
               : prior?.licenseKey,
           }),
-          ...(name !== "triggerfish" && (secretName || prior?.apiKey) &&
-            { apiKey: secretName ? `secret:${secretName}` : prior?.apiKey }),
+          ...(name !== "triggerfish" &&
+            (secretName || prior?.apiKey || sharedRef) && {
+            apiKey: secretName ? `secret:${secretName}` : prior?.apiKey ??
+              sharedRef,
+          }),
         },
       },
     },
@@ -278,6 +388,7 @@ export async function connectChatProvider(
     if (request.guided) throw new Error("The connection could not be saved.");
     return "The connection could not be saved. Try again after checking the configuration.";
   }
+  request.onConnected?.(name);
   registry.register(
     withRetry(provider, () => readReviewedModelRetryPolicy(dirname(path))),
   );

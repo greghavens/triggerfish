@@ -17,8 +17,6 @@ import {
   createBrowserManager,
   createDomainPolicy as createBrowserDomainPolicy,
 } from "../../../tools/browser/mod.ts";
-import { createProviderRegistry } from "../../../agent/llm.ts";
-import { resolveVisionProvider } from "../../../agent/providers/config.ts";
 import {
   createGitHubClient,
   createGitHubToolExecutor,
@@ -63,10 +61,6 @@ export function initializeBrowserExecutor(
   dataDir: string,
   storage: ReturnType<typeof createSqliteStorage>,
   getSessionTaint: () => ClassificationLevel,
-  visionProvider: ReturnType<typeof resolveVisionProvider>,
-  primaryProvider: ReturnType<
-    ReturnType<typeof createProviderRegistry>["getDefault"]
-  >,
   getActiveSkillDomains?: () => readonly string[] | null,
 ) {
   const browserDomainPolicy = buildBrowserDomainPolicyFromConfig(
@@ -83,8 +77,6 @@ export function initializeBrowserExecutor(
     }),
     agentId: "main-session",
     getSessionTaint,
-    visionProvider,
-    primaryProvider,
   });
 }
 

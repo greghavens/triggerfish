@@ -27,6 +27,7 @@ import {
 } from "../../src/core/types/session.ts";
 import { buildGitHubExecutor } from "../../src/gateway/startup/services/browser_init.ts";
 import { startGatewayConfigReload } from "../../src/gateway/startup/services/config_reload.ts";
+import { buildModelRegistry } from "../../src/gateway/startup/services/model_registry_build.ts";
 import { createPluginRegistry } from "../../src/plugin/registry.ts";
 import { createConfigWatcher } from "../../src/gateway/startup/services/config_watcher.ts";
 
@@ -246,10 +247,33 @@ Deno.test("gateway preserves valid YAML during hot reload, restart deferral and 
   const keychain = createMemorySecretStore();
   const delayedLookup = Promise.withResolvers<void>();
   const finishLookup = Promise.withResolvers<void>();
-  const initial =
-    "models:\n  primary:\n    provider: triggerfish\n  providers: {}\nchannels: {}\nclassification:\n  mode: personal\n";
+  const initial = [
+    "models:",
+    "  primary:",
+    "    provider: fixture",
+    "    model: m",
+    "  providers:",
+    "    fixture:",
+    "      model: m",
+    "      package: openai-compatible",
+    "      settings:",
+    "        baseURL: http://127.0.0.1:9/v1",
+    "channels: {}",
+    "classification:",
+    "  mode: personal",
+    "",
+  ].join("\n");
   const config: TriggerFishConfig = {
-    models: { primary: { provider: "triggerfish" }, providers: {} },
+    models: {
+      primary: { provider: "fixture", model: "m" },
+      providers: {
+        fixture: {
+          model: "m",
+          package: "openai-compatible",
+          settings: { baseURL: "http://127.0.0.1:9/v1" },
+        },
+      },
+    },
     channels: {},
     classification: { mode: "personal" },
   };
@@ -305,6 +329,7 @@ Deno.test("gateway preserves valid YAML during hot reload, restart deferral and 
         warn: (message) => warnings.push(message),
       },
     }, {
+      registry: buildModelRegistry(dir, config.models),
       pluginRegistry: registry,
       toolClassifications: tools,
       integrationClassifications: integrations,
@@ -376,20 +401,26 @@ Deno.test("gateway preserves valid YAML during hot reload, restart deferral and 
     assertExists(recovered);
     assertEquals(await recovered.executor("sample", {}), "keychain-recovered");
 
-    const startupOnly = pluginSettings("    label: second\n") + "debug: true\n";
+    const startupOnly = pluginSettings("    label: second\n") +
+      "owner_context_compaction: true\n";
     await replaceYaml(path, startupOnly);
+    // The live plugin change applies; the startup-only setting waits.
+    await until(() => registry.getPlugin("sample") !== recovered);
     await until(() =>
-      warnings.some((message) => message.includes("requires a restart"))
+      warnings.some((message) => message.includes("until a restart"))
     );
     assertEquals(await Deno.readTextFile(path), startupOnly);
-    assertStrictEquals(registry.getPlugin("sample"), recovered);
+    const live = registry.getPlugin("sample");
+    assertExists(live);
+    assertEquals(await live.executor("sample", {}), "second");
+    assertEquals(config.owner_context_compaction, undefined);
 
     const malformed = "channels: [";
     await replaceYaml(path, malformed);
     await until(() => errors.length === 3);
     assertEquals(await Deno.readTextFile(path), startupOnly);
     assertEquals(await Deno.readTextFile(path + ".rejected"), malformed);
-    assertStrictEquals(registry.getPlugin("sample"), recovered);
+    assertStrictEquals(registry.getPlugin("sample"), live);
 
     await replaceYaml(
       path,
@@ -403,7 +434,7 @@ Deno.test("gateway preserves valid YAML during hot reload, restart deferral and 
     );
     await replaceYaml(path, latest);
     finishLookup.resolve();
-    await until(() => registry.getPlugin("sample") !== recovered);
+    await until(() => registry.getPlugin("sample") !== live);
     assertEquals(await Deno.readTextFile(path), latest);
     assertEquals(await Deno.readTextFile(path + ".rejected"), malformed);
     assertEquals(

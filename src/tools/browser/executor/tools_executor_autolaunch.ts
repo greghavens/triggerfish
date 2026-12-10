@@ -17,7 +17,6 @@ import {
 } from "../../../core/security/browser_page_commands.ts";
 import { buildBrowserToolDefinitions } from "./tools_defs.ts";
 import type { ToolExecutionContext } from "../../../core/types/tool.ts";
-import type { LlmProvider } from "../../../core/types/llm.ts";
 import type { BrowserManager } from "../manager/manager.ts";
 import type { BrowserTools } from "../tools/tools.ts";
 import { createBrowserTools } from "../tools/tools.ts";
@@ -36,10 +35,6 @@ export interface AutoLaunchBrowserConfig {
   readonly agentId: string;
   /** Read current session taint for watermark checks. */
   readonly getSessionTaint: () => ClassificationLevel;
-  /** @deprecated Vision handoff requires the authorized execution context. */
-  readonly visionProvider?: LlmProvider;
-  /** @deprecated Vision handoff requires the authorized execution context. */
-  readonly primaryProvider?: LlmProvider;
 }
 
 /** Handle returned by createAutoLaunchBrowserExecutor for lifecycle management. */

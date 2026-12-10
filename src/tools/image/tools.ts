@@ -62,11 +62,12 @@ You can analyze images using the image_analyze tool.
  * Returns null for non-image tool names (allowing chaining).
  *
  * @param registry - LLM provider registry for accessing vision models
+ * @param getVisionProvider - Returns the currently configured vision provider
  * @returns An executor function: (name, input) => Promise<string | null>
  */
 export function createImageToolExecutor(
   registry: LlmProviderRegistry | undefined,
-  visionProvider?: LlmProvider,
+  getVisionProvider?: () => LlmProvider | undefined,
 ): (name: string, input: Record<string, unknown>) => Promise<string | null> {
   return async (
     name: string,
@@ -115,7 +116,7 @@ export function createImageToolExecutor(
     }
 
     // Send to vision-capable provider: prefer dedicated vision provider
-    const provider = visionProvider ?? registry.getDefault();
+    const provider = getVisionProvider?.() ?? registry.getDefault();
     if (!provider) {
       return "Error: No LLM provider available for image analysis.";
     }

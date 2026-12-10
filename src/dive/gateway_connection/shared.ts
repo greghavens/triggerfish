@@ -14,7 +14,20 @@ import { isModelProfileName } from "../../core/model_profile_selection.ts";
 import type {
   ProviderConnectionConfig,
   ProviderConnections,
+  ProviderOAuthConfig,
 } from "../../core/model_connection_config.ts";
+import { createLogger } from "../../core/logger/logger.ts";
+import {
+  type ConnectionCandidate,
+  isSingleInstanceConnection,
+  resolveConnectionEntry,
+} from "../../agent/providers/connection_entries.ts";
+import {
+  mergeEditedConnection,
+  withoutCredentialSettings,
+} from "../../agent/providers/connection_target.ts";
+
+const log = createLogger("dive-gateway-connection");
 
 /** A named provider connection chosen in the gateway connection prompt. */
 export interface GatewayConnectionAnswer {
@@ -48,6 +61,136 @@ export function findPreviousConnection(
   provider: string,
 ): ProviderConnectionConfig | undefined {
   return Object.hasOwn(existing, provider) ? existing[provider] : undefined;
+}
+
+/** Credentials the user typed in this prompt, as opposed to prompt defaults. */
+export interface EnteredCredentials {
+  readonly apiKey?: string;
+  readonly oauth?: ProviderOAuthConfig;
+}
+
+/**
+ * A dive connection before it is placed under a saved entry. Its prompt
+ * defaults came from the saved entry named `name`, if one exists.
+ */
+export interface DiveConnectionDraft extends ConnectionCandidate {
+  /** Provider type fields a renamed entry records to keep its transport. */
+  readonly entryType: Partial<ProviderConnectionConfig>;
+  /** Credentials typed in this prompt; the only ones that may move. */
+  readonly entered: EnteredCredentials;
+}
+
+/** Where a dive connection is saved and the connection it is saved as. */
+export interface PlacedDiveConnection {
+  readonly provider: string;
+  /** The saved entry this connection edits, if it edits one. */
+  readonly previous: ProviderConnectionConfig | undefined;
+  readonly connection: ProviderConnectionConfig;
+}
+
+/**
+ * Place a dive connection by the same rule as the Tidepool guided connect:
+ * an entry that already reaches the model at the same destination is edited;
+ * any other model or URL becomes a new entry, named after the model when the
+ * chosen name is taken, and no other entry is changed. An entry other than
+ * the one the prompt defaults came from never receives that entry's
+ * credentials.
+ */
+export function placeDiveConnection(
+  existing: ProviderConnections,
+  draft: DiveConnectionDraft,
+): PlacedDiveConnection {
+  const entry = isSingleInstanceConnection(draft.name)
+    ? { name: draft.name, existing: true, renamed: false }
+    : resolveConnectionEntry(existing, draft);
+  const previous = entry.existing
+    ? findPreviousConnection(existing, entry.name)
+    : undefined;
+  return {
+    provider: entry.name,
+    previous,
+    connection: mergeEditedConnection(
+      entry.name,
+      previous,
+      placedConnection(draft, entry.name, previous),
+    ),
+  };
+}
+
+/**
+ * The connection fields saved for a draft. The entry the prompt defaults
+ * came from takes the draft as answered, keeping its own default model; any
+ * other entry gets the draft without the source entry's credentials.
+ */
+function placedConnection(
+  draft: DiveConnectionDraft,
+  placedName: string,
+  previous: ProviderConnectionConfig | undefined,
+): ProviderConnectionConfig {
+  if (placedName !== draft.name) {
+    log.info("Dive connection placed under another entry", {
+      operation: "placeDiveConnection",
+      source: draft.name,
+      placed: placedName,
+      existing: previous !== undefined,
+      enteredKey: draft.entered.apiKey !== undefined,
+    });
+    return {
+      ...otherEntryFields(draft, previous),
+      ...enteredCredentialFields(draft.entered),
+    };
+  }
+  return previous?.model
+    ? { ...draft.connection, model: previous.model }
+    : draft.connection;
+}
+
+/**
+ * The draft without any credential material defaults may have copied from
+ * the source entry: key, OAuth application, key variables and
+ * credential-bearing settings.
+ */
+function withoutSourceCredentials(
+  connection: ProviderConnectionConfig,
+): ProviderConnectionConfig {
+  const { apiKey: _key, oauth: _oauth, env: _env, ...fields } =
+    withoutCredentialSettings(connection);
+  return fields;
+}
+
+/**
+ * Draft fields for an entry other than the source: a saved entry keeps its
+ * own default model and credential settings; a new entry records its
+ * provider type and the provider's own key variables.
+ */
+function otherEntryFields(
+  draft: DiveConnectionDraft,
+  previous: ProviderConnectionConfig | undefined,
+): ProviderConnectionConfig {
+  const fields = withoutSourceCredentials(draft.connection);
+  if (!previous) {
+    return {
+      ...fields,
+      ...draft.entryType,
+      ...(draft.connection.env && { env: draft.connection.env }),
+    };
+  }
+  const settings = { ...previous.settings, ...fields.settings };
+  return {
+    ...fields,
+    ...(previous.model && { model: previous.model }),
+    ...(Object.keys(settings).length > 0 && { settings }),
+  };
+}
+
+/** The credential fields typed in this prompt, if any. */
+function enteredCredentialFields(
+  entered: EnteredCredentials,
+): Partial<ProviderConnectionConfig> {
+  return {
+    ...(entered.oauth && { oauth: entered.oauth, apiKey: undefined }),
+    ...(entered.apiKey && { apiKey: entered.apiKey }),
+  };
 }
 
 export function validateEndpointURL(value: string): true | string {

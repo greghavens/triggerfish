@@ -5,7 +5,7 @@
  * provider loading with classification_models, and provider
  * selection in the agent loop.
  */
-import { assert, assertEquals, assertExists } from "@std/assert";
+import { assert, assertEquals, assertExists, assertThrows } from "@std/assert";
 import {
   createProviderRegistry,
   type LlmProvider,
@@ -202,23 +202,42 @@ Deno.test("loadProvidersFromConfig: registers classification overrides", () => {
   assertEquals(registry.getForClassification("PUBLIC")!.name, "anthropic");
 });
 
-Deno.test("loadProvidersFromConfig: warns on missing provider for classification override", () => {
+Deno.test("loadProvidersFromConfig: rejects a classification route to an unconfigured provider", () => {
   const registry = createProviderRegistry();
-  // No "ollama" in providers block, so override should be skipped
-  loadProvidersFromConfig({
-    primary: { provider: "anthropic", model: "claude-sonnet-4-5" },
-    providers: {
-      anthropic: { model: "claude-sonnet-4-5" },
-    },
-    classification_models: {
-      CONFIDENTIAL: { provider: "ollama", model: "llama3" },
-    },
-  }, registry);
+  // No "ollama" in providers: the route must fail closed, never fall back.
+  assertThrows(
+    () =>
+      loadProvidersFromConfig({
+        primary: { provider: "anthropic", model: "claude-sonnet-4-5" },
+        providers: {
+          anthropic: { model: "claude-sonnet-4-5" },
+        },
+        classification_models: {
+          CONFIDENTIAL: { provider: "ollama", model: "llama3" },
+        },
+      }, registry),
+    Error,
+    "A configured provider is required for CONFIDENTIAL.",
+  );
+});
 
-  // CONFIDENTIAL should fall back to default since ollama isn't configured
-  assertEquals(
-    registry.getForClassification("CONFIDENTIAL")!.name,
-    "anthropic",
+Deno.test("loadProvidersFromConfig: rejects a classification route whose provider cannot be created", () => {
+  const registry = createProviderRegistry();
+  // A dedicated adapter that needs a model gets none when the route omits it.
+  assertThrows(
+    () =>
+      loadProvidersFromConfig({
+        primary: { provider: "anthropic", model: "claude-sonnet-4-5" },
+        providers: {
+          anthropic: { model: "claude-sonnet-4-5" },
+          zai: {},
+        },
+        classification_models: {
+          RESTRICTED: { provider: "zai", model: "" },
+        },
+      }, registry),
+    Error,
+    "A configured provider is required for RESTRICTED.",
   );
 });
 

@@ -413,7 +413,7 @@ Deno.test("promptGatewayConnection: renamed Ollama preset carries the preset bas
   assertEquals(run.secretOps, []);
 });
 
-Deno.test("promptGatewayConnection: Azure preset reuses the previous connection", async () => {
+Deno.test("promptGatewayConnection: Azure preset offers the saved entry's answers and saves a new model as a new entry", async () => {
   const existing: ProviderConnections = {
     azure: {
       model: "m0",
@@ -421,6 +421,7 @@ Deno.test("promptGatewayConnection: Azure preset reuses the previous connection"
       settings: { resourceName: "old-res" },
     },
   };
+  const before = structuredClone(existing);
   const run = await withEnv(
     { AZURE_RESOURCE_NAME: "env-res" },
     () =>
@@ -430,13 +431,13 @@ Deno.test("promptGatewayConnection: Azure preset reuses the previous connection"
       ),
   );
   assertEquals(await run.result, {
-    provider: "azure",
+    provider: "m1",
     model: "m1",
     connection: {
       model: "m1",
       package: "azure",
+      catalogProvider: "azure",
       settings: { resourceName: "old-res" },
-      models: { m0: {} },
       apiKey: "sk-new",
     },
   });
@@ -453,6 +454,268 @@ Deno.test("promptGatewayConnection: Azure preset reuses the previous connection"
     ],
   );
   assertEquals(run.leftover, []);
+  assertEquals(existing, before);
+});
+
+Deno.test("promptGatewayConnection: a new key for the same Azure model and deployment edits that entry", async () => {
+  const existing: ProviderConnections = {
+    azure: {
+      model: "m0",
+      package: "azure",
+      settings: { resourceName: "old-res" },
+      models: { m2: {} },
+      apiKey: "secret:provider:azure:apiKey:old",
+    },
+  };
+  const run = await runScriptedPrompts(
+    ["azure", "", "m0", "", "", "sk-new", "n"],
+    () => promptGatewayConnection(existing),
+  );
+  assertEquals(await run.result, {
+    provider: "azure",
+    model: "m0",
+    connection: { ...existing.azure, apiKey: "sk-new" },
+  });
+  assertEquals(run.leftover, []);
+});
+
+/** A saved vLLM entry at :8000 with an inherited and a pinned model. */
+function savedVllmAt8000(): ProviderConnections {
+  return {
+    vllm: {
+      model: "org/model-a",
+      settings: { baseURL: "http://127.0.0.1:8000/v1" },
+      models: {
+        "org/model-c": {},
+        "org/pinned": { settings: { baseURL: "http://127.0.0.1:8009/v1" } },
+      },
+      apiKey: "secret:provider:vllm:apiKey:k8000",
+    },
+  };
+}
+
+/** Pick vLLM, keep the default name `vllm`, and answer model and URL. */
+async function promptVllmAnswer(
+  existing: ProviderConnections,
+  model: string,
+  baseURL: string,
+) {
+  const before = structuredClone(existing);
+  const run = await runScriptedPrompts(
+    ["vllm", "", model, baseURL, "", "n"],
+    () => promptGatewayConnection(existing),
+  );
+  const answer = await run.result;
+  assertEquals(run.leftover, []);
+  assertEquals(run.requests, []);
+  assertEquals(existing, before);
+  return answer;
+}
+
+Deno.test("promptGatewayConnection: the same vLLM model at a new URL is a new entry and leaves vllm untouched", async () => {
+  const answer = await promptVllmAnswer(
+    savedVllmAt8000(),
+    "org/model-a",
+    "http://127.0.0.1:8001/v1",
+  );
+  assertEquals(answer, {
+    provider: "org-model-a",
+    model: "org/model-a",
+    connection: {
+      model: "org/model-a",
+      package: "openai-compatible",
+      catalogProvider: "vllm",
+      settings: { baseURL: "http://127.0.0.1:8001/v1" },
+    },
+  });
+});
+
+Deno.test("promptGatewayConnection: a different vLLM model at a new URL is a new entry without the saved key", async () => {
+  const answer = await promptVllmAnswer(
+    savedVllmAt8000(),
+    "org/model-b",
+    "http://127.0.0.1:8001/v1",
+  );
+  assertEquals(answer.provider, "org-model-b");
+  assertEquals(answer.connection, {
+    model: "org/model-b",
+    package: "openai-compatible",
+    catalogProvider: "vllm",
+    settings: { baseURL: "http://127.0.0.1:8001/v1" },
+  });
+});
+
+Deno.test("promptGatewayConnection: a different vLLM model at the same URL is a new entry", async () => {
+  const answer = await promptVllmAnswer(
+    savedVllmAt8000(),
+    "org/model-b",
+    "",
+  );
+  assertEquals(answer.provider, "org-model-b");
+  assertEquals(answer.connection, {
+    model: "org/model-b",
+    package: "openai-compatible",
+    catalogProvider: "vllm",
+    settings: { baseURL: "http://127.0.0.1:8000/v1" },
+  });
+});
+
+Deno.test("promptGatewayConnection: a model the vllm entry already serves at its URL leaves the entry as saved", async () => {
+  const existing = savedVllmAt8000();
+  const answer = await promptVllmAnswer(existing, "org/model-c", "");
+  assertEquals(answer.provider, "vllm");
+  assertEquals(answer.model, "org/model-c");
+  assertEquals(answer.connection, {
+    ...existing.vllm,
+    package: "openai-compatible",
+  });
+});
+
+Deno.test("promptGatewayConnection: a model ID that names a provider never becomes that entry name", async () => {
+  const answer = await promptVllmAnswer(
+    savedVllmAt8000(),
+    "openrouter",
+    "http://127.0.0.1:8001/v1",
+  );
+  assertEquals(answer.provider, "openrouter-2");
+  assertEquals(answer.connection.catalogProvider, "vllm");
+});
+
+Deno.test("promptGatewayConnection: a new entry does not copy credential settings from the prompted entry", async () => {
+  const existing: ProviderConnections = {
+    vllm: {
+      model: "org/model-a",
+      settings: {
+        baseURL: "http://127.0.0.1:8000/v1",
+        headers: { Authorization: "Bearer saved" },
+        apiKey: "inline-saved",
+      },
+    },
+  };
+  const answer = await promptVllmAnswer(
+    existing,
+    "org/model-b",
+    "http://127.0.0.1:8001/v1",
+  );
+  assertEquals(answer.provider, "org-model-b");
+  assertEquals(answer.connection.settings, {
+    baseURL: "http://127.0.0.1:8001/v1",
+  });
+  assertEquals(answer.connection.apiKey, undefined);
+});
+
+const remoteURL = "https://remote.example/v1";
+
+/** A saved vLLM entry at :8000 with every kind of credential material. */
+function credentialedVllm(
+  oauth: boolean,
+): ProviderConnections[string] {
+  return {
+    model: "org/model-a",
+    settings: {
+      baseURL: "http://127.0.0.1:8000/v1",
+      headers: { Authorization: "Bearer vllm-header" },
+      apiKey: "vllm-inline-key",
+      body: { token: "vllm-body-token" },
+    },
+    apiKey: "secret:provider:vllm:apiKey:k8000",
+    ...(oauth && {
+      oauth: {
+        deviceUrl: "https://auth.vllm.example/device",
+        tokenUrl: "https://auth.vllm.example/token",
+        clientId: "vllm-client",
+        audience: "http://127.0.0.1:8000",
+      },
+    }),
+  };
+}
+
+/** A saved entry that already serves `org/model-r` at the remote URL. */
+function remoteOther(): ProviderConnections[string] {
+  return {
+    model: "org/model-r",
+    package: "openai-compatible",
+    settings: {
+      baseURL: remoteURL,
+      headers: { Authorization: "Bearer other-header" },
+    },
+    apiKey: "secret:provider:other:apiKey:remote",
+  };
+}
+
+/** Run the vLLM preset prompt with the given answers and check nothing saved changed. */
+async function promptVllmScripted(
+  existing: ProviderConnections,
+  answers: readonly string[],
+) {
+  const before = JSON.stringify(existing);
+  const run = await runScriptedPrompts(
+    answers,
+    () => promptGatewayConnection(existing),
+  );
+  const answer = await run.result;
+  assertEquals(run.leftover, []);
+  assertEquals(run.requests, []);
+  assertEquals(JSON.stringify(existing), before);
+  return answer;
+}
+
+Deno.test("promptGatewayConnection: placing on another entry carries none of the prompted entry's credentials", async () => {
+  const existing: ProviderConnections = {
+    vllm: credentialedVllm(true),
+    other: remoteOther(),
+  };
+  const vllmBefore = JSON.stringify(existing.vllm);
+  const answer = await promptVllmScripted(
+    existing,
+    ["vllm", "", "org/model-r", remoteURL, "n", "n"],
+  );
+  assertEquals(answer.provider, "other");
+  assertEquals(answer.connection, {
+    model: "org/model-r",
+    package: "openai-compatible",
+    settings: {
+      baseURL: remoteURL,
+      headers: { Authorization: "Bearer other-header" },
+    },
+    apiKey: "secret:provider:other:apiKey:remote",
+  });
+  assertEquals(JSON.stringify(existing.vllm), vllmBefore);
+});
+
+Deno.test("promptGatewayConnection: a new entry inherits no credentials from the prompted entry", async () => {
+  const answer = await promptVllmScripted(
+    { vllm: credentialedVllm(true) },
+    ["vllm", "", "org/model-b", "https://new.example/v1", "n", "n"],
+  );
+  assertEquals(answer, {
+    provider: "org-model-b",
+    model: "org/model-b",
+    connection: {
+      model: "org/model-b",
+      package: "openai-compatible",
+      catalogProvider: "vllm",
+      settings: { baseURL: "https://new.example/v1" },
+    },
+  });
+});
+
+Deno.test("promptGatewayConnection: a key typed in the prompt goes only to the placed entry", async () => {
+  const existing: ProviderConnections = {
+    vllm: credentialedVllm(false),
+    other: remoteOther(),
+  };
+  const vllmBefore = JSON.stringify(existing.vllm);
+  const answer = await promptVllmScripted(
+    existing,
+    ["vllm", "", "org/model-r", remoteURL, "n", "sk-typed", "n"],
+  );
+  assertEquals(answer.provider, "other");
+  assertEquals(answer.connection, {
+    ...remoteOther(),
+    apiKey: "sk-typed",
+  });
+  assertEquals(JSON.stringify(existing.vllm), vllmBefore);
 });
 
 Deno.test("promptGatewayConnection: custom endpoint key order and transport prompt", async () => {

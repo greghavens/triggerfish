@@ -237,6 +237,17 @@ function ensureSessionHistory(
   return histories.get(sessionKey)!;
 }
 
+/** Read settings that a configuration reload may have changed since the last turn. */
+function withReloadedTurnSettings(state: OrchestratorState): OrchestratorState {
+  const { getVisionProvider, getDebug } = state.config;
+  if (!getVisionProvider && !getDebug) return state;
+  return {
+    ...state,
+    ...(getVisionProvider && { visionProvider: getVisionProvider() }),
+    ...(getDebug && { debug: getDebug() }),
+  };
+}
+
 /**
  * Update the compactor budget to match the provider selected for the
  * current session's taint level. This ensures auto-compaction thresholds
@@ -534,6 +545,7 @@ export async function orchestrateAgentTurn(
       };
     }
   }
+  state = withReloadedTurnSettings(state);
   const protectedResume = resumeClassification !== undefined ||
     resumeToolCalls !== undefined || authorizeResumeSources !== undefined;
   if (!protectedResume) {

@@ -173,9 +173,11 @@ function buildOrchestratorState(
     getExtraSystemPromptSections: config.getExtraSystemPromptSections,
     baseSystemPromptSections: config.systemPromptSections ?? [],
     planManager: config.planManager,
-    visionProvider: config.visionProvider,
+    visionProvider: config.getVisionProvider
+      ? config.getVisionProvider()
+      : config.visionProvider,
     emit: config.onEvent ?? (() => {}),
-    debug: config.debug ?? false,
+    debug: config.getDebug ? config.getDebug() : config.debug ?? false,
     orchLog: createLogger("orchestrator"),
     compactor,
     histories,

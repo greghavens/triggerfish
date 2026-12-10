@@ -7,6 +7,7 @@
  * @module
  */
 
+import { configKeyRequiresRestart } from "../../startup/services/config_reload_sections.ts";
 import {
   deleteConfigValue,
   readConfigYaml,
@@ -94,8 +95,9 @@ export async function executeConfigSet(
   const result = await writeConfigValue(configPath, key, value);
   if (!result.ok) return `Error: ${result.error}`;
 
-  log.info("Config value set via config_manage", {
+  log.debug("Config value set (staged) via config_manage", {
     operation: "configManageSet",
+    staged: true,
     key,
   });
 
@@ -103,7 +105,7 @@ export async function executeConfigSet(
     success: true,
     key,
     message: `Set ${key} successfully.`,
-    restart_needed: true,
+    restart_needed: configKeyRequiresRestart(key),
   });
 }
 
@@ -134,8 +136,9 @@ export async function executeConfigAddChannel(
   );
   if (!result.ok) return `Error: ${result.error}`;
 
-  log.info("Channel added via config_manage", {
+  log.debug("Channel added (staged) via config_manage", {
     operation: "configManageAddChannel",
+    staged: true,
     channelType,
   });
 
@@ -158,8 +161,9 @@ export async function executeConfigRemoveChannel(
   );
   if (!result.ok) return `Error: ${result.error}`;
 
-  log.info("Channel removed via config_manage", {
+  log.debug("Channel removed (staged) via config_manage", {
     operation: "configManageRemoveChannel",
+    staged: true,
     channelType,
   });
 
@@ -210,8 +214,9 @@ export async function executeConfigSetSearch(
   const writeResult = await writeConfigYaml(configPath, config);
   if (!writeResult.ok) return `Error: ${writeResult.error}`;
 
-  log.info("Search provider configured via config_manage", {
+  log.debug("Search provider configured (staged) via config_manage", {
     operation: "configManageSetSearch",
+    staged: true,
     provider,
   });
 
@@ -242,8 +247,9 @@ export async function executeConfigSetModels(
   const writeResult = await writeConfigYaml(configPath, config);
   if (!writeResult.ok) return `Error: ${writeResult.error}`;
 
-  log.info("Model configuration updated via config_manage", {
+  log.debug("Model configuration updated (staged) via config_manage", {
     operation: "configManageSetModels",
+    staged: true,
     provider,
     model,
   });
@@ -251,6 +257,6 @@ export async function executeConfigSetModels(
   return JSON.stringify({
     success: true,
     message: `Primary model set to '${provider}/${model}'.`,
-    restart_needed: true,
+    restart_needed: false,
   });
 }

@@ -6,9 +6,13 @@ import {
   forgetProviderOAuth,
   providerOAuthAccess,
 } from "../../../agent/providers/gateway_oauth.ts";
-import { createProviderRegistry } from "../../../agent/llm.ts";
-import { loadProvidersFromConfig } from "../../../agent/providers/config.ts";
-import { monitorProviderRegistry } from "../../../agent/providers/monitoring.ts";
+import { isDeepStrictEqual } from "node:util";
+import { createLogger } from "../../../core/logger/mod.ts";
+import { buildModelRegistry } from "./model_registry_build.ts";
+import {
+  assignConfigSections,
+  planLiveReload,
+} from "./config_reload_sections.ts";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";
 import {
   loadConfigWithSecrets,
@@ -64,15 +68,17 @@ function discoveryEndpoint(
     return url && { url, format: "openai" as const };
   }
   const baseURL = connection.settings?.baseURL ?? connection.endpoint;
-  const source = gatewayInventoryPreset(name, connection.package) ??
-    (baseURL && !gatewayPresets.has(name) &&
-        !connection.package && !gatewayPackage(name)
+  // A model-named entry records its provider type in catalogProvider.
+  const type = connection.catalogProvider ?? name;
+  const source = gatewayInventoryPreset(type, connection.package) ??
+    (baseURL && !gatewayPresets.has(type) &&
+        !connection.package && !gatewayPackage(type)
       ? gatewayInventoryPreset("custom")
       : undefined);
   if (!source) return;
   const url = gatewayInventoryURL(
     source,
-    baseURL === gatewayPresets.get(name)?.baseURL ? undefined : baseURL,
+    baseURL === gatewayPresets.get(type)?.baseURL ? undefined : baseURL,
   );
   if (url) {
     const env = gatewayInventoryURL(source)?.href === url.href
@@ -80,6 +86,14 @@ function discoveryEndpoint(
       : undefined;
     return { url, format: source.format, env };
   }
+}
+
+const log = createLogger("model-management");
+
+/** A registry built for a saved models section, not yet live. */
+interface StagedModels {
+  readonly registry: LlmProviderRegistry;
+  readonly models: TriggerFishConfig["models"];
 }
 
 interface ModelManagement {
@@ -177,40 +191,29 @@ export function createModelManagement(
     };
   }
 
-  function stage(config: TriggerFishConfig) {
-    if (
-      JSON.stringify(config.models.live_route_allowlists) !==
-        JSON.stringify(original.models.live_route_allowlists) ||
-      JSON.stringify(config.models.subagent_allowlists) !==
-        JSON.stringify(original.models.subagent_allowlists) ||
-      config.models.vision !== original.models.vision
-    ) {
-      throw new Error(
-        "Reviewed routing and vision settings require a gateway startup to apply.",
-      );
+  /**
+   * Build the registry for a saved configuration. Startup-only models
+   * settings (reviewed route allowlists) keep their running value, as in a
+   * config reload, and wait for a restart instead of blocking the change.
+   */
+  function stage(config: TriggerFishConfig): StagedModels {
+    const models = planLiveReload(original, config).effective.models;
+    return { registry: buildModelRegistry(baseDir, models), models };
+  }
+
+  /** Swap the live registry and bring the shared config's models in step. */
+  function commitModels(staged: StagedModels): void {
+    registry.replaceConfiguration!(staged.registry);
+    if (!isDeepStrictEqual(original.models, staged.models)) {
+      assignConfigSections(original, { ...original, models: staged.models }, [
+        "models",
+      ]);
     }
-    const next = monitorProviderRegistry(createProviderRegistry(), baseDir);
-    loadProvidersFromConfig(config.models, next.registry, next.retryPolicy);
-    if (!next.registry.getDefault()) {
-      throw new Error("A configured default model is required.");
-    }
-    for (
-      const [level, ref] of Object.entries(
-        config.models.classification_models ?? {},
-      )
-    ) {
-      if (ref && !next.registry.get(ref.provider)) {
-        throw new Error(`A configured provider is required for ${level}.`);
-      }
-    }
-    for (
-      const names of Object.values(config.models.live_route_allowlists ?? {})
-    ) {
-      if (names?.some((name) => !next.registry.get(name))) {
-        throw new Error("A reviewed model provider is missing.");
-      }
-    }
-    return next.registry;
+    log.info("Model configuration applied", {
+      operation: "modelManagementCommit",
+      primary: staged.models.primary.provider,
+      connections: Object.keys(staged.models.providers ?? {}).sort(),
+    });
   }
 
   async function change(
@@ -242,7 +245,7 @@ export function createModelManagement(
         if (!current() || Deno.readTextFileSync(path) !== before) {
           throw new Error("The configuration changed during reload.");
         }
-        registry.replaceConfiguration(next);
+        commitModels(next);
         return;
       }
 
@@ -309,7 +312,7 @@ export function createModelManagement(
         models: { ...loaded.value.models, providers: connections },
       });
       if (secretName) {
-        const updated = next.get(name);
+        const updated = next.registry.get(name);
         if (!updated) {
           throw new Error("The provider has no default model to verify.");
         }
@@ -341,7 +344,7 @@ export function createModelManagement(
         if (secretName) await secrets.deleteSecret(secretName);
         throw new Error("Could not save the model configuration.");
       }
-      registry.replaceConfiguration(next);
+      commitModels(next);
       if (request.action === "disconnect") accountTasks.get(name)?.abort();
       const priorKey =
         (rawModels.providers as Record<string, ProviderConnectionConfig>)[name]

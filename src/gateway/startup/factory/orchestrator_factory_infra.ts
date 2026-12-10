@@ -16,6 +16,7 @@ import { createToolApprovalService } from "../../../core/tool_approval_service.t
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import { createProviderRegistry } from "../../../agent/llm.ts";
 import {
+  createLiveVisionResolver,
   loadProvidersFromConfig,
   resolveVisionProvider,
 } from "../../../agent/providers/config.ts";
@@ -26,9 +27,10 @@ import { createPolicyEngine } from "../../../core/policy/engine.ts";
 import {
   createDefaultRules,
   createHookRunner,
-  createToolApprovalRules,
 } from "../../../core/policy/hooks/hooks.ts";
 import { createKeychain } from "../../../core/secrets/keychain/keychain.ts";
+import { installToolApprovalRules } from "../infra/tool_approval_reload.ts";
+import type { PolicyEngine } from "../../../core/policy/engine.ts";
 import { buildSkillsSystemPrompt } from "../../../tools/skills/prompts.ts";
 import { buildWebTools } from "./web_tools.ts";
 import type { FactoryInfra } from "../tools/scheduler_tool_assembly.ts";
@@ -89,6 +91,8 @@ export function initializeFactoryInfra(
 ): FactoryInfra & {
   readonly hookRunner: ReturnType<typeof createHookRunner>;
   readonly spinePath: string;
+  /** The factory's policy engine; config reload swaps its tool-approval rules. */
+  readonly policyEngine: PolicyEngine;
 } {
   const { registry: providers, retryPolicy } = monitorProviderRegistry(
     createProviderRegistry(),
@@ -103,14 +107,8 @@ export function initializeFactoryInfra(
   );
 
   const engine = createPolicyEngine();
-  for (
-    const rule of [
-      ...createDefaultRules(),
-      ...createToolApprovalRules(config.tool_approval),
-    ]
-  ) {
-    engine.addRule(rule);
-  }
+  for (const rule of createDefaultRules()) engine.addRule(rule);
+  installToolApprovalRules(engine, config.tool_approval);
 
   const { searchProvider, webFetcher, domainClassifier } = buildWebTools(
     config,
@@ -119,6 +117,7 @@ export function initializeFactoryInfra(
 
   return {
     registry,
+    policyEngine: engine,
     hookRunner: {
       ...withReviewedToolRules(createHookRunner(engine), baseDir),
       reviewApprovalAdvice: createApprovalAdvisor(
@@ -144,6 +143,9 @@ export function initializeFactoryInfra(
     })(),
     classifyGitHubRepo: getCachedRepoClassification,
     visionProvider: resolveVisionProvider(config.models as ModelsConfig),
+    getVisionProvider: createLiveVisionResolver(() =>
+      config.models as ModelsConfig
+    ),
     skillLoader: buildSchedulerSkillLoader(
       baseDir,
       import.meta.dirname ?? ".",

@@ -106,7 +106,6 @@ export function buildCompositeToolExecutor(
           kind === "team" && tool === "read_committed_observation"
         )
       ) === true;
-  const primary = bootstrap.config.models.primary;
   const teamExecutor = buildTeamExecutor({
     storage: coreInfra.storage,
     orchestratorFactory: coreInfra.factory,
@@ -117,10 +116,13 @@ export function buildCompositeToolExecutor(
       {
         recovery: {
           path: join(bootstrap.baseDir, "team-recovery.db"),
-          profileBinding: createHash("sha256")
-            .update(JSON.stringify([primary.provider, primary.model])).digest(
-              "hex",
-            ),
+          // Bind to the primary that is current when a member is created or
+          // recovered, so a reloaded primary fails closed like a restart.
+          get profileBinding() {
+            const { provider, model } = bootstrap.config.models.primary;
+            return createHash("sha256")
+              .update(JSON.stringify([provider, model])).digest("hex");
+          },
           run: teamRecovery,
           exactChecklists: teamChecklistRecovery,
           observationGoalProof: teamObservationGoalProof,
@@ -197,6 +199,9 @@ export function buildCompositeToolExecutor(
       : undefined,
     configManageExecutor: createConfigManageExecutor({
       configPath: resolveConfigPath(bootstrap.baseDir),
+      getConfirmPrompt: () =>
+        currentManagementConfirmation() ?? baseDeps.state.activeConfirmPrompt,
+      pendingRestart: baseDeps.pendingRestart,
     }),
     mcpManageExecutor: createMcpManageExecutor({
       configPath: resolveConfigPath(bootstrap.baseDir),
@@ -239,10 +244,13 @@ export function assembleToolInfraResult(
   return {
     registry: baseDeps.registry,
     hookRunner: baseDeps.hookRunner,
+    policyEngines: [baseDeps.policyEngine, coreInfra.factory.policyEngine],
+    pendingRestart: baseDeps.pendingRestart,
     spinePath: baseDeps.spinePath,
     mainWorkspace: baseDeps.mainWorkspace,
     pathClassifier: baseDeps.pathClassifier,
     visionProvider: sessionExecs.visionProvider,
+    getVisionProvider: sessionExecs.getVisionProvider,
     state: baseDeps.state,
     cliSecretPrompt: baseDeps.cliSecretPrompt,
     cliCredentialPrompt: baseDeps.cliCredentialPrompt,

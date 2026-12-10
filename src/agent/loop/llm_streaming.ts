@@ -262,7 +262,10 @@ async function runLlmProviderCall(
     modelUsageClassification: taint,
   };
 
-  const useStreaming = ctx.state.config.enableStreaming !== false &&
+  const streamingPreference = ctx.state.config.getEnableStreaming
+    ? ctx.state.config.getEnableStreaming()
+    : ctx.state.config.enableStreaming;
+  const useStreaming = streamingPreference !== false &&
     provider.stream !== undefined;
   const attribution = {
     provider: provider.name,

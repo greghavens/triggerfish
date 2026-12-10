@@ -7,6 +7,7 @@
  * @module
  */
 
+import { configKeyRequiresRestart } from "../../startup/services/config_reload_sections.ts";
 import { parseClassification } from "../../../core/types/classification.ts";
 import {
   readConfigYaml,
@@ -46,8 +47,9 @@ export async function executeConfigSetIntegration(
   const writeResult = await writeConfigYaml(configPath, config);
   if (!writeResult.ok) return `Error: ${writeResult.error}`;
 
-  log.info("Integration configured via config_manage", {
+  log.debug("Integration configured (staged) via config_manage", {
     operation: "configManageSetIntegration",
+    staged: true,
     integration,
     enabled,
   });
@@ -57,7 +59,7 @@ export async function executeConfigSetIntegration(
     message: `Integration '${integration}' ${
       enabled ? "enabled" : "disabled"
     }.`,
-    restart_needed: true,
+    restart_needed: configKeyRequiresRestart(integration),
   });
 }
 
@@ -77,8 +79,9 @@ export async function executeConfigSetDomainClassification(
   );
   if (!result.ok) return `Error: ${result.error}`;
 
-  log.info("Domain classification set via config_manage", {
+  log.debug("Domain classification set (staged) via config_manage", {
     operation: "configManageSetDomainClassification",
+    staged: true,
     domainPattern,
     classification: classResult.value,
   });
@@ -106,8 +109,9 @@ export async function executeConfigSetToolFloor(
   );
   if (!result.ok) return `Error: ${result.error}`;
 
-  log.info("Tool floor set via config_manage", {
+  log.debug("Tool floor set (staged) via config_manage", {
     operation: "configManageSetToolFloor",
+    staged: true,
     toolPrefix,
     classification: classResult.value,
   });
@@ -135,8 +139,9 @@ export async function executeConfigSetFilesystemPath(
   );
   if (!result.ok) return `Error: ${result.error}`;
 
-  log.info("Filesystem path classification set via config_manage", {
+  log.debug("Filesystem path classification set (staged) via config_manage", {
     operation: "configManageSetFilesystemPath",
+    staged: true,
     path,
     classification: classResult.value,
   });
@@ -160,14 +165,15 @@ export async function executeConfigSetLogging(
   const result = await writeConfigValue(configPath, "logging.level", level);
   if (!result.ok) return `Error: ${result.error}`;
 
-  log.info("Log level set via config_manage", {
+  log.debug("Log level set (staged) via config_manage", {
     operation: "configManageSetLogging",
+    staged: true,
     level,
   });
 
   return JSON.stringify({
     success: true,
     message: `Log level set to '${level}'.`,
-    restart_needed: true,
+    restart_needed: false,
   });
 }

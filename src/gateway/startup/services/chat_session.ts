@@ -54,6 +54,11 @@ export interface ChatSessionDeps {
     ];
 
   readonly customToolsBaseDir?: string;
+  /**
+   * Rebuild the provider registry from the saved models section and bring the
+   * shared gateway config in step with it (used after a chat connect).
+   */
+  readonly reloadModels?: (current: () => boolean) => Promise<void>;
   readonly enableOwnerContextCompaction?: boolean;
   readonly sideQuestionTracePath?: string;
   readonly ownerRecoveryTracePath?: string;
@@ -96,9 +101,10 @@ export interface ChatSessionDeps {
   readonly triggersPrompt: string;
   readonly mainKeychain: ReturnType<typeof createKeychain>;
   readonly state: MainSessionState;
-  readonly streamingPref: unknown;
   readonly config: TriggerFishConfig;
   readonly visionProvider: ReturnType<typeof resolveVisionProvider>;
+  /** The vision provider of the current configuration. */
+  readonly getVisionProvider?: () => ReturnType<typeof resolveVisionProvider>;
   readonly toolClassifications: Map<string, ClassificationLevel>;
   readonly integrationClassifications: Map<string, ClassificationLevel>;
   readonly classifyGitHubRepo?: (

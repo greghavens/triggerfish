@@ -163,11 +163,14 @@ export function buildChatSessionDynamicOptions(
       deps.triggersPrompt,
     ],
     replyReviewer: () => configuredReplyReviewer(deps.config.plugins?.["jev-no-bullshit"]),
-    ...(deps.streamingPref !== undefined
-      ? { enableStreaming: deps.streamingPref === true }
-      : {}),
+    getEnableStreaming: () => {
+      const preference = deps.config.models.streaming;
+      return preference === undefined ? undefined : preference === true;
+    },
     debug: deps.config.debug === true ||
       Deno.env.get("TRIGGERFISH_DEBUG") === "1",
+    getDebug: () =>
+      deps.config.debug === true || Deno.env.get("TRIGGERFISH_DEBUG") === "1",
   };
 }
 
@@ -189,6 +192,7 @@ export function assembleChatSession(
     executeCodingAction: deps.executeCodingAction,
     operatorRunExecutor: deps.operatorRunExecutor,
     customToolsBaseDir: deps.customToolsBaseDir,
+    reloadModels: deps.reloadModels,
     enableOwnerContextCompaction: deps.enableOwnerContextCompaction,
     sideQuestionTracePath: deps.sideQuestionTracePath,
     ownerRecoveryTracePath: deps.ownerRecoveryTracePath,
@@ -232,6 +236,7 @@ export function assembleChatSession(
     session: deps.state.session,
     getSession: () => deps.state.session,
     visionProvider: deps.visionProvider,
+    getVisionProvider: deps.getVisionProvider,
     toolClassifications: deps.toolClassifications,
     integrationClassifications: deps.integrationClassifications,
     classifyGitHubRepo: deps.classifyGitHubRepo,
@@ -240,7 +245,9 @@ export function assembleChatSession(
     pathClassifier: deps.pathClassifier,
     domainClassifier: deps.domainClassifier,
     toolFloorRegistry: deps.toolFloorRegistry,
-    primaryModelName: deps.config.models.primary.model,
+    get primaryModelName() {
+      return deps.config.models.primary.model;
+    },
     getActiveSkillContext: deps.getActiveSkillContext,
     triggerStore: deps.triggerStore,
     broadcastChatEvent: deps.broadcastChatEvent,

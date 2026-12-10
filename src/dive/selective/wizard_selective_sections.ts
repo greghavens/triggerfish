@@ -15,6 +15,7 @@ import {
 import { Confirm } from "@cliffy/prompt";
 
 import { reconfigureLlmProvider } from "./selective_llm.ts";
+import { mergeEditedConnection } from "../../agent/providers/connection_target.ts";
 import { reconfigureAgentIdentity } from "./selective_identity.ts";
 import { reconfigureChannels } from "./selective_channels.ts";
 import { reconfigurePlugins } from "./selective_plugins.ts";
@@ -43,15 +44,26 @@ async function applyLlmSection(state: SelectiveWizardState): Promise<void> {
   if (!state.sections.includes("llm")) return;
   const models = state.config.models as Record<string, unknown> | undefined;
   const selected = await reconfigureLlmProvider(state.existingConfig);
-  const providers = { ...models?.providers as ProviderConnections | undefined };
-  for (
-    const [name, connection] of Object.entries(
-      selected.providers as ProviderConnections,
-    )
-  ) {
-    providers[name] = { ...providers[name], ...connection };
-  }
+  const providers = mergeSelectedConnections(
+    models?.providers as ProviderConnections | undefined,
+    selected.providers as ProviderConnections,
+  );
   state.config.models = { ...models, ...selected, providers };
+}
+
+/**
+ * Apply the connections chosen in the LLM section to the saved ones. Only the
+ * named entries change, and an edit never moves another model to a new URL.
+ */
+export function mergeSelectedConnections(
+  saved: ProviderConnections | undefined,
+  selected: ProviderConnections,
+): ProviderConnections {
+  const providers = { ...saved };
+  for (const [name, connection] of Object.entries(selected)) {
+    providers[name] = mergeEditedConnection(name, providers[name], connection);
+  }
+  return providers;
 }
 
 /** Add or update a connection independently of the configured primary. */
