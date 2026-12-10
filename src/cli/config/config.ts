@@ -23,10 +23,10 @@ export {
 } from "./yaml_paths.ts";
 
 export {
+  announceLiveConfigChange,
   applyConfigValue,
   auditConfigFile,
   fetchConfigValue,
-  promptDaemonRestart,
   runConfigGet,
   runConfigSet,
   runConfigValidate,

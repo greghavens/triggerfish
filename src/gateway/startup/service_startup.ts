@@ -156,7 +156,7 @@ export function buildMainChatSession(
   onSentinelAdmissionChanged?: () => void,
   goalWorkflowMonitor?: { stop?: () => void },
 ) {
-  const liveRouteAllowlist =
+  const liveRouteAllowlist = () =>
     (bootstrap.config.models as ModelsConfig).live_route_allowlists;
   const authorizeExecutionEvidence = buildExecutionTracePayloadAuthorizer(
     bootstrap.config,
@@ -188,7 +188,12 @@ export function buildMainChatSession(
     coreInfra.factory,
     toolInfra.registry,
     coreInfra.storage,
-    bootstrap.config.models.live_route_allowlists,
+    liveRouteAllowlist,
+  );
+  const liveRouteSettings = liveProviderRouteSettings(
+    toolInfra.registry,
+    bootstrap.baseDir,
+    liveRouteAllowlist,
   );
   const models = createModelManagement(
     bootstrap.baseDir,
@@ -300,13 +305,9 @@ export function buildMainChatSession(
       webContainmentConfigured:
         bootstrap.config.web?.domains?.sentinel_containment === true,
       pluginRegistry: toolInfra.pluginRegistry,
-      liveModelRoutes: liveRouteAllowlist
-        ? liveProviderRouteSettings(
-          toolInfra.registry,
-          bootstrap.baseDir,
-          liveRouteAllowlist,
-        )
-        : undefined,
+      get liveModelRoutes() {
+        return liveRouteAllowlist() ? liveRouteSettings : undefined;
+      },
       profiles: (ceiling) =>
         listEffectiveModelProfiles(toolInfra.registry, ceiling),
       approvalReviewerProfiles: () =>
@@ -573,7 +574,7 @@ export async function launchTidepoolService(
     factory: coreInfra.factory,
     messages: coreInfra.messageStore,
     registry: toolInfra.registry,
-    allowlists: bootstrap.config.models.live_route_allowlists,
+    allowlists: () => bootstrap.config.models.live_route_allowlists,
     hookRunner: toolInfra.hookRunner,
     mainModel: () => {
       const { providerName, modelName } = chatSession;

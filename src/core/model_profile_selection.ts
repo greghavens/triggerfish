@@ -15,6 +15,21 @@ export type ModelProfileAllowlists = Readonly<
   Partial<Record<ClassificationLevel, readonly string[]>>
 >;
 
+/**
+ * Reviewed-route allowlists, or a getter that reads them from the live
+ * configuration on each use (so a config reload applies at the next turn).
+ */
+export type ModelProfileAllowlistSource =
+  | ModelProfileAllowlists
+  | (() => ModelProfileAllowlists | undefined);
+
+/** The allowlists a source holds right now. */
+export function currentModelProfileAllowlists(
+  source: ModelProfileAllowlistSource | undefined,
+): ModelProfileAllowlists | undefined {
+  return typeof source === "function" ? source() : source;
+}
+
 export function isModelProfileName(value: unknown): value is string {
   return typeof value === "string" &&
     /^[a-zA-Z\d][a-zA-Z\d._-]{0,63}$/.test(value);
@@ -48,9 +63,10 @@ function hasAsciiControl(value: string): boolean {
 export function listSelectableModelProfiles(
   registry: LlmProviderRegistry,
   classification: ClassificationLevel,
-  allowlists?: ModelProfileAllowlists,
+  allowlists?: ModelProfileAllowlistSource,
 ): readonly SelectedModelProfile[] {
-  return (allowlists?.[classification] ?? []).flatMap((name) => {
+  const names = currentModelProfileAllowlists(allowlists)?.[classification];
+  return (names ?? []).flatMap((name) => {
     const provider = registry.get(name);
     if (!provider || provider.name !== name) return [];
     const profile = {
@@ -65,11 +81,13 @@ export function selectedModelProvider(
   registry: LlmProviderRegistry,
   profile: SelectedModelProfile,
   classification: ClassificationLevel,
-  allowlists?: ModelProfileAllowlists,
+  allowlists?: ModelProfileAllowlistSource,
 ) {
   if (
     !isSelectedModelProfile(profile) ||
-    !allowlists?.[classification]?.includes(profile.provider)
+    !currentModelProfileAllowlists(allowlists)?.[classification]?.includes(
+      profile.provider,
+    )
   ) return undefined;
   const provider = registry.get(profile.provider);
   return provider?.name === profile.provider && provider.model === profile.model

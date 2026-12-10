@@ -1,46 +1,31 @@
 /**
  * Config CRUD operations — set, get, validate commands for triggerfish.yaml.
  *
- * Also provides the daemon restart prompt shared by config set,
- * add-channel, and add-plugin commands.
+ * Also provides the live-apply notice shared by config set,
+ * add-channel, and MCP commands.
  * @module
  */
 
 import { parse as parseYaml, stringify as stringifyYaml } from "@std/yaml";
-import { Confirm } from "@cliffy/prompt";
 import { backupConfig, resolveConfigPath } from "./paths.ts";
-import { fetchDaemonStatus, restartDaemon } from "../daemon/daemon.ts";
+import { fetchDaemonStatus } from "../daemon/daemon.ts";
 import { validateConfig } from "../../core/config.ts";
 import { readNestedYamlValue, writeNestedYamlValue } from "./yaml_paths.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 
 const log = createLogger("cli.config");
 
-// ─── Daemon restart ─────────────────────────────────────────────
+// ─── Live apply notice ──────────────────────────────────────────
 
 /**
- * Prompt the user to restart the daemon if it's running.
- * Shared by config set, add-channel, and add-plugin commands.
+ * Tell the user how a saved config change takes effect. A running gateway
+ * watches triggerfish.yaml and applies every change live, so no restart is
+ * offered. Shared by config set, add-channel, and MCP commands.
  */
-export async function promptDaemonRestart(): Promise<void> {
+export async function announceLiveConfigChange(): Promise<void> {
   const status = await fetchDaemonStatus();
   if (status.running) {
-    const restart = await Confirm.prompt({
-      message: "Restart daemon to apply?",
-      default: true,
-    });
-    if (restart) {
-      const result = await restartDaemon(Deno.execPath());
-      if (result.ok) {
-        console.log("✓ Daemon restarted");
-      } else {
-        log.warn("Daemon restart failed after config change", {
-          operation: "promptDaemonRestart",
-          message: result.message,
-        });
-        console.log(`✗ ${result.message}`);
-      }
-    }
+    console.log("✓ The running daemon applies this change automatically.");
   } else {
     console.log("Daemon is not running. Start it with: triggerfish start");
   }
@@ -126,7 +111,7 @@ export async function applyConfigValue(
   );
 
   console.log(`\n  ${key} = ${maskSecretDisplay(key, rawValue, value)}\n`);
-  await promptDaemonRestart();
+  await announceLiveConfigChange();
 }
 
 // ─── Get ────────────────────────────────────────────────────────

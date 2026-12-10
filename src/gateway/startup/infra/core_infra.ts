@@ -36,7 +36,7 @@ import { createWorkflowRunRegistry } from "../../../workflow/registry.ts";
 import type { createEnhancedSessionManager } from "../../sessions.ts";
 import type { createNotificationService } from "../../notifications/notifications.ts";
 import type { createTriggerStore } from "../../../scheduler/triggers/store.ts";
-import type { createToolFloorRegistry } from "../../../core/security/tool_floors.ts";
+import type { ToolFloorRegistry } from "../../../core/security/tool_floors.ts";
 import { createOrchestratorFactory } from "../factory/orchestrator_factory.ts";
 import { buildSchedulerConfig } from "../factory/scheduler_config.ts";
 import { buildSchedulerGoalCompletion } from "../factory/scheduler_goal_completion.ts";
@@ -50,9 +50,10 @@ import type { BootstrapResult } from "../bootstrap.ts";
 import { createTorNetworkController } from "../services/tor_network.ts";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";
 import {
-  buildFilesystemPathMap,
-  buildToolFloorRegistryFromConfig,
-} from "../bootstrap.ts";
+  type ClassificationSource,
+  createLiveSecurityConfig,
+  type LiveSecurityConfig,
+} from "./live_security_config.ts";
 import {
   initializePersistentStorage,
   initializeSessionInfrastructure,
@@ -85,8 +86,9 @@ export interface CoreInfraResult {
   readonly notificationService: ReturnType<typeof createNotificationService>;
   readonly triggerStore: ReturnType<typeof createTriggerStore>;
   readonly fsPathMap: Map<string, ClassificationLevel>;
-  readonly fsDefault: ClassificationLevel;
-  readonly toolFloorRegistry: ReturnType<typeof createToolFloorRegistry>;
+  /** The live default classification of unmapped paths. */
+  readonly fsDefault: () => ClassificationLevel;
+  readonly toolFloorRegistry: ToolFloorRegistry;
   readonly schedulerConfig: ReturnType<typeof buildSchedulerConfig>;
   readonly schedulerService: ReturnType<typeof createSchedulerService>;
   readonly workflowRunRegistry: ReturnType<typeof createWorkflowRunRegistry>;
@@ -104,31 +106,15 @@ export interface CoreInfraResult {
   readonly lineageStore: LineageStore;
 }
 
-/** Warn if filesystem default is PUBLIC. */
-export function warnPublicFilesystemDefault(
-  fsDefault: ClassificationLevel,
-  log: ReturnType<typeof createLogger>,
-): void {
-  if (fsDefault === "PUBLIC") {
-    log.warn(
-      "filesystem.default is set to PUBLIC — all unmapped paths are accessible at PUBLIC level",
-    );
-  }
-}
-
-/** Build filesystem and tool-floor security config from YAML. */
+/**
+ * Build filesystem and tool-floor security from the live configuration. A
+ * reload replaces their values in place, so the next tool call uses them.
+ */
 export function buildSecurityConfig(
   config: TriggerFishConfig,
   log: ReturnType<typeof createLogger>,
-) {
-  const { fsPathMap, fsDefault } = buildFilesystemPathMap(
-    config.filesystem as Record<string, unknown> | undefined,
-  );
-  warnPublicFilesystemDefault(fsDefault, log);
-  const toolFloorRegistry = buildToolFloorRegistryFromConfig(
-    config.tools as Record<string, unknown> | undefined,
-  );
-  return { fsPathMap, fsDefault, toolFloorRegistry };
+): LiveSecurityConfig {
+  return createLiveSecurityConfig(config, log);
 }
 
 /** Build orchestrator factory and scheduler service. */
@@ -142,7 +128,7 @@ export function buildSchedulerInfrastructure(
     notificationService: CoreInfraResult["notificationService"];
     triggerStore: CoreInfraResult["triggerStore"];
     fsPathMap: Map<string, ClassificationLevel>;
-    fsDefault: ClassificationLevel;
+    fsDefault: ClassificationSource;
     toolFloorRegistry: CoreInfraResult["toolFloorRegistry"];
   },
 ) {

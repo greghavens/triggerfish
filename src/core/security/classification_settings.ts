@@ -86,7 +86,6 @@ export function classificationEditor(
   );
   const selectors: RuleSelector[] = definitions.map((
     {
-      live: _live,
       path: _path,
       list: _list,
       suffix: _suffix,
@@ -166,7 +165,6 @@ export function applyClassificationSettings(
   const oldById = new Map(
     old.rules.map((row) => [classificationRuleKey(row), row]),
   );
-  let restart = false;
   for (const row of input.rules) {
     if (!isConfigSection(row) || typeof row.target !== "string") {
       throw Error("Invalid classification target.");
@@ -206,7 +204,6 @@ export function applyClassificationSettings(
       );
     }
     storeRule(next, b, key, value);
-    if (!b.live) restart = true;
   }
   for (const row of old.rules) {
     if (done.has(classificationRuleKey(row))) continue;
@@ -217,7 +214,6 @@ export function applyClassificationSettings(
       throw Error("A classification is required for " + b.scope + ".");
     }
     storeRule(next, b, row.target);
-    if (!b.live) restart = true;
   }
   if (input.clipboard !== old.clipboard) {
     writeConfigValue(
@@ -238,5 +234,5 @@ export function applyClassificationSettings(
     input.rules.filter(intakeRule).length >
       Math.max(512, old.rules.filter(intakeRule).length)
   ) throw Error("Too many classification source rules.");
-  return { config: next, restart };
+  return { config: next };
 }

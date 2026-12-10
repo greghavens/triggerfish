@@ -83,7 +83,13 @@ export async function initializePlugins(
   return registry;
 }
 
-/** Stage changed plugins and keep existing workers alive until commit. */
+/**
+ * Stage changed plugins and keep existing workers alive until commit.
+ * Sandboxed plugins load in a fresh restricted worker; trusted plugins are
+ * re-imported in the host (cache-busted) and replace the running module at
+ * commit. Obsidian is a built-in integration, rebuilt by its own subscriber,
+ * so it is never loaded here.
+ */
 export async function preparePluginChanges(
   previous: TriggerFishConfig["plugins"],
   next: TriggerFishConfig["plugins"],
@@ -94,7 +100,7 @@ export async function preparePluginChanges(
     ...Object.keys(next ?? {}),
   ]);
   const changed = [...names].filter((name) =>
-    !isDeepStrictEqual(previous?.[name], next?.[name])
+    name !== "obsidian" && !isDeepStrictEqual(previous?.[name], next?.[name])
   );
   const replacements = new Map<
     string,
@@ -108,15 +114,15 @@ export async function preparePluginChanges(
   try {
     for (const name of changed) {
       const entry = next?.[name];
-      if (
-        !/^[a-z][a-z0-9-]*$/.test(name) || name === "obsidian" ||
-        previous?.[name]?.trust === "trusted" || entry?.trust === "trusted"
-      ) throw new Error("Plugin change requires gateway startup");
+      if (!/^[a-z][a-z0-9-]*$/.test(name)) {
+        throw new Error(`Invalid plugin name: ${name}`);
+      }
       if (
         entry !== undefined && (
           !entry || typeof entry !== "object" || Array.isArray(entry) ||
           (entry.enabled !== undefined && typeof entry.enabled !== "boolean") ||
-          (entry.trust !== undefined && entry.trust !== "sandboxed") ||
+          (entry.trust !== undefined && entry.trust !== "sandboxed" &&
+            entry.trust !== "trusted") ||
           (entry.classification !== undefined &&
             (typeof entry.classification !== "string" ||
               !parseClassification(entry.classification).ok))

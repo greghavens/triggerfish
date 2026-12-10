@@ -8,9 +8,10 @@ import { createHash } from "node:crypto";
 import { isModelRouteIdentity } from "../../core/model_route_identity.ts";
 import { dirname, join } from "@std/path";
 import {
+  currentModelProfileAllowlists,
   isModelProfileName,
   isSelectedModelProfile,
-  type ModelProfileAllowlists,
+  type ModelProfileAllowlistSource,
   type SelectedModelProfile,
   selectedModelProvider,
 } from "../../core/model_profile_selection.ts";
@@ -87,18 +88,26 @@ function providerRouteIdentity(
   ])).digest("hex");
 }
 
-/** Pin all classification routes together before the first request in a turn. */
+/**
+ * Pin all classification routes together before the first request in a turn.
+ * A getter source is read at every turn: while it names no allowlists the
+ * registry's own routes apply, exactly as if no wrapper were installed.
+ */
 export function enableLiveProviderRoutes(
   registry: LlmProviderRegistry,
   baseDir: string,
-  allowlists?: ModelProfileAllowlists,
+  source?: ModelProfileAllowlistSource,
 ): LlmProviderRegistry {
-  if (allowlists === undefined) return registry;
+  if (source === undefined) return registry;
   const routeFile = join(baseDir, "data", "model-routes.json");
-  const live = liveProviderRouteSettings(registry, baseDir, allowlists);
+  const live = liveProviderRouteSettings(registry, baseDir, source);
   return {
     ...registry,
     snapshotForTurn(priorRouteIdentity) {
+      const allowlists = currentModelProfileAllowlists(source);
+      if (allowlists === undefined) {
+        return registry.snapshotForTurn?.(priorRouteIdentity) ?? registry;
+      }
       if (
         priorRouteIdentity !== undefined &&
         !isModelRouteIdentity(priorRouteIdentity)
@@ -192,21 +201,25 @@ export function enableLiveProviderRoutes(
   };
 }
 
-/** Inspect and edit exact class routes using the same source and admission as turns. */
+/**
+ * Inspect and edit exact class routes using the same source and admission as
+ * turns. A getter source is read on every call, so no route is readable or
+ * eligible while the live configuration names no allowlists.
+ */
 export function liveProviderRouteSettings(
   registry: LlmProviderRegistry,
   baseDir: string,
-  allowlists: ModelProfileAllowlists,
+  source: ModelProfileAllowlistSource,
 ) {
   function read(classification: ClassificationLevel) {
-    const names = allowlists[classification];
+    const names = currentModelProfileAllowlists(source)?.[classification];
     if (
       !Array.isArray(names) || !names.length || !names.every(isModelProfileName)
     ) return;
-    const source = asMap(
+    const routes = asMap(
       readOperatorRoutes(join(baseDir, "data", "model-routes.json")),
     );
-    const baseline = source[classification];
+    const baseline = routes[classification];
     if (!isSelectedModelProfile(baseline)) return;
     const saved = readLiveRouteEdits(baseDir).get(classification);
     return {
@@ -225,7 +238,7 @@ export function liveProviderRouteSettings(
       registry,
       profile,
       classification,
-      allowlists,
+      currentModelProfileAllowlists(source),
     ) !== undefined;
   }
   function inspectProfile(id: string) {

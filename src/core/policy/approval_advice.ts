@@ -4,7 +4,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { join } from "@std/path";
 import {
-  type ModelProfileAllowlists,
+  currentModelProfileAllowlists,
+  type ModelProfileAllowlistSource,
   type SelectedModelProfile,
   selectedModelProvider,
 } from "../model_profile_selection.ts";
@@ -167,7 +168,7 @@ export function approvalAdviceStore(baseDir: string) {
 export function createApprovalAdvisor(
   baseDir: string,
   registry: LlmProviderRegistry,
-  allowlists?: ModelProfileAllowlists,
+  allowlists?: ModelProfileAllowlistSource,
 ) {
   const store = approvalAdviceStore(baseDir);
   const count = (value: unknown) =>
@@ -182,7 +183,12 @@ export function createApprovalAdvisor(
     ) return;
     const { version, profile } = store.setting();
     const provider = profile &&
-      selectedModelProvider(registry, profile, "INTERNAL", allowlists);
+      selectedModelProvider(
+        registry,
+        profile,
+        "INTERNAL",
+        currentModelProfileAllowlists(allowlists),
+      );
     if (!profile || !provider) return;
     const content = JSON.stringify({
       tool: input.tool,

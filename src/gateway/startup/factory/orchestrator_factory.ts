@@ -40,6 +40,7 @@ import { projectFormattedInput } from "../../project_format.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import { sentinelLocalObservationKind } from "../../../core/config_types.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import type { ClassificationSource } from "../infra/live_security_config.ts";
 import {
   canFlowTo,
   maxClassification,
@@ -133,7 +134,7 @@ export function createOrchestratorFactory(
   storage?: StorageProvider,
   enhancedSessionManager?: EnhancedSessionManager,
   fsPathMap?: ReadonlyMap<string, ClassificationLevel>,
-  fsDefault?: ClassificationLevel,
+  fsDefault?: ClassificationSource,
   schedulerToolFloorRegistry?: ToolFloorRegistry,
   serviceAvailability?: ServiceAvailability,
   scheduledGoals?: SchedulerGoalController,
@@ -217,7 +218,7 @@ export function createOrchestratorFactory(
       const subagentRegistry = selectedSubagentModel && pinSubagentModel(
         infra.registry,
         selectedSubagentModel,
-        config.models.subagent_allowlists,
+        () => config.models.subagent_allowlists,
       );
       const eventTools = new Set([
         "read_file",
@@ -751,7 +752,7 @@ export function createOrchestratorFactory(
             ? withReviewedAgentModel(
               infra.registry,
               () => eventRecipient.isCurrent() ? eventRecipient.profile : null,
-              config.models.live_route_allowlists,
+              () => config.models.live_route_allowlists,
             )
             : infra.registry),
         ...(ownerChat && { getGenerationConnections: () => config.models }),

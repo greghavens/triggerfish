@@ -9,7 +9,7 @@ import { Input, Select } from "@cliffy/prompt";
 import { parse as parseYaml } from "@std/yaml";
 import { resolveConfigPath } from "./paths.ts";
 import { writeConfigYamlFile } from "./config_yaml_writer.ts";
-import { promptDaemonRestart } from "./config_crud.ts";
+import { announceLiveConfigChange } from "./config_crud.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 
 const log = createLogger("cli.config.mcp");
@@ -143,7 +143,7 @@ export async function addMcpServerInteractive(
 
   await writeConfigYamlFile(configPath, parsed);
   console.log(`\n\u2713 MCP server '${serverId}' added to triggerfish.yaml`);
-  await promptDaemonRestart();
+  await announceLiveConfigChange();
 }
 
 /**
@@ -193,7 +193,7 @@ export async function removeMcpServerInteractive(
   console.log(
     `\n\u2713 MCP server '${serverId}' removed from triggerfish.yaml`,
   );
-  await promptDaemonRestart();
+  await announceLiveConfigChange();
 }
 
 /**

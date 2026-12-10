@@ -34,6 +34,11 @@ import {
 } from "../../../mcp/mod.ts";
 import type { McpServerConfig, McpServerManager } from "../../../mcp/mod.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
+import {
+  createMcpCallTracker,
+  type McpServerChangePlan,
+  planMcpServerChanges,
+} from "./mcp_server_plan.ts";
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 
 const log = createLogger("startup-mcp");
@@ -73,6 +78,13 @@ export interface McpWiringResult {
   ) => Promise<ReturnType<McpServerManager["prepareToolRefresh"]>>;
   /** Withdraw model-visible operations until the next configured connection startup. */
   readonly withdrawConnectorTools: (id: string) => Promise<void>;
+  /**
+   * Replace the configured servers: removed and changed servers disconnect,
+   * changed and added servers reconnect, unchanged servers are untouched.
+   */
+  readonly reconfigureServers: (
+    next: Readonly<Record<string, ConfiguredMcpServer>>,
+  ) => Promise<McpServerChangePlan>;
   /** Live getter for MCP system prompt section (for getExtraSystemPromptSections). */
   readonly getSystemPrompt: () => string | null;
 }
@@ -86,6 +98,39 @@ function validMcpSetting(
       value >= min && value <= max
     ? value
     : undefined;
+}
+
+/** Convert one configured server to the manager's server config. */
+export function toMcpServerConfig(
+  id: string,
+  serverCfg: ConfiguredMcpServer,
+): McpServerConfig {
+  let classification: ClassificationLevel | undefined;
+  if (serverCfg.classification) {
+    const parsed = parseClassification(serverCfg.classification);
+    if (parsed.ok) classification = parsed.value;
+  }
+  return {
+    id,
+    command: serverCfg.command,
+    args: serverCfg.args,
+    env: serverCfg.env,
+    url: serverCfg.url,
+    transport: serverCfg.transport,
+    oauth: serverCfg.oauth,
+    bearerTokenRef: serverCfg.bearer_token_ref,
+    apiKeyRef: serverCfg.api_key_ref,
+    additionalInventoryReads: serverCfg.additional_inventory_reads,
+    inventoryWriteRequests: serverCfg.inventory_write_requests,
+    classification,
+    enabled: serverCfg.enabled,
+    toolCallTimeoutMs: validMcpSetting(
+      serverCfg.tool_call_timeout_ms,
+      1_000,
+      60_000,
+    ),
+    maxRetries: validMcpSetting(serverCfg.max_retries, 1, 10),
+  };
 }
 
 /**
@@ -117,47 +162,24 @@ export function wireMcpServers(
   const mcpManager = createMcpServerManager();
   const withdrawn = new Set<string>();
 
-  const mcpConfigs: McpServerConfig[] = [];
-  for (const [id, serverCfg] of Object.entries(mcpServersConfig)) {
-    let classification: ClassificationLevel | undefined;
-    if (serverCfg.classification) {
-      const parsed = parseClassification(serverCfg.classification);
-      if (parsed.ok) classification = parsed.value;
-    }
-    mcpConfigs.push({
-      id,
-      command: serverCfg.command,
-      args: serverCfg.args,
-      env: serverCfg.env,
-      url: serverCfg.url,
-      transport: serverCfg.transport,
-      oauth: serverCfg.oauth,
-      bearerTokenRef: serverCfg.bearer_token_ref,
-      apiKeyRef: serverCfg.api_key_ref,
-      additionalInventoryReads: serverCfg.additional_inventory_reads,
-      inventoryWriteRequests: serverCfg.inventory_write_requests,
-      classification,
-      enabled: serverCfg.enabled,
-      toolCallTimeoutMs: validMcpSetting(
-        serverCfg.tool_call_timeout_ms,
-        1_000,
-        60_000,
-      ),
-      maxRetries: validMcpSetting(serverCfg.max_retries, 1, 10),
-    });
-  }
+  let servers = mcpServersConfig;
+  const mcpConfigs = Object.entries(servers).map(([id, serverCfg]) =>
+    toMcpServerConfig(id, serverCfg)
+  );
 
   // Create MCP gateway for policy enforcement
   const mcpGateway = createMcpGateway({ hookRunner, lineageStore });
 
   // Create MCP executor with live getter
-  const executor = createMcpExecutor({
+  const inFlight = createMcpCallTracker();
+  const untracked = createMcpExecutor({
     gateway: mcpGateway,
     getServers: () => mcpManager.getConnected(),
     getSession,
     isServerAvailable: (id) => !withdrawn.has(id),
     getReservedServerIds: () => [...withdrawn],
   });
+  const executor = inFlight.track(untracked);
 
   // Install status-change callback
   mcpManager.onStatusChange((statuses) => {
@@ -286,7 +308,9 @@ export function wireMcpServers(
       });
     },
     reconnectHttpConnector(id) {
-      const config = mcpConfigs.find((entry) => entry.id === id);
+      const config = Object.hasOwn(servers, id)
+        ? toMcpServerConfig(id, servers[id])
+        : undefined;
       if (
         !config || config.enabled === false ||
         config.transport !== "streamable_http" || withdrawn.has(id)
@@ -295,11 +319,11 @@ export function wireMcpServers(
       return true;
     },
     async prepareToolRefresh(id, saved) {
-      if (!Object.hasOwn(mcpServersConfig, id)) return;
+      if (!Object.hasOwn(servers, id)) return;
       const matchesRuntime = async () => {
         const current = await resolveConfigSecrets(saved, keychain);
         return !withdrawn.has(id) && current.ok &&
-          isDeepStrictEqual(current.value, mcpServersConfig[id]);
+          isDeepStrictEqual(current.value, servers[id]);
       };
       if (!await matchesRuntime()) return;
       const refresh = mcpManager.prepareToolRefresh(id);
@@ -312,6 +336,24 @@ export function wireMcpServers(
       if (mcpManager.getStatus().some((status) => status.id === id)) {
         await mcpManager.removeServer(id);
       }
+    },
+    async reconfigureServers(next) {
+      const plan = planMcpServerChanges(servers, next);
+      servers = next;
+      const removals = [...plan.removed, ...plan.changed].filter((id) =>
+        mcpManager.getStatus().some((status) => status.id === id)
+      ).map((id) =>
+        mcpManager.removeServer(id, { beforeDisconnect: inFlight.drain })
+      );
+      for (const id of [...plan.changed, ...plan.added]) {
+        withdrawn.delete(id);
+        const serverConfig = toMcpServerConfig(id, next[id]);
+        if (serverConfig.enabled !== false) {
+          mcpManager.addServer(serverConfig, keychain);
+        }
+      }
+      await Promise.all(removals);
+      return plan;
     },
     getSystemPrompt: () =>
       buildMcpSystemPrompt(

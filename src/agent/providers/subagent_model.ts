@@ -7,7 +7,7 @@
 import { isOpenAiCodexModel } from "./openai_codex.ts";
 import {
   isSelectedModelProfile,
-  type ModelProfileAllowlists,
+  type ModelProfileAllowlistSource,
   selectedModelProvider,
 } from "../../core/model_profile_selection.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
@@ -25,7 +25,7 @@ export interface SubagentModelSelection {
 export function pinSubagentModel(
   registry: LlmProviderRegistry,
   selection: SubagentModelSelection,
-  allowlists: ModelProfileAllowlists | undefined,
+  allowlists: ModelProfileAllowlistSource | undefined,
 ): LlmProviderRegistry {
   const name = selection.agent === "claude" ? "anthropic" : "openai";
   const provider = registry.get(name);

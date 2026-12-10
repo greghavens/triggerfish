@@ -212,7 +212,6 @@ function registerSettingsHandler(
         configHandler,
         bootstrap.config,
         bootstrap.baseDir,
-        core.fsPathMap,
         async () => ({
           tools: [
             ...(catalog?.readTidepoolToolCatalog?.() ?? []),

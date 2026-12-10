@@ -30,7 +30,13 @@ import {
   type SecretStore,
 } from "../../../core/secrets/keychain/keychain.ts";
 import { resolveSecretRef } from "../../../core/secrets/resolver.ts";
-import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import {
+  createLiveSearchProvider,
+  liveDomainClassifications,
+  subscribeWebValidation,
+} from "./web_config_reload.ts";
+import { resolveAndCheck } from "../../../core/security/ssrf.ts";
+import type { DnsChecker } from "../../../tools/web/mod.ts";
 import {
   createBraveSearchProvider,
   createCloudSearchProvider,
@@ -54,21 +60,42 @@ export interface WebToolsResult {
   readonly domainClassifier: DomainClassifier;
 }
 
-/** Build domain security config from the application YAML config. */
+/**
+ * Build domain security config that reads the live `web.domains` section on
+ * every check, so a reload applies to the next request.
+ */
 export function buildDomainSecurityConfig(
   config: TriggerFishConfig,
 ): DomainSecurityConfig {
-  const webConfig = config.web;
   return {
-    allowlist: webConfig?.domains?.allowlist ?? [],
-    denylist: webConfig?.domains?.denylist ?? [],
+    get allowlist() {
+      return config.web?.domains?.allowlist ?? [];
+    },
+    get denylist() {
+      return config.web?.domains?.denylist ?? [];
+    },
     get classificationMap() {
-      return (config.web?.domains?.classifications ?? []).map((c) => ({
-        pattern: c.pattern,
-        classification: c.classification as ClassificationLevel,
-      }));
+      return liveDomainClassifications(config);
     },
   };
+}
+
+/**
+ * The SSRF check for web fetches. Every request resolves DNS and checks the
+ * address against the hardcoded denylist; while the live configuration turns
+ * Sentinel containment on, the containment policy is checked as well.
+ */
+function buildLiveDnsChecker(
+  config: TriggerFishConfig,
+  baseDir: string,
+): DnsChecker {
+  const contained = createSentinelEgressChecker(
+    sentinelContainmentPath(baseDir),
+  );
+  return (hostname) =>
+    config.web?.domains?.sentinel_containment === true
+      ? contained(hostname)
+      : resolveAndCheck(hostname);
 }
 
 /** Build the configured (non-Tor) search provider from config. */
@@ -131,7 +158,10 @@ function buildSearchProvider(
   baseDir: string,
   secrets?: SecretStore,
 ): SearchProvider | undefined {
-  const configured = buildConfiguredSearchProvider(config, baseDir, secrets);
+  const liveConfigured = createLiveSearchProvider(
+    config,
+    () => buildConfiguredSearchProvider(config, baseDir, secrets),
+  );
   const duckDuckGo = createDuckDuckGoSearchProvider();
   return {
     id: "gateway",
@@ -151,6 +181,7 @@ function buildSearchProvider(
             "Tor egress is active but no egress proxy is available; web_search refuses to connect directly.",
         };
       }
+      const configured = liveConfigured();
       if (!configured) {
         return {
           ok: false,
@@ -173,13 +204,10 @@ export function buildWebTools(
   baseDir: string,
   secrets?: SecretStore,
 ): WebToolsResult {
+  subscribeWebValidation(config);
   const domainSecConfig = buildDomainSecurityConfig(config);
   const domainPolicy = createDomainPolicy(domainSecConfig);
-
-  const containment = config.web?.domains?.sentinel_containment;
-  const dnsChecker = containment === true
-    ? createSentinelEgressChecker(sentinelContainmentPath(baseDir))
-    : undefined;
+  const dnsChecker = buildLiveDnsChecker(config, baseDir);
   const origins = sentinelCaptureOrigins(config.sentinel?.capture_origins);
   const webFetcher = createWebFetcher({ domainPolicy, dnsChecker });
   const capturePath = sentinelNativeCapturePath(sentinelSnapshotPath(baseDir));

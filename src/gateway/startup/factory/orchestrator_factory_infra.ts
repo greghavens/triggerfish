@@ -7,6 +7,14 @@
  * @module
  */
 
+import { configSliceChanged, subscribeConfig } from "../services/config_bus.ts";
+import { stageModelsChange } from "../services/config_reload_models.ts";
+import type { LlmProviderRegistry } from "../../../core/types/llm.ts";
+import {
+  createLiveRepoClassifier,
+  subscribeIntegrationClassifications,
+  subscribeRepoClassificationOverrides,
+} from "../services/integration_reload.ts";
 import { monitorProviderRegistry } from "../../../agent/providers/monitoring.ts";
 import { createApprovalAdvisor } from "../../../core/policy/approval_advice.ts";
 import { withReviewedToolRules } from "../../../core/policy/reviewed_tool_rules.ts";
@@ -22,7 +30,6 @@ import {
 } from "../../../agent/providers/config.ts";
 import type { ModelsConfig } from "../../../agent/providers/config.ts";
 import { mapToolPrefixClassifications } from "../../../agent/orchestrator/orchestrator_types.ts";
-import { getCachedRepoClassification } from "../../../integrations/github/client_http.ts";
 import { createPolicyEngine } from "../../../core/policy/engine.ts";
 import {
   createDefaultRules,
@@ -84,6 +91,31 @@ export async function discoverSkillsOnce(
   }
 }
 
+/**
+ * Keep the factory's provider registry (scheduler, trigger and delegated
+ * runs) in step with the live models section. Runs already started keep the
+ * snapshot they took; the next run uses the new providers.
+ */
+function subscribeFactoryModels(
+  config: TriggerFishConfig,
+  baseDir: string,
+  providers: LlmProviderRegistry,
+): void {
+  subscribeConfig(config, {
+    name: "models.factory",
+    stage(previous, next) {
+      if (!configSliceChanged(previous, next, (c) => c.models)) return;
+      const staged = stageModelsChange(
+        baseDir,
+        providers,
+        previous.models,
+        next.models,
+      );
+      return { commit: () => staged.commit() };
+    },
+  });
+}
+
 /** Initialize shared factory infrastructure from config. */
 export function initializeFactoryInfra(
   config: TriggerFishConfig,
@@ -100,10 +132,11 @@ export function initializeFactoryInfra(
   );
   const models = config.models as ModelsConfig;
   loadProvidersFromConfig(models, providers, retryPolicy);
+  subscribeFactoryModels(config, baseDir, providers);
   const registry = enableLiveProviderRoutes(
     providers,
     baseDir,
-    models.live_route_allowlists,
+    () => config.models.live_route_allowlists,
   );
 
   const engine = createPolicyEngine();
@@ -123,7 +156,7 @@ export function initializeFactoryInfra(
       reviewApprovalAdvice: createApprovalAdvisor(
         baseDir,
         registry,
-        models.live_route_allowlists,
+        () => config.models.live_route_allowlists,
       ),
       toolApprovalInbox: createToolApprovalService(
         join(baseDir, "tool-approvals.db"),
@@ -136,12 +169,16 @@ export function initializeFactoryInfra(
     keychain: createKeychain(),
     ...(() => {
       const { all, integrations } = mapToolPrefixClassifications(config);
+      subscribeIntegrationClassifications(config, { all, integrations });
       return {
         toolClassifications: all,
         integrationClassifications: integrations,
       };
     })(),
-    classifyGitHubRepo: getCachedRepoClassification,
+    classifyGitHubRepo: (() => {
+      subscribeRepoClassificationOverrides(config);
+      return createLiveRepoClassifier(config);
+    })(),
     visionProvider: resolveVisionProvider(config.models as ModelsConfig),
     getVisionProvider: createLiveVisionResolver(() =>
       config.models as ModelsConfig

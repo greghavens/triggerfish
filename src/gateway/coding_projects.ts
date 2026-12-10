@@ -30,7 +30,7 @@ import {
   findChatModel,
   withOwnerChatModel,
 } from "./chat_models.ts";
-import type { ModelProfileAllowlists } from "../core/model_profile_selection.ts";
+import type { ModelProfileAllowlistSource } from "../core/model_profile_selection.ts";
 import { redactCredentialText } from "../core/logger/redactor.ts";
 import {
   projectPath,
@@ -92,7 +92,7 @@ export function createCodingProjects(
   factory: OrchestratorFactory,
   registry: LlmProviderRegistry,
   storage: StorageProvider,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ) {
   const projectBase = join(baseDir, "coding-projects");
   const active = new Set<string>();

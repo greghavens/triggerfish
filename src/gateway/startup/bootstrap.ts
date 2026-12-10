@@ -18,7 +18,6 @@ import { join } from "@std/path";
 import { isDockerEnvironment } from "../../core/env.ts";
 import { parseClassification } from "../../core/types/classification.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
-import { createToolFloorRegistry } from "../../core/security/tool_floors.ts";
 import {
   createFileWriter,
   createLogger,
@@ -192,21 +191,6 @@ export function buildFilesystemPathMap(
     if (parsed.ok) fsDefault = parsed.value;
   }
   return { fsPathMap, fsDefault };
-}
-
-/** Build tool floor registry from enterprise config overrides. */
-export function buildToolFloorRegistryFromConfig(
-  toolsConfig: Record<string, unknown> | undefined,
-) {
-  const overrides = new Map<string, ClassificationLevel>();
-  const floors = (toolsConfig as { floors?: Record<string, string> })?.floors;
-  if (floors) {
-    for (const [tool, level] of Object.entries(floors)) {
-      const parsed = parseClassification(level);
-      if (parsed.ok) overrides.set(tool, parsed.value);
-    }
-  }
-  return createToolFloorRegistry(overrides.size > 0 ? overrides : undefined);
 }
 
 /** Verify key file permissions, exiting in strict mode on violation. */

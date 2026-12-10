@@ -8,7 +8,10 @@
  * @module
  */
 
-import type { ModelProfileAllowlists } from "../core/model_profile_selection.ts";
+import type {
+  ModelProfileAllowlists,
+  ModelProfileAllowlistSource,
+} from "../core/model_profile_selection.ts";
 import type { SentinelOutputLanguage } from "../core/config_types.ts";
 import type { ManagedGoalTraceAccess } from "../core/goal_completion.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";
@@ -133,8 +136,8 @@ export interface ChatSessionConfig {
   readonly resolveSentinelChatCase?: (caseId: string) => string | undefined;
   readonly allowSentinelModelAccess?: boolean;
   readonly sentinelModelProfileAllowlists?: ModelProfileAllowlists;
-  readonly liveModelRouteAllowlists?: ModelProfileAllowlists;
-  readonly agentModelProfileAllowlists?: ModelProfileAllowlists;
+  readonly liveModelRouteAllowlists?: ModelProfileAllowlistSource;
+  readonly agentModelProfileAllowlists?: ModelProfileAllowlistSource;
   readonly sentinelOutputLanguage?: SentinelOutputLanguage;
   readonly sentinelWebContainmentConfigured?: boolean;
   readonly hookRunner: HookRunner;

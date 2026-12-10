@@ -14,7 +14,6 @@ import {
 } from "../../../core/security/classification_settings.ts";
 import type { ClassificationSettings } from "../../../core/types/classification_settings.ts";
 import type { TriggerFishConfig } from "../../../core/config_types.ts";
-import { parseClassification, type ClassificationLevel } from "../../../core/types/classification.ts";
 import type { TidepoolConfigHandler } from "../../../tools/tidepool/host/host_config.ts";
 import { isDeepStrictEqual } from "node:util";
 import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
@@ -25,7 +24,6 @@ export function editableSourceSettings(
   handler: TidepoolConfigHandler,
   config: TriggerFishConfig,
   base: string,
-  paths: Map<string, ClassificationLevel>,
   inventory: () => Promise<ClassificationInventory> = () => Promise.resolve({}),
 ): TidepoolConfigHandler {
   const file = resolveConfigPath(base);
@@ -60,13 +58,7 @@ export function editableSourceSettings(
         errors: [{ field: "honestyReviewEnabled", message: saved.error }],
       };
     }
-    // Active orchestrators read this shared setting at the start of a turn.
-    Object.assign(config, {
-      plugins: {
-        ...config.plugins,
-        [reviewPlugin]: { ...config.plugins?.[reviewPlugin], enabled },
-      },
-    });
+    // The config watcher publishes the saved file; turns read it when they start.
     return { valid: true, errors: [], honestyReviewEnabled: enabled };
   }
 
@@ -110,16 +102,14 @@ export function editableSourceSettings(
         const catalog = await inventory();
         const raw = Deno.readTextFileSync(file);
         const stored = read();
-        let updated: Record<string, unknown>, restart = false;
+        let updated: Record<string, unknown>;
         if (values.settings) {
-          const change = applyClassificationSettings(
+          updated = applyClassificationSettings(
             stored,
             values.settings as ClassificationSettings,
             values.previous,
             catalog,
-          );
-          updated = change.config;
-          restart = change.restart;
+          ).config;
         } else {
           // Older clients edit only input sources.
           if (
@@ -158,29 +148,10 @@ export function editableSourceSettings(
           );
           if (!result.ok) throw Error(result.error);
         }
-        const next = updated as unknown as TriggerFishConfig;
-        // These consumers share live maps. Other services initialize their policies on gateway startup.
-        Object.assign(config, {
-          filesystem: next.filesystem,
-          web: {
-            ...config.web,
-            domains: {
-              ...config.web?.domains,
-              classifications: next.web?.domains?.classifications,
-            },
-          },
-        });
-        paths.clear();
-        for (
-          const [path, v] of Object.entries(next.filesystem?.paths ?? {})
-        ) {
-          const level = parseClassification(String(v));
-          paths.set(path, level.ok ? level.value : "RESTRICTED");
-        }
+        // The config watcher publishes the saved file to every service.
         return {
           valid: true,
           errors: [],
-          restartRequired: restart,
           settings: classificationEditor(updated, catalog).settings,
         };
       } catch (e) {

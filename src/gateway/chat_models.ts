@@ -7,7 +7,10 @@
 import { readConfigYaml, writeConfigYaml } from "../core/config_io.ts";
 import type { PrimaryModelRef } from "../agent/providers/config.ts";
 import { createHash } from "node:crypto";
-import type { ModelProfileAllowlists } from "../core/model_profile_selection.ts";
+import {
+  currentModelProfileAllowlists,
+  type ModelProfileAllowlistSource,
+} from "../core/model_profile_selection.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";
 import type { LlmProvider, LlmProviderRegistry } from "../core/types/llm.ts";
 
@@ -22,10 +25,10 @@ const classifications = [
 export function canSelectChatModel(
   registry: LlmProviderRegistry,
   level: ClassificationLevel,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ): boolean {
   return (level === "PUBLIC" || level === "INTERNAL") &&
-    !Object.hasOwn(live ?? {}, level) &&
+    !Object.hasOwn(currentModelProfileAllowlists(live) ?? {}, level) &&
     !registry.requireExactClassification &&
     !registry.getClassificationOverride?.(level);
 }
@@ -33,7 +36,7 @@ export function canSelectChatModel(
 export function withOwnerChatModel(
   registry: LlmProviderRegistry,
   readSelection: () => LlmProvider | null | undefined,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ): LlmProviderRegistry {
   return {
     ...registry,

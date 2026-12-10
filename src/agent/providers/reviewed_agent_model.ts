@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import type { AgentProfileRevision } from "../../core/agent_profiles.ts";
 import {
-  type ModelProfileAllowlists,
+  type ModelProfileAllowlistSource,
   selectedModelProvider,
 } from "../../core/model_profile_selection.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
@@ -22,7 +22,7 @@ const classifications: readonly ClassificationLevel[] = [
 export function withReviewedAgentModel(
   registry: LlmProviderRegistry,
   readProfile: () => AgentProfileRevision | null | undefined,
-  allowlists?: ModelProfileAllowlists,
+  allowlists?: ModelProfileAllowlistSource,
 ): LlmProviderRegistry {
   return {
     ...registry,

@@ -47,7 +47,7 @@ import {
   type NamedRecord,
   parseDisplayName,
 } from "../../../core/named_records.ts";
-import type { ModelProfileAllowlists } from "../../../core/model_profile_selection.ts";
+import type { ModelProfileAllowlistSource } from "../../../core/model_profile_selection.ts";
 import {
   authenticatedChatEndpoint,
   captureOwnerSocket,
@@ -119,7 +119,7 @@ export function registerTidepoolChats(options: {
     | "readSentinelOutputLanguage"
     | "sentinelWebContainmentConfigured"
   >;
-  allowlists?: ModelProfileAllowlists;
+  allowlists?: ModelProfileAllowlistSource;
   configPath?: string;
   onModelChanged?: () => void;
   mainModel: () => string;

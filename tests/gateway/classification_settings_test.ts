@@ -103,7 +103,6 @@ Deno.test("Classification rules round-trip through their existing policy setting
     settings,
     inventory,
   );
-  assert(result.restart);
   const maps = mapToolPrefixClassifications(
     result.config as { caldav: { classification: string } },
   );
@@ -198,7 +197,6 @@ Deno.test({
       createTidepoolConfigHandler(snapshot),
       snapshot as unknown as TriggerFishConfig,
       base,
-      new Map(),
       () => Promise.resolve(inventory),
     );
     host.registerTopicHandler(

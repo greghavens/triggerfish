@@ -8,6 +8,7 @@
  * @module
  */
 
+import { subscribeIntegrationAvailability } from "../services/integration_reload.ts";
 import type { BootstrapResult } from "../bootstrap.ts";
 import type { CoreInfraResult } from "../infra/core_infra.ts";
 import { buildIntegrationExecutors } from "../services/integration_init.ts";
@@ -80,6 +81,11 @@ export async function initializeToolInfrastructure(
   const serviceAvailability = await detect(
     bootstrap.config,
     integrations.keychain,
+  );
+  subscribeIntegrationAvailability(
+    bootstrap.config,
+    serviceAvailability,
+    (config) => detect(config, integrations.keychain),
   );
   return assembleToolInfraResult(
     baseDeps,
