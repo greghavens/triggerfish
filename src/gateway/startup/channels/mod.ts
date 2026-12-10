@@ -25,3 +25,15 @@ export type {
 export { wireSignalChannel } from "./channels_signal.ts";
 export type { GoogleChatChannelConfig } from "./channels_googlechat.ts";
 export { wireGoogleChatChannel } from "./channels_googlechat.ts";
+export {
+  changedChannelNames,
+  createChannelReloader,
+  stageChannelsChange,
+  subscribeChannelReloader,
+} from "./channel_reload.ts";
+export type {
+  ChannelConfigSubscriber,
+  ChannelReloader,
+  ChannelReloaderDeps,
+  ChannelReloadOutcome,
+} from "./channel_reload.ts";

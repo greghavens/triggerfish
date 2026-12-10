@@ -9,7 +9,10 @@
  */
 
 import { namedConversations } from "../../core/named_records.ts";
-import { readJailedConversationIds, readNamedConversationContext } from "../named_conversation_turns.ts";
+import {
+  readJailedConversationIds,
+  readNamedConversationContext,
+} from "../named_conversation_turns.ts";
 import { createCodingProjects } from "../coding_projects.ts";
 import { createModelManagement } from "./services/model_management.ts";
 import {
@@ -103,6 +106,7 @@ import {
   type UserId,
 } from "../../core/types/session.ts";
 import type { ShutdownDeps } from "./shutdown.ts";
+import type { ChannelConfigSubscriber } from "./channels/channel_reload.ts";
 import {
   assembleChatSession,
   startGatewayServer,
@@ -286,7 +290,8 @@ export function buildMainChatSession(
       coreInfra.enhancedSessionManager.get(id as SessionId),
     operatorRunExecutor: createOperatorRunToolExecutor({
       baseDir: bootstrap.baseDir,
-      readJailedConversationIds: () => readJailedConversationIds(coreInfra.storage),
+      readJailedConversationIds: () =>
+        readJailedConversationIds(coreInfra.storage),
       notificationChannels: configuredNotificationChannels(
         bootstrap,
         coreInfra,
@@ -510,19 +515,30 @@ export async function launchTidepoolService(
     toolInfra.cliCredentialPrompt,
     toolInfra.cliConfirmPrompt,
   );
-  const canvasStls = createCanvasStlStore(join(bootstrap.baseDir, "canvas-stl"));
+  const canvasStls = createCanvasStlStore(
+    join(bootstrap.baseDir, "canvas-stl"),
+  );
   try {
     await canvasStls.collectOrphans(coreInfra.storage, async () => {
-      const chats = namedConversations(bootstrap.baseDir).list(Number.MAX_SAFE_INTEGER, 0, true);
+      const chats = namedConversations(bootstrap.baseDir).list(
+        Number.MAX_SAFE_INTEGER,
+        0,
+        true,
+      );
       const liveContexts = new Set<string>();
       for (const chat of chats) {
-        const context = await readNamedConversationContext(coreInfra.storage, chat.id);
+        const context = await readNamedConversationContext(
+          coreInfra.storage,
+          chat.id,
+        );
         liveContexts.add(context.contextId);
       }
       return liveContexts;
     });
   } catch (err) {
-    bootstrap.log.warn("Canvas STL cleanup deferred until next startup", { err });
+    bootstrap.log.warn("Canvas STL cleanup deferred until next startup", {
+      err,
+    });
   }
   const tidepoolHost = await startTidepoolHost(
     tidepoolChatSession,
@@ -559,7 +575,11 @@ export async function launchTidepoolService(
   registerTidepoolChats({
     configPath: resolveConfigPath(bootstrap.baseDir),
     onModelChanged: () => {
-      const event = { type: "model_status", provider: chatSession.providerName, model: chatSession.modelName } as const;
+      const event = {
+        type: "model_status",
+        provider: chatSession.providerName,
+        model: chatSession.modelName,
+      } as const;
       coreInfra.gatewayServerRef.value?.broadcastChatEvent(event);
       tidepoolHost.broadcastChatEvent(event);
     },
@@ -705,7 +725,7 @@ export function assembleShutdownDeps(
   coreInfra: CoreInfraResult,
   toolInfra: ToolInfraResult,
   log: ReturnType<typeof createLogger>,
-  signalDaemonState: Awaited<ReturnType<typeof wireMessageChannels>>,
+  signalDaemonState: ShutdownDeps["signalDaemonState"],
   server: Awaited<ReturnType<typeof startGatewayServer>>,
   tidepoolHost: Awaited<ReturnType<typeof startTidepoolHost>>,
 ): ShutdownDeps {
@@ -720,12 +740,18 @@ export function assembleShutdownDeps(
   };
 }
 
+/** The running services: shutdown handles plus live-config subscribers. */
+export interface GatewayServices extends ShutdownDeps {
+  /** Rewires the messaging channels on a config change (subscribe it). */
+  readonly applyChannelsChange: ChannelConfigSubscriber;
+}
+
 /** Build chat session and start Tidepool + Gateway servers. */
 export async function startServicesAndChannels(
   bootstrap: BootstrapResult,
   coreInfra: CoreInfraResult,
   toolInfra: ToolInfraResult,
-): Promise<ShutdownDeps> {
+): Promise<GatewayServices> {
   const isTidepoolCallRef = { value: false };
   const isOwnerTurnRef = { value: true };
   const caseManagerRef: {
@@ -765,11 +791,12 @@ export async function startServicesAndChannels(
     releaseCaseAdmission?.();
     throw error;
   });
-  const signalDaemonState = await wireMessageChannels(
+  const channelReloader = await wireMessageChannels(
     bootstrap.config,
     chatSession,
     coreInfra.notificationService,
     toolInfra.channelAdapters,
+    toolInfra.serviceAvailability,
   );
   logSchedulerStart(
     coreInfra.schedulerService,
@@ -780,7 +807,7 @@ export async function startServicesAndChannels(
     coreInfra,
     toolInfra,
     bootstrap.log,
-    signalDaemonState,
+    channelReloader.daemonState,
     server,
     tidepoolHost,
   );
@@ -1111,6 +1138,7 @@ export async function startServicesAndChannels(
   caseManagerRef.current = caseManager;
   return {
     ...shutdown,
+    applyChannelsChange: channelReloader.applyChannelsChange,
     sentinelAssessment: {
       stop() {
         topologySync.stop();
