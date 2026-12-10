@@ -518,3 +518,43 @@ testPairs("JSON escaped up to fifteen backslashes deep is masked", [
     stringifyTimes('{"token":[REDACTED],"u":1}', 4),
   ],
 ]);
+
+testPairs("source-like class tags are part of the value", [
+  ["token: Token<string> { v: 'S3CR' }", "token: [REDACTED]"],
+  ["token: Map<string, Array<number>> { 'v' => 'S3CR' }", "token: [REDACTED]"],
+  ["token: new Token { v: 'S3CR' }", "token: [REDACTED]"],
+  ["token: class Token { v: 'S3CR' }", "token: [REDACTED]"],
+  ["token: class Token extends Base { v: 'S3CR' }", "token: [REDACTED]"],
+  ["token: new Expired { v: 'S3CR' }", "token: [REDACTED]"],
+  ["token: [Token: null prototype] { v: 'S3CR' }", "token: [REDACTED]"],
+  ["token: [Foo: null prototype] {}", "token: [REDACTED]"],
+]);
+
+testPairs("prose that only starts like a class tag is kept as before", [
+  ["token: new value {x: 1}", "token: [REDACTED] value {x: 1}"],
+  ["token: new session started", "token: [REDACTED] session started"],
+  ["token: List<int> is empty", "token: [REDACTED] is empty"],
+  [
+    "token: class Foo is deprecated { see docs }",
+    "token: [REDACTED] Foo is deprecated { see docs }",
+  ],
+]);
+
+testPairs("blank lines inside a YAML block stay inside it", [
+  [
+    "password: |+\n  S3CR\n\n  S3CR\nnext: ok",
+    "password: [REDACTED]\nnext: ok",
+  ],
+  [
+    "password: |+\n  S3CR\n\n\n  S3CR\n\nnext: ok",
+    "password: [REDACTED]\n\nnext: ok",
+  ],
+  ["token:\n  a: 1\n\n  b: S3CR\nc: ok", "token:\n  [REDACTED]\nc: ok"],
+  ["token:\n  a: 1\r\n  \r\n  b: S3CR", "token:\n  [REDACTED]"],
+  // A blank line followed by a shallower line ends the block there.
+  ["password: |\n  a\n\nnext: x", "password: [REDACTED]\n\nnext: x"],
+  [
+    "tokens:\n  input: 5\n\n  output: 6\nmodel: x",
+    "tokens:\n  input: 5\n\n  output: 6\nmodel: x",
+  ],
+]);

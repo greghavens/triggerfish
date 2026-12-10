@@ -25,13 +25,18 @@ const INSPECT_NAME = String.raw`[A-Za-z_$][\w$]{0,63}`;
  * spaces after it: part of the value. Covers `Token { … }`,
  * `myClass { … }`, `Foo.Bar { … }`, `Map(1) { … }`, `Token(2) [Map] { … }`,
  * `Buffer(4) [Uint8Array] [ … ]`, `[Object: null prototype] { … }`,
- * `[class X] { … }`, `[Function: f] { … }`, and `<ref *1> { … }`. Group 1
- * is a class name and group 2 its size and subtag (`(2) [Map]`); a bare
- * name is checked against the status words (see inspectTagLength).
+ * `[Token: null prototype] { … }`, `[class X] { … }`, `[Function: f] { … }`,
+ * and `<ref *1> { … }`, and the source-like forms `Token<string> { … }`
+ * (one level of nested generics), `new Token { … }`, and
+ * `class Token extends Base { … }` (the prefix only before a capitalized,
+ * `_`, or `$` name: `new value {x: 1}` is prose). Group 1 is a `new`/`class` prefix,
+ * group 2 a class name, and group 3 its generics, size, subtag, and base
+ * class; a bare name with neither is checked against the status words
+ * (see inspectTagLength).
  */
 const INSPECT_TAG_PATTERN = new RegExp(
   String
-    .raw`(?:<ref \*\d{1,6}> )?(?:(?:\[Object: null prototype\]|\[(?:class|(?:Async)?(?:Generator)?Function)(?:[: ][^\[\]\n]{0,64})?\]|(${INSPECT_NAME}(?:\.${INSPECT_NAME}){0,7})((?:\(\d{1,9}\))?(?: \[${INSPECT_NAME}(?:\(\d{1,9}\))?\])?))[^\S\n]{1,8})?`,
+    .raw`(?:<ref \*\d{1,6}> )?(?:(?:\[${INSPECT_NAME}: null prototype\]|\[(?:class|(?:Async)?(?:Generator)?Function)(?:[: ][^\[\]\n]{0,64})?\]|((?:(?:new|class) (?=[A-Z_$]))?)(${INSPECT_NAME}(?:\.${INSPECT_NAME}){0,7})((?:<[^<>\n]{0,64}(?:<[^<>\n]{0,64}>[^<>\n]{0,64})?>)?(?:\(\d{1,9}\))?(?: \[${INSPECT_NAME}(?:\(\d{1,9}\))?\])?(?: extends ${INSPECT_NAME}(?:\.${INSPECT_NAME}){0,7})?))[^\S\n]{1,8})?`,
   "y",
 );
 
@@ -255,14 +260,14 @@ function readProseStructureSpan(
  * Length of the inspect class tag at `at` (see INSPECT_TAG_PATTERN), or 0.
  * A bare status word is not a class name (`Token: Expired {code: 401}`,
  * `api key: Missing { header: x }`): that value is the word, judged alone.
- * A sized tag is always a class (`Set(1) { … }`).
+ * A prefixed or sized tag is always a class (`Set(1) { … }`).
  */
 function inspectTagLength(text: string, at: number): number {
   INSPECT_TAG_PATTERN.lastIndex = at;
   const tag = INSPECT_TAG_PATTERN.exec(text);
   if (!tag) return 0;
-  const isBareStatusWord = tag[2] === "" &&
-    NON_SECRET_VALUE_PATTERN.test(tag[1]);
+  const isBareStatusWord = tag[1] === "" && tag[3] === "" &&
+    NON_SECRET_VALUE_PATTERN.test(tag[2]);
   return isBareStatusWord ? 0 : tag[0].length;
 }
 

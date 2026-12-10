@@ -12,6 +12,11 @@
 /** Maximum bytes allowed for a sanitized external field value. */
 export const MAX_EXTERNAL_BYTES = 256;
 
+/** Byte length of a string once UTF-8 encoded. */
+export function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).length;
+}
+
 /** Byte-truncate a string at a UTF-8-safe boundary. */
 function truncateUtf8(value: string, maxBytes: number): string {
   // fatal: false replaces any incomplete multibyte sequence at the cut with U+FFFD.
@@ -82,11 +87,33 @@ export function tagExternal(value: string): string {
 }
 
 /**
+ * Escape provenance delimiters in trusted text placed around tagged
+ * fields (« → ‹, » → ›), so the only delimiters in a tagged line are the
+ * ones tagExternal adds.
+ */
+function escapeDelimiters(text: string): string {
+  return text.replace(/\u00AB/g, "\u2039").replace(/\u00BB/g, "\u203A");
+}
+
+/**
+ * Text of an external field value, for untyped callers: a string as is,
+ * `undefined` as "" (as before), anything else through String(), which
+ * also renders a symbol instead of throwing.
+ */
+export function externalFieldText(value: unknown): string {
+  if (typeof value === "string") return value;
+  return value === undefined ? "" : String(value);
+}
+
+/**
  * Format a log message with provenance-tagged external fields.
  *
- * The trusted `message` string is left unchanged. Each entry in
- * `externalFields` is sanitized and wrapped in «» delimiters so that
- * log_reader.ts can identify and scan only attacker-controlled content.
+ * Each value in `externalFields` is sanitized and wrapped in «» delimiters
+ * so that log_reader.ts can identify and scan only attacker-controlled
+ * content. Field names are sanitized the same way (unwrapped), and any «
+ * or » in the trusted `message` is escaped, so the line holds exactly one
+ * « and one » per field: the logger masks each field on its own by
+ * splitting there. A missing fields map counts as empty.
  *
  * @example
  * formatTaggedEntry("WS upgrade", { origin: "http://evil.com", ua: "curl" })
@@ -96,10 +123,13 @@ export function formatTaggedEntry(
   message: string,
   externalFields: Record<string, string>,
 ): string {
-  const fieldPairs = Object.entries(externalFields);
-  if (fieldPairs.length === 0) return message;
+  const head = escapeDelimiters(String(message));
+  const fieldPairs = Object.entries(externalFields ?? {});
+  if (fieldPairs.length === 0) return head;
   const tagged = fieldPairs
-    .map(([k, v]) => `${k}=${tagExternal(v)}`)
+    .map(([k, v]) =>
+      `${sanitizeExternal(k)}=${tagExternal(externalFieldText(v))}`
+    )
     .join(" ");
-  return `${message} ${tagged}`;
+  return `${head} ${tagged}`;
 }

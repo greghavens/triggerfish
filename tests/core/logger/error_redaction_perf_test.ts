@@ -141,6 +141,24 @@ const SHAPES: ReadonlyArray<readonly [string, () => string]> = [
   ["swallowed : chain run", () => "token: a: ".repeat(SIZE / 10)],
   ["swallowed line-break run", () => "token=sid=\n  ".repeat(SIZE / 13)],
   ["quoted secret: run", () => 'secret:"x" '.repeat(SIZE / 11)],
+  ["generic tag run", () => "token: Token<string> ".repeat(SIZE / 21)],
+  ["nested generic run", () => "token: A<B<C ".repeat(SIZE / 13)],
+  ["open generic run", () => "token: A" + "<".repeat(SIZE - 8)],
+  ["new-class tag run", () => "token: new Token ".repeat(SIZE / 17)],
+  ["extends tag run", () => "token: class A extends B ".repeat(SIZE / 25)],
+  [
+    "null-prototype tag run",
+    () => "token: [Tok: null prototype] ".repeat(SIZE / 29),
+  ],
+  [
+    "blank-line YAML block",
+    () => "password: |+\n  a\n" + "\n".repeat(SIZE - 20),
+  ],
+  ["blank-line YAML run", () => "token:\n  a: 1\n\n".repeat(SIZE / 16)],
+  [
+    "whitespace-line YAML block",
+    () => "password: |\n  a\n" + " \t\r\n".repeat(SIZE / 4),
+  ],
 ];
 
 for (const [label, build] of SHAPES) {

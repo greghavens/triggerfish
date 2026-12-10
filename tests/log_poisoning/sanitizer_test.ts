@@ -171,3 +171,38 @@ Deno.test("sanitizeExternalText: turns NEL, zero-width and bidi controls into sp
 Deno.test("sanitizeExternal: format characters are unchanged (log.ext output)", () => {
   assertEquals(sanitizeExternal("a\u200Bb\u0085c"), "a\u200Bb\u0085c");
 });
+
+Deno.test("formatTaggedEntry: « and » in field names are escaped", () => {
+  assertEquals(
+    formatTaggedEntry("msg", { "k»x": "1", "a«b": "2" }),
+    "msg k\u203Ax=\u00AB1\u00BB a\u2039b=\u00AB2\u00BB",
+  );
+});
+
+Deno.test("formatTaggedEntry: « and » in the message are escaped", () => {
+  assertEquals(
+    formatTaggedEntry("a\u00ABb\u00BBc", { x: "1" }),
+    "a\u2039b\u203Ac x=\u00AB1\u00BB",
+  );
+  assertEquals(formatTaggedEntry("a\u00BBb", {}), "a\u203Ab");
+});
+
+Deno.test("formatTaggedEntry: field names are sanitized like values", () => {
+  assertEquals(
+    formatTaggedEntry("msg", { "a\nb": "1" }),
+    "msg a b=\u00AB1\u00BB",
+  );
+});
+
+Deno.test("formatTaggedEntry: untyped values and fields are read safely", () => {
+  const untyped = formatTaggedEntry as unknown as (
+    message: unknown,
+    fields: unknown,
+  ) => string;
+  assertEquals(untyped("msg", null), "msg");
+  assertEquals(untyped(42, {}), "42");
+  assertEquals(
+    untyped("msg", { a: 5, b: undefined, c: Symbol("s") }),
+    "msg a=\u00AB5\u00BB b=\u00AB\u00BB c=\u00ABSymbol(s)\u00BB",
+  );
+});

@@ -79,11 +79,48 @@ function findYamlBlockStart(
 }
 
 /**
+ * Line break just before the next line holding anything but spaces, tabs,
+ * or `\r`, scanning from the line break at `at`; `limit` when only blank
+ * lines remain before it.
+ */
+function skipBlankLines(text: string, at: number, limit: number): number {
+  let lineBreak = at;
+  for (let i = at + 1; i < limit; i++) {
+    const char = text[i];
+    if (char === "\n") lineBreak = i;
+    else if (char !== " " && char !== "\t" && char !== "\r") return lineBreak;
+  }
+  return limit;
+}
+
+/**
+ * End of a YAML block whose first line starts at `first`: the last line
+ * indented deeper than `base` before a line that is not, blank lines
+ * inside the block included (`password: |+\n  a\n\n  b`). Undefined when
+ * the scan reached the bound of a cut peek, so the block needs a full read.
+ */
+function findYamlBlockEnd(
+  text: string,
+  first: number,
+  base: number,
+  bounds: TextSpan,
+): number | undefined {
+  let end = findLineEnd(text, first, bounds.end);
+  while (end < bounds.end) {
+    const next = skipBlankLines(text, end, bounds.end);
+    if (next >= bounds.end) return bounds.cut ? undefined : end;
+    if (indentWidth(text, next + 1) <= base) return end;
+    end = findLineEnd(text, next + 1, bounds.end);
+  }
+  return bounds.cut ? undefined : end;
+}
+
+/**
  * Span of a YAML block value (`token:\n  value: x\n  other: y`,
  * `password: |\n  line`): from its first line through every following
- * line indented deeper than the line holding the name, or undefined when
- * the value is not a block (see findYamlBlockStart; an indented stack
- * trace is not a block).
+ * line indented deeper than the line holding the name, blank lines inside
+ * it included, or undefined when the value is not a block (see
+ * findYamlBlockStart; an indented stack trace is not a block).
  */
 export function readYamlBlockSpan(
   text: string,
@@ -96,10 +133,7 @@ export function readYamlBlockSpan(
   if (first >= bounds.end) return bounds.cut ? { ...bounds } : undefined;
   locateLine(text, match.index, state);
   const base = indentWidth(text, state.lineStart);
-  let end = findLineEnd(text, first, bounds.end);
-  while (end < bounds.end && indentWidth(text, end + 1) > base) {
-    end = findLineEnd(text, end + 1, bounds.end);
-  }
-  if (end === bounds.end && bounds.cut) return { ...bounds };
+  const end = findYamlBlockEnd(text, first, base, bounds);
+  if (end === undefined) return { ...bounds };
   return { start: first, end, cut: false };
 }
