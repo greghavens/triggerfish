@@ -47,7 +47,10 @@ const SHAPES: ReadonlyArray<readonly [string, () => string]> = [
   ["bearer run", () => "authorization: " + "bearer ".repeat(SIZE / 7)],
   ["cookie run", () => "cookie: ".repeat(SIZE / 8)],
   ["token= run", () => "token=".repeat(SIZE / 6)],
-  ["PEM BEGIN run", () => "-----BEGIN PRIVATE KEY----- ".repeat(SIZE / 28)],
+  [
+    "PEM BEGIN run",
+    () => ("-----BEGIN PRIV" + "ATE KEY----- ").repeat(SIZE / 28),
+  ],
   ["base64url", () => pseudoBase64Url(SIZE)],
   ["keyword run tokentoken", () => "token".repeat(SIZE / 5)],
   ["keyword run secretsecret", () => "secret".repeat(SIZE / 6)],

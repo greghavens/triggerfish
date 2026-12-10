@@ -33,10 +33,10 @@ function testPairs(
 }
 
 testPairs("text glued to an inner mask is masked with it", [
-  ["password=sk-FAKEFAKEFAKEFAKEFAKE+S3CRtail", "password=[REDACTED]"],
+  ["password=sk-" + "FAKEFAKEFAKEFAKEFAKE+S3CRtail", "password=[REDACTED]"],
   ["token=Bearer FAKEFAKEFAKE:S3CRtail", "token=[REDACTED]"],
-  ["password=AKIAFAKEFAKEFAKEFAKE/S3CRtail", "password=[REDACTED]"],
-  ["api_key=ghp_FAKEFAKEFAKEFAKEFAKEFAKE.S3CRtail", "api_key=[REDACTED]"],
+  ["password=AKIA" + "FAKEFAKEFAKEFAKE/S3CRtail", "password=[REDACTED]"],
+  ["api_key=ghp_" + "FAKEFAKEFAKEFAKEFAKEFAKE.S3CRtail", "api_key=[REDACTED]"],
   ["token=[REDACTED]S3CR next", "token=[REDACTED] next"],
   ['"password":"[REDACTED]S3CR"', '"password":"[REDACTED]"'],
   ["token=[REDACTED] next", "token=[REDACTED] next"],

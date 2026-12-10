@@ -14,7 +14,7 @@ import {
 import type { FileWriter } from "../../../src/core/logger/writer.ts";
 
 /** Fake credential matching the redactor's `sk-` pattern. */
-const FAKE_SK = "sk-FAKEFAKEFAKEFAKE1234";
+const FAKE_SK = "sk-" + "FAKEFAKEFAKEFAKE1234";
 
 /** In-memory FileWriter for testing. */
 function createTestWriter(): FileWriter & { lines: string[] } {

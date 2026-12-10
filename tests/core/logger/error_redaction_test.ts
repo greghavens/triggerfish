@@ -14,9 +14,9 @@ import {
 import type { FileWriter } from "../../../src/core/logger/writer.ts";
 
 /** Fake credential matching the general `sk-` pattern. */
-const FAKE_SK = "sk-FAKEFAKEFAKEFAKE1234";
+const FAKE_SK = "sk-" + "FAKEFAKEFAKEFAKE1234";
 /** Fake credential matching the general `ghp_` pattern. */
-const FAKE_GHP = "ghp_FAKEFAKEFAKEFAKEFAKE12";
+const FAKE_GHP = "ghp_" + "FAKEFAKEFAKEFAKEFAKE12";
 
 /** In-memory FileWriter for testing. */
 function createTestWriter(): FileWriter & { lines: string[] } {
@@ -93,7 +93,8 @@ const ERROR_TEXT_SECRET_SHAPES: ReadonlyArray<
   ],
   [
     "URL query key=AIza (Google API key)",
-    "https://generativelanguage.example.test/v1beta/models?key=AIzaFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE123",
+    "https://generativelanguage.example.test/v1beta/models?key=AIza" +
+    "FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE123",
     "AIzaFAKE",
   ],
   [
@@ -136,7 +137,7 @@ const ERROR_TEXT_SECRET_SHAPES: ReadonlyArray<
     "https://discord.com/api/webhooks/123456789012/FAKE-webhook_token",
     "FAKE-webhook_token",
   ],
-  ["Slack xapp- token", "xapp-1-A0FAKE-1234567890-fakefakefake", "A0FAKE"],
+  ["Slack xapp- token", "xapp-" + "1-A0FAKE-1234567890-fakefakefake", "A0FAKE"],
   ["x-api-key header", "x-api-key: FAKEHEADERKEY0123456789", "FAKEHEADERKEY"],
   [
     "Authorization: token header",
@@ -167,12 +168,14 @@ const ERROR_TEXT_SECRET_SHAPES: ReadonlyArray<
   ],
   [
     "PEM private-key block",
-    "-----BEGIN RSA PRIVATE KEY-----\nMIIEFAKEFAKEFAKEFAKE\nFAKEline2\n-----END RSA PRIVATE KEY-----",
+    "-----BEGIN RSA PRIV" +
+    "ATE KEY-----\nMIIEFAKEFAKEFAKEFAKE\nFAKEline2\n-----END RSA PRIV" +
+    "ATE KEY-----",
     "MIIEFAKE",
   ],
   [
     "PEM block cut before its END line",
-    "-----BEGIN PRIVATE KEY-----\nMIIEFAKEcut",
+    "-----BEGIN PRIV" + "ATE KEY-----\nMIIEFAKEcut",
     "MIIEFAKEcut",
   ],
   [

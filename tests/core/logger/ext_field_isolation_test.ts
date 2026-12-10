@@ -163,7 +163,7 @@ Deno.test("log.ext: delimiters in the message cannot split the line", () => {
 });
 
 Deno.test("log.ext: a secret cut at the byte cap is masked whole", () => {
-  const key = "sk-FAKEAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const key = "sk-" + "FAKEAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
   for (const pad of [240, 246, 250, 253]) {
     const line = captureExt("hook", {
       body: "x".repeat(pad) + " " + key,
@@ -190,7 +190,7 @@ const REDACTION_WINDOW = 4 * MAX_EXTERNAL_BYTES;
  */
 const WINDOW_EDGE_SECRETS: Readonly<Record<string, string>> = {
   "userinfo URL": "postgres://app:FAKE" + "Pw9".repeat(30) + "@db.internal/x",
-  "sk- key": "sk-FAKEabcdefghijklmnopqrstuvwxyz0123456789",
+  "sk- key": "sk-" + "FAKEabcdefghijklmnopqrstuvwxyz0123456789",
 };
 
 /** A field value whose secret tail starts at character `at`. */
