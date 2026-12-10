@@ -7,7 +7,7 @@
  */
 
 import type { DriveService } from "../types.ts";
-import { requireNonEmptyString } from "../tools_shared.ts";
+import { readOptionalNumber, requireNonEmptyString } from "../tools_shared.ts";
 
 /** Format drive search results into a JSON string. */
 function formatDriveResults(
@@ -38,9 +38,7 @@ export async function queryGoogleDrive(
   const err = requireNonEmptyString(input.query, "query", "drive_search");
   if (err) return err;
 
-  const maxResults = typeof input.max_results === "number"
-    ? input.max_results
-    : 10;
+  const maxResults = readOptionalNumber(input.max_results, 10);
   const result = await drive.search({
     query: input.query as string,
     maxResults,

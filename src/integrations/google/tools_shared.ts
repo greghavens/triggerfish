@@ -30,3 +30,8 @@ export function parseCommaSeparated(value: unknown): string[] | undefined {
 export function readOptionalString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
+
+/** Return the value when it is a number, otherwise the fallback. */
+export function readOptionalNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" ? value : fallback;
+}

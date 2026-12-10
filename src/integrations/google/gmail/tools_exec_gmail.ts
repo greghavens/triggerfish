@@ -7,7 +7,12 @@
  */
 
 import type { GmailService } from "../types.ts";
-import { parseCommaSeparated, requireNonEmptyString } from "../tools_shared.ts";
+import {
+  parseCommaSeparated,
+  readOptionalNumber,
+  readOptionalString,
+  requireNonEmptyString,
+} from "../tools_shared.ts";
 
 /** Format gmail_search results into a JSON string. */
 function formatSearchResults(
@@ -40,9 +45,7 @@ export async function queryGmailMessages(
   const err = requireNonEmptyString(input.query, "query", "gmail_search");
   if (err) return err;
 
-  const maxResults = typeof input.max_results === "number"
-    ? input.max_results
-    : 10;
+  const maxResults = readOptionalNumber(input.max_results, 10);
   const result = await gmail.search({
     query: input.query as string,
     maxResults,
@@ -103,8 +106,8 @@ export async function sendGmailMessage(
     to: input.to as string,
     subject: input.subject as string,
     body: input.body as string,
-    cc: typeof input.cc === "string" ? input.cc : undefined,
-    bcc: typeof input.bcc === "string" ? input.bcc : undefined,
+    cc: readOptionalString(input.cc),
+    bcc: readOptionalString(input.bcc),
   });
   if (!result.ok) return `Error: ${result.error.message}`;
 

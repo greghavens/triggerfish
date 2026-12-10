@@ -7,7 +7,11 @@
  */
 
 import type { TasksService } from "../types.ts";
-import { readOptionalString, requireNonEmptyString } from "../tools_shared.ts";
+import {
+  readOptionalNumber,
+  readOptionalString,
+  requireNonEmptyString,
+} from "../tools_shared.ts";
 
 /** Format tasks list into a JSON string. */
 function formatTasksList(
@@ -40,7 +44,7 @@ export async function listGoogleTasks(
     showCompleted: typeof input.show_completed === "boolean"
       ? input.show_completed
       : undefined,
-    maxResults: typeof input.max_results === "number" ? input.max_results : 20,
+    maxResults: readOptionalNumber(input.max_results, 20),
   });
   if (!result.ok) return `Error: ${result.error.message}`;
 

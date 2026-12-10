@@ -9,14 +9,10 @@
 import type { CalendarService } from "../types.ts";
 import {
   parseCommaSeparated,
+  readOptionalNumber,
   readOptionalString,
   requireNonEmptyString,
 } from "../tools_shared.ts";
-
-/** Read an optional number field from input with a default. */
-function optionalNumber(value: unknown, fallback: number): number {
-  return typeof value === "number" ? value : fallback;
-}
 
 /** Format calendar events list into a JSON string. */
 function formatCalendarEvents(
@@ -49,7 +45,7 @@ export async function listGoogleCalendarEvents(
   const result = await calendar.list({
     timeMin: readOptionalString(input.time_min),
     timeMax: readOptionalString(input.time_max),
-    maxResults: optionalNumber(input.max_results, 10),
+    maxResults: readOptionalNumber(input.max_results, 10),
     calendarId: readOptionalString(input.calendar_id),
   });
   if (!result.ok) return `Error: ${result.error.message}`;
