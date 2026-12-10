@@ -30,19 +30,9 @@ import {
   tidepoolSessionKeyPath,
 } from "../../../cli/constants.ts";
 import type { MainSessionState } from "../tools/tool_executor.ts";
-import {
-  isValidatedWhatsAppConfig,
-  wireDiscordChannel,
-  wireSignalChannel,
-  wireTelegramChannel,
-  wireWhatsAppChannel,
-} from "../channels/channels.ts";
-import type {
-  DiscordChannelConfig,
-  SignalChannelConfig,
-  TelegramChannelConfig,
-  WhatsAppChannelConfig,
-} from "../channels/channels.ts";
+import { createChannelReloader } from "../channels/channel_reload.ts";
+import type { ChannelReloader } from "../channels/channel_reload.ts";
+import type { ServiceAvailability } from "../../tools/defs/service_availability.ts";
 import { createLogger as createLoggerFn } from "../../../core/logger/mod.ts";
 
 /** Wrap chat session for Tidepool with secret prompt and tidepool call flag. */
@@ -137,7 +127,10 @@ export async function startTidepoolHost(
   log: ReturnType<typeof createLogger>,
   port = TIDEPOOL_PORT,
   storage?: import("../../../core/storage/provider.ts").StorageProvider,
-  canvasStls?: import("../../../tools/tidepool/host/host_types.ts").A2UIHostOptions["canvasStls"],
+  canvasStls?:
+    import("../../../tools/tidepool/host/host_types.ts").A2UIHostOptions[
+      "canvasStls"
+    ],
 ) {
   const sessionKey = await resolveSessionKey();
   const tidepoolHost = createA2UIHost({
@@ -272,48 +265,24 @@ export async function startGatewayServer(
   return server;
 }
 
-const channelLog = createLoggerFn("startup-channels");
-
-/** Wire configured messaging channels (Telegram, Discord, WhatsApp, Signal). */
+/**
+ * Wire configured messaging channels (Telegram, Discord, WhatsApp, Signal)
+ * and return the reloader that rewires them when the channels config
+ * changes. `daemonState` is the signal-cli daemon handle for shutdown.
+ */
 export async function wireMessageChannels(
   config: TriggerFishConfig,
   chatSession: ReturnType<typeof createChatSession>,
   notificationService: ReturnType<typeof createNotificationService>,
   channelAdapters: Map<string, RegisteredChannel>,
-) {
-  const channelDeps = { chatSession, notificationService, channelAdapters };
-  const telegramConfig = config.channels?.telegram as
-    | TelegramChannelConfig
-    | undefined;
-  if (telegramConfig?.botToken) {
-    await wireTelegramChannel(telegramConfig, channelDeps);
-  }
-  const discordConfig = config.channels?.discord as
-    | DiscordChannelConfig
-    | undefined;
-  if (discordConfig) {
-    await wireDiscordChannel(discordConfig, channelDeps);
-  }
-  const whatsappConfig = config.channels?.whatsapp as
-    | WhatsAppChannelConfig
-    | undefined;
-  if (whatsappConfig && isValidatedWhatsAppConfig(whatsappConfig)) {
-    await wireWhatsAppChannel(whatsappConfig, channelDeps);
-  } else if (whatsappConfig) {
-    channelLog.warn(
-      "WhatsApp config present but credentials missing or invalid — skipping channel",
-      {
-        operation: "wireMessageChannels",
-        hasAccessToken: Boolean(whatsappConfig.accessToken),
-        hasPhoneNumberId: Boolean(whatsappConfig.phoneNumberId),
-        hasVerifyToken: Boolean(whatsappConfig.verifyToken),
-      },
-    );
-  }
-  const signalConfig = config.channels?.signal as
-    | SignalChannelConfig
-    | undefined;
-  return signalConfig
-    ? wireSignalChannel(signalConfig, channelDeps)
-    : { handle: null };
+  serviceAvailability?: ServiceAvailability,
+): Promise<ChannelReloader> {
+  const reloader = createChannelReloader({
+    chatSession,
+    notificationService,
+    channelAdapters,
+    serviceAvailability,
+  });
+  await reloader.wireConfiguredChannels(config);
+  return reloader;
 }

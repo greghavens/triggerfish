@@ -32,6 +32,7 @@ import type { ServiceAvailability } from "../../tools/defs/tool_profiles.ts";
 import type { WorkflowRunRegistry } from "../../../workflow/mod.ts";
 import type { PluginRegistry } from "../../../plugin/mod.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
+import { detectChannelAvailability } from "../channels/channel_availability.ts";
 
 const availabilityLog = createLogger("service-availability");
 
@@ -132,11 +133,7 @@ export async function detectServiceAvailability(
     notion: config.notion?.enabled === true && notionResult.ok,
     x: config.x?.enabled === true && xResult.ok,
     obsidian: config.plugins?.obsidian?.enabled === true,
-    signal: config.channels?.signal !== undefined,
-    telegram: (config.channels?.telegram as { botToken?: string } | undefined)
-      ?.botToken !== undefined,
-    discord: config.channels?.discord !== undefined,
-    whatsapp: config.channels?.whatsapp !== undefined,
+    ...detectChannelAvailability(config),
   };
 
   availabilityLog.info("Service availability detected", {

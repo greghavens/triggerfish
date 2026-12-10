@@ -59,10 +59,12 @@ export async function registerChannelState(
   channelType: string,
   channelConfig: ChannelRegistrationConfig,
 ): Promise<void> {
+  // Re-registration (a channels config reload) keeps every open session and
+  // its taint; only sessions opened later start under the new settings.
   const mgr = createUserSessionManager({
     channelDefault: channelConfig.classification,
     userOverrides: parseUserOverrides(channelConfig.userClassifications),
-  });
+  }, { inheritSessionsFrom: channelStates.get(channelType)?.userSessions });
   const pairingCls = channelConfig.pairingClassification ??
     "INTERNAL" as ClassificationLevel;
   if (channelConfig.pairing) {

@@ -79,6 +79,23 @@ function getOrCreateUserSession(
   return session;
 }
 
+/** Options for creating a UserSessionManager. */
+export interface UserSessionManagerOptions {
+  /**
+   * A manager whose open sessions this one keeps, by sharing its session
+   * store. Used when a channel is re-registered after a config reload: open
+   * conversations keep their session and taint (never lowered), and a turn
+   * still running on the previous manager writes to the same store.
+   */
+  readonly inheritSessionsFrom?: UserSessionManager;
+}
+
+/** Session stores by manager, so a successor can share its predecessor's. */
+const sessionStores = new WeakMap<
+  UserSessionManager,
+  Map<string, SessionState>
+>();
+
 /**
  * Create a UserSessionManager for a single channel.
  *
@@ -88,10 +105,22 @@ function getOrCreateUserSession(
  */
 export function createUserSessionManager(
   config: UserClassificationConfig,
+  options: UserSessionManagerOptions = {},
 ): UserSessionManager {
-  const sessions = new Map<string, SessionState>();
-  const runtimeOverrides = new Map<string, ClassificationLevel>();
+  const inherited = options.inheritSessionsFrom &&
+    sessionStores.get(options.inheritSessionsFrom);
+  const sessions = inherited || new Map<string, SessionState>();
+  const manager = buildUserSessionManager(config, sessions);
+  sessionStores.set(manager, sessions);
+  return manager;
+}
 
+/** Assemble a manager over a (possibly inherited) session store. */
+function buildUserSessionManager(
+  config: UserClassificationConfig,
+  sessions: Map<string, SessionState>,
+): UserSessionManager {
+  const runtimeOverrides = new Map<string, ClassificationLevel>();
   return {
     getOrCreate: (channelType, senderId) =>
       getOrCreateUserSession(sessions, channelType, senderId),

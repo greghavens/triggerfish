@@ -134,6 +134,8 @@ export function buildChatSessionDynamicOptions(
       ...extraTools(),
       ...(owner() ? registry?.getToolDefinitions() ?? [] : []),
       ...(deps.serviceAvailability.github ? TOOL_GROUPS.github() : []),
+      // Follows the live channels config (updated on every channels reload).
+      ...(deps.serviceAvailability.signal ? TOOL_GROUPS.signal() : []),
     ],
     getExtraSystemPromptSections: async () => {
       const unconfigured = buildUnconfiguredServicesPrompt(
@@ -186,7 +188,7 @@ export function assembleChatSession(
   );
   const filteredProfile = filterProfileByAvailability(
     TOOL_PROFILES.cli,
-    { ...deps.serviceAvailability, github: false },
+    { ...deps.serviceAvailability, github: false, signal: false },
   );
   return createChatSession({
     executeCodingAction: deps.executeCodingAction,
