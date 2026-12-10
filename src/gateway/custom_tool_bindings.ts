@@ -7,7 +7,9 @@ import { join } from "@std/path";
 import { createHash } from "node:crypto";
 import type { AgentRecoveryPolicy } from "../core/agent_recovery.ts";
 import { redactCredentialText } from "../core/logger/redactor.ts";
+import { createLogger } from "../core/logger/mod.ts";
 import { attachNetnsSeal, buildSealedCommand } from "../exec/command.ts";
+import { buildSafeEnv } from "../exec/mod.ts";
 import { getToolEgressProxyUrl } from "../core/security/tool_egress_proxy.ts";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -32,6 +34,8 @@ interface Binding {
 type DiagnosticRecipient =
   | { readonly cronJobId: string }
   | { readonly delegated: DelegatedObservationSource };
+
+const log = createLogger("custom-tools");
 
 const exactId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const diagnosticCatalog: Record<Binding["component"], string> = {
@@ -295,6 +299,61 @@ export function createCustomToolBindings(baseDir: string) {
     return `'${value.replace(/'/g, `'\\''`)}'`;
   }
 
+  /**
+   * Create (if needed) and verify the shared script HOME/cwd. It must be a
+   * real directory (not a symlink), owned by the gateway user where the
+   * platform reports owners, with no group or other permission bits.
+   */
+  async function ensurePrivateScriptHome(tool: ExecutableTool) {
+    const home = join(baseDir, "custom-tool-home");
+    await Deno.mkdir(home, { recursive: true, mode: 0o700 });
+    const info = await Deno.lstat(home);
+    const uid = Deno.uid();
+    const foreignOwner = info.uid !== null && uid !== null && info.uid !== uid;
+    const mode = info.mode ?? 0;
+    if (!info.isDirectory || foreignOwner || (mode & 0o077) !== 0) {
+      log.warn("Custom tool script home rejected", {
+        operation: "ensureCustomToolScriptHome",
+        tool: tool.name,
+        home,
+        isDirectory: info.isDirectory,
+        isSymlink: info.isSymlink,
+        mode: (mode & 0o7777).toString(8),
+        ownerUid: info.uid,
+        gatewayUid: uid,
+      });
+      throw new Error(`Custom tool script home is not private: ${home}`);
+    }
+    return home;
+  }
+
+  /**
+   * Spawn options for a script tool. Like run_command, the environment is
+   * cleared and rebuilt from the exec allowlist (buildSafeEnv), so provider
+   * API keys and other gateway secrets never reach the script. HOME and cwd
+   * are a private per-gateway scratch directory instead of the gateway
+   * user's home, so default credential lookups (~/.netrc, ~/.aws,
+   * ~/.config) do not find the gateway user's files and modules in the
+   * gateway's own cwd are not importable. The directory persists and is
+   * shared by every script tool: a file one run leaves there (for example
+   * json.py in cwd, or usercustomize.py in HOME's user site-packages) is
+   * picked up by later Python runs.
+   */
+  async function buildScriptSpawn(
+    tool: ExecutableTool,
+    extraVars: Record<string, string>,
+  ): Promise<Deno.CommandOptions> {
+    const home = await ensurePrivateScriptHome(tool);
+    return {
+      env: buildSafeEnv({ workspaceHome: home, extraVars }),
+      clearEnv: true,
+      cwd: home,
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+    };
+  }
+
   async function runExecutable(
     tool: ExecutableTool,
     input: Record<string, unknown>,
@@ -354,12 +413,23 @@ export function createCustomToolBindings(baseDir: string) {
       const source = tool.language === "python"
         ? `import os;exec(${JSON.stringify(tool.source)})`
         : tool.source!;
+      const scriptSpawn = await buildScriptSpawn(
+        tool,
+        { ...proxyVars, CUSTOM_TOOL_INPUT: body },
+      );
       const sealed = await buildSealedCommand(
         [command, flag, source].map(shellQuote).join(" "),
-        spawnBase,
+        scriptSpawn,
       );
+      log.info("Custom tool script launching", {
+        operation: "runCustomToolScript",
+        tool: tool.name,
+        language: tool.language,
+        sealed: sealed !== null,
+        envKeys: Object.keys(scriptSpawn.env ?? {}).sort(),
+      });
       const proc = sealed?.command ??
-        new Deno.Command(command, { args: [flag, source], ...spawnBase });
+        new Deno.Command(command, { args: [flag, source], ...scriptSpawn });
       const child = proc.spawn();
       await attachNetnsSeal(child, sealed, "customToolScript");
       const output = await child.output();
@@ -637,7 +707,13 @@ export function createCustomToolBindings(baseDir: string) {
             ? args.input as Record<string, unknown>
             : {},
         );
-      } catch {
+      } catch (err) {
+        log.error("Custom executable tool run failed", {
+          operation: "runCustomExecutableTool",
+          tool: name,
+          kind: tool.kind,
+          err,
+        });
         return "Error: The executable tool failed.";
       }
     }
