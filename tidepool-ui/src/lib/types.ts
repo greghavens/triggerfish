@@ -10,6 +10,7 @@ export type ClassificationLevel =
 /** Screen identifiers matching server-side ScreenId. */
 export type ScreenId =
   | "chat"
+  | "code"
   | "projects"
   | "agents"
   | "sentinel"
@@ -121,14 +122,14 @@ export interface ChatMessage {
   toolCalls?: ToolCall[];
 }
 
-/** A tool call for display. */
+/** Tool activity delivered to this conversation, including any authorized details. */
 export interface ToolCall {
   id: string;
   name: string;
-  args: string;
-  result?: string;
   state: ToolState;
-  isWeb: boolean;
+  args?: string;
+  result?: string;
+  isWeb?: boolean;
 }
 
 /** Canvas render history entry. */

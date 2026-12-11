@@ -217,12 +217,38 @@ export function buildLlmMessages(
   return [{ role: "system", content: systemPrompt }, ...messages];
 }
 
-/** Keep rejected drafts and automated review guidance scoped to this model turn. */
+/**
+ * The history one model request sends. Rejected drafts, automated review
+ * guidance and a worker-bounded turn's transient user data are scoped to this
+ * request: they are added to a copy, never to the turn's history.
+ */
 export function historyForRevision(ctx: AgentLoopContext): readonly HistoryEntry[] {
   const revision = ctx.nudge.revision;
-  if (!revision) return ctx.history;
+  const transient = ctx.workerBoundary
+    ? ctx.state.config.readTransientUserContext?.()
+    : undefined;
+  if (!revision && transient === undefined) return ctx.history;
   const history = [...ctx.history];
-  history.splice(revision.at, 0, {
+  if (transient !== undefined) {
+    // Directly after the active user message, as user data, never system text.
+    const active = ctx.activeUser ? history.indexOf(ctx.activeUser) : -1;
+    history.splice(active < 0 ? history.length : active + 1, 0, {
+      role: "user",
+      content: transient,
+    });
+    if (revision && active >= 0 && revision.at > active) {
+      return withRevision(history, revision.at + 1, revision);
+    }
+  }
+  return revision ? withRevision(history, revision.at, revision) : history;
+}
+
+function withRevision(
+  history: HistoryEntry[],
+  at: number,
+  revision: NonNullable<NudgeState["revision"]>,
+): HistoryEntry[] {
+  history.splice(at, 0, {
     role: "assistant",
     content: revision.draft,
     tool_calls: [{ type: "function", id: revision.callId, function: { name: "reply_review", arguments: "{}" } }],
@@ -373,9 +399,17 @@ export interface AgentLoopContext {
   readonly targetClassification: ClassificationLevel;
   readonly signal: AbortSignal | undefined;
   readonly onReplyChunk?: ProcessMessageOptions["onReplyChunk"];
+  readonly authorizeToolProgress?: ProcessMessageOptions["authorizeToolProgress"];
   readonly beforeToolBatch?: ProcessMessageOptions["beforeToolBatch"];
   readonly toolPersistence?: ProcessMessageOptions["toolPersistence"];
   readonly workerBoundary?: ProcessMessageOptions["workerBoundary"];
+  /**
+   * Re-run the worker's before_model boundary ahead of a rebuilt model call.
+   * Pending guidance is delivered into history, a stop is honored.
+   */
+  readonly recheckWorkerBoundary?: () => Promise<
+    "proceed" | "steered" | "stopped"
+  >;
   readonly onToolDispatchOutcome?:
     ProcessMessageOptions["onToolDispatchOutcome"];
   readonly refreshCommittedHistory?: (
@@ -392,6 +426,8 @@ export interface AgentLoopContext {
   readonly discovery: {
     readonly selected: Set<string>;
     offered?: ReadonlySet<string>;
+    /** Exact model-facing names when the dispatch names are projected. */
+    presented?: ReadonlySet<string>;
   };
 }
 
@@ -406,6 +442,7 @@ export interface LlmIterationResult {
   readonly completion: {
     content: string;
     toolCalls?: readonly unknown[];
+    toolInputObserved?: true;
     usage: { inputTokens: number; outputTokens: number };
     finishReason?: string;
     reasoning?: string;

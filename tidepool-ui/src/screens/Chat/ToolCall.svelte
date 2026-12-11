@@ -10,22 +10,21 @@
 
   let { tool, details }: Props = $props();
 
-  const args = $derived(tool.isWeb
-    ? tool.args.match(/"(?:url|query)"\s*:\s*"([^"]+)"/)?.[1] ?? tool.args
-    : tool.args);
+  const full = $derived("args" in tool ? tool : undefined);
+  const args = $derived(full?.isWeb
+    ? full.args?.match(/"(?:url|query)"\s*:\s*"([^"]+)"/)?.[1] ?? full.args ?? ""
+    : full?.args ?? "");
   const preview = $derived(args.length > 80 ? args.slice(0, 80) + "…" : args);
+  const status = $derived(tool.state === "error" ? "Failed" : tool.state === "done" ? "Completed" : "Running");
 
   let expanded = $state(false);
 </script>
 
-<div class="tool-call" class:done={tool.state === "done"} class:error={tool.state === "error"}>
-  <button type="button" class="tool-header" aria-expanded={expanded}
-    aria-label={details ? `${expanded ? "Collapse" : "Expand"} tool calls. ${tool.state === "error" ? "Failed" : tool.state === "done" ? "Completed" : "Running"}. ${tool.name} ${preview}` : undefined}
-    onclick={() => (expanded = !expanded)}>
+{#snippet heading()}
     <span class="tool-left">
       {#if tool.state === "running"}
         <span class="spinner" aria-hidden="true"></span>
-      {:else if tool.isWeb && tool.state === "done"}
+      {:else if full?.isWeb && tool.state === "done"}
         <span class="globe" aria-hidden="true">&#127760;</span>
       {:else if tool.state === "done"}
         <span class="check">&#10003;</span>
@@ -33,20 +32,31 @@
         <span class="error-icon">&#10007;</span>
       {/if}
       <span class="tool-name">{tool.name}</span>
-      <span class="tool-args">{preview}</span>
+      <span class="tool-args">{full ? preview : status}</span>
     </span>
-    <Icon name={expanded ? "collapse" : "expand"} size={14} />
-  </button>
+{/snippet}
+
+<div class="tool-call" class:summary-only={!full} class:done={tool.state === "done"} class:error={tool.state === "error"}>
+  {#if full || details}
+    <button type="button" class="tool-header" aria-expanded={expanded}
+      aria-label={details ? `${expanded ? "Collapse" : "Expand"} tool calls. ${status}. ${tool.name} ${preview}` : undefined}
+      onclick={() => (expanded = !expanded)}>
+      {@render heading()}
+      <Icon name={expanded ? "collapse" : "expand"} size={14} />
+    </button>
+  {:else}
+    <div class="tool-header static-header">{@render heading()}</div>
+  {/if}
 
   {#if expanded}
     {#if details}
       <div class="tool-details">
         {@render details()}
       </div>
-    {:else}
+    {:else if full}
       <div class="tool-result">
-        <pre aria-label="Arguments">{tool.args}</pre>
-        {#if tool.result}<pre aria-label="Result">{tool.result}</pre>{/if}
+        <pre aria-label="Arguments">{full.args}</pre>
+        {#if full.result}<pre aria-label="Result">{full.result}</pre>{/if}
       </div>
     {/if}
   {/if}
@@ -74,7 +84,9 @@
     gap: var(--space-2);
   }
 
-  .tool-header:hover {
+  .static-header { cursor: default; }
+
+  button.tool-header:hover {
     background: var(--bg4);
   }
 
@@ -126,6 +138,11 @@
     font-family: var(--font-mono);
     font-weight: 500;
     white-space: nowrap;
+  }
+
+  .summary-only .tool-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .tool-args {

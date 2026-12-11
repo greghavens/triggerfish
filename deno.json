@@ -5,7 +5,7 @@
     "lint": "deno lint",
     "fmt": "deno fmt",
     "check": "deno check src/mod.ts src/cli/main.ts",
-    "dev": "deno run --allow-all src/cli/main.ts run",
+    "dev": "deno run -A src/exec/project_repl_bundle.ts && deno run --allow-all src/cli/main.ts run",
     "build:tidepool": "cd tidepool-ui && npm run build",
     "compile": "deno run -A scripts/build/gateway.ts"
   },
@@ -16,6 +16,7 @@
     "strict": true
   },
   "imports": {
+    "psychoscript": "npm:psychoscript@0.16.0",
     "@hyzyla/pdfium/inline": "npm:@hyzyla/pdfium@3.0.1/inline",
     "libheif-js/wasm-bundle":"npm:libheif-js@1.23.5/wasm-bundle.js",
     "@resvg/resvg-wasm":"npm:@resvg/resvg-wasm@2.6.2",

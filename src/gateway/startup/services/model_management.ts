@@ -409,11 +409,17 @@ export function createModelManagement(
       try {
         if (await setup.handle(request, socket, current, send)) return;
         if (request.action === "availability") {
-          const provider = listed().find((value) =>
+          const base = listed().find((value) =>
             value.name === request.provider &&
             ((chatModelName(value) ?? "") === request.model ||
               (value.model ?? "") === request.model)
           );
+          const variant = request.variant;
+          const provider = variant === undefined
+            ? base
+            : typeof variant === "string" && variant.length <= 128
+            ? base?.variant === variant ? base : base?.forVariant?.(variant)
+            : undefined;
           const raw = readConfigYaml(path);
           const models = raw.ok ? raw.value.models as TriggerFishConfig["models"] | undefined : undefined;
           const connection = provider ? models?.providers?.[provider.name] : undefined;
@@ -421,7 +427,7 @@ export function createModelManagement(
             ? await checkChatModelAvailability(
               provider,
               connection,
-              lastCall(provider),
+              variant === undefined ? lastCall(provider) : undefined,
               secrets,
             )
             : "unknown";
@@ -429,6 +435,7 @@ export function createModelManagement(
             type: "availability",
             provider: request.provider,
             model: request.model,
+            ...(typeof variant === "string" && { variant }),
             availability,
           });
           return;

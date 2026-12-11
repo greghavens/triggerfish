@@ -12,6 +12,11 @@ export interface LlmUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cachedInputTokens?: number;
+  readonly cacheWriteInputTokens?: number;
   readonly reasoningTokens?: number;
   readonly reportedCostUsd?: number;
+  /** Separate from provider-reported charges. Uses a dated catalog rate. */
+  readonly estimatedCostUsd?: number;
+  /** Catalog observation time for an individual estimate, omitted on mixed totals. */
+  readonly costEstimateAsOf?: string;
 }

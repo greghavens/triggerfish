@@ -17,6 +17,8 @@
  * @module
  */
 
+import type { QueuedPrompt } from "../../core/conversation/prompt_queue.ts";
+import { CliCodeSession } from "./code_session.ts";
 import type { MessageContent } from "../../core/image/content.ts";
 import { join } from "@std/path";
 import { createLogger } from "../../core/logger/logger.ts";
@@ -87,7 +89,7 @@ export async function startChatSession(): Promise<void> {
     providerName: "unknown",
     workspacePath: "",
   };
-  const messageQueue: MessageContent[] = [];
+  const messageQueue: QueuedPrompt<MessageContent>[] = [];
 
   const rs: ChatReplState = {
     editor: createLineEditor(),
@@ -127,7 +129,13 @@ export async function startChatSession(): Promise<void> {
     return;
   }
 
+  const code = new CliCodeSession(ws.url, (value) => {
+    screen.writeOutput(value);
+    screen.redrawInput(rs.editor);
+  }, true);
+  ws.addEventListener("close", () => code.cancel(), { once: true });
   const deps: ChatReplDeps = {
+    code,
     ws,
     screen,
     state,
@@ -135,17 +143,21 @@ export async function startChatSession(): Promise<void> {
     log,
   };
 
-  await runTtyKeypressLoop(rs, deps, {
-    config,
-    messageQueue,
-    dataDir,
-  });
+  try {
+    await runTtyKeypressLoop(rs, deps, {
+      config,
+      messageQueue,
+      dataDir,
+    });
+  } finally {
+    await code.releaseTerminal();
+  }
 }
 
 /** Options for the TTY keypress loop. */
 interface TtyLoopOpts {
   readonly config: TriggerFishConfig;
-  readonly messageQueue: MessageContent[];
+  readonly messageQueue: QueuedPrompt<MessageContent>[];
   readonly dataDir: string;
 }
 
@@ -203,6 +215,10 @@ function routeTopLevelKeypress(
   deps: ChatReplDeps,
   cleanup: () => void,
 ): "exit" | "continue" | "dispatch" {
+  if (keypress.key === "esc" && deps.code?.active) {
+    deps.code.cancel();
+    return "continue";
+  }
   if (keypress.key === "esc" && deps.state.isProcessing) {
     respondToEscInterrupt(deps.ws, deps.screen, deps.log);
     return "continue";

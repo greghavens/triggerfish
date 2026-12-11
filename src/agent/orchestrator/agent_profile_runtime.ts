@@ -12,31 +12,31 @@ import {
   type OrchestratorConfig,
 } from "./orchestrator_config.ts";
 
+export function agentProfilePermitsTool(
+  profile: AgentProfileRevision,
+  name: string,
+  args?: Readonly<Record<string, unknown>>,
+) {
+  const settings = profile.definition;
+  if (!settings || (settings.tools && !settings.tools.includes(name))) {
+    return false;
+  }
+  if (!settings.skills) return true;
+  if (
+    name === "list_skills" || name === "skill_discover" ||
+    name === "list_unavailable_skill_requests"
+  ) return false;
+  return (name !== "read_skill" && name !== "inspect_skill_document" &&
+    name !== "list_skill_usage" && name !== "list_skill_visibility") ||
+    !args ||
+    (typeof args.skill_name === "string" &&
+      settings.skills.includes(args.skill_name));
+}
+
 export function withAgentProfileRuntime(
   config: OrchestratorConfig,
   readProfile: () => AgentProfileRevision | null | undefined,
 ): OrchestratorConfig {
-  function permits(
-    profile: AgentProfileRevision,
-    name: string,
-    args?: Readonly<Record<string, unknown>>,
-  ) {
-    const settings = profile.definition;
-    if (!settings || (settings.tools && !settings.tools.includes(name))) {
-      return false;
-    }
-    if (!settings.skills) return true;
-    if (
-      name === "list_skills" || name === "skill_discover" ||
-      name === "list_unavailable_skill_requests"
-    ) return false;
-    return (name !== "read_skill" && name !== "inspect_skill_document" &&
-      name !== "list_skill_usage" && name !== "list_skill_visibility") ||
-      !args ||
-      (typeof args.skill_name === "string" &&
-        settings.skills.includes(args.skill_name));
-  }
-
   return {
     ...config,
     async getExtraSystemPromptSections() {
@@ -55,7 +55,7 @@ ${renderAgentProfilePrompt(profile) ?? profile.prompt}`]
       const profile = readProfile();
       if (profile === undefined) return available;
       return profile
-        ? available.filter(({ name }) => permits(profile, name))
+        ? available.filter(({ name }) => agentProfilePermitsTool(profile, name))
         : [];
     },
     configureToolCall(name, args) {
@@ -69,7 +69,7 @@ ${renderAgentProfilePrompt(profile) ?? profile.prompt}`]
           const current = readProfile();
           return !!profile && current?.id === profile.id &&
             current.version === profile.version &&
-            permits(profile, name, effective) &&
+            agentProfilePermitsTool(profile, name, effective) &&
             (configured?.isCurrent() ?? true);
         },
       };

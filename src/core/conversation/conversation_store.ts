@@ -58,6 +58,7 @@ function buildRecord(
     role: input.role,
     ...(input.role === "assistant" && input.generatedImage && { generatedImage: input.generatedImage }),
     content: input.content,
+    ...(input.queuedPromptId && { queuedPromptId: input.queuedPromptId }),
     ...(input.workerResultId && { workerResultId: input.workerResultId }),
     ...(input.role === "assistant" && input.reviewRedirected && { reviewRedirected: true }),
     ...(input.role === "assistant" && input.toolProgress && { toolProgress: true }),
@@ -162,6 +163,31 @@ export function createMessageStore(storage: StorageProvider): MessageStore {
         serialiseConvRecord(record),
       );
       return record;
+    },
+
+    async appendWithMutations(input, mutations, current) {
+      if (!storage.compareAndSetBatch) return;
+      const indexKey = convSessionIndexKey(input.session_id);
+      const index = await storage.get(indexKey);
+      const sequence = index === null
+        ? 0
+        : (JSON.parse(index) as { lastSequence: number }).lastSequence + 1;
+      const key = convRecordKey(input.session_id, sequence);
+      const record = buildRecord(input, sequence);
+      const encoded = serialiseConvRecord(record);
+      if (!current()) return;
+      const committed = await storage.compareAndSetBatch([
+        ...mutations,
+        { key: indexKey, expected: index, value: JSON.stringify({ lastSequence: sequence }) },
+        { key, expected: null, value: encoded },
+      ]).catch(async (error) => {
+        // The unique prepared record proves the whole transaction committed.
+        // Without that proof the outcome is unknown: report the write error,
+        // and callers reconcile from stored state.
+        if (await storage.get(key).catch(() => null) === encoded) return true;
+        throw error;
+      });
+      return committed ? record : undefined;
     },
 
     async deleteSession(sessionId) {

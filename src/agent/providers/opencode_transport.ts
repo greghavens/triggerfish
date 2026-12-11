@@ -24,6 +24,7 @@ import {
   type Usage,
 } from "@opencode/ai";
 import type { TransportSettings } from "./gateway_packages.ts";
+import { providerTokenCount, providerUsageRecord } from "./openai_compat.ts";
 
 type ModelFactory = (id: string, settings: TransportSettings) => LanguageModel;
 
@@ -43,7 +44,37 @@ function toMetadata(usage?: Usage): SharedV3ProviderMetadata | undefined {
   }
 }
 
-function toUsage(usage?: Usage): LanguageModelV3Usage {
+/** Preserve numeric wire evidence separately from SDK totals and metadata. */
+function usageAttestation(usage: Usage | undefined, provider: string) {
+  const metadata = usage?.providerMetadata;
+  const raw = providerUsageRecord(metadata?.[provider] ?? metadata?.openai ?? metadata?.anthropic);
+  if (!raw) return;
+  const counts = (source: Record<string, unknown> | undefined, keys: readonly string[]) =>
+    Object.fromEntries(keys.flatMap((key) => {
+      const count = providerTokenCount(source?.[key]);
+      // Preserve presence of malformed counters for the attestation. A
+      // malformed cache-write field is not an omission.
+      if (count === undefined && (!source || !Object.hasOwn(source, key))) return [];
+      return [[key, count ?? null]];
+    }));
+  return {
+    ...counts(raw, [
+      "input_tokens", "output_tokens", "cache_read_input_tokens",
+      "cache_creation_input_tokens", "prompt_tokens", "completion_tokens",
+    ]),
+    input_tokens_details: counts(providerUsageRecord(raw.input_tokens_details), [
+      "cached_tokens", "cache_write_tokens",
+    ]),
+    prompt_tokens_details: counts(providerUsageRecord(raw.prompt_tokens_details), [
+      "cached_tokens", "cache_write_tokens",
+    ]),
+    ...(raw.iterations !== undefined && raw.iterations !== null &&
+      (!Array.isArray(raw.iterations) || raw.iterations.length > 0) &&
+      { billingIterations: true }),
+  };
+}
+
+function toUsage(usage: Usage | undefined, provider: string): LanguageModelV3Usage {
   return {
     inputTokens: {
       total: usage?.inputTokens,
@@ -58,6 +89,7 @@ function toUsage(usage?: Usage): LanguageModelV3Usage {
         : Math.max(0, usage.outputTokens - (usage.reasoningTokens ?? 0)),
       reasoning: usage?.reasoningTokens,
     },
+    raw: usageAttestation(usage, provider),
   };
 }
 
@@ -225,7 +257,7 @@ export function openCodeLanguageModel(
       }
       return {
         content,
-        usage: toUsage(result.usage),
+        usage: toUsage(result.usage, model.provider),
         providerMetadata: toMetadata(result.usage),
         finishReason: {
           unified: finishReasons[result.finish.reason] ?? "other",
@@ -265,7 +297,7 @@ export function openCodeLanguageModel(
               case "finish":
                 yield {
                   type: "finish",
-                  usage: toUsage(part.usage),
+                  usage: toUsage(part.usage, model.provider),
                   providerMetadata: toMetadata(part.usage),
                   finishReason: {
                     unified: finishReasons[part.reason] ?? "other",

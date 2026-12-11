@@ -23,6 +23,20 @@ import { createLogger } from "../../core/logger/mod.ts";
 import { createThinkingFilter } from "../../core/streaming/think_filter.ts";
 import { evaluatePreOutputHook } from "../dispatch/response_handling.ts";
 import { canFlowTo } from "../../core/types/classification.ts";
+import { countTokens } from "../compactor/compactor_tokens.ts";
+import {
+  compactHistoryAfterOverflow,
+  compactProtectedHistoryAfterOverflow,
+} from "../compactor/history_compaction.ts";
+import {
+  isContextOverflowError,
+  isProtectedContextOverflow,
+  ProtectedContextOverflow,
+} from "./context_overflow.ts";
+import {
+  MAX_MODEL_CALL_EVIDENCE,
+  type ModelCallUsage,
+} from "../../core/types/orchestrator.ts";
 
 const log = createLogger("llm-streaming");
 import type { OrchestratorEventCallback } from "../orchestrator/orchestrator_types.ts";
@@ -80,6 +94,7 @@ export async function consumeProviderStream(
   let content = "";
   let reasoning = "";
   let toolCalls: readonly unknown[] = [];
+  let toolInputObserved = false;
   let reasoningBlocks: readonly unknown[] | undefined;
   let usage = { inputTokens: 0, outputTokens: 0 };
   let finishReason: string | undefined;
@@ -117,6 +132,9 @@ export async function consumeProviderStream(
     }
 
     if (chunk.text && options?.onText) await options.onText(chunk.text);
+    if (chunk.toolInputObserved || chunk.completedToolCall !== undefined || chunk.toolCalls?.length) {
+      toolInputObserved = true;
+    }
     if (chunk.completedToolCall !== undefined && !signal?.aborted) {
       options?.onToolCall?.(chunk.completedToolCall);
     }
@@ -133,6 +151,7 @@ export async function consumeProviderStream(
   return {
     content,
     toolCalls,
+    ...(toolInputObserved && !toolCalls.length && { toolInputObserved: true as const }),
     usage,
     ...(finishReason ? { finishReason } : {}),
     ...(feedback ? { responseFeedback: feedback } : {}),
@@ -172,16 +191,143 @@ function authorizeReplyChunks(ctx: AgentLoopContext) {
   };
 }
 
+/** Shape of the route sent with one provider call, measured without retaining its text. */
+interface CallShape {
+  readonly provider?: string;
+  readonly model?: string;
+  readonly contextWindow?: number;
+  readonly systemTokensEstimate?: number;
+  readonly toolSchemaTokensEstimate?: number;
+  readonly toolsOffered: number;
+}
+
+// Plain route identifiers only: no "@" or "//", so URLs and userinfo cannot pass.
+const routeName = /^(?!.*\/\/)[\w.:/+-]{1,128}$/;
+const tokenCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+
+// Iterations of one turn usually resend the same prompt and schemas. The memo
+// is keyed by the turn's accumulator, so no text outlives the turn.
+const lastCounts = new WeakMap<
+  object,
+  Map<"system" | "tools", { text: string; tokens: number }>
+>();
+function memoCount(
+  turn: object,
+  kind: "system" | "tools",
+  text: string,
+): number | undefined {
+  let counts = lastCounts.get(turn);
+  if (!counts) lastCounts.set(turn, counts = new Map());
+  const last = counts.get(kind);
+  if (last?.text === text) return last.tokens;
+  try {
+    const tokens = countTokens(text);
+    counts.set(kind, { text, tokens });
+    return tokens;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Build per-call evidence from the provider-reported usage. Only counts and
+ * route names are kept, never prompt, tool argument, or result text.
+ */
+export function modelCallEvidence(
+  completion: {
+    readonly usage: LlmUsage;
+    readonly provider?: string;
+    readonly model?: string;
+    readonly toolCalls?: readonly unknown[];
+  },
+  shape: CallShape,
+  at = new Date(),
+): ModelCallUsage {
+  const { usage } = completion;
+  const provider = completion.provider ?? shape.provider;
+  const model = completion.model ?? shape.model;
+  const billed = typeof usage.reportedCostUsd === "number" &&
+    Number.isFinite(usage.reportedCostUsd) && usage.reportedCostUsd >= 0;
+  return {
+    at: at.toISOString(),
+    provider: provider !== undefined && routeName.test(provider)
+      ? provider
+      : "unknown",
+    ...(model !== undefined && routeName.test(model) && { model }),
+    inputTokens: tokenCount(usage.inputTokens) ? usage.inputTokens : 0,
+    outputTokens: tokenCount(usage.outputTokens) ? usage.outputTokens : 0,
+    ...(tokenCount(usage.cachedInputTokens) &&
+      { cachedInputTokens: usage.cachedInputTokens }),
+    ...(tokenCount(usage.cacheWriteInputTokens) &&
+      { cacheWriteInputTokens: usage.cacheWriteInputTokens }),
+    ...(tokenCount(usage.reasoningTokens) &&
+      { reasoningTokens: usage.reasoningTokens }),
+    ...(billed ? { reportedCostUsd: usage.reportedCostUsd } :
+      typeof usage.estimatedCostUsd === "number" && Number.isFinite(usage.estimatedCostUsd) &&
+      usage.estimatedCostUsd >= 0 && typeof usage.costEstimateAsOf === "string" &&
+      Number.isFinite(Date.parse(usage.costEstimateAsOf)) && {
+        estimatedCostUsd: usage.estimatedCostUsd,
+        costEstimateAsOf: usage.costEstimateAsOf,
+      }),
+    ...(tokenCount(shape.contextWindow) && shape.contextWindow > 0 &&
+      { contextWindow: shape.contextWindow }),
+    ...(tokenCount(shape.systemTokensEstimate) &&
+      { systemTokensEstimate: shape.systemTokensEstimate }),
+    ...(tokenCount(shape.toolSchemaTokensEstimate) &&
+      { toolSchemaTokensEstimate: shape.toolSchemaTokensEstimate }),
+    toolsOffered: shape.toolsOffered,
+    toolCallsRequested: completion.toolCalls?.length ?? 0,
+  };
+}
+
+/** Append one call to the turn's shared accumulator without mutating resumed state. */
+function recordCallEvidence(ctx: AgentLoopContext, call: ModelCallUsage): void {
+  const tokens = ctx.tokens as typeof ctx.tokens & {
+    calls?: readonly ModelCallUsage[];
+  };
+  tokens.calls = [...(tokens.calls ?? []), call].slice(-MAX_MODEL_CALL_EVIDENCE);
+}
+
 /** Accumulate token usage and log iteration stats. */
 function accumulateTokenUsage(
   ctx: AgentLoopContext,
-  completion: { usage: LlmUsage },
+  completion: {
+    usage: LlmUsage;
+    provider?: string;
+    model?: string;
+    toolCalls?: readonly unknown[];
+  },
   iterations: number,
+  shape?: CallShape,
 ): void {
   addModelUsage(ctx.tokens, completion.usage);
+  if (shape) {
+    try {
+      recordCallEvidence(ctx, modelCallEvidence(completion, shape));
+    } catch {
+      // Usage evidence never changes the turn outcome.
+    }
+  }
   ctx.state.orchLog.debug(
     `iter${iterations} tokens — input: ${completion.usage.inputTokens}, output: ${completion.usage.outputTokens}, cumulative: ${ctx.tokens.inputTokens}+${ctx.tokens.outputTokens}`,
   );
+}
+
+/** Records whether a provider attempt delivered anything to the turn. */
+interface AttemptProgress {
+  output: boolean;
+}
+
+/** Mark the attempt as having produced output once the first chunk arrives. */
+async function* trackStreamOutput(
+  stream: AsyncIterable<LlmStreamChunk>,
+  progress: AttemptProgress,
+): AsyncIterable<LlmStreamChunk> {
+  for await (const chunk of stream) {
+    progress.output = true;
+    yield chunk;
+  }
 }
 
 /** Run a single LLM provider call and return the raw completion. */
@@ -189,6 +335,8 @@ async function runLlmProviderCall(
   ctx: AgentLoopContext,
   iterations: number,
   onFirstToolCall?: (call: unknown, tools: readonly import("../../core/types/tool.ts").ToolDefinition[]) => void,
+  progress: AttemptProgress = { output: false },
+  textOnly = false,
 ) {
   const registry = ctx.state.config.providerRegistry;
   const taint = ctx.state.config.getSessionTaint?.() ??
@@ -209,22 +357,34 @@ async function runLlmProviderCall(
     `iter${iterations} provider`,
     `taint=${taint} provider=${provider.name}`,
   );
-  const tools = ctx.state.toolExecutor
+  const tools = !textOnly && ctx.state.toolExecutor
     ? structuredClone(resolveActiveToolList(ctx.state))
     : [];
   const interactiveOwner = ctx.state.config.isOwnerSession?.() === true &&
     !ctx.toolPersistence && !ctx.workerBoundary;
+  const presentation = ctx.state.config.toolPresentation;
+  const presented = presentation?.present(tools) ?? tools;
   const offer = interactiveOwner
-    ? selectChatToolSchemas(tools, ctx.discovery.selected)
-    : tools;
-  ctx.discovery.offered = offer === tools
+    ? selectChatToolSchemas(presented, ctx.discovery.selected)
+    : presented;
+  ctx.discovery.offered = offer === presented
     ? undefined
     : new Set(offer.map((tool) => tool.name));
-  if (iterations === 1 && interactiveOwner && !ctx.state.sourceBoundTurn?.active &&
+  ctx.discovery.presented = presentation
+    ? new Set(offer.map((tool) => tool.name))
+    : undefined;
+  const route = {
+    provider: provider.name,
+    ...(provider.model ? { model: provider.model } : {}),
+    ...(provider.contextWindow ? { contextWindow: provider.contextWindow } : {}),
+  };
+  if (!textOnly && iterations === 1 && interactiveOwner && !ctx.state.sourceBoundTurn?.active &&
     provider.selectOperatorStatusTool) {
     const completion = await provider.selectOperatorStatusTool(offer, ctx.signal, usage => addModelUsage(ctx.tokens, usage));
     ctx.signal?.throwIfAborted();
-    if (completion) return { completion, tools };
+    if (completion) {
+      return { completion, tools, shape: ctx.state.config.recordStepUsage ? { ...route, toolsOffered: offer.length } : undefined };
+    }
   }
   const instructions = ctx.state.config.getOfferedToolPrompt?.(
     ctx.discovery.offered ?? new Set(offer.map((tool) => tool.name)),
@@ -244,7 +404,7 @@ async function runLlmProviderCall(
   }
   const nativeTools = convertToolsToNativeFormat(offer);
   if (ctx.discovery.offered) {
-    const deferred = tools.filter((tool) =>
+    const deferred = presented.filter((tool) =>
       !ctx.discovery.offered!.has(tool.name)
     );
     const search = nativeTools.find((tool) =>
@@ -256,6 +416,15 @@ async function runLlmProviderCall(
         /^[a-zA-Z0-9_.:-]{1,128}$/.test(name)
       ).join(", ");
   }
+  // Sizes are measured here and only the counts are kept.
+  const shape: CallShape | undefined = ctx.state.config.recordStepUsage ? {
+    ...route,
+    systemTokensEstimate: memoCount(ctx.tokens, "system", systemPrompt),
+    toolSchemaTokensEstimate: nativeTools.length
+      ? memoCount(ctx.tokens, "tools", JSON.stringify(nativeTools))
+      : 0,
+    toolsOffered: nativeTools.length,
+  } : undefined;
   const callOptions = {
     ...(ctx.signal ? { signal: ctx.signal } : {}),
     sessionId: ctx.sessionKey,
@@ -275,14 +444,17 @@ async function runLlmProviderCall(
   try {
     if (useStreaming) {
       let first = true;
-      const stream = provider.stream!(messages, nativeTools, callOptions);
+      const stream = trackStreamOutput(
+        provider.stream!(messages, nativeTools, callOptions),
+        progress,
+      );
       const completion = await consumeProviderStream(
         stream,
         // Keep final-response publication on its existing enforcement path.
         () => {},
         {
           signal: ctx.signal,
-          onText: authorizeReplyChunks(ctx),
+          onText: textOnly ? undefined : authorizeReplyChunks(ctx),
           onToolCall: onFirstToolCall && ((call) => {
             if (!first) return;
             first = false;
@@ -298,6 +470,7 @@ async function runLlmProviderCall(
             ctx.state.sourceBoundTurn?.active),
         },
         tools,
+        shape,
       };
     }
 
@@ -306,7 +479,7 @@ async function runLlmProviderCall(
       nativeTools,
       callOptions,
     );
-    return { completion: { ...completion, ...attribution }, tools };
+    return { completion: { ...completion, ...attribution }, tools, shape };
   } catch (err) {
     if (ctx.signal?.aborted) throw err;
     log.error("LLM provider call failed", {
@@ -321,6 +494,10 @@ async function runLlmProviderCall(
       ctx.toolPersistence || ctx.workerBoundary ||
       ctx.state.sourceBoundTurn?.active
     ) {
+      // Only the classification leaves this block: never the provider error.
+      if (
+        protectedOverflowEligible(ctx, progress) && isContextOverflowError(err)
+      ) throw new ProtectedContextOverflow();
       if (!ctx.signal?.aborted) {
         ctx.state.config.onProtectedModelFailure?.(
           isTransientModelAvailabilityError(err),
@@ -332,11 +509,181 @@ async function runLlmProviderCall(
   }
 }
 
+/** Graceful end of a turn whose context cannot be made to fit the model. */
+const CONTEXT_OVERFLOW_STOP: LlmCallOutcome = {
+  ok: false,
+  result: {
+    ok: false,
+    error:
+      "The conversation is too long for the model's context window and could not be compacted further.",
+  },
+};
+
+/**
+ * Overflow recovery applies only to an explicit context-overflow rejection
+ * of an unprotected call that delivered nothing: no streamed text, reasoning
+ * or tool call. Protected calls never reach here with a recognizable error.
+ */
+function mayRecoverFromOverflow(
+  ctx: AgentLoopContext,
+  error: unknown,
+  progress: AttemptProgress,
+): boolean {
+  return !progress.output && !ctx.signal?.aborted &&
+    !ctx.toolPersistence && !ctx.workerBoundary &&
+    !ctx.state.sourceBoundTurn?.active &&
+    isContextOverflowError(error);
+}
+
+/**
+ * A protected call may recover from overflow only in a Code worker turn: a
+ * worker boundary, the Code reauthorization hook, no tool persistence and no
+ * source-bound turn, and nothing delivered by the attempt. Every other
+ * protected workflow keeps its generic failure and its existing handling.
+ */
+function protectedOverflowEligible(
+  ctx: AgentLoopContext,
+  progress: AttemptProgress,
+): boolean {
+  return !progress.output && !ctx.signal?.aborted &&
+    !!ctx.workerBoundary && !!ctx.recheckWorkerBoundary &&
+    !!ctx.state.config.reauthorizeContextOverflow &&
+    !ctx.toolPersistence && !ctx.state.sourceBoundTurn?.active;
+}
+
+const WORKER_STOPPED: LlmCallOutcome = {
+  ok: false,
+  result: { ok: false, error: "The worker was stopped" },
+};
+
+/** End a protected overflow that cannot be recovered, as a model failure. */
+function protectedOverflowStop(ctx: AgentLoopContext): LlmCallOutcome {
+  if (!ctx.signal?.aborted) ctx.state.config.onProtectedModelFailure?.(false);
+  return CONTEXT_OVERFLOW_STOP;
+}
+
+/**
+ * Compact a Code worker history after a protected overflow and reauthorize
+ * the rebuilt call. Returns undefined when the retry may proceed, otherwise
+ * the outcome that ends the step. Authority is checked before history is
+ * replaced (compaction) and again before the next call (generation), the
+ * latter through the worker's own before_model boundary, so pending guidance
+ * is delivered and a stop is honored. A denial at either point restores the
+ * history the step started with. No provider text is logged.
+ */
+async function prepareProtectedOverflowRetry(
+  ctx: AgentLoopContext,
+  iterations: number,
+): Promise<LlmCallOutcome | undefined> {
+  const reauthorize = ctx.state.config.reauthorizeContextOverflow;
+  const recheck = ctx.recheckWorkerBoundary;
+  if (!reauthorize || !recheck || !ctx.workerBoundary || ctx.toolPersistence ||
+    ctx.state.sourceBoundTurn?.active) {
+    throw new Error("The protected model call failed");
+  }
+  if (ctx.signal?.aborted) return CANCELLED_RESULT;
+  ctx.state.orchLog.warn(
+    `iter${iterations} protected call reported context overflow — compacting history`,
+    { operation: "callLlmAndRecordUsage", iteration: iterations },
+  );
+  const authorize = async () => {
+    if (ctx.signal?.aborted) return false;
+    try {
+      return await reauthorize(ctx.signal) === true && !ctx.signal?.aborted;
+    } catch {
+      return false;
+    }
+  };
+  const before = [...ctx.history];
+  const revision = ctx.nudge.revision;
+  const revisionAt = revision?.at;
+  let status: Awaited<ReturnType<typeof compactProtectedHistoryAfterOverflow>>;
+  try {
+    status = await compactProtectedHistoryAfterOverflow(
+      ctx.history,
+      ctx.state.compactor,
+      authorize,
+      ctx.signal,
+    );
+  } catch {
+    return ctx.signal?.aborted ? CANCELLED_RESULT : protectedOverflowStop(ctx);
+  }
+  if (ctx.signal?.aborted) {
+    // History is replaced only after an authorized, unaborted check.
+    return CANCELLED_RESULT;
+  }
+  if (status === "denied") return WORKER_STOPPED;
+  if (status === "unshrinkable") return protectedOverflowStop(ctx);
+  if (revision) revision.at = Math.min(revision.at, ctx.history.length);
+  const after = [...ctx.history];
+  const restore = () => {
+    // Put back the original history unless something else changed it since.
+    if (
+      after.length === ctx.history.length &&
+      after.every((entry, index) => ctx.history[index] === entry)
+    ) {
+      ctx.history.splice(0, ctx.history.length, ...before);
+      if (revision && revisionAt !== undefined) revision.at = revisionAt;
+    }
+  };
+  if (!await authorize()) {
+    restore();
+    return ctx.signal?.aborted ? CANCELLED_RESULT : WORKER_STOPPED;
+  }
+  let decision: "proceed" | "steered" | "stopped";
+  try {
+    decision = await recheck();
+  } catch {
+    decision = "stopped";
+  }
+  if (decision === "stopped" || ctx.signal?.aborted) {
+    restore();
+    return ctx.signal?.aborted ? CANCELLED_RESULT : WORKER_STOPPED;
+  }
+  return undefined;
+}
+
+/** Compact the turn's history with the shared compactor after an overflow. */
+async function compactAfterOverflow(
+  ctx: AgentLoopContext,
+  iterations: number,
+): Promise<"compacted" | "unshrinkable" | "cancelled"> {
+  ctx.state.orchLog.warn(
+    `iter${iterations} provider reported context overflow — compacting history`,
+    { operation: "callLlmAndRecordUsage", iteration: iterations },
+  );
+  let compacted: boolean;
+  try {
+    compacted = await compactHistoryAfterOverflow(
+      ctx.history,
+      ctx.state.compactor,
+      ctx.state.config,
+      ctx.session,
+      ctx.signal,
+    );
+  } catch (error) {
+    if (ctx.signal?.aborted) return "cancelled";
+    log.warn("Context overflow compaction failed", {
+      operation: "compactAfterOverflow",
+      iteration: iterations,
+      err: error,
+    });
+    return "unshrinkable";
+  }
+  if (ctx.signal?.aborted) return "cancelled";
+  if (!compacted) return "unshrinkable";
+  // A pending review revision belongs at the end of the compacted history.
+  const revision = ctx.nudge.revision;
+  if (revision) revision.at = Math.min(revision.at, ctx.history.length);
+  return "compacted";
+}
+
 /** Emit event, call LLM, accumulate tokens, and check abort. */
 export async function callLlmAndRecordUsage(
   ctx: AgentLoopContext,
   iterations: number,
   onFirstToolCall?: Parameters<typeof runLlmProviderCall>[2],
+  textOnly = false,
 ): Promise<LlmCallOutcome> {
   const maxIter = ctx.state.config.getMaxIterations?.() ??
     ctx.state.config.maxIterations ?? MAX_TOOL_ITERATIONS;
@@ -354,16 +701,67 @@ export async function callLlmAndRecordUsage(
       result: { ok: false, error: "The current tool source is unavailable." },
     };
   }
-  const reply = await awaitModelCall(
-    () => runLlmProviderCall(ctx, iterations, onFirstToolCall),
-    ctx.signal,
-  ).catch((error) => {
-    if (ctx.signal?.aborted) return undefined;
-    throw error;
-  });
+  const attempt = (progress: AttemptProgress) =>
+    awaitModelCall(
+      () => runLlmProviderCall(ctx, iterations, onFirstToolCall, progress, textOnly),
+      ctx.signal,
+    ).catch((error) => {
+      if (ctx.signal?.aborted) return undefined;
+      throw error;
+    });
+  const first: AttemptProgress = { output: false };
+  let reply: Awaited<ReturnType<typeof attempt>>;
+  try {
+    reply = await attempt(first);
+  } catch (error) {
+    if (textOnly) {
+      if (isProtectedContextOverflow(error) || mayRecoverFromOverflow(ctx, error, first)) {
+        return CONTEXT_OVERFLOW_STOP;
+      }
+      throw error;
+    }
+    if (isProtectedContextOverflow(error)) {
+      const stop = await prepareProtectedOverflowRetry(ctx, iterations);
+      if (stop) return stop;
+      try {
+        reply = await attempt({ output: false });
+      } catch (retryError) {
+        // One overflow compaction per model call; a second rejection is final.
+        if (!isProtectedContextOverflow(retryError)) throw retryError;
+        ctx.state.orchLog.warn(
+          `iter${iterations} protected context overflow persisted after compaction`,
+          { operation: "callLlmAndRecordUsage", iteration: iterations },
+        );
+        return protectedOverflowStop(ctx);
+      }
+      if (!reply || ctx.signal?.aborted) return CANCELLED_RESULT;
+      const { completion, tools, shape } = reply;
+      accumulateTokenUsage(ctx, completion, iterations, shape);
+      return { ok: true, completion, tools };
+    }
+    if (!mayRecoverFromOverflow(ctx, error, first)) throw error;
+    const recovery = await compactAfterOverflow(ctx, iterations);
+    if (recovery !== "compacted") {
+      return recovery === "cancelled" ? CANCELLED_RESULT : CONTEXT_OVERFLOW_STOP;
+    }
+    const retry: AttemptProgress = { output: false };
+    try {
+      reply = await attempt(retry);
+    } catch (retryError) {
+      // One overflow compaction per model call; a second rejection is final.
+      if (!retry.output && isContextOverflowError(retryError)) {
+        ctx.state.orchLog.warn(
+          `iter${iterations} context overflow persisted after compaction`,
+          { operation: "callLlmAndRecordUsage", iteration: iterations },
+        );
+        return CONTEXT_OVERFLOW_STOP;
+      }
+      throw retryError;
+    }
+  }
   if (!reply || ctx.signal?.aborted) return CANCELLED_RESULT;
-  const { completion, tools } = reply;
-  accumulateTokenUsage(ctx, completion, iterations);
+  const { completion, tools, shape } = reply;
+  accumulateTokenUsage(ctx, completion, iterations, shape);
   if (!ctx.toolPersistence) {
     traceLog(
       ctx.state,

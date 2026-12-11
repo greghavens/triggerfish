@@ -12,6 +12,7 @@
 import type { ManagedTranscriptIdentity } from "./managed_evidence.ts";
 import type { ClassificationLevel } from "../types/classification.ts";
 import type { ContentBlock } from "../image/content.ts";
+import type { StorageCompareAndSet } from "../storage/provider.ts";
 
 /** Role of a conversation record. */
 export type ConversationRole =
@@ -37,6 +38,7 @@ interface ConversationFields {
   readonly content: string;
   readonly triggerSource?: string;
   readonly workerResultId?: string;
+  readonly queuedPromptId?: string;
   readonly reviewRedirected?: true;
   /** Assistant tool-call text approved for display in the conversation. */
   readonly toolProgress?: true;
@@ -101,6 +103,12 @@ export interface MessageRetentionConfig {
 export interface MessageStore {
   /** Append a new conversation record. Assigns message_id, timestamp, and sequence. */
   append(input: ConversationAppendInput): Promise<ConversationRecord>;
+  /** Append a record in the same transaction as the caller's guarded mutations. */
+  appendWithMutations?(
+    input: ConversationAppendInput,
+    mutations: readonly StorageCompareAndSet[],
+    current: () => boolean,
+  ): Promise<ConversationRecord | undefined>;
   deleteSession?(sessionId: string): Promise<void>;
   savePreparedContent?(record: ConversationRecord, content: NonNullable<ConversationRecord["multimodal_content"]>): Promise<void>;
   setVisionText?(sessionId: string, sequence: number, text: string): Promise<void>;

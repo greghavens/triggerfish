@@ -229,6 +229,35 @@ function buildEditFileDef(): ToolDefinition {
   };
 }
 
+/**
+ * The Code checkout form of edit_file: the same tool also accepts one
+ * multi-file patch in the pinned `*** Begin Patch` grammar. Only the coding
+ * runtime, which journals and applies it through the checkout snapshot
+ * writer, advertises this form; the workspace edit_file is unchanged.
+ */
+export function withEditFilePatchText(edit: ToolDefinition): ToolDefinition {
+  return {
+    ...edit,
+    description: edit.description +
+      " Alternatively supply patch alone to add, update, delete, or move several repository files in one all-or-nothing change.",
+    parameters: {
+      ...edit.parameters,
+      path: {
+        type: "string",
+        description:
+          "Repository path to edit, for example repo/src/main.ts. Required unless patch is supplied.",
+        required: false,
+      },
+      patch: {
+        type: "string",
+        description:
+          "Multi-file edit inside `*** Begin Patch` ... `*** End Patch`. Start each operation with `*** Add File: repo/<path>` (every content line prefixed with `+`), `*** Delete File: repo/<path>`, or `*** Update File: repo/<path>` (optional `*** Move to: repo/<path>`, then `@@ [context]` hunks with space/`-`/`+` line prefixes). Do not combine with path or replacement fields.",
+        required: false,
+      },
+    },
+  };
+}
+
 /** Sandboxed filesystem tools: read_file, write_file, list_directory, search_files, edit_file. */
 export function buildExecFileDefinitions(): readonly ToolDefinition[] {
   return [

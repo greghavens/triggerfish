@@ -7,13 +7,15 @@
  * @module
  */
 
+import type { QueuedPrompt } from "../../core/conversation/prompt_queue.ts";
+import { chatCommandName } from "../../core/chat_command.ts";
 import type { Logger } from "../../core/logger/logger.ts";
 import type { TriggerFishConfig } from "../../core/config.ts";
 import type { ToolDisplayMode } from "../../cli/chat/chat_ui.ts";
 import { formatError } from "../../cli/chat/chat_ui.ts";
 import type { ScreenManager } from "../../cli/terminal/screen.ts";
 import { taintColor } from "../../cli/terminal/screen.ts";
-import { attachmentBytes, buildChatContent, chatMessageText, imageBlock, MAX_CHAT_ATTACHMENTS, MAX_IMAGE_BYTES } from "../../core/image/content.ts";
+import { attachmentBytes, buildChatContent, chatMessageText, editChatText, imageBlock, parseChatContent, MAX_CHAT_ATTACHMENTS, MAX_IMAGE_BYTES } from "../../core/image/content.ts";
 import type {
   ImageContentBlock,
   MessageContent,
@@ -27,12 +29,15 @@ import {
   isApprovalInboxCommand,
 } from "./chat_commands.ts";
 import type { LineEditor } from "../../cli/terminal/terminal.ts";
+import type { CliCodeSkillSelection } from "./code_session.ts";
+import type { PromptSkillReference } from "../../core/conversation/skill_activation.ts";
 
 /** Mutable state for the interactive chat REPL keypress loop. */
 export interface ChatReplState {
   editor: LineEditor;
   displayMode: ToolDisplayMode;
   stashedInput: string;
+  stashedPastedText?: boolean;
   pendingImages: ImageContentBlock[];
   lastCtrlCTime: number;
   isPasting: boolean;
@@ -40,12 +45,33 @@ export interface ChatReplState {
   clipboardTicket?: string;
   pastedText?: boolean;
   inputHistory: import("../../cli/chat/history.ts").InputHistory;
+  /** Pending `@` completion in a Code conversation. */
+  codeMention?: CodeMentionCompletion;
+  codeSkills?: CliCodeSkillSelection;
+}
+
+/** One debounced `@` completion, bound to the scope, text, and caret it read. */
+export type CodeMentionChoice =
+  | { readonly kind: "file"; readonly text: string }
+  | { readonly kind: "agent"; readonly text: string }
+  | { readonly kind: "skill"; readonly text: string; readonly reference: PromptSkillReference };
+
+export interface CodeMentionCompletion {
+  readonly key: string;
+  readonly controller: AbortController;
+  readonly timer: ReturnType<typeof setTimeout>;
+  /** Ghost suffix this completion placed in the editor, once applied. */
+  suggestion?: string;
+  choices?: readonly CodeMentionChoice[];
+  index?: number;
+  selecting?: boolean;
+  status?: boolean;
 }
 
 /** Options for handling the enter keypress. */
 export interface EnterKeypressOpts {
   readonly config: TriggerFishConfig;
-  readonly messageQueue: MessageContent[];
+  readonly messageQueue: QueuedPrompt<MessageContent>[];
   readonly historyFilePath: string;
 }
 
@@ -200,7 +226,7 @@ export function respondToEnterKeypress(
   if (deps.state.intakeNonce) {
     return sendIntakeDecision(rs, text, deps);
   }
-  if (typeof content === "string" && /^\/answer(?:\s|$)/.test(text)) {
+  if ((typeof content === "string" || (content === undefined && !rs.pendingImages.length)) && /^\/answer(?:\s|$)/.test(text)) {
     const answer = text.slice(7).trim();
     const nonce = deps.state.ownerQuestionNonce;
     if (nonce && answer) {
@@ -215,6 +241,13 @@ export function respondToEnterKeypress(
     return { shouldExit: false };
   }
 
+  if (/^\/queue(?:\s|$)/.test(text) && !rs.pendingImages.length) {
+    if (editQueuedMessage(text.slice(6).trim(), opts.messageQueue, deps.screen, content)) {
+      rs.editor = rs.editor.clear();
+      deps.screen.redrawInput(rs.editor);
+    }
+    return { shouldExit: false };
+  }
   const message = content ?? buildChatContent(text, rs.pendingImages);
   echoSubmittedText(chatMessageText(message), deps.screen);
   if (text && typeof message === "string") recordInputHistory(rs, text, opts.historyFilePath, deps.log);
@@ -229,12 +262,46 @@ export function respondToEnterKeypress(
   ) {
     return dispatchEnterIdleMode(rs, text, deps, opts.config, message);
   }
-  opts.messageQueue.push(message);
+  opts.messageQueue.push({ id: crypto.randomUUID(), value: message });
   rs.pendingImages = [];
   deps.screen.writeOutput(
     "  \x1b[2m(queued \u2014 will send after current response)\x1b[0m",
   );
   return { shouldExit: false };
+}
+
+function editQueuedMessage(
+  args: string,
+  queue: QueuedPrompt<MessageContent>[],
+  screen: ScreenManager,
+  content?: MessageContent,
+): boolean {
+  if (!args) {
+    if (!queue.length) screen.writeOutput("The prompt queue is empty.");
+    for (const { id, value } of queue) {
+      const summary = chatMessageText(value).split("\n", 1)[0].replace(/[\p{Cc}\p{Cf}]/gu, "");
+      screen.writeOutput(id + "  " + summary);
+    }
+    return true;
+  }
+  const match = /^(\S+)[ \t]+([\s\S]+)$/.exec(args);
+  const index = queue.findIndex(({ id }) => id === match?.[1]);
+  if (!match || index < 0 || chatCommandName(match[2])) {
+    screen.writeOutput("Use /queue ID followed by the replacement message.");
+    return false;
+  }
+  const item = queue[index];
+  const clipboard = Array.isArray(content) && content.some((block) =>
+    block.type === "text" && block.origin === "clipboard"
+  );
+  const value = parseChatContent(editChatText(item.value, match[2], clipboard));
+  if (!value) {
+    screen.writeOutput("Enter a valid queued message.");
+    return false;
+  }
+  queue[index] = { ...item, value };
+  screen.writeOutput("Queued message updated.");
+  return true;
 }
 
 /** Reply to a pending input-classification prompt with the typed decision. */

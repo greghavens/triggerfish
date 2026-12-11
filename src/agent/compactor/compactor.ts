@@ -27,6 +27,9 @@ import { extractText } from "../../core/image/content.ts";
 import { modelChatContent } from "../../core/image/chat_file_text.ts";
 import { countTokens, estimateHistoryTokens } from "./compactor_tokens.ts";
 import { extractKeywords } from "./compactor_keywords.ts";
+import { continuationSummaryPrompt, handoffHeadings, isCompactionEvidence, isContinuationCheckpoint, isHandoffUserInput, isStructuredHandoff, localContinuationHandoff, normalizeHandoffHeadings } from "./continuation_handoff.ts";
+import { formEvidenceRedactor } from "./form_evidence.ts";
+import { redactCredentialText } from "../../core/logger/redactor.ts";
 
 // Re-export token utilities for backward compatibility
 export {
@@ -40,12 +43,14 @@ export {
 export interface CompactorConfig {
   /** Maximum token budget (model context window). Default: 100000 */
   readonly contextBudget: number;
+  readonly continuationHandoff?: boolean;
 }
 
 export type { CompactResult } from "../../core/types/orchestrator.ts";
 
 /** The compactor interface for managing conversation history size. */
 export interface Compactor {
+  readonly continuationHandoff?: boolean;
   /**
    * Auto-compact history if total context usage exceeds threshold.
    *
@@ -65,6 +70,7 @@ export interface Compactor {
     history: readonly HistoryEntry[],
     provider: LlmProvider,
     signal?: AbortSignal,
+    handoffFallback?: readonly HistoryEntry[],
   ): Promise<readonly HistoryEntry[]>;
   /** Get token count for a history. */
   getTokenEstimate(history: readonly HistoryEntry[]): number;
@@ -83,7 +89,7 @@ function extractToolCallNames(toolCalls: readonly unknown[]): string[] {
 }
 
 /** Render a history entry as a digest line, including any tool call metadata. */
-function formatEntryForDigest(entry: HistoryEntry): string {
+function formatEntryForDigest(entry: HistoryEntry, distinguishEvidence = false): string {
   const text = extractText(modelChatContent(entry.content));
   const truncated = text.length > 2000
     ? text.slice(0, 2000) + "… [truncated]"
@@ -98,7 +104,7 @@ function formatEntryForDigest(entry: HistoryEntry): string {
   if (entry.tool_call_id) {
     return `tool [result for ${entry.tool_call_id}]: ${truncated}`;
   }
-  return `${entry.role}: ${truncated}`;
+  return `${distinguishEvidence && isCompactionEvidence(entry) ? "tool or external evidence" : entry.role}: ${truncated}`;
 }
 
 /**
@@ -110,7 +116,27 @@ function formatEntryForDigest(entry: HistoryEntry): string {
 function buildDigest(
   history: readonly HistoryEntry[],
   maxTokens: number,
+  recentFirst = false,
 ): string {
+  if (recentFirst) {
+    const checkpoint = history.find(isContinuationCheckpoint);
+    const newestCost = countTokens(formatEntryForDigest(history[history.length - 1], true));
+    const first = checkpoint
+      ? previousHandoffDigest(checkpoint, maxTokens - Math.min(newestCost, Math.floor(maxTokens / 4)))
+      : formatEntryForDigest(history[0], true).slice(0, Math.max(120, maxTokens));
+    const lead = first && countTokens(first) <= maxTokens ? [first] : [];
+    const tail: string[] = [];
+    let remaining = maxTokens - (lead.length ? countTokens(first) : 0);
+    for (let i = history.length - 1; i > 0; i--) {
+      if (history[i] === checkpoint) continue;
+      const line = formatEntryForDigest(history[i], true);
+      const cost = countTokens(line);
+      if (cost > remaining) continue;
+      tail.push(line);
+      remaining -= cost;
+    }
+    return [...lead, ...tail.reverse()].join("\n\n");
+  }
   const parts: string[] = [];
   let tokens = 0;
 
@@ -123,6 +149,27 @@ function buildDigest(
   }
 
   return parts.join("\n\n");
+}
+
+function previousHandoffDigest(entry: HistoryEntry, budget: number) {
+  const previous = extractText(modelChatContent(entry.content));
+  if (countTokens(previous) <= budget) return previous;
+  // Keep every section represented when the current model has less room
+  // than the model that wrote the saved checkpoint.
+  const lines = normalizeHandoffHeadings(previous).split("\n");
+  const sectionBudget = Math.max(0, Math.floor((budget - countTokens(handoffHeadings.join("\n"))) / handoffHeadings.length));
+  if (!sectionBudget) return "";
+  const sections = handoffHeadings.map((heading, i) => {
+    const start = lines.indexOf(heading) + 1;
+    if (!start) return heading;
+    const next = handoffHeadings[i + 1];
+    const end = next ? lines.indexOf(next, start) : -1;
+    const text = lines.slice(start, end < 0 ? undefined : end).join("\n");
+    let body = text.slice(0, sectionBudget * 4);
+    while (body && countTokens(body) > sectionBudget) body = body.slice(0, Math.floor(body.length * 0.75));
+    return heading + "\n" + body;
+  });
+  return sections.join("\n");
 }
 
 /** Find the last message text from a specific role, truncated to 500 chars. */
@@ -216,6 +263,7 @@ export function createCompactor(
   config?: Partial<CompactorConfig>,
 ): Compactor {
   let contextBudget = config?.contextBudget ?? 100_000;
+  const continuationHandoff = config?.continuationHandoff === true;
   /** Auto-compact triggers at 70% of context budget. */
   let autoTriggerThreshold = Math.floor(contextBudget * 0.7);
 
@@ -227,16 +275,56 @@ export function createCompactor(
     const totalTokens = estimateHistoryTokens(history) + overheadTokens;
     if (totalTokens <= autoTriggerThreshold) return history;
     if (history.length <= 2) return history;
-    return [buildCompactSummaryEntry(history)];
+    if (!continuationHandoff) return [buildCompactSummaryEntry(history)];
+    const latest = history.findLastIndex(isHandoffUserInput);
+    const tail = latest > 0 ? history.slice(latest) : [];
+    // Keep a complete recent exchange when it fits. Never cut a tool pair
+    // out of the middle or discard the active user input.
+    const keep = tail.length > 0 && estimateHistoryTokens(tail) < contextBudget / 2
+      ? tail
+      : latest > 0 ? [history[latest]] : [];
+    const source = keep.length && keep === tail
+      ? history.slice(0, latest)
+      : history.filter((entry) => entry !== keep[0]);
+    const summarized: HistoryEntry[] = [{ role: "user", content: localContinuationHandoff(source) }, ...keep];
+    return estimateHistoryTokens(summarized) < estimateHistoryTokens(history) ? summarized : history;
   }
 
   async function summarize(
     history: readonly HistoryEntry[],
     provider: LlmProvider,
     signal?: AbortSignal,
+    handoffFallback?: readonly HistoryEntry[],
   ): Promise<readonly HistoryEntry[]> {
     if (history.length <= 2) return history;
-    const digest = buildDigest(history, Math.floor(contextBudget * 0.25));
+    const digest = buildDigest(history, Math.floor(contextBudget * 0.25), continuationHandoff);
+    if (continuationHandoff) {
+      const redactor = formEvidenceRedactor(history);
+      const messages: LlmMessage[] = [
+        { role: "system", content: continuationSummaryPrompt(history) },
+        { role: "user", content: redactCredentialText(redactor(digest)) },
+      ];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        signal?.throwIfAborted();
+        const result = await provider.complete(messages, [], signal ? { signal } : {});
+        signal?.throwIfAborted();
+        if (!result.toolCalls?.length && result.finishReason !== "length" &&
+          result.finishReason !== "content_filter" &&
+          isStructuredHandoff(result.content)) {
+          const summary: HistoryEntry[] = [
+            { role: "user", content: "[Conversation handoff]\n" + normalizeHandoffHeadings(redactCredentialText(redactor(result.content))) },
+          ];
+          if (String(summary[0].content).length <= 8000 &&
+            estimateHistoryTokens(summary) < estimateHistoryTokens(history)) return summary;
+        }
+        messages.push({
+          role: "user",
+          content: "Use the exact required headings above. Return a concise handoff without calling tools.",
+        });
+      }
+      const fallback = handoffFallback ?? [{ role: "user" as const, content: localContinuationHandoff(history) }];
+      return estimateHistoryTokens(fallback) < estimateHistoryTokens(history) ? fallback : history;
+    }
     const result = await provider.complete(
       buildSummarizerMessages(digest),
       [],
@@ -259,5 +347,5 @@ export function createCompactor(
     autoTriggerThreshold = Math.floor(contextBudget * 0.7);
   }
 
-  return { compact, summarize, getTokenEstimate, updateBudget };
+  return { compact, summarize, getTokenEstimate, updateBudget, continuationHandoff };
 }

@@ -1,11 +1,12 @@
 <script lang="ts">
   import StatusDot from "../../lib/components/StatusDot.svelte";
   import TaintBadge from "../../lib/components/TaintBadge.svelte";
-  import { onMount } from "svelte";
-  import { getConnectionState, onTopic, offTopic, send } from "../../lib/stores/websocket.svelte.js";
-  import { getTaint, getProvider, getModel, getMcpConnected, getMcpConfigured } from "../../lib/stores/session.svelte.js";
+  import { tick } from "svelte";
+  import { getConnectionState } from "../../lib/stores/websocket.svelte.js";
+  import { getTaint, getProvider, getModel, getMcpConnected, getMcpConfigured, getModelAvailability, watchModelAvailability } from "../../lib/stores/session.svelte.js";
   import { getTorIndicator } from "../../lib/stores/tor.svelte.js";
-  import type { StatusColor } from "../../lib/types.js";
+  import type { ClassificationLevel, StatusColor } from "../../lib/types.js";
+  import type { ChatAction } from "../../lib/chat_actions.js";
   import { getChatAction, getThinking, sendMessage, showChatAction } from "../../lib/stores/chat.svelte.js";
   import { navigateTo } from "../../lib/stores/nav.svelte.js";
   import ModelAdmin from "../Management/ModelAdmin.svelte";
@@ -14,13 +15,32 @@
   import { openChat, OWNER_CHAT, getThread, selectThreadModel } from "../../lib/stores/chats.svelte.js";
   import { submitChatInput } from "../../lib/chat_submit.js";
   import Icon from "../../lib/components/Icon.svelte";
-  let { chatId }: { chatId?: string } = $props();
-  const thread = $derived(chatId ? getThread(chatId) : undefined);
-  const action = $derived(getChatAction());
+  type CodeStatus = {
+    provider: string;
+    model: string;
+    taint?: ClassificationLevel;
+    models?: readonly string[];
+    onSelect: (reference: string, newlyConnected?: boolean) => void;
+    disabled: boolean;
+  };
+  let { chatId, code, pickerOnly = false, active = true }: {
+    chatId?: string; code?: CodeStatus; pickerOnly?: boolean; active?: boolean;
+  } = $props();
+  // Code sessions keep their own picker state so they never open, close, or
+  // command the owner Chat picker.
+  let codeAction = $state<ChatAction | undefined>();
+  function setAction(next?: ChatAction) {
+    if (code) codeAction = next;
+    else showChatAction(next);
+  }
+  const thread = $derived(!code && chatId ? getThread(chatId) : undefined);
+  const action = $derived(code ? codeAction : getChatAction());
   const gatewayState = $derived(getConnectionState());
-  const provider = $derived(chatId ? thread?.provider ?? "" : getProvider());
-  const model = $derived(chatId ? thread?.model ?? "" : getModel());
-  const taint = $derived(chatId ? thread?.taint ?? "PUBLIC" : getTaint());
+  const ready = $derived(gatewayState === "connected");
+  const provider = $derived(code ? code.provider ?? "" : chatId ? thread?.provider ?? "" : getProvider());
+  const model = $derived(code ? code.model : chatId ? thread?.model ?? "" : getModel());
+  const hasModelPicker = $derived(!!provider || !!code?.models?.length);
+  const taint = $derived(code ? code.taint : chatId ? thread?.taint ?? "PUBLIC" : getTaint());
   const providerNames: Record<string, string> = {
     triggerfish: "Triggerfish",
     openrouter: "OpenRouter",
@@ -39,44 +59,21 @@
     unknown: { label: "Model availability unverified", color: "gray" },
     unavailable: { label: "Status unavailable", color: "gray" },
   };
-  let availability = $state("checking");
-  const modelStatus = $derived(modelStatuses[gatewayState === "connected" ? availability : "unavailable"]);
-
-  let checkId = "";
-  function check() {
-    if (gatewayState !== "connected" || !provider) return;
-    checkId = crypto.randomUUID();
-    send({ topic: "models", action: "availability", requestId: checkId, provider, model: model.split("#")[0] });
-  }
+  const modelStatus = $derived(modelStatuses[
+    !ready ? "unavailable" : code && !model ? "unknown" : getModelAvailability(provider, model)
+  ]);
   $effect(() => {
-    availability = "checking";
-    check();
-  });
-  onMount(() => {
-    const receive = (event: Record<string, unknown>) => {
-      if (event.type === "availability" && event.requestId === checkId && typeof event.availability === "string") {
-        availability = Object.hasOwn(modelStatuses, event.availability) ? event.availability : "unknown";
-      }
-      if (event.type === "error" && event.requestId === checkId) {
-        availability = "unknown";
-      }
-    };
-    const update = (event: Record<string, unknown>) => {
-      if (["response", "error", "llm_complete"].includes(String(event.type))) check();
-    };
-    onTopic("models", receive);
-    onTopic("chat", update);
-    const timer = setInterval(() => check(), 25_000);
-    return () => { clearInterval(timer); offTopic("models", receive); offTopic("chat", update); };
+    if (active && ready && provider && (!code || model)) return watchModelAvailability(provider, model);
   });
 
   let picker = $state<HTMLDivElement>();
+  let opener = $state<HTMLButtonElement>();
   $effect(() => {
     if (!action) return;
     const previous = document.activeElement;
     function dismiss(event: KeyboardEvent) {
       if (event.key === "Escape" && picker?.getClientRects().length && !document.querySelector('[aria-modal="true"], :popover-open')) {
-        showChatAction();
+        setAction();
         if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
       }
     }
@@ -84,8 +81,25 @@
     return () => window.removeEventListener("keydown", dismiss);
   });
 
-  function useModel(reference: string, needsSignIn?: boolean) {
-    if (needsSignIn) { showChatAction(); navigateTo("tools"); return; }
+  /** Opens the model panel (or provider connection when none is set) and focuses its opener. */
+  export function openModels() {
+    if (!ready || (hasModelPicker && code?.disabled)) return;
+    setAction({ view: hasModelPicker ? "models" : "connect" });
+    void tick().then(() => opener?.focus());
+  }
+
+  function codeAllows(reference: string) {
+    return !!code && (code.models === undefined || code.models.includes(reference));
+  }
+
+  function useModel(reference: string, needsSignIn?: boolean, newlyConnected = false) {
+    if (needsSignIn) { setAction(); navigateTo("tools"); return; }
+    if (code) {
+      if (code.disabled || !ready || (!newlyConnected && !codeAllows(reference))) return;
+      codeAction = undefined;
+      code.onSelect(reference, newlyConnected);
+      return;
+    }
     if (chatId ? thread?.running || thread?.pending : getThinking()) return;
     showChatAction();
     if (chatId) selectThreadModel(chatId, reference);
@@ -105,6 +119,35 @@
 </script>
 
 
+{#snippet modelControl()}
+  {#if hasModelPicker}
+    <div class="provider-control" aria-live="polite" aria-atomic="true">
+      <button type="button" class="provider" aria-expanded={action?.view === "models"} bind:this={opener}
+        title={provider ? `Choose a model (${provider}${model ? "/" + model : ""})` : "Choose a model"}
+        onclick={() => setAction(action?.view === "models" ? undefined : { view: "models" })}
+        disabled={!ready || code?.disabled}>
+        {#if provider}
+          <StatusDot color={modelStatus.color} size={7} />
+          <span class="provider-route">
+            <span class="provider-name">{providerName}</span>
+            {#if model}<span class="provider-model">{model}</span>{/if}
+          </span>
+          <span class="model-status">{modelStatus.label}</span>
+        {:else}
+          <span class="provider-name">Choose a model</span>
+        {/if}
+        <span class="provider-chevron" aria-hidden="true"></span>
+      </button>
+    </div>
+  {:else if ready}
+    <button type="button" class="provider" bind:this={opener}
+      onclick={() => setAction({ view: "connect" })}>Connect a provider</button>
+  {/if}
+{/snippet}
+
+{#if pickerOnly}
+  {@render modelControl()}
+{:else}
 <div class="status-bar">
   <div class="status-left">
     <span class="gateway-status" aria-live="polite">
@@ -124,24 +167,7 @@
         {/if}
       </span>
     {/if}
-    {#if provider}
-      <div class="provider-control" aria-live="polite" aria-atomic="true">
-        <button type="button" class="provider" aria-expanded={action?.view === "models"}
-          title={`Choose a model (${provider}${model ? "/" + model : ""})`}
-          onclick={() => showChatAction(action?.view === "models" ? undefined : { view: "models" })}
-          disabled={gatewayState !== "connected"}>
-          <StatusDot color={modelStatus.color} size={7} />
-          <span class="provider-route">
-            <span class="provider-name">{providerName}</span>
-            {#if model}<span class="provider-model">{model}</span>{/if}
-          </span>
-          <span class="model-status">{modelStatus.label}</span>
-          <span class="provider-chevron" aria-hidden="true"></span>
-        </button>
-      </div>
-    {:else if gatewayState === "connected"}
-      <button type="button" class="provider" onclick={() => showChatAction({ view: "connect" })}>Connect a provider</button>
-    {/if}
+    {@render modelControl()}
   </div>
   <div class="status-right">
     {#if thread?.jailed}
@@ -156,25 +182,31 @@
         MCP {getMcpConnected()}/{getMcpConfigured()}
       </span>
     {/if}
-    <TaintBadge level={taint} />
+    {#if taint}<TaintBadge level={taint} />{/if}
   </div>
 </div>
+{/if}
 {#if action}
-  <div bind:this={picker} class="model-picker surface-panel" class:connection-picker={action.view === "connect"}>
+  <div bind:this={picker} class="model-picker surface-panel" class:picker-only={pickerOnly}
+    class:connection-picker={action.view === "connect"}>
     {#if action.view === "connect"}
       {#key action.value}
-        <ConnectionWizard initialProvider={action.value} close={() => showChatAction()} {useModel} />
+        <ConnectionWizard initialProvider={action.value} close={() => setAction()} {useModel} allowed={code?.models} />
       {/key}
-    {:else if action.view === "models" || action.view === "agents"}
+    {:else if action.view === "models" || (!code && action.view === "agents")}
       <div class="management-actions">
-        <button type="button" onclick={() => showChatAction({ view: "connect" })}>Connect a provider</button>
-        <button type="button" onclick={() => showChatAction()}>Close</button>
+        <button type="button" onclick={() => setAction({ view: "connect" })}>Connect a provider</button>
+        <button type="button" onclick={() => setAction()}>Close</button>
       </div>
-      <ModelAdmin agentsOnly={action.view === "agents"} chooseAgent={chatId ? undefined : (profile) => {
+      <ModelAdmin agentsOnly={action.view === "agents"} chooseAgent={code || chatId ? undefined : (profile) => {
         if (getThinking()) return;
         showChatAction();
         sendMessage("/agent-profile " + profile);
-      }} choose={useModel} />
+      }} choose={useModel} allowed={code?.models}
+        activeReference={code ? provider && model ? provider + "/" + model : provider : undefined}
+        chooseDisabled={!!code && (code.disabled || !ready)} />
+    {:else if code}
+      <!-- Code only exposes model and connection views. -->
     {:else if action.view === "owner"}
       <p><code>{action.value?.split(" ")[0]}</code> uses the owner chat.</p>
       <div class="management-actions">
@@ -288,6 +320,15 @@
     padding: 1rem;
     max-height: 60vh;
     overflow: auto;
+  }
+  .picker-only {
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline: 0;
+    z-index: 1;
+    width: 100%;
+    margin: var(--space-2) 0 0;
+    background: var(--bg2);
   }
   .connection-picker { max-width: 37rem; background: var(--bg2); }
   .model-picker :global(.management-actions) { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }

@@ -1,6 +1,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { createProviderRegistry } from "../../src/agent/llm.ts";
 import { createOrchestrator } from "../../src/agent/orchestrator/orchestrator.ts";
+import type { OrchestratorEvent } from "../../src/agent/orchestrator/orchestrator_events.ts";
 import { createPolicyEngine } from "../../src/core/policy/engine.ts";
 import {
   createDefaultRules,
@@ -28,7 +29,7 @@ async function run(
   toolCeiling: ClassificationLevel = "INTERNAL",
 ) {
   const audit: HookLogEntry[] = [];
-  const events: unknown[] = [];
+  const events: OrchestratorEvent[] = [];
   const providerTools: string[] = [];
   const authorized: string[] = [];
   let executions = 0;
@@ -149,6 +150,7 @@ for (const source of ["interactive", "delegated", "scheduler"] as const) {
     assertEquals(state.executions, 1);
     assertEquals(state.authorized, []);
     assertEquals(state.providerTools, ["Tool response withheld by policy."]);
+    assert(state.events.every((event) => event.type !== "tool_result" || event.elapsedMs === undefined));
     const audit = state.audit.find(({ hook }) => hook === "POST_TOOL_RESPONSE");
     assertEquals(audit?.input, {
       tool_name: "fixture",
@@ -166,6 +168,8 @@ Deno.test("POST_TOOL_RESPONSE allows by default and PRE_OUTPUT still rejects cro
   assert(allowed.result.ok);
   assertEquals(allowed.authorized, [fixtureResult]);
   assertEquals(allowed.providerTools, [fixtureResult]);
+  const timing = allowed.events.find((event) => event.type === "tool_result")?.elapsedMs;
+  assert(typeof timing === "number" && timing >= 0 && Number.isSafeInteger(timing));
   const blocked = await run("delegated", "allow", "PUBLIC");
   assert(!blocked.result.ok);
   assertStringIncludes(blocked.result.error, "Write-down violation");

@@ -26,7 +26,11 @@ import { isDeepStrictEqual } from "node:util";
 import { resolve } from "@std/path";
 import { workspaceSearchError } from "./workspace_search.ts";
 import { computeContentHash } from "../../core/session/lineage_serde.ts";
-import { canFlowTo } from "../../core/types/classification.ts";
+import {
+  canFlowTo,
+  type ClassificationLevel,
+  maxClassification,
+} from "../../core/types/classification.ts";
 import type { SessionState } from "../../core/types/session.ts";
 import { sleepTool } from "./sleep_tool.ts";
 import type { ToolExecutionContext } from "../../core/types/tool.ts";
@@ -169,8 +173,9 @@ export async function evaluatePreToolCallHook(
   session: SessionState,
   secInput: Record<string, unknown>,
   auditInput?: Record<string, unknown>,
+  projectedTaint?: ClassificationLevel,
 ) {
-  const currentTaint = config.getSessionTaint?.() ?? session.taint;
+  const currentTaint = projectedTaint ?? config.getSessionTaint?.() ?? session.taint;
   const hookSession = currentTaint !== session.taint
     ? { ...session, taint: currentTaint }
     : session;
@@ -467,7 +472,12 @@ export async function dispatchSecurityEnforcedToolCall(
   matchesOwnerGrant?: () => boolean,
   bindCachedApproval?: (verify: (ruleId: string) => Promise<boolean>) => void,
   liveSourceCall?: "read" | "blocked",
-): Promise<{ resultText: string; blocked: boolean }> {
+  deferResultDelivery = false,
+): Promise<{
+  resultText: string;
+  blocked: boolean;
+  acceptDelivery?: (text: string) => boolean;
+}> {
   if (configuredCurrent && !configuredCurrent()) {
     return {
       resultText: "Error: Tool is unavailable in this role.",
@@ -510,7 +520,18 @@ export async function dispatchSecurityEnforcedToolCall(
     }
   }
   const refused = checkPreflight();
-  if (!refused) {
+  const resource = secCtx.resourceClassification;
+  const ceilingRead = !refused && !matchesOwnerGrant && config.escalateTaint &&
+    !secCtx.isOwner && secCtx.isTrigger && secCtx.operationType === "read" &&
+    resource !== null && !canFlowTo(resource, secCtx.nonOwnerCeiling ?? "PUBLIC");
+  const reviewTaint = ceilingRead ? config.getSessionTaint?.() : undefined;
+  // The ceiling hook has always reviewed the prospective resource taint.
+  // A denied trigger read can be reviewed at that level without applying it
+  // to the live session, since no data from that resource has been received.
+  const projectedReadTaint = reviewTaint && resource !== null
+    ? maxClassification(reviewTaint, resource)
+    : undefined;
+  if (!refused && projectedReadTaint === undefined) {
     preEscalateOwnerTriggerTaint(secCtx, config, call);
     if (secCtx.resourceClassification === null) {
       log.debug(
@@ -541,11 +562,13 @@ export async function dispatchSecurityEnforcedToolCall(
     session,
     secInput,
     audit && toolAuditInput(secInput, call, audit),
+    projectedReadTaint,
   );
 
   if (
     (configuredCurrent && !configuredCurrent()) ||
-    (config.getSessionTaint?.() ?? session.taint) !== currentTaint
+    (config.getSessionTaint?.() ?? session.taint) !==
+      (projectedReadTaint === undefined ? currentTaint : reviewTaint)
   ) {
     return {
       resultText: "Error: Tool authority changed during review.",
@@ -555,6 +578,14 @@ export async function dispatchSecurityEnforcedToolCall(
 
   const refusal = refused ?? checkPreflight();
   if (refusal) return refusal;
+  if (projectedReadTaint !== undefined &&
+    ((policyResult.allowed && policyResult.action === "ALLOW") ||
+      (policyResult.action === "REQUIRE_APPROVAL" && inbox && !liveSourceCall))) {
+    preEscalateOwnerTriggerTaint(secCtx, config, call);
+    if (configuredCurrent?.() === false || config.getSessionTaint?.() !== currentTaint) {
+      return { resultText: "Error: Tool authority changed during review.", blocked: true };
+    }
+  }
   const codingCliApproval = call.name === "subagent" &&
     isCodingCliAgent(call.args.agent) &&
     currentTaint !== "PUBLIC";
@@ -572,6 +603,7 @@ export async function dispatchSecurityEnforcedToolCall(
     ): unknown;
   } | undefined;
   let approvedAssignment: string | undefined;
+  let scopedApprovalCurrent: ToolExecutionContext["scopedApprovalCurrent"];
   let approvalScope: ReturnType<
     NonNullable<
       NonNullable<OrchestratorConfig["toolApprovalContext"]>["scopeForCall"]
@@ -622,6 +654,39 @@ export async function dispatchSecurityEnforcedToolCall(
     ) {
       return blocked;
     }
+    let authorizeScoped: ToolExecutionContext["scopedApprovalCurrent"];
+    if (scope?.inbox && owner) {
+      if (!preToolResult.ruleId) return blocked;
+      const original = structuredClone(call.args);
+      const prepared = await owner?.prepareScopedCall?.(call.name, original);
+      if (owner?.prepareScopedCall && !prepared) return blocked;
+      if (prepared && typeof prepared !== "function") {
+        return { resultText: prepared.message, blocked: true };
+      }
+      authorizeScoped = async (args) => {
+        try {
+          if (!isDeepStrictEqual(args, original) || activity.aborted ||
+            configuredCurrent?.() === false || !await owner.isCurrent?.(session.id) ||
+            !isDeepStrictEqual(owner.scopeForCall?.(call.name, call.args), scope) ||
+            (prepared && !await prepared())) return false;
+          const fresh = assembleSecurityContext(call, config);
+          if (assessBumpersForToolCall(fresh.ctx, config, call) !== null ||
+            config.planManager?.isToolBlocked(sessionKey, call.name, call.args) ||
+            enforceIntegrationWriteDownPolicy(call, config).blocked) return false;
+          const check = await evaluatePreToolCallHook(
+            config, session, fresh.input, toolAuditInput(fresh.input, call, {}),
+          );
+          return !activity.aborted && configuredCurrent?.() !== false &&
+            check.currentTaint === currentTaint &&
+            check.result.action === "REQUIRE_APPROVAL" &&
+            check.result.ruleId === preToolResult.ruleId &&
+            isDeepStrictEqual(owner.scopeForCall?.(call.name, call.args), scope);
+        } catch {
+          return false;
+        }
+      };
+      if (!await authorizeScoped(original)) return blocked;
+    }
     retainedReadBinding = preToolResult.ruleId && !codingCliApproval
       ? owner?.retainedReadBinding?.(call.name, call.args, preToolResult.ruleId)
       : undefined;
@@ -632,7 +697,11 @@ export async function dispatchSecurityEnforcedToolCall(
       runId: owner?.runId ?? exactToolApprovalRun(session.id) ?? session.id,
       assignmentId,
       ...(scope?.binding && { scopeBinding: scope.binding }),
-      ...((call.name === sentinelIncidentRecommendationToolName ||
+      ...(scope?.inbox && {
+        inbox: scope.inbox,
+        authorizeScoped: () => authorizeScoped?.(call.args) ?? Promise.resolve(false),
+      }),
+      ...((scope?.inbox || call.name === sentinelIncidentRecommendationToolName ||
         call.name === sentinelScopeRuleToolName) && {
         canProject: () =>
           !activity.aborted && !!scope &&
@@ -641,7 +710,7 @@ export async function dispatchSecurityEnforcedToolCall(
       tool: call.name,
       args: call.args,
       ruleId: preToolResult.ruleId,
-      advise: config.hookRunner.reviewApprovalAdvice,
+      advise: scope?.inbox ? undefined : config.hookRunner.reviewApprovalAdvice,
       authorizeAdvice: async (profile, content) => {
         const taint = config.getSessionTaint?.() ?? currentTaint;
         if (
@@ -701,9 +770,10 @@ export async function dispatchSecurityEnforcedToolCall(
         )) ||
         (owner?.isCurrent && !await owner.isCurrent(session.id))
       ) return blocked;
-      if (ownerRouteChanged()) return blocked;
+      if (ownerRouteChanged() || authorizeScoped && !await authorizeScoped(call.args)) return blocked;
       approval = release.claim(call.args);
       if (!approval) return blocked;
+      scopedApprovalCurrent = authorizeScoped;
     } finally {
       if (!approval) release.stale();
     }
@@ -719,6 +789,7 @@ export async function dispatchSecurityEnforcedToolCall(
   }
   const approvedTemplate = approval ? structuredClone(call.args) : undefined;
   let handlerDenied = false;
+  const deliveryReceipts: ((text: string) => boolean | void)[] = [];
   let outcome: "returned" | "blocked" | "failed" = "failed";
   try {
     const response = await dispatchApprovedToolCall(
@@ -730,13 +801,20 @@ export async function dispatchSecurityEnforcedToolCall(
         config,
         session,
         sessionKey,
-        (name, input, context) =>
-          toolExecutor(name, input, {
+        async (name, input, context) => {
+          if (scopedApprovalCurrent && !await scopedApprovalCurrent(input)) {
+            handlerDenied = true;
+            return "Error: The scoped tool approval is no longer current.";
+          }
+          return toolExecutor(name, input, {
             ...context,
             onDispatchDenied: () => {
               handlerDenied = true;
             },
+            onResultDelivered: (accept) => deliveryReceipts.push(accept),
+            ...(scopedApprovalCurrent && { scopedApprovalCurrent, preserveExactArguments: true }),
             async authorizeResolvedArguments(args) {
+              if (scopedApprovalCurrent && !await scopedApprovalCurrent(args)) return false;
               const exact = { ...call, args };
               const fresh = assembleSecurityContext(exact, config);
               if (
@@ -797,7 +875,8 @@ export async function dispatchSecurityEnforcedToolCall(
                   currentTaint &&
                 (configuredCurrent?.() ?? true);
             },
-          }),
+          });
+        },
         signal,
       ),
       beforeAuthorizedDispatch &&
@@ -897,7 +976,8 @@ export async function dispatchSecurityEnforcedToolCall(
       session,
       response,
     );
-    const permitted = handlerDenied || isResultBlocked?.()
+    const resultBlocked = isResultBlocked?.() === true;
+    const permitted = handlerDenied || resultBlocked
       ? { ...reviewed, blocked: true }
       : reviewed;
     if (configuredCurrent && !configuredCurrent()) {
@@ -941,6 +1021,20 @@ export async function dispatchSecurityEnforcedToolCall(
       : "returned";
     if (outcome === "returned" && approval && retainedReadBinding) {
       retainedResultSha256 = await computeContentHash(permitted.resultText);
+    }
+    if (
+      deliveryReceipts.length && !reviewed.blocked && !resultBlocked &&
+      !response.handlerThrew
+    ) {
+      const acceptDelivery = (text: string) => {
+        let advanced = false;
+        for (const accept of deliveryReceipts.splice(0)) {
+          if (accept(text) === true) advanced = true;
+        }
+        return advanced;
+      };
+      if (deferResultDelivery) return { ...permitted, acceptDelivery };
+      acceptDelivery(permitted.resultText);
     }
     return permitted;
   } finally {

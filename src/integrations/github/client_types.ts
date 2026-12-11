@@ -6,12 +6,14 @@
 
 import type { ClassificationLevel } from "../../core/types/classification.ts";
 import type {
+  GitHubAccount,
   GitHubBranch,
   GitHubClassificationConfig,
   GitHubCodeSearchItem,
   GitHubComment,
   GitHubCommit,
   GitHubFileContent,
+  GitHubFork,
   GitHubIssue,
   GitHubIssueSearchItem,
   GitHubPull,
@@ -37,6 +39,17 @@ export interface GitHubClientConfig {
 
 /** GitHub API client interface. */
 export interface GitHubClient {
+  readonly getAuthenticatedUser: () => Promise<
+    Result<GitHubAccount, GitHubError>
+  >;
+  readonly searchRepositories: (
+    query: string,
+    opts?: { readonly perPage?: number },
+  ) => Promise<Result<readonly GitHubRepo[], GitHubError>>;
+  readonly forkRepository: (
+    owner: string,
+    repo: string,
+  ) => Promise<Result<GitHubFork, GitHubError>>;
   readonly listRepos: (
     opts?: { readonly page?: number; readonly perPage?: number },
   ) => Promise<Result<readonly GitHubRepo[], GitHubError>>;
@@ -58,8 +71,18 @@ export interface GitHubClient {
   readonly listBranches: (
     owner: string,
     repo: string,
-    opts?: { readonly perPage?: number },
+    opts?: { readonly perPage?: number; readonly page?: number },
   ) => Promise<Result<GitHubRepositoryPage<GitHubBranch>, GitHubError>>;
+  readonly getBranch: (
+    owner: string,
+    repo: string,
+    branch: string,
+  ) => Promise<
+    Result<
+      GitHubBranch & { readonly sha: string; readonly repositoryId: number },
+      GitHubError
+    >
+  >;
   readonly listReleases: (
     owner: string,
     repo: string,

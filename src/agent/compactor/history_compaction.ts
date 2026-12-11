@@ -22,6 +22,7 @@ import type { Compactor, CompactResult } from "./compactor.ts";
 import { estimateHistoryTokens } from "./compactor.ts";
 import type { HistoryEntry } from "../orchestrator/orchestrator_types.ts";
 import { createLogger } from "../../core/logger/mod.ts";
+import { localContinuationHandoff } from "./continuation_handoff.ts";
 
 const log = createLogger("agent.compactor.history-compaction");
 
@@ -84,8 +85,9 @@ async function compactHistoryWithSummarization(
   messagesBefore: number,
   tokensBefore: number,
   signal?: AbortSignal,
+  handoffFallback?: readonly HistoryEntry[],
 ): Promise<CompactResult> {
-  const summarized = [...await compactor.summarize(history, provider, signal)];
+  const summarized = [...await compactor.summarize(history, provider, signal, handoffFallback)];
   history.length = 0;
   history.push(...summarized);
   return {
@@ -144,6 +146,16 @@ export async function compactSessionHistory(
       ? providerRegistry.getPublicCompactionModel?.()
       : undefined;
   const provider = utility ?? ordinary;
+  let systemOneFallback: readonly HistoryEntry[] | undefined;
+  function localHandoff() {
+    const summary = systemOneFallback?.[0] ??
+      { role: "user" as const, content: localContinuationHandoff(history) };
+    if (typeof summary.content === "string" && summary.content.length <= 8000 &&
+      estimateHistoryTokens([summary]) < tokensBefore) {
+      history.splice(0, history.length, summary);
+    }
+    return { messagesBefore, messagesAfter: history.length, tokensBefore, tokensAfter: estimateHistoryTokens(history) };
+  }
   // A manual checkpoint may summarize a text prefix only. Retain mixed-media turns and
   // all following exchanges together so a later turn can still use the original bytes.
   const firstMedia = history.findIndex((entry) =>
@@ -187,7 +199,7 @@ export async function compactSessionHistory(
       if (history.some((entry) => entry.tool_calls?.length)) {
         compacted = await pruneToolHistory(prior, ask);
       } else {
-        const content = await selectCheckpointText(prior, ask);
+        const content = await selectCheckpointText(prior, ask, compactor.continuationHandoff);
         if (content) compacted = [{ role: "user", content }];
       }
     } catch {
@@ -202,17 +214,25 @@ export async function compactSessionHistory(
       throw new Error("History changed during compaction");
     }
     if (compacted && estimateHistoryTokens(compacted) < tokensBefore) {
-      history.splice(0, history.length, ...compacted);
-      return {
-        messagesBefore,
-        messagesAfter: history.length,
-        tokensBefore,
-        tokensAfter: estimateHistoryTokens(history),
-      };
+      if (compactor.continuationHandoff && provider && compacted.length === 1 &&
+        typeof compacted[0].content === "string") {
+        systemOneFallback = compacted;
+      } else {
+        history.splice(0, history.length, ...compacted);
+        return {
+          messagesBefore,
+          messagesAfter: history.length,
+          tokensBefore,
+          tokensAfter: estimateHistoryTokens(history),
+        };
+      }
     }
   }
 
   if (!provider || !policy) {
+    if (compactor.continuationHandoff && policy?.available() && history.length > 2) {
+      return localHandoff();
+    }
     log.debug(
       "No classification-specific provider found, falling back to sliding-window compaction",
       {
@@ -263,9 +283,14 @@ export async function compactSessionHistory(
       messagesBefore,
       tokensBefore,
       signal,
+      systemOneFallback,
     );
   } catch (error) {
-    if (error !== denied) throw error;
+    if (error !== denied) {
+      signal?.throwIfAborted();
+      if (compactor.continuationHandoff && policy.available()) return localHandoff();
+      throw error;
+    }
     return {
       messagesBefore,
       messagesAfter: history.length,
@@ -273,4 +298,157 @@ export async function compactSessionHistory(
       tokensAfter: estimateHistoryTokens(history),
     };
   }
+}
+
+/**
+ * Compact history after the provider rejected it as longer than the model's
+ * context window.
+ *
+ * The provider has just shown the local estimate ran low, so this does not
+ * wait for the compactor's threshold. It uses the same System One pruning
+ * and keyword-summary fallback as {@link autoCompactHistory}. Returns true
+ * only when history was replaced by a smaller estimate. Returns false,
+ * leaving history unchanged, when nothing can be shrunk or history changed
+ * meanwhile. Throws when `signal` aborts.
+ */
+export async function compactHistoryAfterOverflow(
+  history: HistoryEntry[],
+  compactor: Compactor,
+  config: OrchestratorConfig,
+  session: SessionState,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  const original = [...history];
+  const tokensBefore = estimateHistoryTokens(original);
+  // An overhead above any budget forces the existing keyword summary.
+  let compacted = compactor.compact(original, Number.POSITIVE_INFINITY);
+  const ask = authorizedSystemOne(
+    config,
+    session,
+    signal ?? new AbortController().signal,
+    () => config.isToolSessionCurrent?.(session.id) ?? true,
+  );
+  if (ask && original.length > 2) {
+    try {
+      let pruned: readonly HistoryEntry[] | undefined;
+      if (original.some((entry) => entry.tool_calls?.length)) {
+        pruned = await pruneToolHistory(original, ask);
+      } else if (
+        original.every((entry) =>
+          typeof entry.content === "string" &&
+          (entry.role === "user" || entry.role === "assistant")
+        )
+      ) {
+        const content = await selectCheckpointText(original.slice(0, -1), ask, compactor.continuationHandoff);
+        if (content) pruned = [{ role: "user", content }, original.at(-1)!];
+      }
+      if (pruned && estimateHistoryTokens(pruned) < tokensBefore) {
+        compacted = pruned;
+      }
+    } catch {
+      signal?.throwIfAborted();
+      log.debug("System One pruning unavailable after context overflow");
+    }
+  }
+  signal?.throwIfAborted();
+  if (
+    original.length !== history.length ||
+    original.some((entry, index) => history[index] !== entry)
+  ) return false;
+  if (
+    compacted === original || estimateHistoryTokens(compacted) >= tokensBefore
+  ) return false;
+  history.splice(0, history.length, ...compacted);
+  return true;
+}
+
+/**
+ * Compact a protected (Code worker) history after an explicit context
+ * overflow, without any model call.
+ *
+ * The System One summarizer cannot hold the worker's asynchronous
+ * reauthorization across its own provider call and is not the turn's
+ * classified route, so protected recovery uses only the deterministic,
+ * same-process keyword summary. `authorize` runs after the replacement is
+ * computed and immediately before history is changed; a denial, an error or
+ * a concurrent history change leaves history untouched. Throws when
+ * `signal` aborts.
+ */
+export async function compactProtectedHistoryAfterOverflow(
+  history: HistoryEntry[],
+  compactor: Compactor,
+  authorize: () => Promise<boolean>,
+  signal?: AbortSignal,
+): Promise<"compacted" | "unshrinkable" | "denied"> {
+  signal?.throwIfAborted();
+  const original = [...history];
+  const tokensBefore = estimateHistoryTokens(original);
+  // An overhead above any budget forces the existing keyword summary.
+  const compacted = compactor.compact(original, Number.POSITIVE_INFINITY);
+  if (
+    compacted === original || estimateHistoryTokens(compacted) >= tokensBefore
+  ) return "unshrinkable";
+  let allowed: boolean;
+  try {
+    allowed = await authorize();
+  } catch {
+    allowed = false;
+  }
+  signal?.throwIfAborted();
+  if (!allowed) return "denied";
+  if (
+    original.length !== history.length ||
+    original.some((entry, index) => history[index] !== entry)
+  ) return "unshrinkable";
+  history.splice(0, history.length, ...compacted);
+  return "compacted";
+}
+
+/** Auto-compact history if approaching context limits. */
+export async function autoCompactHistory(
+  history: HistoryEntry[],
+  compactor: Compactor,
+  config: OrchestratorConfig,
+  systemPromptTokens: number,
+  session: SessionState,
+  signal?: AbortSignal,
+): Promise<void> {
+  let compacted = compactor.compact(history, systemPromptTokens);
+  if (compacted === history) return;
+  const ask = authorizedSystemOne(
+    config,
+    session,
+    signal ?? new AbortController().signal,
+    () => config.isToolSessionCurrent?.(session.id) ?? true,
+  );
+  if (ask) {
+    const original = [...history];
+    try {
+      let pruned: readonly HistoryEntry[] = original;
+      if (original.some(entry => entry.tool_calls?.length)) {
+        pruned = await pruneToolHistory(original, ask);
+      } else if (
+        original.every((entry) =>
+          typeof entry.content === "string" &&
+          (entry.role === "user" || entry.role === "assistant")
+        )
+      ) {
+        const recent = original.at(-1)!;
+        const content = await selectCheckpointText(original.slice(0, -1), ask, compactor.continuationHandoff);
+        if (content) pruned = [{ role: "user", content }, recent];
+      }
+      // Use the paired transcript only when it fits the current context window.
+      if (compactor.compact(pruned, systemPromptTokens) === pruned) compacted = pruned;
+    } catch {
+      signal?.throwIfAborted();
+      log.debug("System One pruning unavailable");
+    }
+    signal?.throwIfAborted();
+    if (
+      original.length !== history.length ||
+      original.some((entry, index) => history[index] !== entry)
+    ) return;
+  }
+  history.splice(0, history.length, ...compacted);
 }

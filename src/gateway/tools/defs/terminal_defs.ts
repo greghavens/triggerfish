@@ -73,6 +73,11 @@ const definitions: Record<TerminalName, Omit<ToolDefinition, "name">> = {
     description: "Send input to an existing terminal session.",
     parameters: {
       session_id: sessionId,
+      rows: optional(
+        "integer",
+        "Resize with cols as a separate operation from sending input.",
+      ),
+      cols: optional("integer", "Terminal width when resizing with rows."),
       text: optional("string", "Text to type into the terminal."),
       submit: optional("boolean", "Send a return key after the text."),
       keys: strings("Named keys to send, such as enter, tab or up."),

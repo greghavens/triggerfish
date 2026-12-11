@@ -255,10 +255,12 @@ export async function deliverFinalResponse(
     ok: true,
     value: {
       response: responseText,
-      tokenUsage: {
-        inputTokens: tokens.inputTokens,
-        outputTokens: tokens.outputTokens,
-      },
+      tokenUsage: state.config.recordStepUsage
+        ? { ...tokens }
+        : {
+          inputTokens: tokens.inputTokens,
+          outputTokens: tokens.outputTokens,
+        },
     },
   };
 }

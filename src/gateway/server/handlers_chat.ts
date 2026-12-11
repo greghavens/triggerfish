@@ -19,6 +19,8 @@ import {
   routeApprovalInboxSocketRequest,
 } from "../approval_inbox_socket.ts";
 import { createLogger } from "../../core/logger/logger.ts";
+import { FULL_TRANSCRIPT_LIMIT } from "../../core/conversation/transcript_limits.ts";
+import { codeImageFrameBytes } from "../code_image_input.ts";
 import { MAX_CHAT_FRAME_BYTES, MAX_CHAT_MESSAGE_BYTES, parseChatContent } from "../../core/image/content.ts";
 
 const log = createLogger("gateway");
@@ -159,7 +161,7 @@ function handleControlMessage(
     return true;
   }
   if (msg.type === "owner_question_reply") {
-    abortRef.questions?.reply(msg.nonce, msg.answer);
+    abortRef.questions?.reply(msg.nonce, msg.answer, msg.clipboard === true);
     return true;
   }
   if (msg.type === "credential_prompt_response") {
@@ -222,6 +224,12 @@ function handleUserMessage(
 ): void {
   if (msg.type === "coding") {
     const send = createWebSocketSender(socket);
+    if (abortRef.controller && !abortRef.sentinel.active && authenticatedChatEndpoint() &&
+      msg.request && typeof msg.request === "object" && "action" in msg.request && ["steer", "code_question_reply"].includes(String(msg.request.action))) {
+      void chat.executeCodingAction?.(msg.request, send, abortRef.controller.signal)
+        .catch(() => send({ type: "coding_steer_rejected", message: "The coding turn could not be steered." }));
+      return;
+    }
     if (
       abortRef.sentinel.active || abortRef.controller ||
       !chat.executeCodingAction
@@ -232,7 +240,10 @@ function handleUserMessage(
     }
     const controller = new AbortController();
     abortRef.controller = controller;
-    chat.executeCodingAction(msg.request, send, controller.signal).catch(() => {
+    const run = () => chat.executeCodingAction!(msg.request, send, controller.signal);
+    const turn = msg.supportsOwnerQuestions === true && abortRef.questions
+      ? abortRef.questions.run(send, controller.signal, run) : run();
+    turn.catch(() => {
       if (!controller.signal.aborted) {
         send({ type: "error", message: "Coding action failed." });
       }
@@ -354,8 +365,16 @@ function handleChatSocketMessage(
         throw new Error("Chat text exceeds size limit");
       }
       msg = { ...msg, content };
-    } else if (data.length > MAX_CHAT_MESSAGE_BYTES) {
-      throw new Error("Chat control message exceeds size limit");
+    } else {
+      const transcriptUpload = msg.type === "coding" && msg.request &&
+        typeof msg.request === "object" && "action" in msg.request &&
+        msg.request.action === "import" && authenticatedChatEndpoint();
+      const encodedImages = msg.type === "coding" && authenticatedChatEndpoint() && data.length > MAX_CHAT_MESSAGE_BYTES
+        ? codeImageFrameBytes(msg.request)
+        : 0;
+      if (data.length - encodedImages > (transcriptUpload ? FULL_TRANSCRIPT_LIMIT + 4_096 : MAX_CHAT_MESSAGE_BYTES)) {
+        throw new Error("Chat control message exceeds size limit");
+      }
     }
     routeChatSocketMessage(msg, chat, socket, abortRef);
   } catch (err) {

@@ -7,6 +7,7 @@
 import type OpenAI from "openai";
 import type { ModelContentBlock } from "../../core/image/content.ts";
 import type { LlmCompletionResult, LlmMessage } from "../../core/types/llm.ts";
+import { normalizeProviderUsage, providerUsageRecord } from "./openai_compat.ts";
 
 export function isOpenAiCodexModel(model: string): boolean {
   return /(?:^|-)codex(?:-|$)/i.test(model);
@@ -159,18 +160,24 @@ export async function completeCodexModel(
       )
       : []
   ).join("");
+  const inputDetails = providerUsageRecord(response.usage?.input_tokens_details);
+  const outputDetails = providerUsageRecord(response.usage?.output_tokens_details);
   return {
     content,
     toolCalls,
-    usage: {
-      inputTokens: response.usage?.input_tokens ?? 0,
-      outputTokens: response.usage?.output_tokens ?? 0,
-    },
+    usage: normalizeProviderUsage({
+      input: response.usage?.input_tokens,
+      output: response.usage?.output_tokens,
+      cacheRead: inputDetails?.cached_tokens,
+      cacheWrite: inputDetails?.cache_write_tokens,
+      reasoning: outputDetails?.reasoning_tokens,
+    }),
     finishReason: toolCalls.length
       ? "tool_calls"
       : response.status === "incomplete"
-      ? "length"
+      ? response.incomplete_details?.reason === "max_output_tokens" ? "length" : "other"
       : "stop",
+    ...(!toolCalls.length && response.output.some((item) => item.type === "function_call") && { toolInputObserved: true as const }),
     ...(reasoningBlocks.length && { reasoningBlocks }),
   };
 }

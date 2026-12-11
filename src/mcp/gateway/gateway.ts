@@ -88,6 +88,29 @@ export interface GatewayToolResult extends McpToolResult {
   readonly lineageId?: string;
 }
 
+export interface McpResourceGrant {
+  readonly serverUri: string;
+  readonly serverClassification: ClassificationLevel;
+  readonly operation:
+    | "resources/list"
+    | "resources/templates/list"
+    | "resources/read";
+  readonly resourceUri?: string;
+  readonly workspaceClassification: ClassificationLevel;
+  readonly session: SessionState;
+}
+
+/** One operator-bound documentation lookup on an exact connector tool. */
+export interface McpDocumentationGrant {
+  readonly serverUri: string;
+  readonly serverClassification: ClassificationLevel;
+  readonly toolName: string;
+  readonly bindingDigest: string;
+  readonly query: string;
+  readonly workspaceClassification: ClassificationLevel;
+  readonly session: SessionState;
+}
+
 /** MCP Gateway interface for secure tool invocation. */
 export interface McpGateway {
   /** Register an MCP server with its classification state. */
@@ -279,13 +302,75 @@ async function executeMcpServerToolCall(
  * @param options - Hook runner, optional mock response, and optional lineage store
  * @returns An McpGateway instance
  */
-export function createMcpGateway(options: GatewayOptions): McpGateway {
+export function createMcpGateway(options: GatewayOptions): McpGateway & {
+  authorizeResource(grant: McpResourceGrant): Promise<boolean>;
+  authorizeDocumentation(grant: McpDocumentationGrant): Promise<boolean>;
+} {
   const { hookRunner, mockToolResponse, lineageStore } = options;
   const servers = new Map<string, ServerClassification>();
 
   return {
     registerServer(server: ServerClassification): void {
       servers.set(server.uri, server);
+    },
+
+    async authorizeResource(grant) {
+      const server = servers.get(grant.serverUri);
+      if (
+        !server || server.status !== "CLASSIFIED" ||
+        server.classification !== grant.serverClassification ||
+        server.uri === `mcp://${retainedInventoryConnectorId}`
+      ) return false;
+      const { operation, workspaceClassification, resourceUri, session } =
+        grant;
+      const fields = {
+        server_uri: server.uri,
+        server_classification: server.classification,
+        server_status: server.status,
+        tool_name: operation === "resources/read"
+          ? "read_mcp_resource"
+          : "list_mcp_resources",
+        resource_operation: operation,
+        workspace_classification: workspaceClassification,
+        source_scope: session.channelId,
+      };
+      const decision = await hookRunner.evaluateHook("MCP_TOOL_CALL", {
+        session,
+        input: { ...fields, resource_uri: resourceUri },
+        auditInput: fields,
+      });
+      return servers.get(grant.serverUri) === server && decision.allowed &&
+        decision.action === "ALLOW" && typeof decision.ruleId === "string" &&
+        !!decision.ruleId;
+    },
+
+    // Requires an explicit operator ALLOW rule for the exact server and tool;
+    // a default or implicit allow never authorizes a documentation lookup.
+    async authorizeDocumentation(grant) {
+      const server = servers.get(grant.serverUri);
+      if (
+        !server || server.status !== "CLASSIFIED" ||
+        server.classification !== grant.serverClassification ||
+        server.uri === `mcp://${retainedInventoryConnectorId}` ||
+        !/^[a-f0-9]{64}$/.test(grant.bindingDigest)
+      ) return false;
+      const fields = {
+        server_uri: server.uri,
+        server_classification: server.classification,
+        server_status: server.status,
+        tool_name: grant.toolName,
+        documentation_binding: grant.bindingDigest,
+        workspace_classification: grant.workspaceClassification,
+        source_scope: grant.session.channelId,
+      };
+      const decision = await hookRunner.evaluateHook("MCP_TOOL_CALL", {
+        session: grant.session,
+        input: { ...fields, documentation_query: grant.query },
+        auditInput: fields,
+      });
+      return servers.get(grant.serverUri) === server && decision.allowed &&
+        decision.action === "ALLOW" && typeof decision.ruleId === "string" &&
+        !!decision.ruleId;
     },
 
     async callTool(

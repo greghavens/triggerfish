@@ -7,7 +7,7 @@
  * @module
  */
 
-import type { CodingProjectConfig } from "./coding_config.ts";
+import type { CodingProjectConfig, CodingSessionDefaults } from "./coding_config.ts";
 import type { ModelProfileAllowlists } from "./model_profile_selection.ts";
 import type { ProviderConnections } from "./model_connection_config.ts";
 import type { GenerationConnections } from "./generation_config.ts";
@@ -215,8 +215,34 @@ export type WorkflowEvidenceRequirement =
     }
   );
 
+/**
+ * Operator-reviewed binding of one exact documentation lookup tool on an
+ * authenticated Streamable HTTP connector. Static trusted operator config only:
+ * it is never accepted from model proposals, repositories or discovery.
+ */
+export interface DocumentationLookupConfig {
+  /** Explicit opt-in confirming the operator reviewed the exact tool definition. */
+  readonly reviewed: true;
+  /** Exact MCP tool name on the connector. */
+  readonly tool: string;
+  /** fingerprintToolJson of the exact reviewed tool definition (64 hex chars). */
+  readonly tool_sha256: string;
+  /** The single plain-text string argument that carries the query. */
+  readonly query_argument: string;
+  /** Operator-vetted description shown to the model (discovery text is never used). */
+  readonly description: string;
+  /** Constant string arguments the operator fixes for every call. */
+  readonly fixed_arguments?: Readonly<Record<string, string>>;
+  /** Query length bound, 1 to 512. Default 256. */
+  readonly max_query_chars?: number;
+  /** Result size bound in UTF-8 bytes, 256 to 24000. Default 16000. */
+  readonly max_result_bytes?: number;
+}
+
 /** Persisted settings for one configured MCP server. */
 export interface ConfiguredMcpServer {
+  /** Opt-in exact documentation lookup on this authenticated connector. */
+  readonly documentation_lookup?: DocumentationLookupConfig;
   readonly command?: string;
   readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
@@ -273,6 +299,7 @@ export interface TriggerFishConfig {
     readonly team?: boolean;
   };
   readonly coding_projects?: Readonly<Record<string, CodingProjectConfig>>;
+  readonly coding_defaults?: CodingSessionDefaults;
   readonly models: GenerationConnections & {
     readonly primary: {
       readonly variant?: string;
@@ -370,6 +397,7 @@ export interface TriggerFishConfig {
     readonly classification?: string;
   };
   readonly github?: {
+    readonly enabled?: boolean;
     readonly token?: string;
     readonly base_url?: string;
     readonly classification?: string;

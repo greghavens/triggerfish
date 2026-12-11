@@ -1,4 +1,5 @@
 import { fromFileUrl } from "@std/path";
+import { bundleProjectReplWorker } from "../../src/exec/project_repl_bundle.ts";
 import { chromiumDistribution } from "../../src/core/runtime/chromium.ts";
 import { reviewerDistribution } from "../../src/plugin/reviewer_distribution.ts";
 
@@ -70,7 +71,8 @@ async function packageChromium(source: (typeof browsers)[number]) {
   }
 }
 
-await Promise.all([
+const [replWorker] = await Promise.all([
+  bundleProjectReplWorker(),
   fetchVerified(runtime.url, runtime.archive, runtime.digest),
   ...browsers.map(packageChromium),
 ]);
@@ -82,6 +84,7 @@ const assets = [
   "src/core/image/assets/",
   "src/core/image/fonts/",
   "src/exec/sandbox/worker.ts",
+  replWorker,
   "src/plugin/bundled/",
   "src/plugin/worker_runtime.ts",
   "src/tools/tidepool/dist/index.html",

@@ -8,13 +8,18 @@
  * @module
  */
 
+import { autoCompactHistory } from "../compactor/history_compaction.ts";
+import { countTokens } from "../compactor/compactor.ts";
 import { tryBrowserDecisionTurn } from "./browser_decision_turn.ts";
 import { reviewReply } from "../../plugin/reply_review.ts";
 import type {
   ClassificationLevel,
   Result,
 } from "../../core/types/classification.ts";
-import type { WorkerBoundaryPhase } from "../../core/types/orchestrator.ts";
+import type {
+  WorkerBoundaryDecision,
+  WorkerBoundaryPhase,
+} from "../../core/types/orchestrator.ts";
 import type { SessionState } from "../../core/types/session.ts";
 import type {
   AgentTurnCheckpoint,
@@ -40,6 +45,7 @@ import {
 } from "./loop_iteration.ts";
 import { SourceBoundTurn } from "../dispatch/source_bound_turn.ts";
 import { createLogger } from "../../core/logger/logger.ts";
+import { createThinkingFilter } from "../../core/streaming/think_filter.ts";
 
 const log = createLogger("agent-loop");
 const stoppedWorker = { ok: false, error: "The worker was stopped" } as const;
@@ -48,12 +54,27 @@ async function checkWorkerBoundary(
   ctx: AgentLoopContext,
   phase: WorkerBoundaryPhase,
 ): Promise<"proceed" | "steered" | "stopped"> {
+  let unadmitted: WorkerBoundaryDecision["protectedSources"];
   try {
     if (ctx.signal?.aborted) return "stopped";
     const decision = await ctx.workerBoundary?.(phase);
+    unadmitted = decision?.protectedSources;
     if (ctx.signal?.aborted || decision?.stop) return "stopped";
+    if (unadmitted?.length) {
+      const sources = ctx.state.sourceBoundTurn;
+      if (phase !== "before_model" || !sources || sources.recoverable) return "stopped";
+      for (const source of unadmitted) {
+        if (!await source.authorize() || ctx.signal?.aborted) return "stopped";
+      }
+      if (!sources.active) ctx.history = [...ctx.history];
+      for (const source of unadmitted) {
+        sources.retain(source.authorize);
+        ctx.history.push({ role: "user", content: source.text, compactionEvidence: true });
+      }
+      unadmitted = undefined;
+    }
     if (decision?.parentInstructions?.length) {
-      ctx.history.push({ role: "user", content: "Updated assignment from the parent chat orchestrator:\n" + decision.parentInstructions.join("\n") });
+      ctx.history.push({ role: "user", content: "Updated assignment from the parent chat orchestrator:\n" + decision.parentInstructions.join("\n"), compactionEvidence: true });
       return "steered";
     }
     if (!decision?.instructions?.length) return "proceed";
@@ -61,10 +82,19 @@ async function checkWorkerBoundary(
       role: "user",
       content: "Operator guidance for this assignment:\n" +
         decision.instructions.join("\n"),
+      compactionEvidence: true,
     });
     return "steered";
   } catch {
     return "stopped";
+  } finally {
+    for (const source of unadmitted ?? []) {
+      try {
+        await source.defer?.();
+      } catch {
+        // Cleanup cannot authorize a report or replace the stopped outcome.
+      }
+    }
   }
 }
 
@@ -79,6 +109,7 @@ export interface AgentLoopOptions {
   readonly targetClassification: ClassificationLevel;
   readonly signal: AbortSignal | undefined;
   readonly onReplyChunk?: ProcessMessageOptions["onReplyChunk"];
+  readonly authorizeToolProgress?: ProcessMessageOptions["authorizeToolProgress"];
   readonly resume?: AgentTurnCheckpoint;
   readonly resumedPendingToolCall?:
     ProcessMessageOptions["resumedPendingToolCall"];
@@ -128,6 +159,26 @@ function buildAgentLoopContext(opts: AgentLoopOptions): AgentLoopContext {
   };
 }
 
+const outputContinuationPrompt =
+  "[SYSTEM] The answer reached the output token limit. Continue the same answer from the cut point. Preserve any needed whitespace. Do not repeat the previous text or call tools.";
+const maxOutputContinuations = 2;
+const maxContinuedOutputCharacters = 256_000;
+
+interface OutputContinuation {
+  readonly text: string;
+  readonly count: number;
+  readonly publishBufferedChunks?: boolean;
+}
+
+type IterationStep =
+  | { done: true; result: Result<ProcessMessageResult, string> }
+  | { done: false; continuation?: OutputContinuation }
+  | { done: true; forceTextOnly: true; deadline?: boolean };
+
+function outputLimitError(error: string): IterationStep {
+  return { done: true, result: { ok: false, error } };
+}
+
 /** Execute a single iteration: call LLM, dispatch outcome. */
 async function executeIteration(
   ctx: AgentLoopContext,
@@ -135,16 +186,50 @@ async function executeIteration(
   pending?: AgentLoopOptions["resumedPendingToolCall"],
   deadlineReached?: () => boolean,
   modelSignal?: AbortSignal,
-): Promise<
-  | { done: true; result: Result<ProcessMessageResult, string> }
-  | { done: false }
-  | { done: true; forceTextOnly: true; deadline?: boolean }
-> {
+  continuation?: OutputContinuation,
+): Promise<IterationStep> {
+  if (ctx.workerBoundary) {
+    const boundary = await checkWorkerBoundary(ctx, "before_model");
+    if (boundary === "stopped") return { done: true, result: stoppedWorker };
+    if (boundary === "steered") continuation = undefined;
+  }
+  const modelContext: AgentLoopContext = modelSignal || ctx.workerBoundary || continuation
+    ? {
+      ...ctx,
+      ...(modelSignal && { signal: modelSignal }),
+      ...(continuation && {
+        history: [
+          ...ctx.history,
+          { role: "assistant" as const, content: continuation.text },
+          { role: "user" as const, content: outputContinuationPrompt },
+        ],
+        discovery: { selected: ctx.discovery.selected },
+      }),
+      ...(ctx.workerBoundary && {
+        recheckWorkerBoundary: async () => {
+          const sharedHistory = modelContext.history === ctx.history;
+          const decision = await checkWorkerBoundary(ctx, "before_model");
+          // Follow the detached source history only when the retry started
+          // with the shared array. An output continuation owns its own history.
+          if (sharedHistory) modelContext.history = ctx.history;
+          return decision;
+        },
+      }),
+    }
+    : ctx;
   if (
-    ctx.workerBoundary &&
-    await checkWorkerBoundary(ctx, "before_model") === "stopped"
-  ) return { done: true, result: stoppedWorker };
-  const modelContext = modelSignal ? { ...ctx, signal: modelSignal } : ctx;
+    iteration > 0 && !pending && !continuation && !ctx.state.sourceBoundTurn?.active &&
+    ctx.state.config.compactBetweenToolBatches
+  ) {
+    await autoCompactHistory(
+      ctx.history,
+      ctx.state.compactor,
+      ctx.state.config,
+      countTokens(ctx.systemPrompt),
+      ctx.session,
+      modelContext.signal,
+    );
+  }
   let streamedShell: ReturnType<typeof captureStreamedShellCall>;
   const llmResult = pending
     ? {
@@ -166,9 +251,10 @@ async function executeIteration(
     : await callLlmAndRecordUsage(
       modelContext,
       iteration,
-      (call, tools) => {
+      continuation ? undefined : (call, tools) => {
         streamedShell = captureStreamedShellCall(modelContext, tools, call);
       },
+      continuation !== undefined,
     );
   if (ctx.signal?.aborted) return { done: true, result: stoppedWorker };
   if (deadlineReached?.()) {
@@ -203,8 +289,59 @@ async function executeIteration(
   if (deadlineReached?.()) {
     return { done: true, forceTextOnly: true, deadline: true };
   }
+  let completion = llmResult.completion;
+  if (completion.finishReason === "length" || continuation) {
+    if (
+      streamedShell || completion.toolInputObserved ||
+      completion.toolCalls?.length || completion.finishReason === "tool_calls"
+    ) return outputLimitError("The model output ended with incomplete tool input. No tool call from that response was dispatched.");
+
+    const filter = createThinkingFilter(false);
+    const { visible } = filter.filter(completion.content);
+    const emptyStop = continuation !== undefined &&
+      completion.finishReason === "stop" && !completion.content.trim();
+    if (filter.isThinking || (!visible.trim() && !emptyStop)) {
+      return outputLimitError("The model reached its output limit without a complete visible text segment.");
+    }
+    const prefix = continuation?.text ?? "";
+    const text = emptyStop
+      ? prefix
+      : prefix && visible.startsWith(prefix)
+      ? visible
+      : prefix + visible;
+    if (text.length > maxContinuedOutputCharacters) {
+      return outputLimitError("The answer exceeded the text continuation limit.");
+    }
+    if (completion.finishReason === "length") {
+      const count = (continuation?.count ?? 0) + 1;
+      if (count > maxOutputContinuations || iteration >= resolveMaxIterations(ctx.state)) {
+        return outputLimitError("The response is still truncated after the available output token limit continuations.");
+      }
+      return {
+        done: false,
+        continuation: {
+          text,
+          count,
+          publishBufferedChunks: continuation
+            ? continuation.publishBufferedChunks
+            : completion.publishBufferedChunks,
+        },
+      };
+    }
+    if (completion.finishReason !== undefined && completion.finishReason !== "stop") {
+      return outputLimitError("The continued model response did not finish normally.");
+    }
+    completion = {
+      content: text,
+      usage: completion.usage,
+      finishReason: completion.finishReason,
+      provider: completion.provider,
+      model: completion.model,
+      publishBufferedChunks: continuation?.publishBufferedChunks,
+    };
+  }
   const outcome = await dispatchIterationOutcome(ctx, {
-    completion: llmResult.completion,
+    completion,
     tools: llmResult.tools,
     iteration,
     streamedShell,
@@ -283,6 +420,7 @@ async function forceTextOnlyResponse(
     for (
       let attempts = 1;
       !signal?.aborted && !completion.content.trim() &&
+      completion.finishReason !== "length" &&
       attempts < (timeout?.maxAttempts ?? 1);
       attempts++
     ) {
@@ -310,6 +448,9 @@ async function forceTextOnlyResponse(
         }
       }
     }
+    if (completion.finishReason === "length") {
+      return { ok: false, error: "The final response reached its output token limit." };
+    }
     if (!deadline && !signal?.aborted) {
       const feedback = await reviewReply(ctx, completion.content, completion);
       if (feedback) {
@@ -330,6 +471,9 @@ async function forceTextOnlyResponse(
   }
   if (signal?.aborted) {
     return { ok: false, error: "Final response was interrupted" };
+  }
+  if (completion.finishReason === "length") {
+    return { ok: false, error: "The final response reached its output token limit." };
   }
   const response = completion.content.trim();
   log.debug("Forced text-only response at iteration limit", {
@@ -394,6 +538,7 @@ export async function orchestrateAgentLoop(
     );
     if (browser) return browser;
   }
+  let continuation: OutputContinuation | undefined;
   for (let i = (opts.resume?.completedIterations ?? 0) + 1; i <= limit; i++) {
     if (opts.signal?.aborted) {
       return { ok: false, error: "Operation cancelled by user" };
@@ -408,8 +553,12 @@ export async function orchestrateAgentLoop(
       pending,
       deadlineReached,
       modelSignal,
+      continuation,
     );
-    if (!step.done) continue;
+    if (!step.done) {
+      continuation = step.continuation;
+      continue;
+    }
     if ("forceTextOnly" in step) {
       if (step.deadline || deadlineReached()) {
         return forceTextOnlyResponse(ctx, true);

@@ -38,6 +38,14 @@ import type { ToolDefinition } from "../../../core/types/tool.ts";
 
 const log = createLogger("startup-mcp");
 
+import { createMcpResourceReader } from "../../../mcp/resources.ts";
+import {
+  type BoundDocumentation,
+  createMcpDocumentationLookup,
+  documentationBindingFor,
+} from "../../../mcp/code_documentation.ts";
+import { providerOAuthSecretName } from "../../../agent/providers/gateway_oauth.ts";
+
 /** Late-bound references for broadcasting MCP status to UI surfaces. */
 export interface McpBroadcastRefs {
   chatSession: ChatSession | null;
@@ -47,6 +55,11 @@ export interface McpBroadcastRefs {
 
 /** Return value from wireMcpServers. */
 export interface McpWiringResult {
+  readonly resourceReader: ReturnType<typeof createMcpResourceReader>;
+  /** Operator-bound documentation lookups for Code sessions. */
+  readonly documentationLookup: ReturnType<
+    typeof createMcpDocumentationLookup
+  >;
   /** The MCP server manager (for getConnected/getConfiguredCount). */
   readonly manager: McpServerManager;
   /** Tool executor for MCP tools (null-returning if tool doesn't match). */
@@ -136,6 +149,7 @@ export function wireMcpServers(
       apiKeyRef: serverCfg.api_key_ref,
       additionalInventoryReads: serverCfg.additional_inventory_reads,
       inventoryWriteRequests: serverCfg.inventory_write_requests,
+      documentationLookup: serverCfg.documentation_lookup,
       classification,
       enabled: serverCfg.enabled,
       toolCallTimeoutMs: validMcpSetting(
@@ -150,6 +164,46 @@ export function wireMcpServers(
   // Create MCP gateway for policy enforcement
   const mcpGateway = createMcpGateway({ hookRunner, lineageStore });
 
+  // The configured credential is looked up at each use, so a removed or
+  // revoked secret withdraws authority immediately.
+  const credentialCurrent = async (id: string) => {
+    const configured = mcpConfigs.find((entry) => entry.id === id);
+    const key = configured?.oauth
+      ? providerOAuthSecretName("mcp:" + id, configured.oauth)
+      : configured?.bearerTokenRef?.slice("keychain:".length);
+    if (!key || withdrawn.has(id)) return false;
+    const credential = await keychain.getSecret(key);
+    return credential.ok && !!credential.value && !withdrawn.has(id);
+  };
+  const authenticatedConnections = () =>
+    mcpManager.getConnected().filter(({ id }) => {
+      const configured = mcpConfigs.find((entry) => entry.id === id);
+      return !!configured && !withdrawn.has(id) &&
+        configured.enabled !== false &&
+        configured.transport === "streamable_http" && !configured.apiKeyRef &&
+        !!(configured.oauth || configured.bearerTokenRef);
+    });
+
+  const resourceReader = createMcpResourceReader({
+    hookRunner,
+    async authorize(grant) {
+      const id = grant.serverUri.slice("mcp://".length);
+      return await credentialCurrent(id) &&
+        await mcpGateway.authorizeResource(grant);
+    },
+    connections: authenticatedConnections,
+  });
+
+  // Bindings come only from the static operator config loaded at startup.
+  const documentationBindings = new Map<string, BoundDocumentation>();
+  for (const cfg of mcpConfigs) {
+    const bound = documentationBindingFor(cfg);
+    if (bound) documentationBindings.set(cfg.id, bound);
+    else if (bound === null) {
+      log.warn(`MCP server '${cfg.id}': documentation lookup binding rejected`);
+    }
+  }
+
   // Create MCP executor with live getter
   const executor = createMcpExecutor({
     gateway: mcpGateway,
@@ -157,6 +211,17 @@ export function wireMcpServers(
     getSession,
     isServerAvailable: (id) => !withdrawn.has(id),
     getReservedServerIds: () => [...withdrawn],
+  });
+
+  const documentationLookup = createMcpDocumentationLookup({
+    hookRunner,
+    connections: authenticatedConnections,
+    serverIds: () => [...mcpManager.getConnected().map(({ id }) => id), ...withdrawn],
+    binding: (id) =>
+      withdrawn.has(id) ? undefined : documentationBindings.get(id),
+    credentialCurrent,
+    authorize: (grant) => mcpGateway.authorizeDocumentation(grant),
+    execute: executor,
   });
 
   // Install status-change callback
@@ -227,6 +292,8 @@ export function wireMcpServers(
   return {
     manager: mcpManager,
     executor,
+    resourceReader,
+    documentationLookup,
     getToolDefinitions: () =>
       getMcpToolDefinitions(
         visibleServers(),

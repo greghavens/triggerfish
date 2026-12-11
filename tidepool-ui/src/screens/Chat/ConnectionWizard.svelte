@@ -16,10 +16,11 @@
     region?: string;
     hasTencentCredentials?: boolean;
   };
-  let { initialProvider, close, useModel }: {
+  let { initialProvider, close, useModel, allowed }: {
     initialProvider?: string;
     close: () => void;
-    useModel: (reference: string, needsSignIn?: boolean) => void;
+    useModel: (reference: string, needsSignIn?: boolean, newlyConnected?: boolean) => void;
+    allowed?: readonly string[];
   } = $props();
 
   let step = $state<"provider" | "credentials" | "model">("provider");
@@ -40,7 +41,8 @@
   let catalogAvailable = $state(true);
   let providerSearch = $state("");
   let settings = $state<Record<string, string>>({});
-  let existing = $state<Configured[]>([]);
+  let configured = $state<Configured[]>([]);
+  const existing = $derived(allowed ? configured.filter(item => allowed.includes(item.reference)) : configured);
   let models = $state<Choice[]>([]);
   let model = $state("");
   let manualModel = $state(false);
@@ -180,7 +182,7 @@
         { id: "custom", label: "Custom OpenAI-compatible endpoint", discoverModels: true },
       ].sort((a, b) => a.label.localeCompare(b.label));
       catalogAvailable = event.catalogAvailable !== false;
-      existing = event.configured as Configured[];
+      configured = event.configured as Configured[];
       savedLicense = event.savedLicense === true;
       generationConnections = (event.generation ?? {}) as typeof generationConnections;
       generationPresets = (event.generationPresets ?? {image_generation: [], mesh_generation: []}) as typeof generationPresets;
@@ -207,7 +209,7 @@
       step = "model";
     } else if (event.type === "setup_connected" && typeof event.reference === "string") {
       credential = "";
-      useModel(event.reference, event.needsSignIn === true);
+      useModel(event.reference, event.needsSignIn === true, true);
     } else if (event.type === "setup_generation_saved") {
       const connectionPurpose = event.purpose as GenerationPurpose;
       generationConnections[connectionPurpose] = event.connection as GenerationConnection;

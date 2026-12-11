@@ -33,6 +33,11 @@ import {
   sentinelPlannerSteerToolName,
 } from "./approval_inbox.ts";
 
+export interface ScopedToolApproval {
+  readonly scope: string;
+  readonly resource: string;
+}
+
 export interface ToolApprovalContext {
   readonly runId?: string;
   readonly assignmentId?: string;
@@ -44,8 +49,17 @@ export interface ToolApprovalContext {
     name: string,
     args: Record<string, unknown>,
   ) =>
-    | { readonly assignmentId?: string; readonly binding?: string }
+    | {
+      readonly assignmentId?: string;
+      readonly binding?: string;
+      readonly inbox?: ScopedToolApproval;
+    }
     | undefined;
+  /** Bind a live scoped review to resource preconditions before it is offered. */
+  readonly prepareScopedCall?: (
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+  ) => Promise<(() => Promise<boolean>) | { readonly message: string } | undefined>;
   readonly isCurrent?: (sessionId: string) => boolean | Promise<boolean>;
   /** Scope for a retained read with an independently validated checkpoint. */
   readonly retainedReadBinding?: (
@@ -92,6 +106,8 @@ function buildToolApprovalService(path: string) {
     wake: () => void;
     canProject?: () => boolean;
     stale: () => unknown;
+    inbox?: ScopedToolApproval;
+    authorizeScoped?: () => Promise<boolean>;
   }>();
   const use = <T>(
     operation: (db: ReturnType<typeof openApprovalInbox>) => T,
@@ -123,7 +139,52 @@ function buildToolApprovalService(path: string) {
         : "Sentinel incident disposition approval.",
     };
   }
+  function pending(scope: string, id: string) {
+    const waiting = waits.get(id);
+    if (
+      waiting?.inbox?.scope !== scope || waiting.signal.aborted ||
+      (waiting.canProject && !waiting.canProject())
+    ) return;
+    const record = use((db) => db.read(scope, id));
+    if (record?.status !== "pending") return;
+    return {
+      id,
+      tool: record.tool,
+      resource: waiting.inbox.resource,
+      expiresAt: record.expiresAt,
+    };
+  }
+  async function readScoped(scope: string, id: string) {
+    if (!pending(scope, id)) return;
+    const authorize = waits.get(id)?.authorizeScoped;
+    if (!authorize || !await authorize()) return;
+    return pending(scope, id);
+  }
   return {
+    async listScoped(scope: string) {
+      const entries = [];
+      const ids = [...waits].filter(([, wait]) => wait.inbox?.scope === scope);
+      for (const [id] of ids) {
+        const entry = await readScoped(scope, id);
+        if (entry) entries.push(entry);
+      }
+      return entries;
+    },
+    readScoped,
+    async decideScoped(
+      scope: string,
+      id: string,
+      decision: "approved" | "denied",
+      authorize: () => boolean | Promise<boolean>,
+    ) {
+      if (!await readScoped(scope, id) || !await authorize() || !await readScoped(scope, id)) {
+        return false;
+      }
+      const waiting = waits.get(id);
+      const record = use((db) => db.decide(scope, id, decision));
+      if (record) waiting?.wake();
+      return !!record;
+    },
     list(limit?: number, before?: number) {
       const page = use((db) => db.list(toolApprovalOwnerScope, limit, before));
       return { ...page, records: page.records.map(project) };
@@ -171,6 +232,8 @@ function buildToolApprovalService(path: string) {
       readonly scopeBinding?: string;
       readonly retainedReadBinding?: string;
       readonly canProject?: () => boolean;
+      readonly inbox?: ScopedToolApproval;
+      readonly authorizeScoped?: () => Promise<boolean>;
       readonly tool: string;
       readonly args: Record<string, unknown>;
       readonly ruleId: string | null;
@@ -204,10 +267,16 @@ function buildToolApprovalService(path: string) {
             args,
             ruleId,
             ...(scopeBinding ? [scopeBinding] : []),
+            ...(input.inbox ? [input.inbox.scope] : []),
             ...(retainedReadBinding ? [retainedReadBinding] : []),
           ]),
         ).digest("hex");
       const binding = bind(args);
+      const ownerScope = input.inbox?.scope ?? toolApprovalOwnerScope;
+      if (
+        input.inbox && (!/^code:[a-f0-9]{64}$/.test(ownerScope) ||
+          !input.canProject || !input.authorizeScoped)
+      ) return undefined;
       const lifecycle = parseMcpLifecycleIntent(tool, args);
       const custom = parseCustomToolMutation(tool, args);
       const goalAction = chatGoalMutation(tool, args);
@@ -253,7 +322,7 @@ function buildToolApprovalService(path: string) {
       const request = use((db) =>
         db.submit({
           id,
-          scope: toolApprovalOwnerScope,
+          scope: ownerScope,
           sessionId,
           runId,
           assignmentId,
@@ -289,7 +358,7 @@ function buildToolApprovalService(path: string) {
       };
       const stale = () => {
         dispose();
-        return use((db) => db.stale(toolApprovalOwnerScope, id, binding));
+        return use((db) => db.stale(ownerScope, id, binding));
       };
       const timer = setTimeout(
         abandon,
@@ -300,7 +369,11 @@ function buildToolApprovalService(path: string) {
         turnSignal: input.turnSignal ?? signal,
         wake,
         stale,
-        canProject: (incident || scopeRule) && input.canProject,
+        inbox: input.inbox,
+        authorizeScoped: input.authorizeScoped,
+        canProject: (input.inbox || incident || scopeRule)
+          ? input.canProject
+          : undefined,
       });
       signal.addEventListener("abort", abandon, { once: true });
       if (input.advise && input.authorizeAdvice) {
@@ -316,7 +389,7 @@ function buildToolApprovalService(path: string) {
             isCurrent: () =>
               !signal.aborted &&
               waits.has(id) &&
-              use((db) => db.read(toolApprovalOwnerScope, id))?.status ===
+              use((db) => db.read(ownerScope, id))?.status ===
                 "pending" &&
               (!input.canProject || input.canProject()),
           })
@@ -325,7 +398,7 @@ function buildToolApprovalService(path: string) {
       let released = false;
       try {
         if (!signal.aborted) await settled.promise;
-        const current = use((db) => db.read(toolApprovalOwnerScope, id));
+        const current = use((db) => db.read(ownerScope, id));
         if (signal.aborted || current?.status !== "approved") {
           stale();
           return undefined;
@@ -340,15 +413,13 @@ function buildToolApprovalService(path: string) {
             if (signal.aborted || bind(currentArgs) !== binding) {
               return undefined;
             }
-            const claim = use((db) =>
-              db.claim(toolApprovalOwnerScope, id, binding)
-            );
+            const claim = use((db) => db.claim(ownerScope, id, binding));
             return claim && {
               requestId: id,
               recordHandlerReturn: () =>
                 use((db) =>
                   db.recordHandlerReturn(
-                    toolApprovalOwnerScope,
+                    ownerScope,
                     id,
                     claim.token,
                   )
@@ -359,7 +430,7 @@ function buildToolApprovalService(path: string) {
               ) =>
                 use((db) =>
                   db.complete(
-                    toolApprovalOwnerScope,
+                    ownerScope,
                     id,
                     claim.token,
                     outcome,

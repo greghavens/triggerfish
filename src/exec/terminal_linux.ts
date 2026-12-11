@@ -6,6 +6,7 @@ import os, sys, resource, select, termios, signal, struct, fcntl
 # Keep only the three protocol descriptors even under socket activation.
 os.closerange(3,2147483647)
 network = "network" in sys.argv[1:]
+project = "project" in sys.argv[1:]
 sealed = "seal" in sys.argv[1:]
 proxy = sys.argv[sys.argv.index("proxy")+1] if "proxy" in sys.argv else ""
 
@@ -223,7 +224,7 @@ if proxy:
         args.extend(("--setenv",key,proxy))
     args.extend(("--setenv","NO_PROXY","127.0.0.1,localhost"))
 args.extend(("--dev","/dev","--size","4194304","--tmpfs","/dev/shm",
-             "--remount-ro","/dev","--size","16777216","--tmpfs","/tmp","--chdir","/tmp","--remount-ro","/",
+             "--remount-ro","/dev","--size","50331648" if project else "16777216","--tmpfs","/tmp","--chdir","/tmp","--remount-ro","/",
              "--seccomp",str(fd),"--","/usr/bin/python3","-I","-S","-B","-c",*sys.argv[1:]))
 os.execve(bwrap,args,{})
 `;
@@ -240,7 +241,7 @@ def limit(which, value):
 if os.getpid() != 1 or os.getuid() != 65534:
     sys.exit(125)
 limit(resource.RLIMIT_CORE,0)
-limit(resource.RLIMIT_FSIZE,8*1024*1024)
+limit(resource.RLIMIT_FSIZE,(32 if "project" in sys.argv[4:] else 8)*1024*1024)
 limit(resource.RLIMIT_AS,64*1024*1024)
 limit(resource.RLIMIT_NOFILE,48)
 limit(resource.RLIMIT_NPROC,16)
@@ -261,6 +262,50 @@ size = int.from_bytes(exact(4),"big")
 if size > 8192:
     sys.exit(125)
 command = exact(size).decode("utf-8")
+if "project" in sys.argv[4:]:
+    if "network" in sys.argv[4:]:
+        sys.exit(125)
+    def project_entry():
+        length, size, mode = struct.unpack(">HIH",exact(8))
+        if length > 4096 or mode > 0o777:
+            sys.exit(125)
+        path = exact(length).decode("utf-8")
+        if path and any(part in ("",".","..") or part.lower() == ".git" or
+                        "\\" in part or "\0" in part for part in path.split("/")):
+            sys.exit(125)
+        return path,size,mode
+
+    directories,files = struct.unpack(">II",exact(8))
+    if directories + files > 16000:
+        sys.exit(125)
+    os.mkdir("/tmp/project",0o700)
+    os.chdir("/tmp/project")
+    for _ in range(directories):
+        path,size,mode = project_entry()
+        if not path or size:
+            sys.exit(125)
+        os.makedirs(path,exist_ok=True)
+    remaining = 32*1024*1024
+    for _ in range(files):
+        path,size,mode = project_entry()
+        if not path or size > remaining:
+            sys.exit(125)
+        remaining -= size
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent,exist_ok=True)
+        with open(path,"xb",buffering=0) as output:
+            while size:
+                chunk = exact(min(size,32768))
+                while chunk:
+                    chunk = chunk[output.write(chunk):]
+                size -= min(size,32768)
+            os.fchmod(output.fileno(),0o600 | (mode & 0o111))
+    directory,size,mode = project_entry()
+    if size:
+        sys.exit(125)
+    if directory:
+        os.chdir(directory)
 proxy = sys.argv[sys.argv.index("proxy")+1] if "proxy" in sys.argv else ""
 child_env = {"TERM":"xterm-256color","HOME":"/tmp","PATH":"/usr/bin:/bin"}
 if "network" in sys.argv:
@@ -295,6 +340,7 @@ os.close(read_ack)
 os.write(2,b"C")
 os.set_blocking(master,False)
 os.set_blocking(1,False)
+frames = bytearray()
 pending_in = bytearray()
 pending_out = bytearray()
 remaining = int(sys.argv[3])
@@ -338,7 +384,19 @@ while True:
     if 0 in rd:
         data = os.read(0,8192)
         if not data: sys.exit(125)
-        pending_in.extend(data)
+        frames.extend(data)
+        while len(frames) >= 4:
+            length = struct.unpack_from("!I", frames)[0]
+            if length > 65536: sys.exit(125)
+            end = 4 + (length or 4)
+            if len(frames) < end: break
+            if length:
+                pending_in.extend(frames[4:end])
+            else:
+                rows,cols = struct.unpack_from("!HH",frames,4)
+                if not (1 <= rows <= 512 and 1 <= cols <= 512): sys.exit(125)
+                fcntl.ioctl(master,termios.TIOCSWINSZ,struct.pack("HHHH",rows,cols,0,0))
+            del frames[:end]
     if master in wr and pending_in:
         del pending_in[:os.write(master,pending_in)]
 `;

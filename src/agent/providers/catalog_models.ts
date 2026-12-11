@@ -7,10 +7,16 @@
 import { MAX_INVENTORY_MODELS } from "./inventory_json.ts";
 import { gatewayPackage } from "./gateway_packages.ts";
 import {
+  type CatalogPriceSnapshot,
+  type CatalogTokenRate,
+  isCatalogPriceRoute,
+  isCatalogPriceSnapshot,
   type ModelConnectionConfig,
+  openAiWritesIncludedInInput,
   validModelId,
 } from "../../core/model_connection_config.ts";
 import { isModelProfileName } from "../../core/model_profile_selection.ts";
+import { providerTokenCount, providerUsageRecord } from "./openai_compat.ts";
 
 import {
   catalogCredentialNames,
@@ -23,6 +29,7 @@ export interface CatalogModel {
   readonly label: string;
   readonly route: ModelConnectionConfig;
   readonly endpointTemplate?: string;
+  readonly catalogPrice?: CatalogPriceSnapshot;
 }
 
 export interface CatalogProvider {
@@ -92,10 +99,98 @@ function usesDeploymentSettings(provider: string, pkg: string) {
     provider === "gitlab";
 }
 
+/** Keep only rate conditions that can be evaluated for an interactive text request. */
+function catalogRates(value: unknown): {
+  readonly rates: readonly CatalogTokenRate[];
+  readonly declaresCacheWrite: boolean;
+} | undefined {
+  const cost = providerUsageRecord(value);
+  const multipliers = cost?.multipliers;
+  if (multipliers !== undefined &&
+    (!Array.isArray(multipliers) || multipliers.length > 16 || multipliers.some((item) => {
+      const when = providerUsageRecord(item?.when);
+      const batch = providerUsageRecord(when?.batch);
+      // The gateway uses synchronous inference endpoints, never batch jobs.
+      return !when || Object.keys(when).length !== 1 || !batch ||
+        Object.keys(batch).length !== 1 || batch.equals !== true;
+    }))) return;
+
+  const text = providerUsageRecord(cost?.text);
+  const input = providerUsageRecord(text?.input);
+  const output = providerUsageRecord(text?.output);
+  const inputRate = providerTokenCount(input?.price);
+  const outputRate = providerTokenCount(output?.price);
+  const usd = (amount: unknown) => amount === undefined || amount === "USD";
+  if (!input || !output || inputRate === undefined || outputRate === undefined ||
+    ![cost?.currency, input.currency, output.currency,
+      providerUsageRecord(input.cache)?.currency].every(usd) ||
+    [input.unit, output.unit].some((unit) => unit !== undefined && unit !== "token") ||
+    (input.cache !== undefined && !providerUsageRecord(input.cache))) return;
+
+  const writeRate = (value: unknown) => {
+    if (typeof value === "number") return providerTokenCount(value);
+    const prices = Object.values(providerUsageRecord(value) ?? {});
+    const same = providerTokenCount(prices[0]);
+    return same !== undefined && prices.every((price) => price === same) ? same : undefined;
+  };
+  let declaresCacheWrite = false;
+  const cacheRates = (value: unknown): Pick<CatalogTokenRate, "cacheRead" | "cacheWrite"> => {
+    const cache = providerUsageRecord(value);
+    const explicit = providerUsageRecord(cache?.explicit)?.write;
+    if (cache && (Object.hasOwn(cache, "write") || Object.hasOwn(cache, "explicit"))) {
+      declaresCacheWrite = true;
+    }
+    const write = writeRate(cache?.write ?? explicit);
+    return {
+      ...(cache && Object.hasOwn(cache, "read") && { cacheRead: providerTokenCount(cache.read) }),
+      ...(cache && (Object.hasOwn(cache, "write") || explicit !== undefined) && {
+        cacheWrite: cache.write !== undefined && explicit !== undefined && write !== writeRate(explicit)
+          ? undefined
+          : write,
+      }),
+    };
+  };
+  const base = { input: inputRate, output: outputRate, ...cacheRates(input.cache) };
+  const tiers = new Map<number, Partial<CatalogTokenRate>>();
+  for (const [side, price] of [["input", input], ["output", output]] as const) {
+    if (price.overrides === undefined) continue;
+    if (!Array.isArray(price.overrides) || price.overrides.length > 15) return;
+    const thresholds = new Set<number>();
+    for (const raw of price.overrides) {
+      const override = providerUsageRecord(raw);
+      const when = providerUsageRecord(override?.when);
+      const context = providerUsageRecord(when?.context);
+      if (!override || !when || Object.keys(when).length !== 1 || !context ||
+        Object.keys(context).length !== 1 ||
+        !Object.hasOwn(context, "gt") && !Object.hasOwn(context, "gte")) return;
+      const bound = providerTokenCount(context.gt ?? context.gte);
+      const minContext = bound === undefined ? NaN : bound + (Object.hasOwn(context, "gt") ? 1 : 0);
+      const nextRate = providerTokenCount(override.price);
+      if (!Number.isSafeInteger(minContext) || minContext < 1 || thresholds.has(minContext) ||
+        (override.price !== undefined && nextRate === undefined) ||
+        !usd(override.currency) || !usd(providerUsageRecord(override.cache)?.currency) ||
+        (override.cache !== undefined && !providerUsageRecord(override.cache))) return;
+      thresholds.add(minContext);
+      tiers.set(minContext, {
+        ...tiers.get(minContext),
+        ...(nextRate !== undefined && { [side]: nextRate }),
+        ...(side === "input" && cacheRates(override.cache)),
+      });
+    }
+  }
+  const rates: CatalogTokenRate[] = [base];
+  for (const [minContext, changes] of [...tiers].sort(([a], [b]) => a - b)) {
+    // An output-only tier must keep the earlier applicable input/cache prices.
+    rates.push({ ...rates.at(-1)!, ...changes, minContext });
+  }
+  return { rates, declaresCacheWrite };
+}
+
 function parseModel(
   provider: string,
   id: string,
   model: SourceModel,
+  observedAt: string,
 ): CatalogModel | undefined {
   if (
     !validModelId(id) || !model || model.type !== "chat" ||
@@ -139,8 +234,18 @@ function parseModel(
       baseURL?.startsWith("https://opencode.ai/") &&
       model.cost?.text?.input?.price === 0 &&
       model.cost?.text?.output?.price === 0;
+    const priceEvidence = model.id === id && isCatalogPriceRoute(provider, pkg, baseURL)
+      ? catalogRates(model.cost)
+      : undefined;
+    const price = {
+      provider, model: id, package: pkg, endpoint: baseURL, observedAt,
+      rates: priceEvidence?.rates,
+      ...(provider === "openai" && priceEvidence && !priceEvidence.declaresCacheWrite &&
+        openAiWritesIncludedInInput(id, pkg) && { cacheWritesIncludedInInput: true }),
+    };
     return {
       id,
+      ...(isCatalogPriceSnapshot(price) && { catalogPrice: price }),
       label: validModelId(model.name) ? model.name : id,
       route: {
         ...(validModelId(model.id) && model.id !== id && { modelID: model.id }),
@@ -166,6 +271,7 @@ function parseModel(
 /** Parse the same model-specific API choices advertised to OpenCode. */
 export function parseGatewayCatalog(
   data: unknown,
+  observedAt = new Date().toISOString(),
 ): ReadonlyMap<string, CatalogProvider> {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Invalid model catalog.");
@@ -183,7 +289,7 @@ export function parseGatewayCatalog(
     };
     const models = new Map<string, CatalogModel>();
     for (const [modelID, value] of Object.entries(provider.models ?? {})) {
-      const model = parseModel(id, modelID, value);
+      const model = parseModel(id, modelID, value, observedAt);
       if (model) models.set(modelID, model);
       if (models.size >= MAX_INVENTORY_MODELS) break;
     }

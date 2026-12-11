@@ -15,10 +15,13 @@ import {
   type SharedV3ProviderMetadata,
 } from "@ai-sdk/provider";
 import {
+  type CatalogPriceSnapshot,
   hasOAuthAudience,
+  isCatalogPriceSnapshot,
   type ProviderConnectionConfig,
 } from "../../core/model_connection_config.ts";
 import type { LlmMessage, LlmProvider } from "../llm.ts";
+import { providerUsageRecord } from "./openai_compat.ts";
 import { resolveModelInfo } from "../models.ts";
 import { gatewayMessages, gatewayOutput } from "./gateway_messages.ts";
 import { gatewayPackage, type TransportSettings } from "./gateway_packages.ts";
@@ -42,9 +45,62 @@ export function usesGatewayTransport(
     entry?.maxTokens !== undefined || entry?.variants !== undefined;
 }
 
+const catalogRateLifetimeMs = 7 * 24 * 60 * 60 * 1_000;
+
+/** Use only complete prompt buckets and inclusive output from the dispatched route. */
+export function estimateCatalogUsage(
+  usage: LanguageModelV3Usage,
+  pricing: CatalogPriceSnapshot,
+  now = Date.now(),
+): { estimatedCostUsd: number; costEstimateAsOf: string } | undefined {
+  const age = now - Date.parse(pricing.observedAt);
+  if (!Number.isFinite(age) || age < 0 || age > catalogRateLifetimeMs) return;
+  const input = usage.inputTokens.total;
+  const output = usage.outputTokens.total;
+  const read = usage.inputTokens.cacheRead;
+  const reportedWrite = usage.inputTokens.cacheWrite;
+  const raw = providerUsageRecord(usage.raw);
+  if (!raw) return;
+  const responses = pricing.package.endsWith("/responses");
+  const details = providerUsageRecord(raw[responses ? "input_tokens_details" : "prompt_tokens_details"]);
+  const ordinaryWrites = pricing.cacheWritesIncludedInInput === true &&
+    reportedWrite === undefined && details?.cache_write_tokens === undefined;
+  // This is a billing bucket only. Leave missing write telemetry absent.
+  const write = ordinaryWrites ? 0 : reportedWrite;
+  const valid = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  if (!valid(input) || !valid(output) || !valid(read) || !valid(write) || read + write > input ||
+    usage.inputTokens.noCache !== input - read - write) return;
+
+  // Some adapters supply zero for missing raw counts. Only explicitly
+  // reported buckets can select a tariff or prove that a cache rate is unused.
+  if (pricing.provider === "anthropic") {
+    if (raw.input_tokens !== input - read - write || raw.output_tokens !== output ||
+      raw.cache_read_input_tokens !== read || raw.cache_creation_input_tokens !== write ||
+      raw.billingIterations === true ||
+      (raw.iterations !== undefined && raw.iterations !== null &&
+        (!Array.isArray(raw.iterations) || raw.iterations.length > 0))) return;
+  } else {
+    if (raw[responses ? "input_tokens" : "prompt_tokens"] !== input ||
+      raw[responses ? "output_tokens" : "completion_tokens"] !== output ||
+      details?.cached_tokens !== read ||
+      (!ordinaryWrites && details?.cache_write_tokens !== write)) return;
+  }
+
+  const rate = pricing.rates.findLast(({ minContext }) => (minContext ?? 0) <= input);
+  if (!rate || (read > 0 && rate.cacheRead === undefined) ||
+    (write > 0 && rate.cacheWrite === undefined)) return;
+  const estimatedCostUsd = ((input - read - write) * rate.input + output * rate.output +
+    read * (rate.cacheRead ?? 0) + write * (rate.cacheWrite ?? 0)) / 1_000_000;
+  if (Number.isFinite(estimatedCostUsd) && estimatedCostUsd >= 0) {
+    return { estimatedCostUsd, costEstimateAsOf: pricing.observedAt };
+  }
+}
+
 function normalizeUsage(
   usage: LanguageModelV3Usage,
   metadata?: SharedV3ProviderMetadata,
+  pricing?: CatalogPriceSnapshot,
 ) {
   const accounting = metadata?.openrouter?.usage;
   const cost = metadata?.opencode?.reportedCostUsd ??
@@ -56,10 +112,13 @@ function normalizeUsage(
     outputTokens: usage.outputTokens.total ?? 0,
     ...(usage.inputTokens.cacheRead !== undefined &&
       { cachedInputTokens: usage.inputTokens.cacheRead }),
+    ...(usage.inputTokens.cacheWrite !== undefined &&
+      { cacheWriteInputTokens: usage.inputTokens.cacheWrite }),
     ...(usage.outputTokens.reasoning !== undefined &&
       { reasoningTokens: usage.outputTokens.reasoning }),
-    ...(typeof cost === "number" && Number.isFinite(cost) && cost >= 0 &&
-      { reportedCostUsd: cost }),
+    ...(typeof cost === "number" && Number.isFinite(cost) && cost >= 0
+      ? { reportedCostUsd: cost }
+      : pricing && estimateCatalogUsage(usage, pricing)),
   };
 }
 
@@ -371,6 +430,20 @@ export function createGatewayProvider(
       }),
     };
   }
+  const priceSnapshot = entry?.catalogPrice;
+  const exactCatalogPricing = isCatalogPriceSnapshot(priceSnapshot) &&
+      config.catalogProvider === priceSnapshot.provider && priceSnapshot.model === model &&
+      model === modelID && priceSnapshot.package === packageName &&
+      priceSnapshot.endpoint === settings.baseURL &&
+      !config.oauth && !config.account && variant === undefined &&
+      Object.keys(settings).every((key) => key === "baseURL" || key === "tools" || key === "apiKey")
+    ? priceSnapshot
+    : undefined;
+  const pricingForCall = (messages: readonly LlmMessage[], options: Record<string, unknown>) =>
+    options.probe !== true && exactCatalogPricing && messages.every(({ content }) =>
+      typeof content === "string" || Array.isArray(content) &&
+      content.every((part) => part?.type === "text" && typeof part.text === "string")
+    ) ? exactCatalogPricing : undefined;
   const provider: LlmProvider = {
     name,
     model,
@@ -403,6 +476,7 @@ export function createGatewayProvider(
                 content,
                 reasoning,
                 toolCalls: chunk.toolCalls ?? [],
+                ...(chunk.toolInputObserved && { toolInputObserved: true as const }),
                 usage: chunk.usage,
                 finishReason: chunk.finishReason,
                 reasoningBlocks: chunk.reasoningBlocks,
@@ -416,7 +490,7 @@ export function createGatewayProvider(
         );
         return {
           ...gatewayOutput(result.content, route),
-          usage: normalizeUsage(result.usage, result.providerMetadata),
+          usage: normalizeUsage(result.usage, result.providerMetadata, pricingForCall(messages, options)),
           finishReason: result.finishReason.unified.replaceAll("-", "_"),
         };
       } catch (error) {
@@ -445,6 +519,7 @@ export function createGatewayProvider(
         let firstWireId: string | undefined;
         let conflictingWireId = false;
         let announcedId: string | undefined;
+        let toolInputObserved = false;
         for await (const event of stream) {
           switch (event.type) {
             case "raw": {
@@ -457,6 +532,8 @@ export function createGatewayProvider(
               } | null)?.choices?.[0];
               const calls = choice?.delta?.tool_calls;
               if (Array.isArray(calls) && calls.length) {
+                if (!toolInputObserved) yield { text: "", done: false, toolInputObserved: true };
+                toolInputObserved = true;
                 for (const call of calls) {
                   if (call?.index === 0 && typeof call.id === "string" && call.id) {
                     conflictingWireId ||= !!firstWireId && firstWireId !== call.id;
@@ -481,11 +558,15 @@ export function createGatewayProvider(
               break;
             }
             case "tool-input-start":
+              if (!toolInputObserved) yield { text: "", done: false, toolInputObserved: true };
+              toolInputObserved = true;
               if (compatibleChat && !firstInput) {
                 firstInput = { id: event.id, name: event.toolName, arguments: "" };
               }
               break;
             case "tool-input-delta":
+              if (!toolInputObserved) yield { text: "", done: false, toolInputObserved: true };
+              toolInputObserved = true;
               if (firstInput?.name === "run_command" && firstInput.id === event.id) {
                 firstInput.arguments += event.delta;
               }
@@ -521,6 +602,7 @@ export function createGatewayProvider(
               break;
             }
             case "tool-call": {
+              toolInputObserved = true;
               parts.push(event);
               const completedToolCall = gatewayOutput([event], route).toolCalls[0];
               if (completedToolCall && completedToolCall.id !== announcedId) {
@@ -539,8 +621,9 @@ export function createGatewayProvider(
                 text: "",
                 done: true,
                 toolCalls,
+                ...(toolInputObserved && !toolCalls.length && { toolInputObserved: true as const }),
                 reasoningBlocks,
-                usage: normalizeUsage(event.usage, event.providerMetadata),
+                usage: normalizeUsage(event.usage, event.providerMetadata, pricingForCall(messages, options)),
                 finishReason: event.finishReason.unified.replaceAll("-", "_"),
               };
               break;

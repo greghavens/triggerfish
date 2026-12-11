@@ -138,6 +138,7 @@ export async function startTidepoolHost(
   port = TIDEPOOL_PORT,
   storage?: import("../../../core/storage/provider.ts").StorageProvider,
   canvasStls?: import("../../../tools/tidepool/host/host_types.ts").A2UIHostOptions["canvasStls"],
+  configure?: (host: ReturnType<typeof createA2UIHost>) => void,
 ) {
   const sessionKey = await resolveSessionKey();
   const tidepoolHost = createA2UIHost({
@@ -151,6 +152,7 @@ export async function startTidepoolHost(
       });
     },
   });
+  configure?.(tidepoolHost);
   await tidepoolHost.start(port);
   const tidepoolOrigin = `http://127.0.0.1:${tidepoolHost.port}`;
   const tidepoolUrl = `${tidepoolOrigin}?key=${sessionKey}`;

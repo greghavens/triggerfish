@@ -720,6 +720,12 @@ function createMockContext(
     });
 
   const client: GitHubClient = {
+    getAuthenticatedUser:
+      defaultMethod as unknown as GitHubClient["getAuthenticatedUser"],
+    searchRepositories:
+      defaultMethod as unknown as GitHubClient["searchRepositories"],
+    forkRepository: defaultMethod as unknown as GitHubClient["forkRepository"],
+    getBranch: defaultMethod as unknown as GitHubClient["getBranch"],
     listRepos: overrides?.listRepos as GitHubClient["listRepos"] ??
       defaultMethod as unknown as GitHubClient["listRepos"],
     getRepo: overrides?.getRepo as GitHubClient["getRepo"] ??

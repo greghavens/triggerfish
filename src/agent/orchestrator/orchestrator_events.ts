@@ -75,6 +75,9 @@ export type OrchestratorEvent =
     readonly name: string;
     readonly result: string;
     readonly blocked: boolean;
+    readonly failed?: true;
+    /** Duration of an authorized completed dispatch, measured per invocation. */
+    readonly elapsedMs?: number;
   }
   | { readonly type: "response"; readonly generatedImageId?: string; readonly text: string }
   | {
@@ -99,6 +102,8 @@ export interface ParsedToolCall {
   readonly exactOwnerGrant?: true;
   readonly name: string;
   readonly args: Record<string, unknown>;
+  /** A projected tool or action was absent from the model's authorized offer. */
+  readonly presentationDenied?: true;
   /** In-memory settings fence. It is never persisted or sent to a provider. */
   readonly configurationIsCurrent?: () => boolean;
   /**

@@ -18,8 +18,9 @@ import {
   openExecutionTraces,
 } from "../../../core/execution_traces.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
-import type { ToolDispatchOutcome } from "../../../core/types/orchestrator.ts";
-import type { OrchestratorFactory } from "../../../scheduler/service_types.ts";
+import { canFlowTo } from "../../../core/types/classification.ts";
+import type { ToolDispatchOutcome, WorkerBoundary } from "../../../core/types/orchestrator.ts";
+import type { CodingTurnScope, OrchestratorFactory } from "../../../scheduler/service_types.ts";
 import {
   delegatedSubagentIdentity,
   type DelegatedSubagentRecovery,
@@ -55,13 +56,19 @@ export interface SubagentSpawnOptions {
   readonly signal?: AbortSignal;
   readonly model?: SubagentModelSelection;
   readonly codingCli?: CodingCliSelection;
+  /** Trusted checkout and project authority inherited from the coding parent. */
+  readonly codingTurn?: CodingTurnScope;
+  /** Live parent guidance for a single already running Code child. */
+  readonly codingBoundary?: WorkerBoundary;
+  readonly codingChild?: import("../../../scheduler/service_types.ts").OrchestratorCreateOptions["codingChild"];
+  readonly systemPromptSections?: readonly string[];
 }
 
 /**
  * Build a subagent factory that uses OrchestratorFactory to spawn isolated agents.
  *
- * Each call creates a fresh orchestrator + session and processes the task prompt,
- * returning the agent's text response.
+ * Each call creates a fresh orchestrator and returns the agent's text response.
+ * A trusted Code child identity restores the child's existing session.
  *
  * The returned function accepts an optional third argument to override factory
  * defaults on a per-call basis (e.g. adaptive iteration budget for explore).
@@ -83,6 +90,18 @@ export function buildSubagentFactory(
     const recovery = spawnOpts?.recovery;
     const model = spawnOpts?.model;
     const cli = spawnOpts?.codingCli;
+    const codingTurn = spawnOpts?.codingTurn;
+    const codingChild = spawnOpts?.codingChild;
+    if (codingChild && !codingTurn) return "Error: Invalid coding child session.";
+    const lineage = codingTurn?.delegation;
+    if (codingTurn && (cli || !codingTurn.delegated || !opts?.workspace ||
+      recovery || model || tools !== undefined ||
+      codingTurn.subagentDepth !== undefined ||
+      // A Code worker is never deeper than the tree's configured limit.
+      (lineage && (!Number.isSafeInteger(lineage.generation) ||
+        lineage.generation < 1 || lineage.generation > lineage.limit)))) {
+      return "Error: Invalid coding subagent assignment.";
+    }
     if (cli && (recovery || model || tools !== undefined)) {
       return "Error: Invalid coding CLI assignment.";
     }
@@ -90,7 +109,7 @@ export function buildSubagentFactory(
       ...new Set(tools.split(",").map((name) => name.trim()).filter(Boolean)),
     ];
     if (
-      spawnOpts?.signal?.aborted || (cli && !cli.isCurrent()) || (model && (recovery || !model.isCurrent()))
+      spawnOpts?.signal?.aborted || codingTurn?.isCurrent?.() === false || (cli && !cli.isCurrent()) || (model && (recovery || !model.isCurrent()))
     ) {
       return "Error: The subagent assignment is no longer authorized.";
     }
@@ -100,10 +119,12 @@ export function buildSubagentFactory(
     );
     const runId = identity?.executionId ?? crypto.randomUUID();
     const native = cli ? undefined : await orchFactory.create(
-      identity?.channelId ?? "subagent",
+      identity?.channelId ?? (codingChild ? "coding-child:" + codingChild.id : "subagent"),
       {
         delegatedKind: "subagent",
-        systemPromptSections: [subagentContract],
+        systemPromptSections: [subagentContract, ...spawnOpts?.systemPromptSections ?? []],
+        ...(codingTurn && { codingTurn, ceiling: codingTurn.classification }),
+        ...(codingChild && { codingChild }),
         ...(toolNames !== undefined && { subagentToolNames: toolNames }),
         ...(model && { subagentModel: model, ceiling: model.classification }),
         ...(opts?.executionTracePath && { executionChecklistRunId: runId }),
@@ -121,7 +142,10 @@ export function buildSubagentFactory(
         }),
       },
     );
-    if (identity && identity.sessionId !== native?.session.id) {
+    if (
+      (identity && identity.sessionId !== native?.session.id) ||
+      (codingChild && codingChild.id !== native?.session.id)
+    ) {
       return "Sub-agent error: Trusted recovery session could not be restored.";
     }
     const trace = opts?.executionTracePath
@@ -131,10 +155,10 @@ export function buildSubagentFactory(
       role: "delegated",
       runId,
       sessionId: native?.session.id ?? runId,
-      ...(cli && { classification: cli.classification }),
+      ...((cli || codingTurn) && { classification: (cli ?? codingTurn)!.classification }),
       ...(recovery && { sourceId: recovery.parentSessionId }),
     };
-    const ceiling = cli?.classification ?? model?.classification ?? recovery?.targetClassification ??
+    const ceiling = cli?.classification ?? codingTurn?.classification ?? model?.classification ?? recovery?.targetClassification ??
       native!.session.taint;
     let admitted = false;
     let terminal: ExecutionTraceTerminalStatus | undefined;
@@ -171,6 +195,17 @@ export function buildSubagentFactory(
         message: task,
         targetClassification: ceiling,
         signal: live?.signal ?? spawnOpts?.signal,
+        ...(codingTurn && {
+          workerBoundary: (async (phase) => {
+            const current = () => codingTurn.isCurrent?.() !== false &&
+              canFlowTo(native!.getSessionTaint(), codingTurn.classification);
+            if (!current()) return { stop: true as const };
+            await codingTurn.reauthorize?.();
+            if (!current()) return { stop: true as const };
+            const guidance = await spawnOpts?.codingBoundary?.(phase);
+            return current() ? guidance ?? {} : { stop: true as const };
+          }) satisfies WorkerBoundary,
+        }),
         ...(trace && {
           workerBoundary: trace.workerBoundary(traceScope, ceiling),
           onToolDispatchOutcome: (entry: ToolDispatchOutcome) => {
@@ -184,7 +219,12 @@ export function buildSubagentFactory(
           () => recovery.run(identity.executionId, orchestrator, options),
         )
         : await orchestrator.executeAgentTurn(options);
-      if (model && !model.isCurrent()) {
+      if (
+        (codingTurn && (
+          codingTurn.isCurrent?.() === false ||
+          !canFlowTo(native!.getSessionTaint(), codingTurn.classification)
+        )) || (model && !model.isCurrent())
+      ) {
         return "Error: The subagent assignment is no longer authorized.";
       }
       if (live?.cancelled) return "Sub-agent error: Run cancelled by operator.";

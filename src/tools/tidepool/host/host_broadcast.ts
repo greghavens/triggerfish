@@ -51,7 +51,7 @@ export async function sendInitialClientState(
   state: A2UIHostState,
   chatSession: ChatSession | undefined,
 ): Promise<void> {
-  sendChatConnectedStatus(socket, chatSession);
+  sendChatConnectedStatus(socket, chatSession, !!state.topicHandlers?.chats);
   sendBumpersStatus(socket, chatSession);
   sendMcpStatusIfAvailable(socket, state);
   sendCanvasRenderHistory(socket, state);
@@ -62,12 +62,14 @@ export async function sendInitialClientState(
 function sendChatConnectedStatus(
   socket: WebSocket,
   chatSession: ChatSession | undefined,
+  hasChats: boolean,
 ): void {
   if (chatSession) {
     trySendSocketPayload(
       socket,
       JSON.stringify({
         type: "connected",
+        ...(hasChats && chatSession.readQueuedPrompt && { promptQueue: true }),
         provider: chatSession.providerName,
         model: chatSession.modelName,
         workspace: chatSession.workspacePath,

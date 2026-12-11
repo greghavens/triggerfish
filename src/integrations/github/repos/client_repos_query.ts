@@ -37,7 +37,7 @@ const log = createLogger("github-repos");
 const MAX_FILE_SIZE = 1_048_576;
 
 /** Map a raw repo object to a GitHubRepo domain type. */
-function mapRawRepoToGitHubRepo(
+export function mapRawRepoToGitHubRepo(
   r: RawRepo,
   classifyRepo: ClassifyRepoFn,
 ): GitHubRepo {
@@ -61,6 +61,10 @@ interface RawRepoDetail extends RawRepo {
   readonly stargazers_count: number;
   readonly forks_count: number;
   readonly topics?: readonly string[];
+  readonly owner?: { readonly id?: number };
+  readonly fork?: boolean;
+  readonly parent?: { readonly id?: number };
+  readonly allow_forking?: boolean;
 }
 
 /** Fetch a single repo from the GitHub API. */
@@ -90,6 +94,11 @@ export async function fetchRepo(
       stargazersCount: raw.stargazers_count,
       forksCount: raw.forks_count,
       topics: raw.topics ?? [],
+      ...(raw.owner?.id !== undefined && { ownerId: raw.owner.id }),
+      ...(raw.fork !== undefined && { fork: raw.fork }),
+      ...(raw.parent?.id !== undefined && { parentId: raw.parent.id }),
+      ...(raw.allow_forking !== undefined &&
+        { allowForking: raw.allow_forking }),
       classification: classifyRepo(visibility, raw.full_name),
     },
   };

@@ -112,6 +112,7 @@ export interface ChatSession {
     signal?: AbortSignal,
     onReplyChunk?: (text: string) => void,
     readChatResults?: () => Promise<import("../core/conversation/chat_results.ts").ChatResults | undefined>,
+    queuedPromptId?: string,
   ): Promise<void>;
   /**
    * Register a channel for routing through handleChannelMessage.
@@ -156,7 +157,9 @@ export interface ChatSession {
   readonly workspacePath: string;
   /** Read the current owner session taint. */
   readonly sessionTaint: ClassificationLevel;
+  readQueuedPrompt?(id: string): Promise<import("./chat_queued_input.ts").QueuedChatInput & { release(): void } | undefined>;
   readonly ownerContextId?: () => string;
+  readonly ownerContextTaint?: () => ClassificationLevel;
   approveInputDraft?(files?: readonly ChatFileSource[]): Promise<{level:ClassificationLevel;ticket?:string}>;
   /**
    * Route a `secret_prompt_response` from the Tidepool browser client to the

@@ -83,8 +83,10 @@ export interface TokenAccumulator {
   inputTokens: number;
   outputTokens: number;
   cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
   reasoningTokens?: number;
   reportedCostUsd?: number;
+  estimatedCostUsd?: number;
 }
 
 /** Add the usage reported by one model call to a turn. */
@@ -94,11 +96,14 @@ export function addModelUsage(total: TokenAccumulator, usage: LlmUsage): void {
   for (
     const field of [
       "cachedInputTokens",
+      "cacheWriteInputTokens",
       "reasoningTokens",
       "reportedCostUsd",
+      "estimatedCostUsd",
     ] as const
   ) {
-    if (usage[field] !== undefined) {
+    if (usage[field] !== undefined &&
+      !(field === "estimatedCostUsd" && usage.reportedCostUsd !== undefined)) {
       total[field] = (total[field] ?? 0) + usage[field];
     }
   }

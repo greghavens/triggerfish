@@ -85,6 +85,13 @@ function expression(value: unknown): RE2JS {
   throw new TerminalRequestError("Invalid or oversized terminal expression.");
 }
 
+export function terminalDimensions(args: Args) {
+  return {
+    rows: number(args.rows, "rows", 2, 100, 24),
+    cols: number(args.cols, "cols", 2, 240, 80),
+  };
+}
+
 export function openParameters(args: Args) {
   fields(args, [
     "command",
@@ -146,8 +153,7 @@ export function openParameters(args: Args) {
     watch,
     network,
     ...(proxy && { proxy }),
-    rows: number(args.rows, "rows", 2, 100, 24),
-    cols: number(args.cols, "cols", 2, 240, 80),
+    ...terminalDimensions(args),
     quiet: number(args.quiet_ms, "quiet_ms", 1, 120000, 8000),
     grace: number(args.startup_grace_ms, "startup_grace_ms", 0, 120000, 15000),
     prompt: args.prompt_regex === undefined

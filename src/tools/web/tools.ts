@@ -11,6 +11,7 @@ import type { ToolExecutionContext } from "../../core/types/tool.ts";
 import type { ToolDefinition } from "../../core/types/tool.ts";
 import type { SearchProvider } from "./search.ts";
 import type { WebFetcher } from "./fetch.ts";
+import { fetchDocumentation } from "./documentation.ts";
 import { createLogger } from "../../core/logger/mod.ts";
 
 const log = createLogger("web-tools");
@@ -194,9 +195,22 @@ async function executeWebFetch(
   const domainError = enforceSkillDomainRestriction(url, getActiveSkillDomains);
   if (domainError) return domainError;
 
+  const documentation = context?.webDocumentation;
+  if (documentation && Object.hasOwn(input, "documentation_question")) {
+    return await fetchDocumentation(
+      input,
+      webFetcher,
+      async (hop) => enforceSkillDomainRestriction(hop, getActiveSkillDomains) === null &&
+        await documentation.authorize(hop),
+      documentation.current,
+      context,
+    );
+  }
+
   const mode = input.mode === "raw" ? "raw" as const : "readability" as const;
   const result = await webFetcher.fetch(url, {
     mode,
+    ...(context?.webReadCeiling && { maxClassification: context.webReadCeiling }),
     ...(context?.signal && { signal: context.signal }),
     ...(context?.stageSentinelCapture && {
       captureForSentinel: true,

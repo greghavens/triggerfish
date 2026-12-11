@@ -29,12 +29,14 @@ export interface SafeFetchHopPolicy {
   readonly onRedirect?: () => void;
   /** Maximum redirect hops to follow before failing closed. */
   readonly maxRedirects?: number;
+  /** A trusted caller may limit every hop to one exact origin. */
+  readonly requiredOrigin?: string;
   /**
    * Domain-policy predicate re-evaluated for the initial URL and every
    * redirect target. Returning false — or throwing — blocks the hop
    * (fail closed).
    */
-  readonly isUrlAllowed?: (url: string) => boolean;
+  readonly isUrlAllowed?: (url: string) => boolean | Promise<boolean>;
 }
 
 /** Maximum number of redirect hops to follow before failing closed. */
@@ -100,15 +102,15 @@ export function extractHostnameForLog(urlStr: string): string {
  * Re-evaluate the optional domain-policy predicate for one hop.
  * A predicate that returns false — or throws — blocks the hop (fail closed).
  */
-function enforceHopDomainPolicy(
+async function enforceHopDomainPolicy(
   hopUrl: string,
-  isUrlAllowed: ((url: string) => boolean) | undefined,
-): Result<void, string> {
+  isUrlAllowed: ((url: string) => boolean | Promise<boolean>) | undefined,
+): Promise<Result<void, string>> {
   if (isUrlAllowed === undefined) return { ok: true, value: undefined };
   const hostname = extractHostnameForLog(hopUrl);
   let allowed: boolean;
   try {
-    allowed = isUrlAllowed(hopUrl);
+    allowed = await isUrlAllowed(hopUrl);
   } catch (err) {
     log.warn("Domain policy predicate threw on fetch hop; failing closed", {
       operation: "enforceHopDomainPolicy",
@@ -129,11 +131,11 @@ function enforceHopDomainPolicy(
 async function validateHopUrl(
   hopUrl: string,
   ssrfChecker: SsrfChecker,
-  isUrlAllowed: ((url: string) => boolean) | undefined,
+  isUrlAllowed: ((url: string) => boolean | Promise<boolean>) | undefined,
 ): Promise<Result<PinnedFetchTarget, string>> {
   const validated = await resolveOutboundTarget(hopUrl, ssrfChecker);
   if (!validated.ok) return validated;
-  const domainVerdict = enforceHopDomainPolicy(hopUrl, isUrlAllowed);
+  const domainVerdict = await enforceHopDomainPolicy(hopUrl, isUrlAllowed);
   if (!domainVerdict.ok) return { ok: false, error: domainVerdict.error };
   return validated;
 }
@@ -243,6 +245,10 @@ export async function safeFetchWithRedirects(
   let currentUrl = url instanceof URL ? url.href : url;
   let requestOptions = options;
   for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (hopPolicy?.requiredOrigin !== undefined &&
+      URL.parse(currentUrl)?.origin !== hopPolicy.requiredOrigin) {
+      return { ok: false, error: "Fetch origin changed." };
+    }
     const validated = await validateHopUrl(
       currentUrl,
       ssrfChecker,
@@ -328,7 +334,12 @@ export function createSsrfCheckedFetch(
         "SSRF-checked fetch requires a URL input, not a Request object",
       );
     }
-    const result = await safeFetchWithRedirects(input, init, ssrfChecker);
+    const result = await safeFetchWithRedirects(
+      input,
+      init,
+      ssrfChecker,
+      init?.redirect === "error" ? { maxRedirects: 0 } : undefined,
+    );
     if (!result.ok) {
       log.warn("Outbound fetch blocked by SSRF-checked fetch", {
         url: input.toString(),

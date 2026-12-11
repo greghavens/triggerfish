@@ -88,6 +88,12 @@ export interface ToolExecutionContext {
   readonly preserveExactArguments?: boolean;
   /** Record an access denial before the private implementation was entered. */
   readonly onDispatchDenied?: () => void;
+  /** Receive caller-visible text. Return true only when delivery advances pagination. */
+  readonly onResultDelivered?: (accept: (text: string) => boolean | void) => void;
+  /** Live result authority after the private handler invocation has ended. */
+  readonly isResultDeliveryCurrent?: () => boolean;
+  /** Revalidate the exact one-use scoped approval before a handler applies effects. */
+  readonly scopedApprovalCurrent?: (args: Readonly<Record<string, unknown>>) => Promise<boolean>;
   /** Check concrete arguments after trusted secret substitution and before dispatch. */
   readonly authorizeResolvedArguments?: (
     args: Record<string, unknown>,
@@ -108,6 +114,13 @@ export interface ToolExecutionContext {
   /** Root authorization for canonical workspace-relative candidate paths. */
   readonly classifyWorkspaceRead?: (path: string) => ClassificationLevel | null;
   readonly todoAuthorization?: { readonly readCeiling: ClassificationLevel };
+  /** Maximum classification accepted on each hop of a fetch. */
+  readonly webReadCeiling?: ClassificationLevel;
+  /** Narrow Code authority for the optional public web_fetch question. */
+  readonly webDocumentation?: {
+    readonly authorize: (url: string) => Promise<boolean>;
+    readonly current: () => boolean;
+  };
   readonly allowSentinelCapture?: boolean;
   /** Stage a sanitized web observation for publication after its tool response passes POST. */
   readonly stageSentinelCapture?: (

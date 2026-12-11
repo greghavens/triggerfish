@@ -6,7 +6,8 @@
  * @module
  */
 
-import type { LlmStreamChunk } from "../llm.ts";
+import type { LlmStreamChunk, LlmUsage } from "../llm.ts";
+import { parseChatCompletionUsage } from "./openai_compat.ts";
 import { ProviderStreamInterrupted } from "./retry.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 
@@ -25,9 +26,9 @@ export async function* parseSseStream(
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
-  let inputTokens = 0;
-  let outputTokens = 0;
+  let usage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
   let finishReason: string | undefined;
+  let toolInputObserved = false;
   let completed = false;
 
   // Accumulate streaming tool call deltas keyed by index
@@ -107,6 +108,13 @@ export async function* parseSseStream(
           // Accumulate tool_calls deltas (OpenAI streaming format)
           if (Array.isArray(delta?.tool_calls)) {
             for (const tc of delta.tool_calls) {
+              if (
+                !toolInputObserved &&
+                (tc.id || tc.function?.name || tc.function?.arguments)
+              ) {
+                toolInputObserved = true;
+                yield { text: "", done: false, toolInputObserved: true };
+              }
               const idx = tc.index ?? 0;
               const existing = toolCallAccum.get(idx);
               if (existing) {
@@ -128,8 +136,7 @@ export async function* parseSseStream(
             finishReason = parsed.choices[0].finish_reason as string;
           }
           if (parsed.usage) {
-            inputTokens = parsed.usage.prompt_tokens ?? 0;
-            outputTokens = parsed.usage.completion_tokens ?? 0;
+            usage = parseChatCompletionUsage(parsed.usage);
           }
         }
       }
@@ -164,8 +171,10 @@ export async function* parseSseStream(
   yield {
     text: "",
     done: true,
-    usage: { inputTokens, outputTokens },
+    usage,
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
+    ...(toolInputObserved && !toolCalls.length &&
+      { toolInputObserved: true as const }),
     ...(finishReason ? { finishReason } : {}),
   };
 }

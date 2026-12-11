@@ -141,6 +141,15 @@ export function extractText(content: MessageContent): string {
     .join("\n");
 }
 
+/** Replace the text while preserving attachments and clipboard classification. */
+export function editChatText(content: MessageContent, text: string, clipboard = false): MessageContent {
+  if (typeof content === "string") return clipboard ? markClipboardText(text) : text;
+  if (!clipboard && text === extractText(content)) return content;
+  const classified = clipboard || content.some((block) => block.type === "text" && block.origin === "clipboard");
+  const attachments = content.filter((block) => block.type !== "text");
+  return text ? [...attachments, { type: "text", text, ...(classified && { origin: "clipboard" as const }) }] : attachments;
+}
+
 /**
  * Check whether message content contains any image blocks.
  *

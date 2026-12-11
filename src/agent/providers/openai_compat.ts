@@ -8,8 +8,60 @@
  * @module
  */
 
-import type { LlmCompletionResult } from "../llm.ts";
+import type { LlmCompletionResult, LlmUsage } from "../llm.ts";
 import type { ModelContentBlock } from "../../core/image/content.ts";
+
+/** Narrow provider JSON without coercing absent or malformed usage fields. */
+export function providerUsageRecord(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+}
+
+export function providerTokenCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+/** Preserve the provider's totals and distinguish reported zero from unavailable details. */
+export function normalizeProviderUsage(fields: {
+  readonly input: unknown;
+  readonly output: unknown;
+  readonly cacheRead: unknown;
+  readonly cacheWrite: unknown;
+  readonly reasoning: unknown;
+  readonly inputExcludesCache?: boolean;
+}): LlmUsage {
+  const uncached = providerTokenCount(fields.input) ?? 0;
+  const cachedInputTokens = providerTokenCount(fields.cacheRead);
+  const cacheWriteInputTokens = providerTokenCount(fields.cacheWrite);
+  const reasoningTokens = providerTokenCount(fields.reasoning);
+  const input = fields.inputExcludesCache
+    ? uncached + (cachedInputTokens ?? 0) + (cacheWriteInputTokens ?? 0)
+    : uncached;
+  return {
+    inputTokens: Number.isFinite(input) ? input : uncached,
+    outputTokens: providerTokenCount(fields.output) ?? 0,
+    ...(cachedInputTokens !== undefined && { cachedInputTokens }),
+    ...(cacheWriteInputTokens !== undefined && { cacheWriteInputTokens }),
+    ...(reasoningTokens !== undefined && { reasoningTokens }),
+  };
+}
+
+/** Parse Chat Completions usage. Cache and reasoning details are already in the totals. */
+export function parseChatCompletionUsage(value: unknown): LlmUsage {
+  const usage = providerUsageRecord(value);
+  const prompt = providerUsageRecord(usage?.prompt_tokens_details);
+  const completion = providerUsageRecord(usage?.completion_tokens_details);
+  return normalizeProviderUsage({
+    input: usage?.prompt_tokens,
+    output: usage?.completion_tokens,
+    cacheRead: providerTokenCount(prompt?.cached_tokens) ?? usage?.prompt_cache_hit_tokens,
+    cacheWrite: prompt?.cache_write_tokens,
+    reasoning: completion?.reasoning_tokens,
+  });
+}
 
 /**
  * Convert content blocks to OpenAI-compatible multimodal format.
@@ -55,7 +107,6 @@ export function parseChatCompletionResponse(
 ): LlmCompletionResult {
   const choices = data.choices as Record<string, unknown>[] | undefined;
   const message = choices?.[0]?.message as Record<string, unknown> | undefined;
-  const usage = data.usage as Record<string, unknown> | undefined;
   const finishReason = choices?.[0]?.finish_reason as string | undefined;
   return {
     content: (message?.content as string) ?? "",
@@ -65,10 +116,7 @@ export function parseChatCompletionResponse(
         reasoning: (message?.reasoning_content ?? message?.reasoning) as string,
       }
       : {}),
-    usage: {
-      inputTokens: (usage?.prompt_tokens as number) ?? 0,
-      outputTokens: (usage?.completion_tokens as number) ?? 0,
-    },
+    usage: parseChatCompletionUsage(data.usage),
     ...(finishReason ? { finishReason } : {}),
   };
 }

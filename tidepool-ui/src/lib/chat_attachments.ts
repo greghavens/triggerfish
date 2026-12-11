@@ -1,3 +1,5 @@
+import { encodeImageBytes } from "../../../src/core/image/base64.ts";
+import { attachmentImagePixels, MAX_ATTACHMENT_PIXELS } from "../../../src/core/image/raster_image_dimensions.ts";
 import { previewableDocument } from "../../../src/core/image/document_processing.ts";
 import { encodeThumbnail } from "./thumbnail_encoding.js";
 import { documentThumbnail } from "./document_thumbnail.js";
@@ -46,6 +48,28 @@ export function readChatFile(file: File, pasted = false): Promise<ChatAttachment
     };
     reader.readAsDataURL(file);
   });
+}
+
+/** Read verified images before asking the browser to decode a thumbnail. */
+export async function readChatImages(files: readonly File[], existing: readonly ImageContentBlock[]) {
+  let totalPixels = existing.reduce((sum, { source }) => sum +
+    (attachmentImagePixels(Uint8Array.from(atob(source.data), (char) => char.charCodeAt(0)), source.media_type) ?? 0), 0);
+  const images: ImageContentBlock[] = [];
+  for (const file of files) {
+    const mediaType = chatImageMediaType(file.name, file.type);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const pixels = mediaType && attachmentImagePixels(bytes, mediaType);
+    if (!mediaType || !pixels || (totalPixels += pixels) > MAX_ATTACHMENT_PIXELS) {
+      throw Error("Choose static PNG, JPEG, WebP or GIF images within 16 million total pixels.");
+    }
+    images.push({
+      type: "image",
+      name: file.name,
+      origin: chatFileSource(file, false).origin,
+      source: { type: "base64", media_type: mediaType, data: encodeImageBytes(bytes) },
+    });
+  }
+  return await Promise.all(images.map(withThumbnail));
 }
 
 /** Use the center square of the original at the density of the larger draft preview. */

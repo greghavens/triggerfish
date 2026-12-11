@@ -140,6 +140,14 @@ export function redactCredentialText(text: string): string {
   return text.replace(CREDENTIAL_TEXT_PATTERN_GLOBAL, MASK);
 }
 
+/** Mask credential matches before numbered source lines are selected or rendered. */
+export function redactCredentialLines(text: string): string {
+  if (!CREDENTIAL_TEXT_PATTERN.test(text)) return text;
+  return text.replace(CREDENTIAL_TEXT_PATTERN_GLOBAL, (match) =>
+    match.replace(/[^\r\n]+/g, MASK)
+  );
+}
+
 /** Shared with the other redaction modules; not part of the public API. */
 export {
   ERROR_TEXT_SECRET_RULES,

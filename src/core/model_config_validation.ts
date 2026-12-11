@@ -10,6 +10,7 @@
 import type { Result } from "./config_types.ts";
 import { validateGenerationConnections } from "./generation_config.ts";
 import {
+  isCatalogPriceSnapshot,
   isProviderOAuthConfig,
   modelInventoryURL,
   validModelId,
@@ -194,6 +195,9 @@ function validateConfiguredModel(
     (model.settings !== undefined && !modelRecord(model.settings))
   ) {
     return `Invalid model entry: ${modelPath}`;
+  }
+  if (model.catalogPrice !== undefined && !isCatalogPriceSnapshot(model.catalogPrice)) {
+    return `${modelPath}.catalogPrice is invalid`;
   }
   if (
     model.variants !== undefined &&

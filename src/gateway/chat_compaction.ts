@@ -17,6 +17,8 @@ import {
   type ClassificationLevel,
 } from "../core/types/classification.ts";
 import type { ChatSessionConfig } from "./chat_types.ts";
+import { isCodingPath } from "../core/coding_config.ts";
+import { redactCredentialText } from "../core/logger/redactor.ts";
 
 export const compactOwnerContext: ToolDefinition = {
   name: "compact_owner_context",
@@ -109,8 +111,10 @@ export async function checkpointOwnerCompaction(
   options?: {
     readonly signal?: AbortSignal;
     readonly duringTurn?: boolean;
+    readonly beforeCommit?: () => Promise<void>;
     readonly getTaint?: () => ClassificationLevel;
     readonly current?: () => boolean;
+    readonly continuationHandoff?: boolean;
   },
 ) {
   const signal = options?.signal ?? new AbortController().signal;
@@ -143,16 +147,45 @@ export async function checkpointOwnerCompaction(
   if (!admitted.allowed || !latestSource || signal?.aborted) {
     return { result: empty, saved: false };
   }
-  const projection: HistoryEntry[] = source.map((record) => ({
-    role: historyRole(record.role),
-    content: record.content,
-  }));
+  const coveredThrough = source[0]?.compaction?.throughSequence ?? -1;
+  const evidence = options?.continuationHandoff ? records.filter((record) =>
+    record.role === "tool_call" && record.sequence > coveredThrough &&
+    record.sequence <= latestSource.sequence && canFlowTo(record.classification, taint) &&
+    ["read_file", "write_file", "edit_file", "run_command"].includes(record.tool_name ?? "")
+  ).slice(-12) : [];
+  const previous = source[0]?.role === "compaction_summary" ? source[0] : undefined;
+  const checkpointSource = evidence.length ? [
+    ...(previous ? [previous] : []),
+    ...[...(previous ? source.slice(1) : source), ...evidence].sort((left, right) => left.sequence - right.sequence),
+  ] : source;
+  const projection: HistoryEntry[] = checkpointSource.map((record) => {
+    if (record.role !== "tool_call") {
+      return {
+        role: historyRole(record.role),
+        content: record.content,
+        ...((record.triggerSource || record.workerResultId) && { compactionEvidence: true as const }),
+      };
+    }
+    const path = record.tool_args?.path;
+    const command = record.tool_args?.command;
+    const target = typeof path === "string" && path.startsWith("repo/") && isCodingPath(path.slice(5))
+      ? redactCredentialText(path)
+      : record.tool_name === "run_command" && typeof command === "string" && command.length <= 400
+      ? redactCredentialText(command)
+      : "";
+    const detail = record.tool_name === "read_file" ? "" : redactCredentialText(record.content).slice(0, 480);
+    return {
+      role: "assistant",
+      compactionEvidence: true,
+      content: `Observed ${record.tool_name} result${target ? " for " + target : ""}${detail ? "\n" + detail : ""}`,
+    };
+  });
   const histories = new Map([[session.id as string, projection]]);
   const result = await compactSessionHistory(
     session.id,
     histories,
     config.providerRegistry,
-    createCompactor(),
+    createCompactor({ continuationHandoff: options?.continuationHandoff }),
     taint,
     signal,
     compactionPolicy(
@@ -173,13 +206,14 @@ export async function checkpointOwnerCompaction(
   ) {
     return { result: empty, saved: false };
   }
-  await store.append({
+  await options?.beforeCommit?.();
+  const committed = await store.append({
     session_id: session.id,
     role: "compaction_summary",
     classification: taint,
     content: summary,
     compaction: {
-      sourceMessageIds: source.map((record) => record.message_id),
+      sourceMessageIds: checkpointSource.map((record) => record.message_id),
       throughSequence: latestSource.sequence,
     },
   });
@@ -188,5 +222,5 @@ export async function checkpointOwnerCompaction(
     candidates.slice(messages.length),
     taint,
   );
-  return { result, saved: true, replacement };
+  return { result, saved: true, replacement, committed };
 }

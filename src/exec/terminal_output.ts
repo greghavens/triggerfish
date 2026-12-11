@@ -14,14 +14,18 @@ export class TerminalOutput {
   readonly #screen: InstanceType<typeof headless.Terminal>;
   total = 0;
 
-  constructor(readonly rows: number, readonly cols: number) {
+  constructor(rows: number, cols: number, scrollback = 0) {
     this.#screen = new headless.Terminal({
       rows,
       cols,
-      scrollback: 0,
+      scrollback,
       allowProposedApi: true,
       logLevel: "off",
     });
+  }
+
+  resize(rows: number, cols: number) {
+    this.#screen.resize(cols, rows);
   }
 
   async append(chunk: Uint8Array) {
@@ -100,17 +104,18 @@ export class TerminalOutput {
     };
   }
 
-  screen() {
+  screen(rows = this.#screen.rows) {
     const buffer = this.#screen.buffer.active;
+    const end = buffer.baseY + this.#screen.rows;
+    const start = Math.max(0, end - rows);
     const lines = Array.from(
-      { length: this.rows },
-      (_, row) =>
-        buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? "",
+      { length: end - start },
+      (_, row) => buffer.getLine(start + row)?.translateToString(true) ?? "",
     );
     return {
       screen: lines.join("\n"),
-      rows: this.rows,
-      cols: this.cols,
+      rows: this.#screen.rows,
+      cols: this.#screen.cols,
       cursor: { row: buffer.cursorY, col: buffer.cursorX },
     };
   }

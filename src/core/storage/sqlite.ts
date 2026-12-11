@@ -12,6 +12,7 @@
 
 import { DatabaseSync } from "node:sqlite";
 import type { StorageProvider } from "./provider.ts";
+import { withImmediateTransaction } from "./sqlite_transaction.ts";
 
 /** Prepared statements for the key-value table. */
 interface SqliteStatements {
@@ -106,6 +107,22 @@ function buildSqliteProvider(
         ? stmts.setIfMissing.run(key, value)
         : stmts.setIfMatching.run(value, key, expected);
       return Number(result.changes) === 1;
+    },
+    // deno-lint-ignore require-await
+    async compareAndSetBatch(mutations) {
+      return withImmediateTransaction(db, () => {
+        if (
+          new Set(mutations.map(({ key }) => key)).size !== mutations.length ||
+          mutations.some(({ key, expected }) =>
+            (stmts.get.get(key)?.value ?? null) !== expected
+          )
+        ) return false;
+        for (const { key, value } of mutations) {
+          if (value === null) stmts.del.run(key);
+          else stmts.set.run(key, value);
+        }
+        return true;
+      });
     },
     // deno-lint-ignore require-await
     async deleteRange(start, end) {

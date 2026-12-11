@@ -6,6 +6,8 @@
 
 import { join } from "@std/path";
 import { isCodingPath } from "../core/coding_config.ts";
+import type { CodingTurnScope } from "../scheduler/service_types.ts";
+import { codeRecoveryDigest } from "./code_turn_recovery.ts";
 
 const maximumBytes = 64 * 1024;
 
@@ -73,6 +75,7 @@ export async function readProjectInstructions(
   root: string,
   selection?: string,
   explicit: readonly string[] = [],
+  authorize?: (path: string) => Promise<boolean>,
 ): Promise<string[]> {
   if (selection !== undefined && !isCodingPath(selection)) {
     throw new Error("Invalid project directory.");
@@ -91,7 +94,13 @@ export async function readProjectInstructions(
   let bytesLeft = maximumBytes;
   for (const relative of candidates) {
     try {
+      if (authorize && !await authorize(relative)) {
+        throw Error("The project directory instructions are unavailable.");
+      }
       const source = await readProjectText(root, relative, bytesLeft);
+      if (authorize && !await authorize(relative)) {
+        throw Error("The project directory instructions are unavailable.");
+      }
       bytesLeft -= new TextEncoder().encode(source).length;
       const text = source.trim();
       if (text) result.push(`Project instructions from ${relative}:\n${text}`);
@@ -102,4 +111,73 @@ export async function readProjectInstructions(
     }
   }
   return result;
+}
+
+/** Track which exact instruction text reached this model conversation. */
+export function createProjectInstructionDelivery(
+  repo: string,
+  explicit: readonly string[] = [],
+  initial: readonly string[] = [],
+  transient?: () => readonly string[],
+): Required<Pick<
+  CodingTurnScope,
+  | "inspectPathInstructions"
+  | "pathInstructions"
+  | "markPathInstructionsDelivered"
+  | "pathInstructionProgress"
+  | "markPathInstructionPage"
+>> {
+  const seenInstructions = new Set(initial);
+  // Received prefix length of a still-pending section, keyed by its
+  // exact vetted text: a changed file is a new key starting at zero.
+  const receivedInstructions = new Map<string, number>();
+  const pendingInstructions = (sections: readonly string[]) => {
+    const current = transient?.() ?? [];
+    return sections.filter((section) => !seenInstructions.has(section) && !current.includes(section));
+  };
+  return {
+    async inspectPathInstructions(directory) {
+      const scoped = await readProjectInstructions(
+        repo,
+        directory,
+        explicit,
+      );
+      const pending = pendingInstructions(scoped).length > 0;
+      return { fingerprint: codeRecoveryDigest(scoped), pending };
+    },
+    async pathInstructions(directory, current) {
+      const scoped = await readProjectInstructions(
+        repo,
+        directory,
+        explicit,
+      );
+      if (current && !current()) return [];
+      return pendingInstructions(scoped);
+    },
+    markPathInstructionsDelivered(sections) {
+      for (const section of sections) {
+        receivedInstructions.delete(section);
+        seenInstructions.add(section);
+      }
+    },
+    pathInstructionProgress(section) {
+      return seenInstructions.has(section)
+        ? section.length
+        : receivedInstructions.get(section) ?? 0;
+    },
+    markPathInstructionPage(section, start, end) {
+      if (
+        seenInstructions.has(section) ||
+        (receivedInstructions.get(section) ?? 0) !== start ||
+        !Number.isSafeInteger(end) || end <= start || end > section.length
+      ) return false;
+      if (end === section.length) {
+        receivedInstructions.delete(section);
+        seenInstructions.add(section);
+      } else {
+        receivedInstructions.set(section, end);
+      }
+      return true;
+    },
+  };
 }

@@ -6,6 +6,7 @@
  * @module
  */
 
+import { CliCodeSession } from "./code_session.ts";
 import { resolveCliChatContent } from "./chat_files.ts";
 import { chatMessageText, type MessageContent } from "../../core/image/content.ts";
 import { createLogger } from "../../core/logger/logger.ts";
@@ -20,6 +21,7 @@ import { openTidepoolConnectionSetup } from "../../cli/commands/tidepool.ts";
 
 /** Bundled context for the non-TTY simple REPL. */
 interface SimpleReplContext {
+  readonly code: CliCodeSession;
   readonly ws: WebSocket;
   readonly providerName: string;
   readonly config: TriggerFishConfig;
@@ -215,6 +217,11 @@ async function processReplLine(
   line: string,
   ctx: SimpleReplContext,
 ): Promise<boolean> {
+  if (line && ctx.code.accepts(line) && !["/quit", "/exit", "/q"].includes(line)) {
+    await ctx.code.submit(line);
+    renderPrompt();
+    return false;
+  }
   const result = dispatchSlashCommand(line, ctx);
   if (result === "quit") {
     ctx.ws.close();
@@ -271,6 +278,7 @@ export async function startWebSocketRepl(
 ): Promise<void> {
   const log = createLogger("cli");
   const ctx: SimpleReplContext = {
+    code: new CliCodeSession(ws.url, console.log),
     ws,
     providerName: opts.providerName,
     config: opts.config,
@@ -281,14 +289,18 @@ export async function startWebSocketRepl(
   const buf = new Uint8Array(8192);
   const state: ReplState = { partial: "" };
 
-  renderPrompt();
-  while (true) {
-    const n = await Deno.stdin.read(buf);
-    if (n === null) break;
-    state.partial += decoder.decode(buf.subarray(0, n));
-    if (await drainCompleteLines(state, ctx)) return;
+  try {
+    renderPrompt();
+    while (true) {
+      const n = await Deno.stdin.read(buf);
+      if (n === null) break;
+      state.partial += decoder.decode(buf.subarray(0, n));
+      if (await drainCompleteLines(state, ctx)) return;
+    }
+    ws.close();
+  } finally {
+    await ctx.code.releaseTerminal();
   }
-  ws.close();
 }
 
 /** @deprecated Use startWebSocketRepl instead */

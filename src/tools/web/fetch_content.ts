@@ -14,6 +14,7 @@ import { createLogger } from "../../core/logger/logger.ts";
 import { safeFetchWithRedirects } from "../../core/security/safe_fetch.ts";
 import type { FetchMode, FetchPageOptions } from "./fetch_types.ts";
 import { MIN_READABILITY_LENGTH } from "./fetch_types.ts";
+import { stripTags } from "./duckduckgo.ts";
 
 const log = createLogger("web.fetch");
 
@@ -82,7 +83,11 @@ export async function fetchPageContent(
         : AbortSignal.timeout(options.timeout),
     },
     options.ssrfChecker,
-    { isUrlAllowed: options.isUrlAllowed, onRedirect: options.onRedirect },
+    {
+      isUrlAllowed: options.isUrlAllowed,
+      onRedirect: options.onRedirect,
+      requiredOrigin: options.requiredOrigin,
+    },
   );
   if (!fetchResult.ok) {
     return { ok: false, error: `Fetch failed: ${fetchResult.error}` };
@@ -155,9 +160,25 @@ export function extractPageContent(
       return { title: article.title ?? "", content: article.textContent };
     }
   } catch (err) {
-    log.debug("Readability parse failed, falling back to raw content", {
+    log.debug("Readability parse failed, falling back to stripped text", {
       error: err,
     });
   }
-  return { title: extractTitleFromHtml(rawBody), content: rawBody };
+  return {
+    title: extractTitleFromHtml(rawBody),
+    content: htmlToPlainText(rawBody),
+  };
+}
+
+/**
+ * Fallback HTML-to-text for readability mode when Readability cannot
+ * produce an article (e.g. short pages). Drops non-content blocks, then
+ * reuses the shared tag stripper so markup is never returned verbatim.
+ */
+function htmlToPlainText(html: string): string {
+  const withoutBlocks = html.replace(
+    /<(script|style|noscript|template|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+    " ",
+  ).replace(/<!--[\s\S]*?-->/g, " ");
+  return stripTags(withoutBlocks);
 }

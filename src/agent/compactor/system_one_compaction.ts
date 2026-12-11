@@ -10,6 +10,8 @@ import {
 import type { HistoryEntry } from "../orchestrator/orchestrator_types.ts";
 import { extractText } from "../../core/image/content.ts";
 import type { AskSystemOne } from "../../core/types/system_one.ts";
+import { isCompactionEvidence, localContinuationHandoff } from "./continuation_handoff.ts";
+import { redactCredentialText } from "../../core/logger/redactor.ts";
 
 function nativeCall(value: unknown): ToolUse {
   const call = value as {
@@ -117,11 +119,14 @@ export async function pruneToolHistory(
 export async function selectCheckpointText(
   history: readonly HistoryEntry[],
   ask: AskSystemOne,
+  continuationHandoff = false,
 ) {
   const redact = formEvidenceRedactor(history);
-  const passages = history.map(({ role, content }) =>
-    role + ": " + redact(extractText(content))
-  );
+  const passages = history.map((entry) => {
+    const text = redact(extractText(entry.content));
+    const role = continuationHandoff && isCompactionEvidence(entry) ? "tool or external evidence" : entry.role;
+    return role + ": " + (continuationHandoff ? redactCredentialText(text) : text);
+  });
   // Oversized projections go to the existing summarizer, which budgets its own digest.
   if (passages.length < 3 || passages.join("\n").length > 64000) return;
   const questions = Object.fromEntries(
@@ -132,7 +137,7 @@ export async function selectCheckpointText(
     }]),
   );
   const { answers } = await ask({ passages }, questions);
-  const selected = passages.filter((_, i) => {
+  const selected = [...history.keys()].filter((i) => {
     if (i === passages.length - 1) return true;
     const answer = answers["m" + i];
     if (!answer || !("noul" in answer)) {
@@ -140,8 +145,10 @@ export async function selectCheckpointText(
     }
     return answer.noul >= 0.5;
   });
-  const text = "[Conversation excerpts — continue from here]\n" +
-    selected.join("\n\n");
+  const text = continuationHandoff
+    ? localContinuationHandoff(history, selected.map((i) => history[i]))
+    : "[Conversation excerpts — continue from here]\n" +
+      selected.map((i) => passages[i]).join("\n\n");
   return selected.length < passages.length && text.length <= 8000
     ? text
     : undefined;

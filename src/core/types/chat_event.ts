@@ -32,6 +32,20 @@ export type ToolProgressEvent = {
   readonly entry: ChatHistoryWireEntry;
 };
 
+export interface CodePromptReceipt {
+  readonly session: string;
+  readonly outcome:
+    | "pending"
+    | "running"
+    | "interrupted"
+    | "completed"
+    | "stopped"
+    | "failed";
+  readonly snapshot?: string;
+  readonly delivered?: boolean;
+  readonly resumable?: true;
+}
+
 /** Events sent over the chat wire protocol. */
 export type ChatEvent =
   | ReviewedDraftEvent
@@ -44,17 +58,31 @@ export type ChatEvent =
     readonly type: "coding_started";
     readonly project: string;
     readonly session: string;
+    readonly requestId?: string;
+  }
+  | {
+    readonly type: "coding_session_log";
+    readonly project: string;
+    readonly session: string;
+    readonly frame: import("../conversation/session_event_log.ts").SessionLogFrame;
   }
   | { readonly type: "coding_steered" }
+  | { readonly type: "coding_steer_rejected"; readonly message: string }
   | {
     readonly type: "coding_result";
     readonly project: string;
     readonly session?: string;
+    readonly requestId?: string;
+    readonly admission?: {
+      readonly requestId: string;
+      readonly receipt: CodePromptReceipt | null;
+    };
     readonly text: string;
     readonly snapshot?: string;
     readonly usage?: import("./llm_usage.ts").LlmUsage;
     readonly elapsedMs?: number;
     readonly code?: number;
+    readonly outcome?: "failed" | "stopped";
   }
   | {
     readonly type: "connected";
@@ -132,6 +160,7 @@ export type ChatEvent =
     readonly type: "owner_question";
     readonly annotation?:
       import("./browser_annotation.ts").BrowserAnnotationImage;
+    readonly form?: import("./owner_question.ts").OwnerQuestionForm;
     readonly nonce: string;
     readonly message: string;
   }
@@ -140,10 +169,20 @@ export type ChatEvent =
     readonly nonce: string;
     readonly message: string;
   }
-  | { readonly type: "owner_question_closed"; readonly nonce: string }
+  | {
+    readonly type: "owner_question_closed";
+    readonly nonce: string;
+    readonly status?: import("./owner_question.ts").OwnerQuestionStatus;
+  }
+  | {
+    readonly type: "code_question_unavailable";
+    readonly status?: import("./owner_question.ts").OwnerQuestionStatus;
+  }
   | {
     readonly type: "error";
     readonly message: string;
+    readonly codeTransitionConflict?: true;
+    readonly codeAttachmentInvalid?: true;
     readonly sentinelRecheckCommand?: string;
     readonly sentinelRetestCommand?: string;
     readonly sentinelTrafficCommand?: string;
@@ -253,7 +292,7 @@ export interface ChatHistoryWireEntry {
 export type ChatClientMessage =
   | {type:"clipboard";requestId:string}
   | {type:"input_decision"; nonce:string; choice:string; remember?:boolean}
-  | { readonly type: "coding"; readonly request: unknown }
+  | { readonly type: "coding"; readonly request: unknown; readonly supportsOwnerQuestions?: boolean }
   | {
     readonly type: "sentinel_attack";
     readonly requestId: string;
@@ -261,6 +300,7 @@ export type ChatClientMessage =
   }
   | {
     readonly type: "message";
+    readonly queueId?: string;
     readonly content: MessageContent;
     readonly selectedOutput?: string;
     readonly supportsOwnerQuestions?: boolean;
@@ -269,6 +309,7 @@ export type ChatClientMessage =
   | { readonly type: "side_cancel" }
   | {
     readonly type: "owner_question_reply";
+    readonly clipboard?: boolean;
     readonly nonce: string;
     readonly answer: string | null;
   }
@@ -324,3 +365,14 @@ export type ChatClientMessage =
 
 /** Callback to send a chat event to a specific client. */
 export type ChatEventSender = (event: ChatEvent) => void;
+
+type ChatProgress = Extract<ChatEvent, {
+  type: "llm_start" | "llm_complete" | "tool_call" | "tool_result" | "reviewed_draft" | "tool_progress";
+}>;
+
+/** Events shown while an authenticated conversation is running. */
+export function isChatProgressEvent(event: ChatEvent): event is ChatProgress {
+  return event.type === "llm_start" || event.type === "llm_complete" ||
+    event.type === "tool_call" || event.type === "tool_result" ||
+    event.type === "reviewed_draft" || event.type === "tool_progress";
+}

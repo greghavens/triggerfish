@@ -14,6 +14,69 @@ export interface ModelVariantConfig {
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
+/** Published USD-per-million-token text rates for one verified catalog route. */
+export interface CatalogTokenRate {
+  readonly minContext?: number;
+  readonly input: number;
+  readonly output: number;
+  readonly cacheRead?: number;
+  readonly cacheWrite?: number;
+}
+
+export interface CatalogPriceSnapshot {
+  readonly provider: "anthropic" | "openai";
+  readonly model: string;
+  readonly package: string;
+  readonly endpoint: string;
+  readonly observedAt: string;
+  readonly rates: readonly CatalogTokenRate[];
+  /** This exact route has no write surcharge and the catalog declares no write rate. */
+  readonly cacheWritesIncludedInInput?: true;
+}
+
+/** The official native inference endpoint and protocol, never just an origin match. */
+export function isCatalogPriceRoute(provider: unknown, pkg: unknown, endpoint: unknown): boolean {
+  if (provider === "anthropic") {
+    return endpoint === "https://api.anthropic.com/v1" &&
+      (pkg === "anthropic" || pkg === "@opencode/ai/providers/anthropic");
+  }
+  return provider === "openai" && endpoint === "https://api.openai.com/v1" &&
+    (pkg === "openai/chat" || pkg === "openai/responses" ||
+      pkg === "@opencode/ai/providers/openai/chat" ||
+      pkg === "@opencode/ai/providers/openai/responses");
+}
+
+/** Explicit older routes covered by OpenAI's no-additional-write-charge policy. */
+export function openAiWritesIncludedInInput(model: unknown, pkg: unknown): boolean {
+  return typeof pkg === "string" && (
+    model === "gpt-5.2-pro" && pkg.endsWith("/responses") ||
+    model === "gpt-5-search-api" && pkg.endsWith("/chat")
+  );
+}
+
+export function isCatalogPriceSnapshot(value: unknown): value is CatalogPriceSnapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Partial<CatalogPriceSnapshot>;
+  const rate = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  return isCatalogPriceRoute(item.provider, item.package, item.endpoint) &&
+    validModelId(item.model) && typeof item.observedAt === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(item.observedAt) &&
+    Number.isFinite(Date.parse(item.observedAt)) &&
+    Array.isArray(item.rates) && item.rates.length > 0 && item.rates.length <= 16 &&
+    item.rates.every((price, index, all) =>
+      !!price && typeof price === "object" &&
+      (index === 0 ? price.minContext === undefined :
+        Number.isSafeInteger(price.minContext) &&
+        price.minContext > (all[index - 1].minContext ?? 0)) &&
+      rate(price.input) && rate(price.output) &&
+      (price.cacheRead === undefined || rate(price.cacheRead)) &&
+      (price.cacheWrite === undefined || rate(price.cacheWrite))
+    ) && (item.cacheWritesIncludedInInput === undefined ||
+      item.cacheWritesIncludedInInput === true && item.provider === "openai" &&
+      openAiWritesIncludedInInput(item.model, item.package) &&
+      item.rates.every((price) => price.cacheWrite === undefined));
+}
+
 /** One operator-configured model exposed under a provider's local ID. */
 export interface ModelConnectionConfig {
   readonly modelID?: string;
@@ -22,6 +85,8 @@ export interface ModelConnectionConfig {
   readonly contextWindow?: number;
   readonly variants?: Readonly<Record<string, ModelVariantConfig>>;
   readonly maxTokens?: number;
+  /** Dated rate evidence saved by the official catalog connection flow. */
+  readonly catalogPrice?: CatalogPriceSnapshot;
 }
 
 /** Connection shared by the provider's configured models. */

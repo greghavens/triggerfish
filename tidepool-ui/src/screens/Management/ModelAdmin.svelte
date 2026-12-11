@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { recentModelReferences, rememberRecentModel } from "../../lib/model_recents.js";
   import { offTopic, onTopic, send, isConnected } from "../../lib/stores/websocket.svelte.js";
 
   type Model = {
@@ -8,10 +9,16 @@
     lastCall?: { outcome: string; at: number; elapsedMs: number; status?: number };
     usage: { inputTokens: number; outputTokens: number; cachedInputTokens?: number; reasoningTokens?: number; reportedCostUsd?: number }[];
   };
-  let { choose, chooseAgent, agentsOnly = false }: {
+  let { choose, chooseAgent, agentsOnly = false, allowed, activeReference, chooseDisabled = false }: {
     choose?: (reference: string) => void;
     chooseAgent?: (reference: string) => void;
     agentsOnly?: boolean;
+    /** When set, only these references (`provider/model` or `provider/model#variant`) are offered; an empty list offers none. */
+    allowed?: readonly string[];
+    /** When supplied, the scoped model instead of the gateway's default. */
+    activeReference?: string;
+    /** Disables only the choose action; details and management stay available. */
+    chooseDisabled?: boolean;
   } = $props();
   let models = $state<Model[]>([]);
   let agents = $state<{ id: string; name: string }[]>([]);
@@ -34,8 +41,19 @@
   let pendingId = 0;
 
   function ref(model: Model) { return model.model ? `${model.provider}/${model.model}` : model.provider; }
-  const providers = $derived([...new Set(models.map((model) => model.provider))].sort());
-  const shown = $derived(models.filter((model) =>
+  function permits(reference: string) { return !allowed || allowed.includes(reference); }
+  function offered(model: Model) {
+    const id = ref(model);
+    return !allowed || allowed.some((value) => value === id || value.startsWith(id + "#"));
+  }
+  function variantsOf(model: Model): string[] {
+    if (!allowed) return model.variants ?? [];
+    const prefix = ref(model) + "#";
+    return allowed.filter((value) => value.startsWith(prefix)).map((value) => value.slice(prefix.length));
+  }
+  const listed = $derived(models.filter(offered));
+  const providers = $derived([...new Set(listed.map((model) => model.provider))].sort());
+  const shown = $derived(listed.filter((model) =>
     (!provider || model.provider === provider) && (!favoritesOnly || favorites.includes(ref(model))) &&
     ref(model).toLowerCase().includes(query.trim().toLowerCase())
   ).sort((a, b) =>
@@ -43,7 +61,9 @@
     (recents.indexOf(ref(a)) + 1 || 999) - (recents.indexOf(ref(b)) + 1 || 999) ||
     ref(a).localeCompare(ref(b))
   ));
-  const chosen = $derived(models.find((model) => ref(model) === selected));
+  const chosen = $derived(listed.find((model) => ref(model) === selected));
+  const chosenVariants = $derived(chosen ? variantsOf(chosen) : []);
+  const chosenReference = $derived(chosen ? ref(chosen) + (variant ? "#" + variant : "") : "");
   function sum(field: "cachedInputTokens" | "reasoningTokens" | "reportedCostUsd") {
     const records = chosen?.usage.map((value) => value[field]).filter((value): value is number => typeof value === "number");
     return records?.length ? records.reduce((total, value) => total + value, 0) : undefined;
@@ -63,12 +83,11 @@
   }
   function pick(model: Model) {
     selected = ref(model);
-    variant = "";
+    variant = permits(selected) ? "" : variantsOf(model)[0] ?? "";
     discovered = [];
     account = "";
     key = "";
-    recents = [selected, ...recents.filter((id) => id !== selected)].slice(0, 15);
-    localStorage.setItem("triggerfish.modelRecents", JSON.stringify(recents));
+    recents = rememberRecentModel(selected);
     if (!choose && model.accountSignIn === "chatgpt") request("account_status", { provider: model.provider });
   }
   function favorite(model: Model) {
@@ -121,7 +140,7 @@
   }
   onMount(() => {
     favorites = getPreference("triggerfish.modelFavorites");
-    recents = getPreference("triggerfish.modelRecents");
+    recents = recentModelReferences();
     const socket = (event: Record<string, unknown>) => {
       if (event.type === "ws_connected") request("list");
       if (event.type === "ws_disconnected") { busy = ""; key = ""; device = undefined; authLink = ""; }
@@ -169,7 +188,7 @@
       <button type="button" aria-pressed={favorites.includes(ref(model))} onclick={() => favorite(model)}>
         {favorites.includes(ref(model)) ? "Unfavorite" : "Favorite"}
       </button>
-      {#if model.default}<span> Active</span>{/if}
+      {#if activeReference === undefined ? model.default : activeReference.split("#", 1)[0] === ref(model)}<span> Active</span>{/if}
       <span> · {model.lastCall ? `Last call ${model.lastCall.outcome} at ${new Date(model.lastCall.at).toLocaleString()}` : "No public calls recorded"}</span>
     </article>
   {:else}
@@ -179,10 +198,10 @@
   {#if chosen}
     <h2>{ref(chosen)}</h2>
     {#if chosen.contextWindow}<p>Context window {chosen.contextWindow.toLocaleString()} tokens</p>{/if}
-    {#if chosen.variants?.length}
+    {#if chosenVariants.length}
       <label>Variant <select bind:value={variant}>
-        <option value="">Standard</option>
-        {#each chosen.variants as id}<option value={id}>{id}</option>{/each}
+        {#if permits(ref(chosen))}<option value="">Standard</option>{/if}
+        {#each chosenVariants as id}<option value={id}>{id}</option>{/each}
       </select></label>
     {/if}
     {#if !choose}
@@ -195,7 +214,8 @@
       <button type="button" disabled={!!busy} onclick={() => request("probe", { provider: chosen.provider, model: chosen.model })}>Test connection</button>
       {#if ["probe", "sign_in", "discover"].includes(busy)}<button type="button" onclick={() => request("cancel")}>Cancel</button>{/if}
       {#if choose}
-        <button type="button" onclick={() => choose?.(ref(chosen) + (variant ? "#" + variant : ""))}>Use in chat</button>
+        <button type="button" disabled={chooseDisabled || !permits(chosenReference)}
+          onclick={() => { if (!chooseDisabled && permits(chosenReference)) choose?.(chosenReference); }}>Use in chat</button>
       {:else if chosen.provider !== "triggerfish"}
         {#if chosen.accountSignIn}
           {#if account}<span>{account}</span>{/if}

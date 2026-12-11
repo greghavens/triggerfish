@@ -20,6 +20,7 @@ export type ApiRequestFn = <T>(
   options?: {
     readonly method?: string;
     readonly body?: unknown;
+    readonly redirect?: "error";
   },
 ) => Promise<Result<{ data: T; repoVisibility?: RepoVisibility }, GitHubError>>;
 

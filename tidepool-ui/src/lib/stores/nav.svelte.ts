@@ -8,10 +8,11 @@ import { send } from "./websocket.svelte.js";
 /** All available screens in display order. */
 export const SCREENS: readonly ScreenId[] = [
   "chat",
+  "code",
   "projects",
-  "agents",
   "sentinel",
   "workflows",
+  "agents",
   "health",
   "tools",
   "settings",
@@ -32,6 +33,7 @@ let _activeScreen: ScreenId = $state("chat");
 /** Badge counts per screen. */
 let _badges: Record<ScreenId, number> = $state({
   chat: 0,
+  code: 0,
   projects: 0,
   agents: 0,
   sentinel: 0,
@@ -46,6 +48,7 @@ let _badges: Record<ScreenId, number> = $state({
 /** Status dot per screen. */
 let _statusDots: Record<ScreenId, string | null> = $state({
   chat: null,
+  code: null,
   projects: null,
   agents: null,
   sentinel: null,

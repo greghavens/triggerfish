@@ -9,6 +9,7 @@ import { imageGenerationHandler, meshGenerationHandler } from "./image_generatio
 import { renderMeshInspection } from "../../tools/tidepool/mesh_inspection.ts";
 import { authorizedSystemOne } from "./system_one.ts";
 import {inspectFile} from "../../core/image/attachment_inspection.ts";
+import { AttachmentSelectionError } from "../../core/image/structured_attachment.ts";
 import { captureOwnerSocket } from "../../core/owner_socket.ts";
 import { needsBrowserProfileAuthority } from "../../core/security/browser_preferences.ts";
 import { prepareWorkspaceBrowserFiles } from "./browser_file_transfer.ts";
@@ -105,6 +106,7 @@ interface ToolRegistryContext {
 interface DispatchResponse {
   readonly resultText: string;
   readonly blocked: boolean;
+  readonly acceptDelivery?: (text: string) => boolean;
 }
 
 /** The only operation a caller receives. Name, implementation and authority are bound at lookup. */
@@ -175,7 +177,7 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
           if (!executor) return unavailable();
           const live = ctx.orchestratorState.sourceBoundTurn;
           const liveSourceCall = live?.active
-            ? (allowsSourceBoundCall(name, args) && await live.authorize()
+            ? (allowsSourceBoundCall(name, args, config.sourceBoundMcpResources) && await live.authorize()
               ? "read"
               : "blocked")
             : undefined;
@@ -195,10 +197,11 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
           const signal = ctx.signal
             ? AbortSignal.any([lifetime.signal, ctx.signal])
             : lifetime.signal;
-          const current = () =>
-            !signal.aborted && isAvailable(name, target) &&
+          const resultDeliveryCurrent = () =>
+            isAvailable(name, target) &&
             (call.configurationIsCurrent?.() ?? true) &&
             (resultAuthority?.() ?? true);
+          const current = () => !signal.aborted && resultDeliveryCurrent();
           if (!current()) return unavailable();
           // A tool owns the entire lifecycle. Neither the handler nor an unchecked
           // invoke method is exposed by the registration.
@@ -211,7 +214,7 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
                 const sources = ctx.orchestratorState.sourceBoundTurn;
                 if (
                   sources?.active &&
-                  (!allowsSourceBoundCall(tool, input) ||
+                  (!allowsSourceBoundCall(tool, input, config.sourceBoundMcpResources) ||
                     !await sources.authorize())
                 ) {
                   blocked = true;
@@ -243,7 +246,7 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
                 return await executor(tool, input, {
                   ...context,
                   signal,
-                  preserveExactArguments: !!digest || isTerminalTool(tool) ||
+                  preserveExactArguments: context?.preserveExactArguments || !!digest || isTerminalTool(tool) ||
                     (tool === "subagent" && isCodingCliAgent(input.agent)) ||
                     needsBrowserProfileAuthority(tool) ||
                     tool === "browser_upload" ||
@@ -251,7 +254,10 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
                       ("path" in input || "paths" in input)) ||
                     tool === "ask_user_question",
                   isDispatchCurrent: current,
-                  ...((["browser_click", "browser_type", "browser_select"].includes(tool) || tool.startsWith("plugin_")) && {
+                  isResultDeliveryCurrent: resultDeliveryCurrent,
+                  ...((["browser_click", "browser_type", "browser_select"].includes(tool) ||
+                    (tool === "web_fetch" && typeof input.documentation_question === "string") ||
+                    tool.startsWith("plugin_")) && {
                     askSystemOne: authorizedSystemOne(config, ctx.session, signal, current),
                   }),
                   ...(subagentClassification !== undefined && {
@@ -385,6 +391,7 @@ export function createSessionToolRegistry(ctx: ToolRegistryContext) {
                 : undefined,
               ctx.bindCachedApproval,
               liveSourceCall,
+              true,
             );
           } finally {
             lifetime.abort();
@@ -498,7 +505,12 @@ function sessionToolHandler(
         try{
           const text=await inspectFile(file,args,(image,question)=>describeAuthorizedPage(state.config,ctx.session,question,image.source.data,ctx.signal??new AbortController().signal,current,image.source.media_type),ctx.signal);
           return current()?text:"Attachment unavailable.";
-        }catch{return "The requested attachment selection could not be read.";}
+        } catch (error) {
+          if (!current()) return "Attachment unavailable.";
+          return error instanceof AttachmentSelectionError
+            ? error.message
+            : "The requested attachment selection could not be read.";
+        }
       }
       return "Attachment not found in this session.";
     };

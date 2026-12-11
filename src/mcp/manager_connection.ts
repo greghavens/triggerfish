@@ -25,6 +25,7 @@ import {
   parseRetainedInventoryEndpoint,
 } from "./retained_inventory.ts";
 import { fingerprintToolJson } from "../core/mcp_tool_binding.ts";
+import { documentationBindingFor } from "./code_documentation.ts";
 import { createMcpClient } from "./client/protocol.ts";
 import {
   StreamableHttpTransport,
@@ -208,6 +209,11 @@ export async function connectOneMcpServer(
   ) {
     throw new Error("Invalid Streamable HTTP connector settings.");
   }
+  // An operator documentation binding needs an authenticated HTTPS connector.
+  const documentation = documentationBindingFor(cfg);
+  if (documentation === null) {
+    throw new Error("Invalid documentation lookup binding.");
+  }
   if (
     cfg.apiKeyRef !== undefined &&
     (!retained || cfg.command || cfg.env || cfg.args || !ctx.secretStore)
@@ -323,6 +329,12 @@ export async function connectOneMcpServer(
     ...entry,
     tools,
     initialization,
+    ...(documentation && {
+      documentationBinding: {
+        digest: documentation.digest,
+        tool: documentation.binding.tool,
+      },
+    }),
     ...(retained && {
       inventoryWriteRequests: writes,
       inventorySourceDigest: fingerprintToolJson({

@@ -29,12 +29,14 @@ const log = createLogger("tidepool-chat");
 export interface AbortControllerRef {
   questions?: ReturnType<typeof createOwnerQuestionSocket>;
   current: AbortController | null;
+  codeRouteId?: string;
   side?: ReturnType<typeof createSideQuestionSocket>;
 }
 
 /** Context needed to dispatch a client chat message. */
 export interface ChatDispatchContext {
   readonly questions?: ReturnType<typeof createOwnerQuestionSocket>;
+  readonly codeRouteId?: string;
   readonly socket: WebSocket;
   readonly chatSession: ChatSession;
   readonly readChatResults?: import("./host_types.ts").A2UIHostState["readChatResults"];
@@ -63,21 +65,24 @@ export function dispatchClientChatMessage(
     ) =>
       trySendSocketPayload(
         ctx.socket,
-        JSON.stringify({ ...event, topic: "coding" }),
+        JSON.stringify({ ...event, topic: "coding", codeRouteId: ctx.codeRouteId }),
       );
     if (
       msg.request && typeof msg.request === "object" &&
       "action" in msg.request &&
-      msg.request.action === "steer" && authenticatedChatEndpoint() &&
-      ctx.ref.current
+      ["steer", "code_question_reply"].includes(String(msg.request.action)) &&
+      authenticatedChatEndpoint() &&
+      ctx.ref.current && ctx.ref.codeRouteId === ctx.codeRouteId
     ) {
       void ctx.chatSession.executeCodingAction?.(
         msg.request,
         send,
         ctx.ref.current.signal,
-      );
+      ).catch(() => send({ type: "coding_steer_rejected", message: "The coding turn could not be steered." }));
       return;
     }
+    // A retransmitted start belongs to its existing operation, including its eventual turn_end.
+    if (ctx.codeRouteId && ctx.ref.current && ctx.ref.codeRouteId === ctx.codeRouteId) return;
     if (
       !authenticatedChatEndpoint() || ctx.ref.current ||
       ctx.sentinelMode?.active || !ctx.chatSession.executeCodingAction
@@ -88,13 +93,19 @@ export function dispatchClientChatMessage(
     }
     const controller = new AbortController();
     ctx.ref.current = controller;
-    ctx.chatSession.executeCodingAction(msg.request, send, controller.signal)
-      .catch(() => {
+    ctx.ref.codeRouteId = ctx.codeRouteId;
+    const run = () => ctx.chatSession.executeCodingAction!(msg.request, send, controller.signal);
+    const turn = msg.supportsOwnerQuestions === true && ctx.questions
+      ? ctx.questions.run(send, controller.signal, run) : run();
+    turn.catch(() => {
         if (!controller.signal.aborted) {
           send({ type: "error", message: "Project action failed." });
         }
       }).finally(() => {
-        if (ctx.ref.current === controller) ctx.ref.current = null;
+        if (ctx.ref.current === controller) {
+          ctx.ref.current = null;
+          ctx.ref.codeRouteId = undefined;
+        }
         send({ type: "turn_end" });
       });
     return;
@@ -153,7 +164,12 @@ export function dispatchClientChatMessage(
     ctx.ref.current?.abort();
     side.reset();
     ctx.sentinelMode?.reset();
-    ctx.chatSession.clear();
+    try {
+      ctx.chatSession.clear();
+      trySendSocketPayload(ctx.socket, JSON.stringify({type: "cleared"}));
+    } catch {
+      trySendSocketPayload(ctx.socket, JSON.stringify({type: "clear_error", message: "Could not clear the chat."}));
+    }
     return;
   }
   if (ctx.sentinelMode?.active && msg.type !== "message") {
@@ -177,7 +193,7 @@ export function dispatchClientChatMessage(
     return;
   }
   if (msg.type === "owner_question_reply") {
-    ctx.questions?.reply(msg.nonce, msg.answer);
+    ctx.questions?.reply(msg.nonce, msg.answer, msg.clipboard === true);
     return;
   }
   if (msg.type === "credential_prompt_response") {
@@ -249,6 +265,7 @@ export function dispatchClientChatMessage(
       msg.supportsOwnerQuestions === true,
       msg.streamReplies === true,
       typeof msg.selectedOutput === "string" ? msg.selectedOutput : undefined,
+      msg.queueId,
     );
   }
 }
@@ -271,6 +288,7 @@ async function executeAgentTurnFromSocket(
   supportsOwnerQuestions: boolean,
   streamReplies: boolean,
   selectedOutput?: string,
+  queueId?: string,
 ): Promise<void> {
   if (ctx.ref.current) return;
   const controller = new AbortController();
@@ -281,7 +299,16 @@ async function executeAgentTurnFromSocket(
     trySendSocketPayload(ctx.socket, JSON.stringify(evt));
   };
 
+  let releaseQueuedPrompt: (() => void) | undefined;
   try {
+    if (queueId !== undefined) {
+      if (typeof queueId !== "string" || ctx.sentinelMode?.active) return;
+      const queued = await ctx.chatSession.readQueuedPrompt?.(queueId);
+      releaseQueuedPrompt = queued?.release;
+      if (!queued || signal.aborted) return;
+      content = queued.content;
+      selectedOutput = queued.selectedOutput;
+    }
     const handled = await ctx.sentinelMode?.handle(content, send, signal);
     if (!handled && !signal.aborted) {
       const current = captureOwnerSocket(ctx.chatSession);
@@ -302,6 +329,7 @@ async function executeAgentTurnFromSocket(
           signal,
           onReplyChunk,
           current() && authenticatedChatEndpoint() && ctx.readChatResults ? () => current() ? ctx.readChatResults!(selectedOutput) : Promise.resolve(undefined) : undefined,
+          queueId,
         );
       if (ctx.questions && supportsOwnerQuestions) {
         await ctx.questions.run(send, signal, turn);
@@ -311,6 +339,7 @@ async function executeAgentTurnFromSocket(
     log.warn("Tidepool chat turn failed", { err });
     if (!signal.aborted) send({ type: "error", message: "Chat turn failed" });
   } finally {
+    releaseQueuedPrompt?.();
     if (ctx.ref.current === controller) ctx.ref.current = null;
     send({ type: "turn_end" });
   }

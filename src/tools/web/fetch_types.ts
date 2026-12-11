@@ -8,7 +8,7 @@
  */
 
 import type { ToolExecutionContext } from "../../core/types/tool.ts";
-import type { Result } from "../../core/types/classification.ts";
+import type { ClassificationLevel, Result } from "../../core/types/classification.ts";
 
 /** DNS resolution + SSRF check function signature. */
 export type DnsChecker = (hostname: string) => Promise<Result<string, string>>;
@@ -19,6 +19,10 @@ export type FetchMode = "readability" | "raw";
 /** Options for fetching a web page. */
 export interface FetchOptions {
   readonly mode?: FetchMode;
+  readonly maxClassification?: ClassificationLevel;
+  /** Additional trusted authorization for the initial request and each redirect. */
+  readonly authorizeHop?: (url: string) => Promise<boolean>;
+  readonly requiredOrigin?: string;
   readonly captureForSentinel?: boolean;
   readonly stageSentinelCapture?: ToolExecutionContext["stageSentinelCapture"];
   readonly maxContentLength?: number;
@@ -64,8 +68,9 @@ export interface FetchPageOptions {
   readonly maxBytes: number;
   /** SSRF checker re-applied to every redirect hop. */
   readonly ssrfChecker: DnsChecker;
+  readonly requiredOrigin?: string;
   /** Domain-policy predicate re-applied to every redirect hop (fail closed). */
-  readonly isUrlAllowed?: (url: string) => boolean;
+  readonly isUrlAllowed?: (url: string) => boolean | Promise<boolean>;
   readonly onRedirect?: () => void;
   /** Caller abort signal (e.g. the owning chat turn); combined with the timeout. */
   readonly signal?: AbortSignal;

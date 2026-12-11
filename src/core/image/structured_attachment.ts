@@ -13,10 +13,24 @@ import { Buffer } from "node:buffer";
 // @deno-types="npm:@types/yauzl@3.4.0"
 import { fromBufferPromise } from "yauzl";
 import type { FileContentBlock } from "./content.ts";
-import type { DocumentResult } from "./document_processing.ts";
+import { type DocumentResult, previewableDocument } from "./document_processing.ts";
 import { skillZipChecksum } from "../../tools/skills/skill_zip.ts";
 
 export interface AttachmentQuery { page?:number; start?:number; count?:number; column?:string; member?:string; sheet?:string; visual?:boolean }
+
+/** A selector error with a message safe to return to the caller. */
+export class AttachmentSelectionError extends Error {}
+
+/** ZIP containers may use application-specific filename extensions. */
+export function isZipAttachment(file: FileContentBlock): boolean {
+  if (/\.zip$/i.test(file.name)) return true;
+  if (!file.data.startsWith("UEs") || previewableDocument(file)) return false;
+  const header = Buffer.from(file.data.slice(0, 8), "base64");
+  if (header.length < 4) return false;
+  const signature = header.readUInt32LE(0);
+  return signature === 0x04034b50 || signature === 0x06054b50;
+}
+
 export function safeMember(name:string) {
   return name.length <=1024 && !/[\\:\p{Cc}]/u.test(name) && name.split("/").every(part=>part && part!=="." && part!=="..");
 }
@@ -40,7 +54,9 @@ export async function zipContents(file:FileContentBlock,member?:string) {
       if(length!==item.uncompressedSize || skillZipChecksum(data)!==item.crc32)throw Error("Invalid archive checksum.");
       selected={type:"file",name:name.split("/").at(-1)!,data:data.toString("base64")};
     }
-    if(member && !selected)throw Error("Archive member not found.");
+    if (member !== undefined && !selected) {
+      throw new AttachmentSelectionError("Archive member not found. Read the attachment without a member to list its paths.");
+    }
     return {names:[...names],selected};
   }finally{archive.close();}
 }
@@ -78,11 +94,12 @@ function validNotebookImage(data: string, media_type: "image/png" | "image/jpeg"
 }
 export async function structuredAttachment(file:FileContentBlock,limit:number,imageBudget:number,query:AttachmentQuery={}):Promise<DocumentResult|undefined>{
   const ext=file.name.split(".").pop()?.toLowerCase();
-  if(!["zip","csv","tsv","ipynb"].includes(ext??""))return;
+  const archive = isZipAttachment(file);
+  if(!archive && !["csv","tsv","ipynb"].includes(ext??""))return;
   const result:DocumentResult={reading:{status:"read",pages:[]}};
   let text="";
   const start=query.start??1;
-  if(ext==="zip"){
+  if(archive){
     const zip=await zipContents(file);
     text=zip.names.slice(start-1,query.count?start-1+query.count:undefined).join("\n");
   }else{

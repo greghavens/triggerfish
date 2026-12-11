@@ -13,5 +13,5 @@
 {/snippet}
 
 {#if current}
-  <ToolCall tool={current} details={tools.length > 1 ? history : undefined} />
+  <ToolCall tool={current} details={tools.length > 1 || !("args" in current) ? history : undefined} />
 {/if}

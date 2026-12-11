@@ -17,6 +17,7 @@ export interface ShutdownDeps {
   };
   schedulerService: { stop(): void };
   stopConfigReload?(): void;
+  stopCodingJobs?(): Promise<void>;
   sentinelAssessment?: { stop(): void; releaseAdmission?(): void };
   torNetwork?: { shutdown(): Promise<void> };
   server: { stop(): Promise<void> };
@@ -50,6 +51,9 @@ export async function stopAllServices(deps: ShutdownDeps): Promise<void> {
   } catch { /* best effort */ }
   try {
     await deps.tidepoolHost.stop();
+  } catch { /* best effort */ }
+  try {
+    await deps.stopCodingJobs?.();
   } catch { /* best effort */ }
   deps.sentinelAssessment?.releaseAdmission?.();
   try {

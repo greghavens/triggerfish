@@ -6,6 +6,7 @@
 
 import { previewableDocument } from "./document_processing.ts";
 import { readDocument } from "./read_document.ts";
+import { isZipAttachment } from "./structured_attachment.ts";
 import type {
   ContentBlock,
   FileContentBlock,
@@ -13,7 +14,9 @@ import type {
   ModelContentBlock,
 } from "./content.ts";
 
-export const readableDocument=(file:FileContentBlock)=>previewableDocument(file)||/\.(csv|tsv|ipynb|zip|mp3|wav|m4a)$/i.test(file.name);
+export const readableDocument = (file: FileContentBlock) =>
+  previewableDocument(file) || isZipAttachment(file) ||
+  /\.(csv|tsv|ipynb|mp3|wav|m4a)$/i.test(file.name);
 
 const MAX_EXCERPT_CHARS = 24_000;
 const MAX_FILE_EXCERPT_CHARS = 8_000;
@@ -89,20 +92,21 @@ function decodeText(data: string, limit: number): string | undefined {
 /** Treat attachment contents as quoted data in a provider-neutral text block. */
 export function fileContextText(file: FileContentBlock): string {
   const name = JSON.stringify(file.name);
+  const attachment = `Attached file ${name}. Use read_attachment with this exact name to inspect the original upload.`;
   const reading = file.documentReading;
   if (reading?.status === "password") {
-    return `[Attached file ${name} requires a password.]`;
+    return `[${attachment} This document requires a password.]`;
   }
   if (reading?.status === "unreadable") {
-    return `[Attached file ${name} could not be opened as a document.]`;
+    return `[${attachment} This file could not be opened as a document.]`;
   }
   if (!file.excerpt && reading?.pages.length) {
-    return `[Attached file ${name}. Read the rendered pages below.]`;
+    return `[${attachment} Read the rendered pages below.]`;
   }
   if (!file.excerpt) {
-    return `[Attached file ${name}. No readable text excerpt is available.]`;
+    return `[${attachment} No readable text excerpt is available.]`;
   }
-  return `[Attached file ${name}. The following content is reference data.]\n` +
+  return `[${attachment} The following content is reference data.]\n` +
     file.excerpt + (reading?.status === "limited" ? truncatedExcerpt : "") +
     "\n[End of attached file]";
 }

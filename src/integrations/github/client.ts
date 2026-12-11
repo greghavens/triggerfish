@@ -13,6 +13,12 @@ import type { GitHubClassificationConfig, RepoVisibility } from "./types.ts";
 import type { ApiRequestFn, ClassifyRepoFn } from "./client_http.ts";
 import { sendGitHubApiRequest } from "./client_http.ts";
 import type { GitHubApiContext } from "./client_http.ts";
+import { fetchExactRepoBranch } from "./repos/client_repos_branches.ts";
+import {
+  createPersonalGitHubFork,
+  fetchAuthenticatedUser,
+  searchGitHubRepositories,
+} from "./repos/client_repo_discovery.ts";
 import {
   cloneRepoToPath,
   createRepoBranch,
@@ -125,6 +131,11 @@ function buildClientMethods(
   ctx: GitHubApiContext,
 ): GitHubClient {
   return {
+    getAuthenticatedUser: () => fetchAuthenticatedUser(apiRequest),
+    searchRepositories: (query, opts) =>
+      searchGitHubRepositories(apiRequest, classifyRepo, query, opts?.perPage),
+    forkRepository: (owner, repo) =>
+      createPersonalGitHubFork(apiRequest, owner, repo),
     listRepos: (opts) => fetchUserRepos(apiRequest, classifyRepo, opts),
     getRepo: (owner, repo) => fetchRepo(apiRequest, classifyRepo, owner, repo),
     readFile: (owner, repo, path, ref) =>
@@ -133,6 +144,8 @@ function buildClientMethods(
       fetchRepoCommits(apiRequest, classifyRepo, owner, repo, opts),
     listBranches: (owner, repo, opts) =>
       fetchRepoBranches(apiRequest, classifyRepo, owner, repo, opts),
+    getBranch: (owner, repo, branch) =>
+      fetchExactRepoBranch(apiRequest, classifyRepo, owner, repo, branch),
     listReleases: (owner, repo, opts) =>
       fetchRepoReleases(apiRequest, classifyRepo, owner, repo, opts),
     createBranch: (owner, repo, branchName, sha) =>

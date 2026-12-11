@@ -101,6 +101,16 @@ export interface McpExecutorOptions {
   readonly getReservedServerIds?: () => readonly string[];
 }
 
+/** The single shared MCP tool dispatch function. */
+export type McpSharedExecutor = (
+  name: string,
+  input: Record<string, unknown>,
+  context?: ToolExecutionContext,
+  /** Session the gateway evaluates policy and lineage against. */
+  callerSession?: SessionState,
+  expected?: McpToolTarget,
+) => Promise<string | null>;
+
 /**
  * Create an MCP tool executor function.
  *
@@ -111,11 +121,7 @@ export interface McpExecutorOptions {
  */
 export function createMcpExecutor(
   options: McpExecutorOptions,
-): (
-  name: string,
-  input: Record<string, unknown>,
-  context?: ToolExecutionContext,
-) => Promise<string | null> {
+): McpSharedExecutor {
   const { gateway, getServers, getSession, isServerAvailable = () => true } =
     options;
 
@@ -123,6 +129,8 @@ export function createMcpExecutor(
     name: string,
     input: Record<string, unknown>,
     context?: ToolExecutionContext,
+    callerSession?: SessionState,
+    expected?: McpToolTarget,
   ): Promise<string | null> => {
     // Resolve the live server list on each invocation
     const servers = getServers();
@@ -134,6 +142,9 @@ export function createMcpExecutor(
 
     const decoded = decodeMcpToolName(name, serverIds);
     if (!decoded) return null;
+    if (expected && (expected.serverId !== decoded.serverId || expected.toolName !== decoded.toolName)) {
+      return "Error: The selected MCP tool binding changed.";
+    }
 
     const write = decoded.serverId === retainedInventoryConnectorId &&
       isInventoryWrite(decoded.toolName);
@@ -159,7 +170,9 @@ export function createMcpExecutor(
     const available = () => {
       const live = getServers().find(({ id }) => id === decoded.serverId);
       return live?.client === server.client && live?.server === server.server &&
-        live.tools.some((tool) => tool.name === decoded.toolName) &&
+        (!expected || expected.connectionId === live.connectionId) &&
+        live.tools.some((tool) => tool.name === decoded.toolName &&
+          (!expected || fingerprintToolJson(tool) === expected.definitionDigest)) &&
         isServerAvailable(decoded.serverId) &&
         (context?.isDispatchCurrent?.() ?? true) &&
         (!write ||
@@ -179,7 +192,9 @@ export function createMcpExecutor(
       serverUri,
       toolName: decoded.toolName,
       arguments: input,
-      session: getSession(),
+      // A trusted in-process caller (Code documentation lookup) evaluates the
+      // call against its own session; inventory writes never take an override.
+      session: write ? getSession() : callerSession ?? getSession(),
       afterApprovedResponse: context?.afterApprovedResponse,
       mcpServer: {
         async callTool(tool, args) {

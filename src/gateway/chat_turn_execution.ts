@@ -236,6 +236,7 @@ export async function orchestrateOwnerAgentTurn(
   input?: {
     admit?: () => void | Promise<void | false | string>;
     workerResultId?: string;
+    queuedPromptId?: string;
     readChatResults?: () => Promise<import("../core/conversation/chat_results.ts").ChatResults | undefined>;
     triggerInput?: ProcessMessageOptions["triggerInput"];
   },
@@ -285,7 +286,7 @@ export async function orchestrateOwnerAgentTurn(
       message: content,
       targetClassification,
       signal,
-      ...(!recovery && { refreshCommittedHistory, onReplyChunk, readChatResults: input?.readChatResults, triggerInput: input?.triggerInput, workerResultId: input?.workerResultId }),
+      ...(!recovery && { refreshCommittedHistory, onReplyChunk, readChatResults: input?.readChatResults, triggerInput: input?.triggerInput, queuedPromptId: input?.queuedPromptId, workerResultId: input?.workerResultId }),
       ...(scope && trace && {
         onToolDispatchOutcome: (entry: ToolDispatchOutcome) =>
           trace?.appendNext(scope, entry, entry.approvedPayload),

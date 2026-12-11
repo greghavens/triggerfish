@@ -7,22 +7,31 @@
   import GeneratedImage from "./GeneratedImage.svelte";
   import ToolCalls from "./ToolCalls.svelte";
 
+  import ConversationMessageNavigation from "../../lib/components/ConversationMessageNavigation.svelte";
   import ChatIconButton from "../../lib/components/ChatIconButton.svelte";
   import { copyResponse } from "../../lib/copy_response.js";
   import { branchChat, getCreatingChat } from "../../lib/stores/chats.svelte.js";
   import { isConnected } from "../../lib/stores/websocket.svelte.js";
+  import type { Snippet } from "svelte";
   interface Props {
     rewind?: () => void;
     remove?: () => void;
     resume?: () => void;
+    /** Accessible name for the resume control; defaults to the Chat label. */
+    resumeLabel?: string;
     canBranch?: boolean;
     editDisabled?: boolean;
-    message: ChatMessage;
+    /** Rows without a recorded time (for example Code history) omit the time instead of inventing one. */
+    message: Omit<ChatMessage, "timestamp"> & { timestamp?: number };
     chatId?: string;
+    /** Attachment preview scope; defaults to chatId. */
+    attachmentScope?: string;
+    /** Caller-owned actions rendered after the shared navigation controls. */
+    actions?: Snippet;
     streaming?: boolean;
   }
 
-  let { message, chatId = "owner", streaming = false, rewind, remove, resume, canBranch = false, editDisabled = false }: Props = $props();
+  let { message, chatId = "owner", attachmentScope, streaming = false, rewind, remove, resume, resumeLabel, canBranch = false, editDisabled = false, actions }: Props = $props();
 
   let contentElement = $state<HTMLDivElement>();
   let copyStatus = $state("");
@@ -55,15 +64,15 @@
       {#if message.role === "assistant" && message.feedbackId && message.messageId}
         <ResponseFeedback {chatId} messageId={message.messageId} feedbackId={message.feedbackId} sequence={message.sequence} />
       {/if}
-      {#if rewind}<ChatIconButton icon="rewind" label="Rewind to this message" onclick={rewind} />{/if}
-      {#if resume}<ChatIconButton icon="play" label="Resume chat at this point" disabled={editDisabled} onclick={resume} />{/if}
+      <ConversationMessageNavigation {rewind} {resume} {resumeLabel} {editDisabled} />
       {#if canBranch && message.messageId}
         <ChatIconButton icon="branch" label="Branch chat from this message" disabled={!isConnected() || getCreatingChat()} onclick={() => branchChat(chatId, message.messageId!)} />
       {/if}
+      {@render actions?.()}
       {#if remove}<ChatIconButton icon="trash" label="Delete last response" disabled={editDisabled} onclick={remove} />{/if}
       <span role="status" class:sr-only={copyStatus === "Copied"}>{copyStatus}</span>
     </div>
-    <span class="message-time">{formatTimestamp(message.timestamp)}</span>
+    {#if message.timestamp !== undefined}<span class="message-time">{formatTimestamp(message.timestamp)}</span>{/if}
   </div>
 {/snippet}
 
@@ -74,7 +83,7 @@
     </div>
   {/if}
   {#if message.attachments?.length}
-    <AttachmentRow attachments={message.attachments} {chatId} />
+    <AttachmentRow attachments={message.attachments} chatId={attachmentScope ?? chatId} />
   {/if}
   {#if message.role !== "user" || message.text || !message.attachments?.length}
     <div

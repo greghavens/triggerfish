@@ -2,10 +2,11 @@
   import type { ChatAttachmentPreview } from "../../../../src/core/image/content.ts";
   import AttachmentTile from "./AttachmentTile.svelte";
 
-  let { attachments, chatId, onremove }: {
+  let { attachments, chatId, onremove, edit }: {
     attachments: readonly ChatAttachmentPreview[];
     chatId: string;
     onremove?: (index: number) => void;
+    edit?: (index: number) => ((event: MouseEvent) => void) | undefined;
   } = $props();
 
   let row: HTMLDivElement;
@@ -24,14 +25,14 @@
 
 <div class="attachment-row" class:draft={!!onremove} bind:this={row} bind:clientWidth={width}>
   {#each attachments.slice(0, visible) as attachment, i (attachment)}
-    <AttachmentTile {attachment} {chatId} onremove={onremove && (() => onremove?.(i))} />
+    <AttachmentTile {attachment} {chatId} onremove={onremove && (() => onremove?.(i))} onedit={edit?.(i)} />
   {/each}
   {#if visible < attachments.length}
     <button type="button" class="remaining" popovertarget={overflowId}
       aria-label={`Show ${attachments.length - visible} more attachments`}>+{attachments.length - visible}</button>
     <div class="overflow" id={overflowId} popover="auto">
       {#each attachments.slice(visible) as attachment, i (attachment)}
-        <AttachmentTile {attachment} {chatId} onremove={onremove && (() => onremove?.(visible + i))} />
+        <AttachmentTile {attachment} {chatId} onremove={onremove && (() => onremove?.(visible + i))} onedit={edit?.(visible + i)} />
       {/each}
     </div>
   {/if}

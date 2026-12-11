@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { ComponentProps, Snippet } from "svelte";
   import SessionPanel from "./SessionPanel.svelte";
   import { OWNER_CHAT } from "../../lib/stores/chats.svelte.js";
   import StatusBar from "./StatusBar.svelte";
@@ -6,19 +7,43 @@
   import ChatInput from "./ChatInput.svelte";
   import { closeSideQuestions, getSideQuestions, sendMessage } from "../../lib/stores/chat.svelte.js";
 
-  let { chatId }: {chatId?: string} = $props();
-  let cursor = $state<string>();
+  let {
+    chatId, active = true, status, scoped, cursor = $bindable(), viewport = $bindable(),
+    beforeTranscript, before, after, controls, input, draft = $bindable(""), inputElement = $bindable(),
+    beforeInput, afterInput, replaceInput, hideInput = false,
+  }: {
+    chatId?: string;
+    active?: boolean;
+    status?: ComponentProps<typeof StatusBar>["code"];
+    scoped?: ComponentProps<typeof MessageList>["scoped"];
+    cursor?: string;
+    viewport?: HTMLDivElement;
+    beforeTranscript?: Snippet;
+    before?: Snippet;
+    after?: Snippet<[boolean]>;
+    controls?: Snippet<[boolean]>;
+    input?: ComponentProps<typeof ChatInput>["host"];
+    draft?: string;
+    inputElement?: HTMLTextAreaElement;
+    beforeInput?: Snippet;
+    afterInput?: Snippet;
+    replaceInput?: Snippet;
+    hideInput?: boolean;
+  } = $props();
+  let statusBar: StatusBar;
+  export function openModels() { statusBar?.openModels(); }
   let question = $state("");
   const side = $derived(getSideQuestions());
 </script>
 
 <div class="chat-screen" class:thread-panel={!!chatId}>
-  <StatusBar {chatId} />
+  <StatusBar bind:this={statusBar} {chatId} {active} code={status} />
   <div class="chat-layout">
     <div class="chat-main">
-      <MessageList {chatId} bind:cursor>
-        {#snippet composer(reviewing: boolean)}
-          {#if !chatId && side.visible}
+      {@render beforeTranscript?.()}
+      <MessageList {chatId} {scoped} {before} {after} bind:cursor bind:viewport>
+        {#snippet compose(reviewing: boolean)}
+          {#if !scoped && !chatId && side.visible}
             <section class="side-questions chat-column" aria-label="Side question history">
               <header>
                 <strong>Side questions</strong>
@@ -43,11 +68,17 @@
               {/each}
             </section>
           {/if}
-          <div class="composer-slot" hidden={reviewing}><ChatInput {chatId} /></div>
+          {@render controls?.(reviewing)}
+          <div class="composer-slot" hidden={reviewing || hideInput}>
+            {#if replaceInput}{@render replaceInput()}{:else}
+              <ChatInput {chatId} {active} host={input} bind:value={draft} bind:element={inputElement}
+                before={beforeInput} after={afterInput} />
+            {/if}
+          </div>
         {/snippet}
       </MessageList>
     </div>
-    <SessionPanel {cursor} chatId={chatId ?? OWNER_CHAT} />
+    <SessionPanel {cursor} chatId={chatId ?? OWNER_CHAT} messages={scoped?.messages} messageIds={scoped?.messageIds} activeTools={scoped?.progress.tools} />
   </div>
 </div>
 

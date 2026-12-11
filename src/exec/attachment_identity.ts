@@ -3,7 +3,7 @@
  * @module
  */
 
-import { closeSync, constants, fstatSync, openSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { attachmentStamp } from "./sandbox/attachment_file.ts";
 import { PROTECTED_BASENAMES } from "../core/security/constants.ts";
 
@@ -21,7 +21,11 @@ export function attachmentPath(value: unknown): value is string {
     );
 }
 
-export function pinAttachment(root: string, relative: string) {
+function withPinnedAttachment<T>(
+  root: string,
+  relative: string,
+  selected: (fd: number, absolute: string) => T,
+) {
   if (Deno.build.os !== "linux" || !attachmentPath(relative)) {
     throw new Error("Unverifiable attachment.");
   }
@@ -45,12 +49,57 @@ export function pinAttachment(root: string, relative: string) {
       closeSync(fd);
       fd = child;
     }
-    const stamp = attachmentStamp(fstatSync(fd, { bigint: true }));
     if (Deno.realPathSync(`/proc/self/fd/${fd}`) !== absolute) {
       throw new Error("Attachment moved.");
     }
-    return { absolute, stamp };
+    return selected(fd, absolute);
   } finally {
     closeSync(fd);
   }
+}
+
+export function pinAttachment(root: string, relative: string) {
+  return withPinnedAttachment(root, relative, (fd, absolute) => ({
+    absolute,
+    stamp: attachmentStamp(fstatSync(fd, { bigint: true })),
+  }));
+}
+
+/** Read the exact selected regular inode while holding its descriptor. */
+export function readWorkspaceAttachmentWithMode(
+  root: string,
+  relative: string,
+  budget: number,
+) {
+  return withPinnedAttachment(root, relative, (fd, absolute) => {
+    if (absolute !== root + "/" + relative) {
+      throw Error("The checkout changed.");
+    }
+    const before = fstatSync(fd, { bigint: true });
+    const stamp = attachmentStamp(before);
+    if (before.size > BigInt(budget)) {
+      throw Error("The attachment exceeds its size limit.");
+    }
+    const bytes = new Uint8Array(Number(before.size));
+    for (let offset = 0; offset < bytes.length;) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (!count) throw Error("The attachment changed during the read.");
+      offset += count;
+    }
+    if (
+      attachmentStamp(fstatSync(fd, { bigint: true })) !== stamp ||
+      Deno.realPathSync(`/proc/self/fd/${fd}`) !== absolute
+    ) {
+      throw Error("The attachment changed during the read.");
+    }
+    return { bytes, mode: Number(before.mode & 0o777n) };
+  });
+}
+
+export function readWorkspaceAttachment(
+  root: string,
+  relative: string,
+  budget: number,
+) {
+  return readWorkspaceAttachmentWithMode(root, relative, budget).bytes;
 }

@@ -91,21 +91,7 @@ export interface OrchestratorCreateOptions {
     readonly executeCanvas: NonNullable<NonNullable<OrchestratorCreateOptions["ownerChat"]>["executeCanvas"]>;
     readonly isCurrent: () => boolean;
   };
-  readonly codingTurn?: {
-    readonly repository: string;
-    readonly formatOnEdit?: boolean;
-    readonly beforeFileEdit?: (path: string) => Promise<void>;
-    readonly pathInstructions?: (
-      directory?: string,
-    ) => Promise<readonly string[]>;
-    readonly classification: ClassificationLevel;
-    readonly registry: import("../core/types/llm.ts").LlmProviderRegistry;
-    readonly mode: "build" | "plan";
-    readonly onEvent?:
-      import("../agent/orchestrator/orchestrator_config.ts").OrchestratorConfig[
-        "onEvent"
-      ];
-  };
+  readonly codingTurn?: CodingTurnScope;
   readonly subagentModel?:
     import("../agent/providers/subagent_model.ts").SubagentModelSelection;
   readonly subagentToolNames?: readonly string[];
@@ -144,6 +130,11 @@ export interface OrchestratorCreateOptions {
   /** Trusted factory caller classification for delegated goal contracts. */
   readonly delegatedKind?:
     import("../core/delegated_goal_config.ts").DelegatedAgentKind;
+  /** Identity of a Code child supplied by the parent job store. */
+  readonly codingChild?: {
+    readonly id: import("../core/types/session.ts").SessionId;
+    readonly createdAt: Date;
+  };
   /** Stable session supplied only by a trusted execution recovery adapter. */
   readonly recoverySessionId?: import("../core/types/session.ts").SessionId;
   /** Authoritative initial taint validated by a trusted recovery adapter. */
@@ -219,6 +210,14 @@ export interface OrchestratorFactory {
      * taint through this accessor, never from the stale snapshot.
      */
     readonly getSessionTaint: () => ClassificationLevel;
+    /** Authorize an exact repository file for an offline Code snapshot. */
+    readonly authorizeCodingRead?: (path: string, signal?: AbortSignal) => Promise<boolean>;
+    readonly authorizeCodingSavedMutation?: (
+      name: "write_file" | "edit_file",
+      args: Record<string, unknown>,
+      result: string,
+      signal?: AbortSignal,
+    ) => Promise<boolean>;
   }>;
 }
 
@@ -365,4 +364,137 @@ export interface SchedulerService {
    * Used for debugging via `triggerfish run-triggers`.
    */
   runTrigger(): Promise<void>;
+}
+
+/**
+ * Trusted Code delegation lineage. Only the runtime constructs it, from the
+ * root turn's operator configuration; repository content never sets it.
+ */
+export interface CodingDelegation {
+  /** Generation of the session holding this scope; the root Code turn is 0. */
+  readonly generation: number;
+  /** Operator-configured maximum worker generation for the whole tree. */
+  readonly limit: number;
+  /** One budget shared by the root turn and every descendant worker. */
+  readonly budget: { admitted: number; running: number };
+  /** The root turn's prompt sections, so nested contracts do not compound. */
+  readonly sections?: readonly string[];
+}
+
+/** Trusted runtime scope for a coding turn and any delegates it creates. */
+export interface CodingTurnScope {
+  /** Root operator `subagent_depth`; ignored on delegated scopes. */
+  readonly subagentDepth?: number;
+  /** Set by the parent for delegated workers only. */
+  readonly delegation?: CodingDelegation;
+  /** Live authenticated authority for the selected classified checkout. */
+  readonly authorizeExecution?: () => Promise<boolean>;
+  readonly permissionScope?: {
+    readonly id: string;
+    readonly current: () => Promise<boolean>;
+  };
+  readonly reauthorize?: () => Promise<void>;
+  /** Pure cells use the owning Code turn's classified, checkpointed state. */
+  readonly evaluateReplCell?: ReturnType<
+    typeof import("../gateway/code_repl_store.ts").createCodeReplTurn
+  >["evaluate"];
+  readonly repository: string;
+  readonly directory?: string;
+  readonly scope?: string;
+  readonly delegated?: boolean;
+  readonly jobScope?: import("../gateway/startup/factory/coding_job_store.ts").CodingJobScope;
+  /** Owner Code only. Tools use the directory latched at the model step. */
+  readonly workingDirectory?: {
+    readonly current: () => string | undefined;
+    readonly bindAuthority: (
+      read: (path: string) => Promise<boolean>,
+      authorizeContext: (text: string) => Promise<boolean>,
+    ) => void;
+    readonly prepareChange?: (path: string | null) => Promise<() => Promise<void>>;
+  };
+  readonly retainMcpDeliveryAuthority?: (
+    source: import("../mcp/resources.ts").McpResourceDeliveryAuthority,
+  ) => void;
+  readonly mcpResources?: ReturnType<typeof import("../mcp/resources.ts").createMcpResourceReader>;
+  /** Operator-bound documentation lookups; delivery shares retainMcpDeliveryAuthority. */
+  readonly reauthorizeDocumentation?: () => Promise<void>;
+  readonly mcpDocumentation?: ReturnType<
+    typeof import("../mcp/code_documentation.ts").createMcpDocumentationLookup
+  >;
+  readonly readProfile?: () =>
+    | import("../core/agent_profiles.ts").AgentProfileRevision
+    | null;
+  readonly isCurrent?: () => boolean;
+  readonly formatOnEdit?: boolean;
+  readonly snapshotDirectory?: string;
+  /**
+   * The owner's vetted `session.environment` variables for sandboxed project
+   * commands. Each call re-runs repository and session authorization; it is
+   * read only immediately before a command starts and never exposed to tools.
+   */
+  readonly readCommandEnvironment?: () => Promise<
+    Readonly<Record<string, string>>
+  >;
+  readonly executeTerminal?: (
+    request: import("../gateway/code_terminals.ts").CodeTerminalRequest,
+    authority: {
+      readonly current: () => boolean;
+      readonly signal?: AbortSignal;
+      readonly authorizeRead: (path: string) => Promise<boolean>;
+    },
+  ) => Promise<string>;
+  readonly beforeFileEdit?: (path: string) => Promise<void>;
+  readonly prepareRecoveredFileMutation?: (
+    path: string,
+    name: "write_file" | "edit_file",
+    args: Record<string, unknown>,
+  ) => Promise<((result: string) => Promise<void>) | undefined>;
+  readonly pathInstructions?: (
+    directory?: string,
+    current?: () => boolean,
+  ) => Promise<readonly string[]>;
+  /** Record the exact sections included in an accepted tool result. */
+  readonly markPathInstructionsDelivered?: (sections: readonly string[]) => void;
+  /**
+   * Characters of one exact vetted section this model conversation has
+   * already received in bounded pages; a delivered section is its length.
+   */
+  readonly pathInstructionProgress?: (section: string) => number;
+  /**
+   * Record that the model received exactly `section[start, end)`. Advances
+   * only when `start` is the current progress; the section stays pending
+   * until its final character is received.
+   */
+  readonly markPathInstructionPage?: (
+    section: string,
+    start: number,
+    end: number,
+  ) => boolean;
+  /** Give each model conversation independent instruction delivery state. */
+  readonly createWorkerPathInstructions?: () => Pick<
+    CodingTurnScope,
+    | "pathInstructions"
+    | "inspectPathInstructions"
+    | "markPathInstructionsDelivered"
+    | "pathInstructionProgress"
+    | "markPathInstructionPage"
+  >;
+  /** Inspect instruction identity and pending delivery without marking it seen. */
+  readonly inspectPathInstructions?: (directory?: string) => Promise<{
+    readonly fingerprint: string;
+    readonly pending: boolean;
+  }>;
+  readonly classification: ClassificationLevel;
+  readonly registry: import("../core/types/llm.ts").LlmProviderRegistry;
+  readonly mode: "build" | "plan";
+  /**
+   * The exact installed skill the owner activated for this turn. Its
+   * declared tools and network domains narrow the runtime, including
+   * delegated workers; it never grants a tool or domain.
+   */
+  readonly activeSkill?: import("../tools/skills/loader.ts").Skill;
+  readonly onEvent?:
+    import("../agent/orchestrator/orchestrator_config.ts").OrchestratorConfig[
+      "onEvent"
+    ];
 }

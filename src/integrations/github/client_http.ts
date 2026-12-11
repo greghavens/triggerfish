@@ -231,6 +231,7 @@ export async function sendGitHubApiRequest<T>(
   options?: {
     readonly method?: string;
     readonly body?: unknown;
+    readonly redirect?: "error";
   },
 ): Promise<
   Result<{ data: T; repoVisibility?: RepoVisibility }, GitHubError>
@@ -242,6 +243,7 @@ export async function sendGitHubApiRequest<T>(
   try {
     response = await ctx.doFetch(url, {
       method: options?.method ?? "GET",
+      redirect: options?.redirect,
       headers,
       body: options?.body ? JSON.stringify(options.body) : undefined,
     });

@@ -62,7 +62,7 @@ Give long conversations a shared reading column. Align the composer, user-messag
 - Use a stable row geometry for each class of destination. Identify the current item with a quiet filled selection, readable text and `aria-current` or `aria-selected`. Keep hover and keyboard focus distinguishable from selection.
 - Lead an action with a verb. Give an icon-only button an accessible name. Keep common actions in the same location through loading, streaming and completion.
 - Use the shared Icon set for the same action across screens. A typical glyph is 16–20 px inside a larger target. Give compact controls at least a 24 × 24 px target and favor 36–44 px for primary or touch controls.
-- Keep field labels visible through editing. Put validation beside the affected field. Describe the correction in the error text. Retain entered values after a recoverable failure.
+- Use one word per visible control label. Keep field labels visible through editing. Put validation beside the affected field. Describe the correction in the error text. Retain entered values after a recoverable failure.
 - Use the shared modal for decisions that require focus. Return focus to the invoking control after dismissal. Let Escape dismiss temporary pickers and keep native keyboard behavior for buttons and form fields.
 - Give keyboard users a visible focus indicator. In the chat composer, text focus subtly brightens the single neutral outer border. The attachment and send buttons retain individual keyboard focus rings. Respect reduced motion. State changes must remain legible with animations turned off and with color removed.
 

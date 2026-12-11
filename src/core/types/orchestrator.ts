@@ -87,6 +87,13 @@ export type WorkerBoundaryPhase =
 export interface WorkerBoundaryDecision {
   readonly stop?: true;
   readonly instructions?: readonly string[];
+  /** Transient evidence for an interactive model call. Keep it out of shared history. */
+  readonly protectedSources?: readonly {
+    readonly text: string;
+    readonly authorize: () => Promise<boolean>;
+    /** Release a claim rejected before its text is admitted to model history. */
+    readonly defer?: () => Promise<void>;
+  }[];
   /** Parent guidance is distinct from an operator authorization. At a tool boundary pending guidance defers that call. */
   readonly parentInstructions?: readonly string[];
 }
@@ -105,9 +112,16 @@ export interface ToolDispatchOutcome {
 
 /** Options for processing a single message. */
 export interface ProcessMessageOptions {
+  /** Authorize retaining the exact ordinary launch prompt on a definite routing failure. */
+  readonly authorizeUnroutedOpening?: () => Promise<boolean>;
   /** Answer this already committed user message at the head of a named chat. */
   readonly savedUserMessageId?: string;
+  /** Observe the committed new user message after context preparation and before model execution. */
+  readonly onPreparedUserMessage?: (
+    record: import("../conversation/conversation_types.ts").ConversationRecord,
+  ) => Promise<void>;
   readonly workerResultId?: string;
+  readonly queuedPromptId?: string;
   readonly triggerInput?: {
     readonly source: string;
     readonly onAccepted: (entry: import("./chat_event.ts").ChatHistoryWireEntry) => void;
@@ -120,6 +134,8 @@ export interface ProcessMessageOptions {
   readonly signal?: AbortSignal;
   /** A trusted destination for policy-authorized, incremental reply text. */
   readonly onReplyChunk?: (text: string) => void;
+  /** Reauthorize a scoped conversation before publishing tool-batch progress. */
+  readonly authorizeToolProgress?: () => Promise<boolean>;
   /** Validated internal checkpoint for resuming an interrupted turn. */
   readonly resume?: AgentTurnCheckpoint;
   /** Position of the exact initiating user message in trusted resumed history. */
@@ -161,6 +177,14 @@ export interface ProcessMessageOptions {
    * The per-tool boundary accepts stop decisions only.
    */
   readonly workerBoundary?: WorkerBoundary;
+  /**
+   * Worker-bounded turns only. Transient user data read before every model
+   * request of this turn and placed after the turn's active user message. It
+   * is never added to history, saved, compacted, summarized, checkpointed or
+   * logged, and it never becomes system text. Undefined omits it from that
+   * request; the worker boundary decides whether the turn may continue.
+   */
+  readonly transientUserContext?: () => string | undefined;
   /** Replace only completed-turn context after an authorized tool batch. */
   readonly refreshCommittedHistory?: (
     results: readonly {
@@ -176,17 +200,61 @@ export interface ProcessMessageOptions {
   ) => Promise<void>;
 }
 
+/**
+ * Evidence for one completed provider call, taken from the usage the provider
+ * reported. It holds counts and route names only: never prompt text, tool
+ * arguments, tool results, or credentials.
+ */
+export interface ModelCallUsage {
+  /** ISO time at which the provider call completed. */
+  readonly at: string;
+  readonly provider: string;
+  readonly model?: string;
+  /** Prompt tokens the provider reported for this call. */
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  /** Cache-read prompt tokens, present only when the provider reported them. */
+  readonly cachedInputTokens?: number;
+  readonly cacheWriteInputTokens?: number;
+  readonly reasoningTokens?: number;
+  readonly reportedCostUsd?: number;
+  readonly estimatedCostUsd?: number;
+  readonly costEstimateAsOf?: string;
+  /** Context window of the selected route, when the route declares one. */
+  readonly contextWindow?: number;
+  /** Local tokenizer estimate of the system prompt sent with this call. */
+  readonly systemTokensEstimate?: number;
+  /** Local tokenizer estimate of the tool schemas offered with this call. */
+  readonly toolSchemaTokensEstimate?: number;
+  /** Number of tool schemas offered with this call. */
+  readonly toolsOffered?: number;
+  /** Number of tool calls the model requested in this call. */
+  readonly toolCallsRequested: number;
+}
+
+/** Maximum per-call evidence entries retained for one turn. */
+export const MAX_MODEL_CALL_EVIDENCE = 200;
+
 /** Successful response from message processing. */
 export interface ProcessMessageResult {
   readonly response: string;
-  /** Cumulative token usage across all LLM calls made during this message turn. */
-  readonly tokenUsage: import("./llm.ts").LlmUsage;
+  /**
+   * Cumulative token usage across all LLM calls made during this message turn.
+   * `calls` lists per-call evidence for the calls recorded by the main model
+   * loop. The totals can exceed the sum of `calls`: some calls, such as forced
+   * final answers and recovered checkpoints, report totals only.
+   */
+  readonly tokenUsage: import("./llm.ts").LlmUsage & {
+    readonly calls?: readonly ModelCallUsage[];
+  };
 }
 
 /** A conversation history entry. */
 export interface HistoryEntry {
   readonly role: string;
   readonly content: MessageContent;
+  /** User-role transport text that represents evidence rather than an owner request. */
+  readonly compactionEvidence?: true;
   /** Model binding under which this user image was attached. */
   readonly imageModelRoute?: string;
   /**

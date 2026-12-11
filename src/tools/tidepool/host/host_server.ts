@@ -15,7 +15,7 @@ import { createSentinelSocketMode } from "../../../gateway/sentinel_socket_mode.
 import { createSideQuestionSocket } from "../../../gateway/side_question.ts";
 import { createOwnerQuestionSocket } from "../../../gateway/owner_question.ts";
 import type { A2UIHostState } from "./host_types.ts";
-import { sendInitialClientState } from "./host_broadcast.ts";
+import { sendInitialClientState, trySendSocketPayload } from "./host_broadcast.ts";
 import {
   type AbortControllerRef,
   type ChatDispatchContext,
@@ -27,6 +27,7 @@ import { CANVAS_STL_PATH } from "../canvas_protocol.ts";
 import { TIDEPOOL_PROJECTS_PATH } from "../project_protocol.ts";
 
 const log = createLogger("tidepool-server");
+const listRequestId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 /** Upgrade a WebSocket request: wire lifecycle listeners and return the upgrade response. */
 export function upgradeWebSocketClient(
@@ -77,6 +78,21 @@ function wireMessageListener(
   const upgradeKey = state.sessionKey;
   const socketCurrent = () =>
     socket.readyState === WebSocket.OPEN && state.sessionKey === upgradeKey;
+  const repositoryRef: AbortControllerRef = { current: null };
+  const repositoryEndpoint = {};
+  const repositoryQuestions = upgradeKey ? createOwnerQuestionSocket() : undefined;
+  const closeRepository = () => {
+    repositoryRef.current?.abort("client_disconnected");
+    repositoryQuestions?.close();
+  };
+  socket.addEventListener("close", closeRepository, { once: true });
+  socket.addEventListener("error", closeRepository, { once: true });
+  let catalog: AbortController | undefined;
+  let codeHistory: AbortController | undefined;
+  socket.addEventListener("close", () => {
+    catalog?.abort();
+    codeHistory?.abort();
+  }, { once: true });
   const sentinelMode = chatSession
     ? createSentinelSocketMode(
       state.sessionKey ? chatSession.sentinelSnapshotPath : undefined,
@@ -133,14 +149,28 @@ function wireMessageListener(
       }
 
       if (topic === "chat" || !parsed.topic) {
-        // Legacy chat protocol — dispatch directly
         if (chatContext) {
+          const route = parsed.codeRouteId;
+          let context = chatContext;
+          if (route !== undefined) {
+            if (typeof route !== "string" || !listRequestId.test(route) || !socketCurrent()) return;
+            if (parsed.type === "cancel") {
+              if (repositoryRef.codeRouteId === route) repositoryRef.current?.abort();
+              return;
+            }
+            if (parsed.type === "owner_question_reply" && repositoryRef.codeRouteId !== route) return;
+            if (parsed.type !== "coding" && parsed.type !== "owner_question_reply") return;
+            context = {
+              ...chatContext, ref: repositoryRef, questions: repositoryQuestions,
+              sentinelMode: undefined, codeRouteId: route,
+            };
+          }
           withChatSocket(
-            chatContext.chatSession,
+            context.chatSession,
             Boolean(upgradeKey),
             socketCurrent,
-            () => dispatchClientChatMessage(event.data, chatContext),
-            socket,
+            () => dispatchClientChatMessage(event.data, context),
+            route === undefined ? socket : repositoryEndpoint,
             true,
           );
         }
@@ -166,6 +196,69 @@ function wireMessageListener(
             ? "Chats require authenticated owner access."
             : "Management requires authenticated operator access.",
         }));
+        return;
+      }
+
+      if (topic === "chats" && parsed.action === "list" && parsed.kind === "code") {
+        const requestId = parsed.requestId;
+        if (typeof requestId !== "string" || !listRequestId.test(requestId)) return;
+        catalog?.abort();
+        const controller = new AbortController();
+        catalog = controller;
+        const respond = (result: { records: unknown[] } | { message: string }) => {
+          if (socketCurrent() && !controller.signal.aborted) {
+            trySendSocketPayload(socket, JSON.stringify({
+              topic: "chats", type: "list", kind: "code", requestId, ...result,
+            }));
+          }
+        };
+        // The catalog has its own read lifetime. The owner chat turn and its
+        // cancellation controller may be in use on this same socket.
+        void withChatSocket(chatSession ?? socket, Boolean(upgradeKey), socketCurrent, async () => {
+          let records: unknown[] | undefined;
+          await chatSession?.executeCodingAction?.({ action: "code_sessions", includeModelStatus: true, includeTimeline: true }, (event) => {
+            if (event.type !== "coding_result") return;
+            const result = JSON.parse(event.text) as { sessions?: unknown };
+            if (Array.isArray(result.sessions)) records = result.sessions;
+          }, AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]));
+          respond(records ? { records } : { message: "The Code sessions could not be loaded." });
+        }, socket).catch(() => respond({ message: "The Code sessions could not be loaded." })).finally(() => {
+          if (catalog === controller) catalog = undefined;
+        });
+        return;
+      }
+
+      if (topic === "chats" && parsed.action === "open" && parsed.kind === "code") {
+        const { requestId, project, worktree, session, classification } = parsed;
+        if (typeof requestId !== "string" || !listRequestId.test(requestId) ||
+          typeof project !== "string" || typeof worktree !== "string" ||
+          typeof session !== "string" || !listRequestId.test(session) ||
+          (classification !== undefined && typeof classification !== "string")) return;
+        codeHistory?.abort();
+        const controller = new AbortController();
+        codeHistory = controller;
+        const respond = (result: Record<string, unknown>) => {
+          if (socketCurrent() && !controller.signal.aborted) {
+            trySendSocketPayload(socket, JSON.stringify({
+              topic: "chats", kind: "code", requestId, project, worktree, session, classification, ...result,
+            }));
+          }
+        };
+        void withChatSocket(chatSession ?? socket, Boolean(upgradeKey), socketCurrent, async () => {
+          let opened: unknown;
+          let error: string | undefined;
+          await chatSession?.executeCodingAction?.({
+            action: "history", view: "timeline", project, worktree, session,
+            expectedClassification: classification,
+          }, (event) => {
+            if (event.type === "error") error = event.message;
+            if (event.type === "coding_result" && event.project === project) opened = JSON.parse(event.text);
+          }, AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]));
+          respond(opened && !error ? { type: "opened", history: opened }
+            : { type: "error", message: error ?? "The Code session could not be opened." });
+        }, socket).catch(() => respond({ type: "error", message: "The Code session could not be opened." })).finally(() => {
+          if (codeHistory === controller) codeHistory = undefined;
+        });
         return;
       }
 

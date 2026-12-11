@@ -18,3 +18,18 @@ export function fingerprintToolJson(value: unknown): string {
   });
   return createHash("sha256").update(json).digest("hex");
 }
+
+/**
+ * Identity of an operator documentation binding: the exact connector, HTTPS
+ * endpoint, credential reference, classification and reviewed tool contract.
+ * Any change yields a different digest and invalidates the binding.
+ */
+export function documentationBindingDigest(identity: {
+  readonly id: string;
+  readonly endpoint: string;
+  readonly credential: string;
+  readonly classification: string;
+  readonly binding: unknown;
+}): string {
+  return fingerprintToolJson({ kind: "documentation_lookup", ...identity });
+}

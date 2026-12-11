@@ -8,13 +8,25 @@
  */
 
 import type { TriggerFishConfig } from "../../core/config.ts";
+import { chatCommandName } from "../../core/chat_command.ts";
 import type { ToolDisplayMode } from "../../cli/chat/chat_ui.ts";
 import { formatBanner } from "../../cli/chat/chat_ui.ts";
 import type { LineEditor } from "../../cli/terminal/terminal.ts";
 import { createSuggestionEngine } from "../../cli/terminal/terminal.ts";
 import type { ScreenManager } from "../../cli/terminal/screen.ts";
 import type { ChatReplDeps } from "./chat_ws_types.ts";
-import type { ChatReplState } from "./chat_input.ts";
+import { isPromptActive } from "./chat_ws_types.ts";
+import type { ChatReplState, CodeMentionCompletion } from "./chat_input.ts";
+import { isCodingPath } from "../../core/coding_path.ts";
+import { MAX_PROMPT_SKILLS } from "../../core/conversation/skill_activation.ts";
+import {
+  checkoutMention,
+  checkoutMentionCompletion,
+  matchesCheckoutMention,
+} from "../../core/conversation/checkout_mentions.ts";
+
+const CODE_MENTION_DELAY_MS = 150;
+const CODE_MENTION_QUERY_LIMIT = 256;
 
 /** Options for dispatching a slash command. */
 export interface SlashCommandOpts {
@@ -156,6 +168,8 @@ function handleHelpCommand(screen: ScreenManager): SlashCommandResult {
   screen.writeOutput(
     "  Commands:\n" +
       "    /quit, /exit, /q     \u2014 Exit chat\n" +
+      "    /code                — Open or leave a repository coding session\n" +
+      "    /queue [ID TEXT]     — List or edit pending messages\n" +
       "    /clear               \u2014 Clear screen\n" +
       "    /compact             \u2014 Summarize conversation history\n" +
       "    /bumpers             \u2014 Toggle taint escalation bumpers\n" +
@@ -189,10 +203,10 @@ export function navigateHistoryUp(
   rs: ChatReplState,
   screen: ScreenManager,
 ): void {
-  if (rs.inputHistory.index === -1 && rs.editor.text.length > 0) {
-    rs.stashedInput = rs.editor.text;
-  }
-  rs.inputHistory = rs.inputHistory.up();
+  const next = rs.inputHistory.up();
+  if (next.index === rs.inputHistory.index) return;
+  if (rs.inputHistory.index === -1) rs.stashedInput = rs.editor.text;
+  rs.inputHistory = next;
   const histText = rs.inputHistory.current();
   if (histText !== null) {
     rs.editor = rs.editor.setText(histText);
@@ -206,7 +220,9 @@ export function navigateHistoryDown(
   rs: ChatReplState,
   screen: ScreenManager,
 ): void {
-  rs.inputHistory = rs.inputHistory.down();
+  const next = rs.inputHistory.down();
+  if (next.index === rs.inputHistory.index) return;
+  rs.inputHistory = next;
   const histText = rs.inputHistory.current();
   if (histText !== null) {
     rs.editor = rs.editor.setText(histText);
@@ -233,6 +249,217 @@ export function refreshAutocompleteSuggestion(
   } else {
     rs.editor = rs.editor.setSuggestion("");
   }
+}
+
+/** The `@` reference at the caret that may be completed, if any. */
+function codeMentionTarget(rs: ChatReplState, deps: ChatReplDeps) {
+  const { code, state } = deps;
+  const { text, cursor } = rs.editor;
+  if (
+    !code?.active || rs.isPasting || rs.pastedText ||
+    state.intakeNonce || state.clipboardRequest || isPromptActive(state) ||
+    // Ghost text is appended after a single-line buffer only.
+    cursor !== text.length || /[\r\n]/.test(text) ||
+    chatCommandName(text)
+  ) return;
+  const scope = code.mentionScope();
+  const mention = scope ? checkoutMention(text, cursor) : undefined;
+  if (
+    !scope || !mention || mention.query.includes("#") ||
+    mention.query.length > CODE_MENTION_QUERY_LIMIT
+  ) return;
+  return {
+    scope,
+    ...mention,
+    skills: !mention.quoted && /^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,127})?$/.test(mention.query),
+    key: JSON.stringify([scope, text, cursor]),
+  };
+}
+
+/**
+ * Abandon the pending `@` completion and drop a ghost suffix it placed.
+ * Returns whether the editor changed.
+ */
+export function cancelCodeMention(rs: ChatReplState, screen?: ScreenManager): boolean {
+  const pending = rs.codeMention;
+  if (!pending) return false;
+  rs.codeMention = undefined;
+  clearTimeout(pending.timer);
+  pending.controller.abort();
+  if (pending.status) screen?.clearStatus();
+  if (pending.suggestion && rs.editor.suggestion === pending.suggestion) {
+    rs.editor = rs.editor.setSuggestion("");
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Offer `@` checkout paths and reviewed references in an open Code conversation,
+ * accepted with Tab. A new edit, caret move, or scope change supersedes the debounced
+ * search, and a response applies only to the buffer and caret it was made for.
+ */
+export function refreshCodeMentionSuggestion(
+  rs: ChatReplState,
+  deps: ChatReplDeps,
+): void {
+  const target = codeMentionTarget(rs, deps);
+  if (target && rs.codeMention?.key === target.key) return;
+  if (cancelCodeMention(rs, deps.screen)) deps.screen.redrawInput(rs.editor);
+  const code = deps.code;
+  if (!target || !code) return;
+  const { scope, query, quoted, key, skills } = target;
+  const { text, cursor } = rs.editor;
+  const controller = new AbortController();
+  const timer = setTimeout(async () => {
+    const current = () =>
+      rs.codeMention?.controller === controller && !controller.signal.aborted;
+    try {
+      const options = skills
+        ? await code.mentionChoices(scope, query, controller.signal, true)
+        : { files: await code.mentionFiles(scope, query, controller.signal), skills: [], agents: [] };
+      if (
+        !options?.files || !current() || rs.editor.text !== text ||
+        rs.editor.cursor !== cursor || codeMentionTarget(rs, deps)?.key !== key
+      ) return;
+      const approved = (rs.codeSkills?.skills.length ?? 0) < MAX_PROMPT_SKILLS
+        ? options.skills.filter(({ id }) =>
+          matchesCheckoutMention(id, query) &&
+          !rs.codeSkills?.skills.some((item) => item.id === id)
+        )
+        : [];
+      const agents = (options.agents ?? []).filter(({ id, name }) =>
+        matchesCheckoutMention(id, query) || matchesCheckoutMention(name, query)
+      );
+      if (approved.length || agents.length) {
+        const pending = rs.codeMention!;
+        pending.choices = [
+          ...[...new Set(options.files)].filter((path) =>
+            isCodingPath(path) && !path.includes('"') &&
+            path.toLowerCase().startsWith(query.toLowerCase())
+          ).map((path) => ({
+            kind: "file" as const,
+            text: /[\s@]/.test(path) || !/[./]/.test(path) ? `@"${path}"` : `@${path}`,
+          })),
+          ...approved.map((reference) => ({ kind: "skill" as const, text: "@" + reference.id, reference })),
+          ...agents.map(({ id }) => ({ kind: "agent" as const, text: "@" + id })),
+        ];
+        pending.index = 0;
+        showCodeMentionChoice(rs, deps, pending, target.start);
+        return;
+      }
+      const suggestion = checkoutMentionCompletion(query, quoted, options.files);
+      if (!suggestion) return;
+      rs.codeMention!.suggestion = suggestion;
+      rs.editor = rs.editor.setSuggestion(suggestion);
+      deps.screen.redrawInput(rs.editor);
+    } catch (error) {
+      if (current()) {
+        deps.log.debug("Code mention completion failed", { error });
+      }
+    }
+  }, deps.codeMentionDelayMs ?? CODE_MENTION_DELAY_MS);
+  rs.codeMention = { key, controller, timer };
+}
+
+function showCodeMentionChoice(
+  rs: ChatReplState,
+  deps: ChatReplDeps,
+  pending: CodeMentionCompletion,
+  start: number,
+) {
+  const choice = pending.choices?.[pending.index ?? 0];
+  if (!choice) return;
+  const typed = rs.editor.text.slice(start);
+  pending.suggestion = choice.text.startsWith(typed) ? choice.text.slice(typed.length) : "";
+  pending.status = true;
+  deps.screen.setStatus(choice.text + " " + choice.kind);
+  rs.editor = rs.editor.setSuggestion(pending.suggestion);
+  deps.screen.redrawInput(rs.editor);
+}
+
+export function chooseCodeMention(rs: ChatReplState, deps: ChatReplDeps, key: string): boolean {
+  const pending = rs.codeMention;
+  if (!pending || !["tab", "up", "down"].includes(key)) return false;
+  const target = codeMentionTarget(rs, deps);
+  if (!target || pending.key !== target.key) {
+    if (cancelCodeMention(rs, deps.screen)) deps.screen.redrawInput(rs.editor);
+    return false;
+  }
+  const { choices } = pending;
+  if (!choices?.length) return false;
+  if (key !== "tab") {
+    if (choices.length < 2) return false;
+    if (!pending.selecting) {
+      const step = key === "down" ? 1 : -1;
+      pending.index = ((pending.index ?? 0) + choices.length + step) % choices.length;
+      showCodeMentionChoice(rs, deps, pending, target.start);
+    }
+    return true;
+  }
+  if (pending.selecting) return true;
+  const choice = choices[pending.index ?? 0];
+  const insert = () => {
+    if (rs.codeMention !== pending || pending.controller.signal.aborted) return;
+    if (codeMentionTarget(rs, deps)?.key !== pending.key) {
+      if (cancelCodeMention(rs, deps.screen)) deps.screen.redrawInput(rs.editor);
+      return;
+    }
+    cancelCodeMention(rs, deps.screen);
+    rs.editor = rs.editor.setText(rs.editor.text.slice(0, target.start) + choice.text + " ");
+    const skills = rs.codeSkills?.scope === target.scope
+      ? rs.codeSkills.skills.filter(({ end }) => end <= target.start)
+      : [];
+    const selected = choice.kind === "skill"
+      ? [...skills, { ...choice.reference, start: target.start, end: target.start + choice.text.length }]
+      : skills;
+    rs.codeSkills = selected.length ? { scope: target.scope, skills: selected } : undefined;
+    deps.screen.redrawInput(rs.editor);
+  };
+  if (choice.kind !== "skill") insert();
+  else {
+    pending.selecting = true;
+    void deps.code?.approveMentionSkill(target.scope, choice.reference, pending.controller.signal)
+      .then((approved) => {
+        if (approved) insert();
+        else if (rs.codeMention === pending && cancelCodeMention(rs, deps.screen)) {
+          deps.screen.redrawInput(rs.editor);
+        }
+      }).catch((error) => {
+        if (rs.codeMention !== pending) return;
+        deps.log.debug("Code skill completion failed", { error });
+        if (cancelCodeMention(rs, deps.screen)) deps.screen.redrawInput(rs.editor);
+      });
+  }
+  return true;
+}
+
+/** Keep a selection only while its exact occurrence survives the editor splice. */
+export function trackCodeSkillEdit(rs: ChatReplState, before: LineEditor, scope?: string): void {
+  const selected = rs.codeSkills;
+  if (!selected) return;
+  if (!scope || selected.scope !== scope) {
+    rs.codeSkills = undefined;
+    return;
+  }
+  const { text, cursor } = rs.editor;
+  if (text === before.text) return;
+  const start = Math.min(before.cursor, cursor);
+  const change = text.length - before.text.length;
+  const oldEnd = start + Math.max(0, -change);
+  const end = start + Math.max(0, change);
+  if (before.text.slice(0, start) !== text.slice(0, start) ||
+    before.text.slice(oldEnd) !== text.slice(end)) {
+    rs.codeSkills = undefined;
+    return;
+  }
+  const skills = selected.skills.flatMap((mark) => {
+    const moved = oldEnd <= mark.start
+      ? { ...mark, start: mark.start + change, end: mark.end + change }
+      : start >= mark.end ? mark : undefined;
+    return moved && text.slice(moved.start, moved.end) === "@" + mark.id ? [moved] : [];
+  });
+  rs.codeSkills = skills.length ? { scope, skills } : undefined;
 }
 
 /**

@@ -10,7 +10,8 @@ import type {
   McpPrompt,
   McpPromptResult,
   McpResource,
-  McpToolContent,
+  McpResourceContent,
+  McpResourceTemplate,
   McpToolDefinition,
   McpToolResult,
 } from "./protocol_types.ts";
@@ -32,6 +33,8 @@ export type {
   McpPrompt,
   McpPromptResult,
   McpResource,
+  McpResourceContent,
+  McpResourceTemplate,
   McpServerInfo,
   McpToolContent,
   McpToolDefinition,
@@ -153,10 +156,13 @@ export function createMcpClient(
   async function request<T>(
     method: string,
     params: Record<string, unknown>,
+    isCurrent?: () => boolean,
   ): Promise<T> {
-    const response = await sendRequest(method, params);
+    if (isCurrent?.() === false) throw new Error("MCP authority expired.");
+    const response = await sendRequest(method, params, isCurrent);
     if (
-      response.error || !response.result || typeof response.result !== "object"
+      isCurrent?.() === false || response.error || !response.result ||
+      typeof response.result !== "object"
     ) {
       throw new Error(`${method} failed.`);
     }
@@ -166,6 +172,7 @@ export function createMcpClient(
   async function list<T>(
     method: string,
     property: string,
+    isCurrent?: () => boolean,
   ): Promise<readonly T[]> {
     const results: T[] = [];
     const cursors = new Set<string>();
@@ -174,6 +181,7 @@ export function createMcpClient(
       const page: Record<string, unknown> = await request(
         method,
         cursor ? { cursor } : {},
+        isCurrent,
       );
       const items = page[property];
       if (!Array.isArray(items) || results.length + items.length > 2048) {
@@ -246,14 +254,23 @@ export function createMcpClient(
       return response.result as McpToolResult;
     },
 
-    listResources() {
-      return list<McpResource>("resources/list", "resources");
+    listResources(isCurrent) {
+      return list<McpResource>("resources/list", "resources", isCurrent);
     },
 
-    async readResource(uri) {
-      const result = await request<{ contents: McpToolContent[] }>(
+    listResourceTemplates(isCurrent) {
+      return list<McpResourceTemplate>(
+        "resources/templates/list",
+        "resourceTemplates",
+        isCurrent,
+      );
+    },
+
+    async readResource(uri, isCurrent) {
+      const result = await request<{ contents: McpResourceContent[] }>(
         "resources/read",
         { uri },
+        isCurrent,
       );
       if (!Array.isArray(result.contents)) {
         throw new Error("Invalid MCP resource result.");

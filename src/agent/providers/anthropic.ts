@@ -17,6 +17,11 @@ import type {
   LlmProvider,
   LlmStreamChunk,
 } from "../llm.ts";
+import {
+  normalizeProviderUsage,
+  providerTokenCount,
+  providerUsageRecord,
+} from "./openai_compat.ts";
 import { resolveModelInfo } from "../models.ts";
 import { extractFirstSystemPrompt } from "./system_prompt.ts";
 
@@ -212,10 +217,28 @@ function buildAnthropicRequestParams(
   };
 }
 
+function parseAnthropicUsage(value: unknown, finalDelta?: unknown) {
+  const usage = providerUsageRecord(value);
+  // The pinned SDK carries cache counts from message_start into finalMessage,
+  // but only copies output_tokens from message_delta. Read final details from
+  // the original final delta so provider-reported thinking is retained.
+  const delta = providerUsageRecord(finalDelta);
+  const details = providerUsageRecord(usage?.output_tokens_details);
+  const deltaDetails = providerUsageRecord(delta?.output_tokens_details);
+  return normalizeProviderUsage({
+    input: providerTokenCount(delta?.input_tokens) ?? usage?.input_tokens,
+    output: providerTokenCount(delta?.output_tokens) ?? usage?.output_tokens,
+    cacheRead: providerTokenCount(delta?.cache_read_input_tokens) ?? usage?.cache_read_input_tokens,
+    cacheWrite: providerTokenCount(delta?.cache_creation_input_tokens) ?? usage?.cache_creation_input_tokens,
+    reasoning: providerTokenCount(deltaDetails?.thinking_tokens) ?? details?.thinking_tokens,
+    inputExcludesCache: true,
+  });
+}
+
 /** Extract text and tool use blocks from an Anthropic response. */
 function parseAnthropicCompletionResponse(
   content: readonly { type: string; text?: string }[],
-  usage: { readonly input_tokens: number; readonly output_tokens: number },
+  usage: unknown,
   stopReason?: string,
 ): LlmCompletionResult {
   const textContent = content
@@ -242,10 +265,7 @@ function parseAnthropicCompletionResponse(
     toolCalls: content.filter((block) => block.type === "tool_use"),
     ...(reasoning ? { reasoning } : {}),
     ...(reasoningBlocks.length > 0 ? { reasoningBlocks } : {}),
-    usage: {
-      inputTokens: usage.input_tokens,
-      outputTokens: usage.output_tokens,
-    },
+    usage: parseAnthropicUsage(usage),
     ...(finishReason ? { finishReason } : {}),
   };
 }
@@ -278,7 +298,9 @@ export function createAnthropicProvider(
         );
       }
 
-      client = new Anthropic({ apiKey });
+      // The SDK otherwise rejects a nonstreaming call before sending it when
+      // the model's advertised output limit implies a long response.
+      client = new Anthropic({ apiKey, timeout: Anthropic.DEFAULT_TIMEOUT });
     }
     return client;
   }
@@ -329,7 +351,17 @@ export function createAnthropicProvider(
         signal ? { signal } : undefined,
       );
 
+      let toolInputObserved = false;
+      let finalUsageDelta: unknown;
       for await (const event of stream) {
+        if (event.type === "message_delta") finalUsageDelta = event.usage;
+        if (
+          !toolInputObserved && event.type === "content_block_start" &&
+          event.content_block.type === "tool_use"
+        ) {
+          toolInputObserved = true;
+          yield { text: "", done: false, toolInputObserved: true };
+        }
         if (event.type === "content_block_delta" && "delta" in event) {
           const delta = event.delta as {
             type: string;
@@ -362,11 +394,9 @@ export function createAnthropicProvider(
       yield {
         text: "",
         done: true,
-        usage: {
-          inputTokens: finalMessage.usage.input_tokens,
-          outputTokens: finalMessage.usage.output_tokens,
-        },
+        usage: parseAnthropicUsage(finalMessage.usage, finalUsageDelta),
         ...(toolUseBlocks.length > 0 ? { toolCalls: toolUseBlocks } : {}),
+        ...(toolInputObserved && !toolUseBlocks.length && { toolInputObserved: true as const }),
         ...(thinkingBlocks.length > 0
           ? { reasoningBlocks: thinkingBlocks }
           : {}),

@@ -27,7 +27,10 @@
 </div>
 
 <main class="screens">
-  <div class="chat-view" hidden={screen !== "chat"}><ChatsScreen /></div>
+  <div class="chat-view" hidden={screen !== "chat"}><ChatsScreen active={screen === "chat"} /></div>
+  <div class="code-view" hidden={screen !== "code"}>
+    <ChatsScreen kind="code" active={screen === "code"} />
+  </div>
   {#if screen === "projects"}
     <ProjectsScreen />
   {:else if screen === "agents"}
@@ -61,7 +64,7 @@
 
 <style>
   .app-sidebar { flex: 0 0 var(--nav-width); min-width: 0; height: 100%; display: flex; flex-direction: column; background: var(--bg2); border-right: 1px solid var(--border); }
-  .chat-view { height: 100%; }
+  .chat-view, .code-view { height: 100%; }
   .screens {
     min-width: 0;
     flex: 1;

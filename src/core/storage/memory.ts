@@ -38,8 +38,24 @@ function buildMemoryStorageMethods(
       return true;
     },
     // deno-lint-ignore require-await
+    async compareAndSetBatch(mutations) {
+      if (
+        new Set(mutations.map(({ key }) => key)).size !== mutations.length ||
+        mutations.some(({ key, expected }) =>
+          (data.get(key) ?? null) !== expected
+        )
+      ) return false;
+      for (const { key, value } of mutations) {
+        if (value === null) data.delete(key);
+        else data.set(key, value);
+      }
+      return true;
+    },
+    // deno-lint-ignore require-await
     async deleteRange(start, end) {
-      for (const key of data.keys()) if (key >= start && key < end) data.delete(key);
+      for (const key of data.keys()) {
+        if (key >= start && key < end) data.delete(key);
+      }
     },
     // deno-lint-ignore require-await
     async delete(key: string): Promise<void> {

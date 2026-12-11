@@ -8,6 +8,7 @@
  * @module
  */
 
+import { redactCredentialText } from "../../core/logger/redaction/secret_patterns.ts";
 import { reviewEnabled, reviewReply } from "../../plugin/reply_review.ts";
 import { isDeepStrictEqual } from "node:util";
 import { SOURCE_READ_REQUIRED } from "../dispatch/source_bound_turn.ts";
@@ -103,6 +104,7 @@ function parseCompletionToolCalls(
   tools: readonly ToolDefinition[],
   state: OrchestratorState,
   protectedOutput = false,
+  mapCall?: (call: ParsedToolCall, index: number) => ParsedToolCall,
 ): { parsedCalls: readonly ParsedToolCall[]; hasTools: boolean } {
   const hasTools = !!(tools.length > 0 && state.toolExecutor) ||
     !!state.planManager;
@@ -115,9 +117,29 @@ function parseCompletionToolCalls(
       completion.toolCalls,
       state.orchLog,
       protectedOutput,
+      mapCall,
     );
   }
   return { parsedCalls, hasTools };
+}
+
+/** Rewrite a provider frame in place by position, retaining its native call id and shape. */
+function withDispatchIdentity(raw: unknown, call: ParsedToolCall): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  if ("function" in raw && raw.function && typeof raw.function === "object") {
+    return {
+      ...raw,
+      function: {
+        ...raw.function,
+        name: call.name,
+        arguments: JSON.stringify(call.args),
+      },
+    };
+  }
+  if ("type" in raw && raw.type === "tool_use") {
+    return { ...raw, name: call.name, input: call.args };
+  }
+  return raw;
 }
 
 // ─── No-tool-call recovery ──────────────────────────────────────────────────
@@ -190,6 +212,7 @@ function attemptRecoveryNudge(
   ctx.history.push({
     role: "user",
     content: buildRecoveryNudge(quality, ctx.nudge.count),
+    compactionEvidence: true,
   });
   return { action: "continue" };
 }
@@ -408,12 +431,14 @@ async function persistAssistantToolCallTurn(
   const { config } = ctx.state;
   const taint = config.getSessionTaint?.() ?? ctx.session.taint;
   const current = () =>
-    !ctx.signal?.aborted && config.isOwnerSession?.() === true &&
+    !ctx.signal?.aborted &&
+    (!!ctx.authorizeToolProgress || !!ctx.onReplyChunk && !ctx.workerBoundary && config.isOwnerSession?.() === true) &&
     (config.isToolSessionCurrent?.(ctx.session.id) ?? true) &&
     taint === (config.getSessionTaint?.() ?? ctx.session.taint);
-  const toolProgress = !!ctx.onReplyChunk && !ctx.workerBoundary &&
-    !reviewEnabled(ctx) && !!content.trim() && current() &&
-    canFlowTo(taint, ctx.targetClassification) &&
+  const authorized = async () =>
+    current() && (!ctx.authorizeToolProgress || await ctx.authorizeToolProgress()) && current();
+  const toolProgress = !reviewEnabled(ctx) && !!content.trim() &&
+    canFlowTo(taint, ctx.targetClassification) && await authorized() &&
     (await evaluatePreOutputHook(
       config,
       ctx.session,
@@ -426,7 +451,7 @@ async function persistAssistantToolCallTurn(
   const record = await store.append({
     session_id: ctx.sessionKey,
     role: "assistant",
-    content,
+    content: toolProgress && ctx.authorizeToolProgress ? redactCredentialText(content) : content,
     classification: taint,
     ...(toolProgress && { toolProgress: true }),
     tool_calls: Array.isArray(nativeToolCalls) && nativeToolCalls.length > 0
@@ -442,7 +467,7 @@ async function persistAssistantToolCallTurn(
     ...(iter.completion.provider ? { provider: iter.completion.provider } : {}),
     ...(iter.completion.model ? { model: iter.completion.model } : {}),
   });
-  if (toolProgress && current()) {
+  if (toolProgress && await authorized()) {
     ctx.state.emit({
       type: "tool_progress",
       entry: {
@@ -471,7 +496,8 @@ async function handleToolCallsIteration(
     iter = {
       ...iter,
       parsedCalls: iter.parsedCalls.map((call) => {
-        const prepared = prepareConfiguredToolCall(ctx.state.config, call);
+        const prepared = call.presentationDenied ? call :
+          prepareConfiguredToolCall(ctx.state.config, call);
         if (call.id && prepared.args !== call.args) {
           configuredArgs.set(call.id, prepared.args);
         }
@@ -570,7 +596,10 @@ async function handleToolCallsIteration(
     batchResult = await orchestrateToolCallBatch(
       iter.parsedCalls, ctx.state, ctx.session, ctx.sessionKey,
       ctx.targetClassification, ctx.signal, ctx.toolPersistence,
-      ctx.workerBoundary, ctx.onToolDispatchOutcome, iter.tools, ctx.discovery.offered,
+      ctx.workerBoundary, ctx.onToolDispatchOutcome, iter.tools,
+      ctx.discovery.presented && ctx.discovery.offered
+        ? new Set(iter.parsedCalls.filter((call) => !call.presentationDenied).map(({ name }) => name))
+        : ctx.discovery.offered,
     );
   } catch (error) {
     if (!ctx.toolPersistence) throw error;
@@ -622,6 +651,7 @@ async function handleToolCallsIteration(
     } else {
       sessionHistory.push({
         role: "user",
+        compactionEvidence: true,
         content: batchResult.value.results.map((r, i) =>
           `[TOOL_RESULT name="${r.toolName}"]
 ${retained[i]}
@@ -650,6 +680,7 @@ ${retained[i]}
     ctx.history.push({
       role: "user",
       content: parts.join("\n\n"),
+      compactionEvidence: true,
     });
   }
 
@@ -668,8 +699,12 @@ ${retained[i]}
   if (!ctx.state.sourceBoundTurn?.active) {
     await ctx.refreshCommittedHistory?.(batchResult.value.results);
   }
-
-  if (recordToolCallsAndDetectLoop(ctx.toolCallHistory, iter.parsedCalls)) {
+  // The dispatch batch returns one result per parsed call, in the same order.
+  // Only a model-visible receipt that advances pagination exempts the call.
+  const callsWithoutPageProgress = iter.parsedCalls.filter((_, index) =>
+    ctx.signal?.aborted || batchResult.value.results[index]?.acceptDelivery?.() !== true
+  );
+  if (recordToolCallsAndDetectLoop(ctx.toolCallHistory, callsWithoutPageProgress)) {
     ctx.history.push({
       role: "user",
       content:
@@ -740,13 +775,49 @@ export async function dispatchIterationOutcome(
   ctx: AgentLoopContext,
   iter: IterationData,
 ): Promise<IterationOutcome> {
+  const presentation = ctx.state.config.toolPresentation;
+  const offered = ctx.discovery.presented;
+  const nativeCalls = presentation && offered && iter.completion.toolCalls
+    ? [...iter.completion.toolCalls]
+    : undefined;
+  const authorized = nativeCalls ? new Set(iter.tools.map(({ name }) => name)) : undefined;
+  const protectedOutput = ctx.toolPersistence !== undefined ||
+    ctx.state.sourceBoundTurn?.active === true;
   const { parsedCalls, hasTools } = parseCompletionToolCalls(
     iter.completion,
     iter.tools,
     ctx.state,
-    ctx.toolPersistence !== undefined ||
-      ctx.state.sourceBoundTurn?.active === true,
+    protectedOutput,
+    nativeCalls && presentation && offered && authorized
+      ? (call, index) => {
+        const visible = offered.has(call.name);
+        const mapped = visible && !call.argsParseError && call.args &&
+            typeof call.args === "object" && !Array.isArray(call.args)
+          ? presentation.resolve(call.name, call.args)
+          : undefined;
+        const effective: ParsedToolCall = !visible || mapped === null ||
+            (!call.argsParseError && !authorized.has(mapped?.name ?? call.name))
+          ? { name: call.name, id: call.id, args: {}, presentationDenied: true }
+          : call.argsParseError && protectedOutput
+          ? { name: call.name, id: call.id, args: {}, argsParseError: "Expected a JSON object" }
+          : mapped ? { ...call, ...mapped } : call;
+        if (effective !== call) {
+          nativeCalls[index] = withDispatchIdentity(nativeCalls[index], effective);
+        }
+        return effective;
+      }
+      : undefined,
   );
+  if (nativeCalls) {
+    const ids = parsedCalls.flatMap(({ id }) => id === undefined ? [] : [id]);
+    if (new Set(ids).size !== ids.length) {
+      return {
+        action: "return",
+        result: { ok: false, error: "The provider returned duplicate tool call IDs." },
+      };
+    }
+    iter = { ...iter, completion: { ...iter.completion, toolCalls: nativeCalls } };
+  }
   if (iter.streamedShell) {
     const first = parsedCalls[0];
     const original = iter.streamedShell;

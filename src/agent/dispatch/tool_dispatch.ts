@@ -64,6 +64,7 @@ export { determineSourceType, recordToolCallLineageAndPersist };
 
 /** Result of formatting a single tool call execution. */
 interface FormattedToolCallResult {
+  readonly acceptDelivery?: () => boolean;
   readonly reauthorize?: () => Promise<boolean>;
   readonly blocked?: boolean;
   readonly text: string;
@@ -118,6 +119,8 @@ async function emitToolResult(
   blocked: boolean,
   configurationIsCurrent?: () => boolean,
   reauthorize?: () => Promise<boolean>,
+  failed = false,
+  elapsedMs?: number,
 ) {
   const allowed = await authorizeToolEvent(
     state,
@@ -131,6 +134,8 @@ async function emitToolResult(
     name,
     result: allowed ? result : "Tool result withheld by the output policy.",
     blocked: blocked || !allowed,
+    ...(allowed && !blocked && failed && { failed: true as const }),
+    ...(allowed && !blocked && elapsedMs !== undefined && { elapsedMs }),
   });
 }
 
@@ -148,6 +153,15 @@ async function executeAndFormatToolCall(
   workerBoundary?: WorkerBoundary,
   deferredDiscovery?: boolean,
 ): Promise<FormattedToolCallResult> {
+  if (call.presentationDenied) {
+    return {
+      text: "Error: Tool action is unavailable in this role.",
+      toolName: call.name,
+      ...(call.id ? { toolCallId: call.id } : {}),
+      blocked: true,
+      bumpersBlocked: false,
+    };
+  }
   call = prepareConfiguredToolCall(orchestratorState.config, call);
   const configured = call.configurationIsCurrent;
   // Retain discovery's original identity even if a live definition is refreshed in place.
@@ -223,33 +237,6 @@ async function executeAndFormatToolCall(
       ) && (!prior?.active || await prior.authorize())
       ? safeArgs
       : {};
-  if (!signal?.aborted) {
-      orchestratorState.emit({
-        type: "tool_call",
-        name: call.name,
-        args: outboundArgs,
-      });
-  }
-  if (call.argsParseError) {
-    traceOutcome("failed");
-    const errorText = persistence || prior?.active
-      ? "Error: Malformed tool arguments."
-      : buildMalformedArgsResponse(call);
-    await emitToolResult(
-      orchestratorState,
-      session,
-      targetClassification,
-      call.name,
-      errorText,
-      false,
-    );
-    return {
-      text: errorText,
-      toolName: call.name,
-      ...(call.id ? { toolCallId: call.id } : {}),
-      bumpersBlocked: false,
-    };
-  }
   let browserRecipient: object | undefined;
   const tool = createSessionToolRegistry({
     callId: call.id,
@@ -276,12 +263,48 @@ async function executeAndFormatToolCall(
       reauthorizeSources = reauthorize;
     },
   }).get(call.name);
+  const eventName = tool ? call.name : "unregistered_tool";
+  if (!signal?.aborted) {
+    orchestratorState.emit({
+      type: "tool_call",
+      name: eventName,
+      args: tool ? outboundArgs : {},
+    });
+  }
+  if (call.argsParseError) {
+    traceOutcome("failed");
+    const errorText = persistence || prior?.active
+      ? "Error: Malformed tool arguments."
+      : buildMalformedArgsResponse(call);
+    await emitToolResult(
+      orchestratorState,
+      session,
+      targetClassification,
+      eventName,
+      tool ? errorText : "Error: Tool is unavailable in this role.",
+      false,
+      undefined,
+      undefined,
+      true,
+    );
+    return {
+      text: errorText,
+      toolName: call.name,
+      ...(call.id ? { toolCallId: call.id } : {}),
+      bumpersBlocked: false,
+    };
+  }
+  // Each invocation owns its timestamps, even when tool names repeat.
+  const started = tool && performance.now();
   const dispatch = tool
     ? await tool.invoke(call.args).catch((error: unknown) => {
       traceOutcome("failed");
       throw error;
     })
     : { resultText: "Error: Tool is unavailable in this role.", blocked: true };
+  const elapsedMs = started === undefined || signal?.aborted
+    ? undefined
+    : Math.round(performance.now() - started);
   const live = orchestratorState.sourceBoundTurn;
   const verify = reauthorizeSources && !dispatch.blocked
     ? async () =>
@@ -302,14 +325,15 @@ async function executeAndFormatToolCall(
     ? safeArgs &&
       persistence.projectResult(offered, { text: resultText, blocked })
     : resultText;
+  const failed = resultText.startsWith("Error:");
   traceOutcome(
     blocked || projected === undefined
       ? "blocked"
-      : resultText.startsWith("Error:")
+      : failed
       ? "failed"
       : "returned",
     !protectedResult && !blocked && projected !== undefined &&
-      !resultText.startsWith("Error:")
+      !failed
       ? () => persistence?.projectTracePayload?.(offered, projected)
       : undefined,
   );
@@ -340,11 +364,13 @@ async function executeAndFormatToolCall(
     orchestratorState,
     session,
     targetClassification,
-    call.name,
+    eventName,
     cappedText,
-    blocked,
+    blocked || projected === undefined,
     current,
     deliver,
+    failed,
+    elapsedMs,
   );
 
   if (current() && safeArgs && projected !== undefined) {
@@ -364,6 +390,10 @@ async function executeAndFormatToolCall(
 
   const deliveryIsCurrent = current() && (!deliver || await deliver());
   return {
+    ...(deliveryIsCurrent && !protectedResult && projected !== undefined &&
+      "acceptDelivery" in dispatch && dispatch.acceptDelivery && {
+      acceptDelivery: () => current() && dispatch.acceptDelivery?.(cappedText) === true,
+    }),
     ...(deliveryIsCurrent && !withhold && deliver && { reauthorize: deliver }),
     text: deliveryIsCurrent
       ? cappedText
@@ -377,6 +407,8 @@ async function executeAndFormatToolCall(
 
 /** A single tool result, ready to be appended to history. */
 export interface ToolCallResult {
+  /** Acknowledge the result once it has entered model history. */
+  readonly acceptDelivery?: () => boolean;
   readonly reauthorize?: () => Promise<boolean>;
   readonly blocked?: boolean;
   /** The tool name (used for human-readable framing when no ID exists). */
@@ -468,6 +500,7 @@ export async function orchestrateToolCallBatch(
       toolName: formatted.toolName,
       ...(formatted.toolCallId ? { toolCallId: formatted.toolCallId } : {}),
       content: formatted.text,
+      ...(formatted.acceptDelivery && { acceptDelivery: formatted.acceptDelivery }),
       ...(formatted.reauthorize && { reauthorize: formatted.reauthorize }),
       ...(formatted.blocked && { blocked: true }),
     });

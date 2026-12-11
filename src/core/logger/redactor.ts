@@ -33,6 +33,7 @@
  */
 
 export {
+  redactCredentialLines,
   redactCredentialText,
   redactErrorText,
   redactLogArgument,

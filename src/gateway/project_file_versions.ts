@@ -16,6 +16,7 @@ export interface FileVersion {
 export type ProjectFiles = ReadonlyMap<string, FileVersion>;
 
 export const MAX_SNAPSHOT_BYTES = 12 * 1024 * 1024;
+export class ProjectSnapshotLimitError extends Error {}
 
 /** Compare saved contents and permissions, tolerating snapshots without mode bits. */
 export function sameFileVersion(
@@ -39,11 +40,15 @@ export async function readFileVersion(
     }
     const info = await Deno.lstat(target);
     if (
-      !info.isFile || info.isSymlink || (info.nlink ?? 1) !== 1 ||
-      info.size > MAX_SNAPSHOT_BYTES
+      !info.isFile || info.isSymlink || (info.nlink ?? 1) !== 1
     ) {
       throw new Error(
         "Only bounded, regular repository files can be restored.",
+      );
+    }
+    if (info.size > MAX_SNAPSHOT_BYTES) {
+      throw new ProjectSnapshotLimitError(
+        "The file exceeds the snapshot size limit.",
       );
     }
     using file = await Deno.open(target);
@@ -91,14 +96,46 @@ export function isFileVersion(value: unknown): value is FileVersion | null {
 }
 
 /** Restore a saved version by renaming a staged file, or remove an absent version. */
-export async function writeFileVersion(
+async function syncDirectory(path: string) {
+  if (Deno.build.os === "windows") return;
+  using directory = await Deno.open(path);
+  await directory.sync();
+}
+
+/** Flush an already-target version during resumed checkout transitions. */
+export async function syncFileVersion(
   repo: string,
   path: string,
   value: FileVersion | null,
 ) {
   const target = join(repo, path);
+  if (value) {
+    using file = await Deno.open(target);
+    await file.sync();
+  }
+  let parent = dirname(target);
+  while (parent !== repo) {
+    try {
+      await syncDirectory(parent);
+      return;
+    } catch (error) {
+      if (value || !(error instanceof Deno.errors.NotFound)) throw error;
+      parent = dirname(parent);
+    }
+  }
+  await syncDirectory(repo);
+}
+
+export async function writeFileVersion(
+  repo: string,
+  path: string,
+  value: FileVersion | null,
+  durable = false,
+) {
+  const target = join(repo, path);
   if (value === null) {
     await Deno.remove(target);
+    if (durable) await syncDirectory(dirname(target));
     return;
   }
   let dir = repo;
@@ -110,6 +147,7 @@ export async function writeFileVersion(
     if (await Deno.realPath(dir) !== dir) {
       throw new Error("Unsafe restore directory.");
     }
+    if (durable) await syncDirectory(dirname(dir));
   }
   const stage = await Deno.makeTempFile({ dir: dirname(target) });
   try {
@@ -117,7 +155,12 @@ export async function writeFileVersion(
     if (Deno.build.os !== "windows") {
       await Deno.chmod(stage, value.mode ?? (value.executable ? 0o700 : 0o600));
     }
+    if (durable) {
+      using file = await Deno.open(stage, { write: true });
+      await file.sync();
+    }
     await Deno.rename(stage, target);
+    if (durable) await syncDirectory(dirname(target));
   } finally {
     await Deno.remove(stage).catch(() => {});
   }

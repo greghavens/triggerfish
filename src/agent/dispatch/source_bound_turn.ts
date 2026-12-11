@@ -13,8 +13,12 @@ export const SOURCE_ANSWER_REDACTED =
 export function allowsSourceBoundCall(
   name: string,
   args: Record<string, unknown>,
+  codeResources = false,
 ): boolean {
   return name === "read_more" ||
+    codeResources && name === "read_mcp_resource" &&
+      typeof args.server === "string" && typeof args.uri === "string" &&
+      Object.keys(args).length === 2 ||
     name === "operator_runs" &&
       (args.action === "search_case_evidence" ||
         args.action === "case_evidence_detail" ||

@@ -47,6 +47,7 @@ export function searchToolDefinitions(
 const commonChatTools = new Set([
   "search_tools",
   "read_file",
+  "read_attachment",
   "write_file",
   "edit_file",
   "list_directory",

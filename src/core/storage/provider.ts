@@ -11,6 +11,12 @@
  * @module
  */
 
+export interface StorageCompareAndSet {
+  readonly key: string;
+  readonly expected: string | null;
+  readonly value: string | null;
+}
+
 /** Unified persistence interface for all Triggerfish state. */
 export interface StorageProvider {
   /** Store a value under the given key. Overwrites any existing value. */
@@ -24,6 +30,11 @@ export interface StorageProvider {
     key: string,
     expected: string | null,
     value: string,
+  ): Promise<boolean>;
+
+  /** Apply all exact comparisons and mutations atomically. Null values delete keys. */
+  compareAndSetBatch?(
+    mutations: readonly StorageCompareAndSet[],
   ): Promise<boolean>;
 
   /** Atomically delete a lexicographic half-open key range. */

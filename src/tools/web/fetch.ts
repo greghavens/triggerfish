@@ -7,7 +7,7 @@
  * @module
  */
 
-import type { Result } from "../../core/types/classification.ts";
+import { canFlowTo, type Result } from "../../core/types/classification.ts";
 import { createLogger } from "../../core/logger/logger.ts";
 import type { DomainPolicy } from "./policy.ts";
 import { resolveAndCheck as defaultResolveAndCheck } from "./ssrf.ts";
@@ -105,11 +105,17 @@ export function createWebFetcher(
         resolveAndCheck,
       );
       if (!policyResult.ok) return policyResult;
+      const allowed = (hop: string) =>
+        domainPolicy.isAllowed(hop) &&
+        (!options?.maxClassification ||
+          canFlowTo(domainPolicy.getClassification(hop), options.maxClassification));
+      if (!allowed(url)) return { ok: false, error: "Domain exceeds fetch classification." };
       const timeout = options?.timeout ?? DEFAULT_TIMEOUT;
       const userAgent = options?.userAgent ?? DEFAULT_USER_AGENT;
       const mode = options?.mode ?? "readability";
       const maxLen = options?.maxContentLength ?? DEFAULT_MAX_CONTENT_LENGTH;
       let directResponse = true;
+      const authorizeHop = options?.authorizeHop;
       const pageResult = await fetchPageContent(
         {
           url,
@@ -118,7 +124,11 @@ export function createWebFetcher(
           ...(options?.signal && { signal: options.signal }),
           maxBytes: maxLen,
           ssrfChecker: resolveAndCheck,
-          isUrlAllowed: (hopUrl: string) => domainPolicy.isAllowed(hopUrl),
+          requiredOrigin: options?.requiredOrigin,
+          isUrlAllowed: authorizeHop
+            ? async (hop) => allowed(hop) && await authorizeHop(hop) &&
+              !options?.signal?.aborted && allowed(hop)
+            : allowed,
           onRedirect: () => {
             directResponse = false;
           },

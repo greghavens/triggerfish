@@ -2,6 +2,7 @@
 triggerfish
 !src/skills/bundled/triggerfish/
 !deploy/docker/triggerfish
+/src/exec/project_repl.bundle.js
 
 # Lock file (generated, not committed)
 deno.lock

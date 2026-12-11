@@ -57,7 +57,25 @@ export interface GitHubRepoDetail {
   readonly stargazersCount: number;
   readonly forksCount: number;
   readonly topics: readonly string[];
+  readonly ownerId?: number;
+  readonly fork?: boolean;
+  readonly parentId?: number;
+  readonly allowForking?: boolean;
   readonly classification: ClassificationLevel;
+}
+
+/** Stable identity of the credential's authenticated account. */
+export interface GitHubAccount {
+  readonly id: number;
+  readonly login: string;
+}
+
+/** Destination identity returned when GitHub accepts an asynchronous fork. */
+export interface GitHubFork {
+  readonly id: number;
+  readonly fullName: string;
+  readonly visibility: RepoVisibility;
+  readonly ownerId: number;
 }
 
 /** A GitHub branch. */

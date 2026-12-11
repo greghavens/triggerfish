@@ -10,4 +10,4 @@
 
 export { redactLogArgument, redactSecretValue } from "./value_walk.ts";
 export { redactErrorText, redactLogText } from "./key_value/mod.ts";
-export { redactCredentialText } from "./secret_patterns.ts";
+export { redactCredentialLines, redactCredentialText } from "./secret_patterns.ts";

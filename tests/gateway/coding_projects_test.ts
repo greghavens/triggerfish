@@ -35,6 +35,8 @@ Deno.test("authenticated project sessions isolate worktrees, instructions, usage
   const storage = createMemoryStorage();
   const messages = createMessageStore(storage);
   let builds = 0;
+  let stopAfterEdit: AbortController | undefined;
+  let pauseAfterEdit: (() => Promise<void>) | undefined;
   const factory: OrchestratorFactory = {
     async create(channel, options) {
       const key = "session-id:" + channel;
@@ -79,6 +81,9 @@ Deno.test("authenticated project sessions isolate worktrees, instructions, usage
                 `export const value = ${++builds};\n`,
               );
             }
+            if (message === "fail after editing") throw new Error("private fixture detail");
+            if (message === "stop after editing") stopAfterEdit?.abort();
+            if (message === "pause after editing") await pauseAfterEdit?.();
             return {
               ok: true,
               value: {
@@ -131,16 +136,19 @@ Deno.test("authenticated project sessions isolate worktrees, instructions, usage
       action: string,
       options: Record<string, unknown> = {},
       authenticated = true,
+      signal?: AbortSignal,
+      connected: () => boolean = () => true,
     ) => {
       const events: ChatEvent[] = [];
       await withChatSocket(
         endpoint,
         authenticated,
-        () => true,
+        connected,
         () =>
           project(
             { project: "fixture", action, ...options },
             (event) => events.push(event),
+            signal,
           ),
         endpoint,
       );
@@ -262,6 +270,85 @@ Deno.test("authenticated project sessions isolate worktrees, instructions, usage
     assertEquals(
       (await request("remove", { worktree: "second" })).at(-1)?.type,
       "coding_result",
+    );
+    const reverted = (await request("undo", {
+      snapshot: patch.snapshot,
+      apply: true,
+    })).at(-1);
+    assert(reverted?.type === "coding_result");
+    assertEquals(JSON.parse(reverted.text).applied, true);
+    const failed = (await request("run", {
+      prompt: "fail after editing",
+      directory: "src",
+    })).at(-1);
+    assert(failed?.type === "coding_result" && failed.snapshot);
+    assertEquals(failed.outcome, "failed");
+    assert(!failed.text.includes("private fixture detail"));
+
+    stopAfterEdit = new AbortController();
+    const stopped = (await request("run", {
+      prompt: "stop after editing",
+      directory: "src",
+    }, true, stopAfterEdit.signal)).at(-1);
+    assert(stopped?.type === "coding_result" && stopped.snapshot);
+    assertEquals(stopped.outcome, "stopped");
+    const session = stopped.session;
+    assert(session);
+    const readReceipt = async () => {
+      const response = (await request("history", { session })).at(-1);
+      assert(response?.type === "coding_result");
+      return JSON.parse(response.text).lastTurn;
+    };
+    assertEquals(await readReceipt(), { outcome: "stopped", snapshot: stopped.snapshot });
+
+    const paused = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    pauseAfterEdit = () => {
+      paused.resolve();
+      return release.promise;
+    };
+    const pending = request("run", {
+      session,
+      prompt: "pause after editing",
+      directory: "src",
+    });
+    try {
+      await Promise.race([
+        paused.promise,
+        pending.then(() => Promise.reject(new Error("Expected a live coding turn"))),
+      ]);
+      assertEquals(await readReceipt(), { outcome: "running" });
+      const concurrent = (await request("patch", { files: [] })).at(-1);
+      assert(concurrent?.type === "error" && concurrent.message.includes("busy"));
+    } finally {
+      release.resolve();
+      await pending;
+    }
+    const completed = (await pending).at(-1);
+    assert(completed?.type === "coding_result" && completed.snapshot);
+    assertEquals(await readReceipt(), { outcome: "completed", snapshot: completed.snapshot });
+    await storage.set("coding-last-turn:coding:fixture:main:INTERNAL:" + session,
+      JSON.stringify({ outcome: "running" }));
+    assertEquals(await readReceipt(), { outcome: "interrupted" });
+
+    let connected = true;
+    pauseAfterEdit = () => {
+      connected = false;
+      return Promise.resolve();
+    };
+    const disconnected = await request("run", {
+      session,
+      prompt: "pause after editing",
+      directory: "src",
+    }, true, undefined, () => connected);
+    assert(!disconnected.some(({ type }) => type === "coding_result"));
+    const receipt = await readReceipt();
+    assertEquals(receipt.outcome, "interrupted");
+    assert(typeof receipt.snapshot === "string");
+
+    assertEquals(
+      (await request("steer", { session: stopped.session, prompt: "unavailable" })).at(-1)?.type,
+      "coding_steer_rejected",
     );
   } finally {
     await Deno.remove(base, { recursive: true });

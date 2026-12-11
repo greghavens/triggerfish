@@ -8,6 +8,7 @@ import {
   startTerminal,
   terminalLifetime as lifetime,
   terminalOutputLimit as totalOutputLimit,
+  type TerminalProjectSnapshot,
 } from "./terminal_transport.ts";
 import { TerminalOutput } from "./terminal_output.ts";
 import {
@@ -16,6 +17,7 @@ import {
   readParameters,
   scrollbackLimit,
   sendParameters,
+  terminalDimensions,
   TerminalRequestError,
 } from "./terminal_parameters.ts";
 
@@ -32,11 +34,16 @@ export type TerminalNotice = {
 };
 type StopReason = "idle" | "lifetime" | "output";
 type Notify = (notice: TerminalNotice) => void;
+export interface TerminalProjectOpening extends TerminalProjectSnapshot {
+  /** Retained authority is independent of the request socket's lifetime. */
+  readonly retained: () => boolean;
+}
 const unavailable = "Terminal session unavailable.";
 const perScope = 4;
 const slots = 16;
 const idle = 30 * 60_000;
 const retained = 5 * 60_000;
+const codeScreenHistory = 512;
 const now = () => performance.now();
 
 function permitted(check: () => boolean) {
@@ -72,6 +79,7 @@ class Session {
   readonly id = crypto.randomUUID();
   readonly created = now();
   readonly buffer: TerminalOutput;
+  readonly codeProject: boolean;
   lastUsed = this.created;
   lastOutput = this.created;
   exited?: number;
@@ -97,8 +105,14 @@ class Session {
     readonly authority: () => boolean,
     readonly notify: Notify | undefined,
     readonly retire: () => void,
+    private project?: TerminalProjectSnapshot,
   ) {
-    this.buffer = new TerminalOutput(options.rows, options.cols);
+    this.buffer = new TerminalOutput(
+      options.rows,
+      options.cols,
+      project ? codeScreenHistory : 0,
+    );
+    this.codeProject = project !== undefined;
   }
   active() {
     return !this.closing && permitted(this.authority);
@@ -133,10 +147,13 @@ class Session {
         {
           network: this.options.network,
           ...(this.options.proxy && { proxy: this.options.proxy }),
+          ...(this.project && { project: this.project }),
         },
       );
     } catch {
       throw new TerminalRequestError("Isolated terminal unavailable.");
+    } finally {
+      this.project = undefined;
     }
     // Observe the exit promise even if the caller revoked authority during launch.
     const status = this.pty.status.catch(() => -1);
@@ -389,11 +406,13 @@ const processSlots = new Set<Session>();
 
 export function createTerminalSessions() {
   const sessions = new Map<string, Session>();
+  const controlledCode = new Map<string, string>();
   const sourceFor = (ids: readonly string[]) => () =>
     ids.every((id) => sessions.get(id)?.active() === true);
   let shut = false;
   let sweep: ReturnType<typeof setInterval> | undefined;
   function stop(s: Session) {
+    if (controlledCode.get(s.scope) === s.id) controlledCode.delete(s.scope);
     const result = s.close();
     void result.finally(() => {
       sessions.delete(s.id);
@@ -435,6 +454,7 @@ export function createTerminalSessions() {
     notify: Notify | undefined,
     bind: (source: () => boolean) => void,
     stageRead: (commit: () => void) => void,
+    project?: TerminalProjectOpening,
   ) {
     const call = () => !shut && !signal?.aborted && permitted(authority);
     requireCurrent(call);
@@ -452,9 +472,16 @@ export function createTerminalSessions() {
       if (processSlots.size >= slots) {
         throw new TerminalRequestError("Isolated terminal unavailable.");
       }
-      const s: Session = new Session(scope, options, authority, notify, () => {
-        void stop(s).catch(() => {});
-      });
+      const s: Session = new Session(
+        scope,
+        options,
+        project?.retained ?? authority,
+        notify,
+        () => {
+          void stop(s).catch(() => {});
+        },
+        project,
+      );
       sessions.set(s.id, s);
       processSlots.add(s);
       bind(sourceFor([s.id]));
@@ -565,17 +592,79 @@ export function createTerminalSessions() {
           session.cursorVersion++;
         }
       });
-      return { view: "stream", ...page, ...common };
+      return {
+        view: "stream",
+        ...page,
+        ...common,
+        ...(s.codeProject && { more: next < s.buffer.total }),
+      };
     }
     if (name === "shell_send") {
+      if (args.rows !== undefined || args.cols !== undefined) {
+        fields(args, ["session_id", "rows", "cols"]);
+        if (args.rows === undefined || args.cols === undefined) {
+          throw new TerminalRequestError(
+            "Provide both terminal rows and columns.",
+          );
+        }
+        const { rows, cols } = terminalDimensions(args);
+        const resized = !s.stopReason && s.exited === undefined &&
+          await s.pty.resize(rows, cols);
+        requireCurrent(current);
+        if (resized) {
+          s.buffer.resize(rows, cols);
+          if (s.codeProject) controlledCode.set(s.scope, s.id);
+        }
+        return { running: resized };
+      }
       const request = sendParameters(args);
       const result = await s.write(request, current, signal);
       requireCurrent(current);
+      if (s.codeProject) controlledCode.set(s.scope, s.id);
       return result;
     }
     throw new TerminalRequestError("Unknown terminal operation.");
   }
   return {
+    observeControlledCodeTerminal(
+      scope: string,
+      lines: unknown,
+      current: () => boolean,
+      signal?: AbortSignal,
+    ) {
+      const mayRead = () => !shut && !signal?.aborted && permitted(current);
+      requireCurrent(mayRead);
+      if (
+        lines !== undefined &&
+        (typeof lines !== "number" || !Number.isSafeInteger(lines) ||
+          lines < 1 || lines > 65_535)
+      ) {
+        throw new TerminalRequestError(
+          "Choose a terminal line count between 1 and 65535.",
+        );
+      }
+      reap();
+      const id = controlledCode.get(scope);
+      const session = id === undefined ? undefined : sessions.get(id);
+      if (
+        !session || !session.active() || session.scope !== scope ||
+        !session.codeProject
+      ) {
+        return null;
+      }
+      const { screen, rows, cols, cursor } = session.buffer.screen(lines);
+      requireCurrent(mayRead);
+      return {
+        terminal: session.id,
+        running: session.exited === undefined && !session.stopReason,
+        screen: {
+          text: screen,
+          rows,
+          cols,
+          cursor: { x: cursor.col, y: cursor.row },
+        },
+      };
+    },
     async execute(
       name: string,
       args: Record<string, unknown>,
@@ -587,6 +676,7 @@ export function createTerminalSessions() {
       afterApprovedResponse?: (
         commit: (approved: string) => Promise<void>,
       ) => void,
+      project?: TerminalProjectOpening,
     ): Promise<string> {
       let provisional: Session | undefined;
       try {
@@ -605,6 +695,7 @@ export function createTerminalSessions() {
           (commit) => {
             advanceCursor = commit;
           },
+          project,
         );
         if (
           name === "shell_open" && "session_id" in result &&
@@ -652,6 +743,13 @@ export function createTerminalSessions() {
       if (session?.scope === scope) {
         await boundedClose(stop(session)).catch(() => {});
       }
+    },
+    async closeScope(scope: string, includeChildren = false): Promise<void> {
+      const owned = [...sessions.values()].filter((session) =>
+        session.scope === scope ||
+        (includeChildren && session.scope.startsWith(scope))
+      );
+      await boundedClose(Promise.all(owned.map(stop)).then(() => {}));
     },
     async close() {
       shut = true;

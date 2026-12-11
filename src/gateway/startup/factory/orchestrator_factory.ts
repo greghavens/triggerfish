@@ -7,6 +7,7 @@
  * @module
  */
 
+import { sourceSettings } from "../../../core/security/intake_settings.ts";
 import { chatWorkerTools } from "../../../core/types/orchestrator.ts";
 import { recordedFileChange } from "../../../core/conversation/file_change.ts";
 import { backgroundAgent } from "../services/chat_workers.ts";
@@ -33,10 +34,8 @@ import {
 } from "../../scheduled_observation_tool.ts";
 import { buildExecutionTracePayloadAuthorizer } from "./agent_recovery.ts";
 import { configuredSentinelWorkflowReader } from "./sentinel_workflow_source.ts";
-import { dirname, join } from "@std/path";
-import { isCodingPath } from "../../../core/coding_config.ts";
-import { projectPath } from "../../project_instructions.ts";
-import { projectFormattedInput } from "../../project_format.ts";
+import { join } from "@std/path";
+import { configureCodingRuntime } from "./coding_runtime.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import { sentinelLocalObservationKind } from "../../../core/config_types.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
@@ -105,7 +104,14 @@ import {
   buildSchedulerGitHubExecutor,
   buildSchedulerPathClassifier,
 } from "../tools/scheduler_tool_assembly.ts";
-import { createSkillContextTracker } from "../../../tools/skills/mod.ts";
+import {
+  createSkillContextTracker,
+  createSkillScanner,
+} from "../../../tools/skills/mod.ts";
+import {
+  type CodeSessionSkills,
+  createCodeSessionSkills,
+} from "../../code_session_skill.ts";
 import {
   discoverSkillsOnce,
   initializeFactoryInfra,
@@ -142,6 +148,8 @@ export function createOrchestratorFactory(
   registry: ReturnType<typeof initializeFactoryInfra>["registry"];
   /** The factory's policy engine; config reload swaps its tool-approval rules. */
   policyEngine: ReturnType<typeof initializeFactoryInfra>["policyEngine"];
+  /** Owner retrieval of installed skills for Code sessions, through the same loader and scanner. */
+  codeSkills: CodeSessionSkills;
 } {
   const infra = initializeFactoryInfra(config, baseDir);
   const ownerMemory = storage && createMemoryStore({ storage });
@@ -164,9 +172,13 @@ export function createOrchestratorFactory(
   const skillState = { discovered: false, prompt: "" };
   let cachedAvailability: ServiceAvailability | undefined = serviceAvailability;
 
-  return {
+  const factory: ReturnType<typeof createOrchestratorFactory> = {
     registry: infra.registry,
     policyEngine: infra.policyEngine,
+    codeSkills: createCodeSessionSkills({
+      skillLoader: infra.skillLoader,
+      skillScanner: createSkillScanner(),
+    }),
     ...(delegatedGoals && {
       runDelegatedGoalCommand: delegatedGoals.runCommand,
     }),
@@ -182,6 +194,19 @@ export function createOrchestratorFactory(
       const isTrigger = options?.isTrigger ?? false;
       const ownerChat = options?.ownerChat;
       const chatWorker = options?.chatWorker;
+      const project = options?.codingTurn;
+      const codingChild = options?.codingChild;
+      if (codingChild && (
+        !project?.delegated || !isValidSessionId(codingChild.id) ||
+        channelId !== "coding-child:" + codingChild.id ||
+        !Number.isFinite(codingChild.createdAt.getTime()) ||
+        options?.persistent || options?.recoverySessionId
+      )) throw Error("Invalid Code child session scope.");
+      if (project && (chatWorker || isTrigger || options?.eventRecipient ||
+        options?.ceiling !== project.classification ||
+        (project.delegated ? options?.delegatedKind !== "subagent" : options?.delegatedKind !== undefined) ||
+        !options?.workspace || options?.subagentModel || options?.subagentToolNames ||
+        options?.recoverySessionId)) throw Error("Invalid coding project scope.");
       const storageScope = ownerChat ?? chatWorker;
       const jailed = storageScope?.jailed === true;
       if (jailed && (!storageScope.jail || !storageScope.jailMessages || !storageScope.jailedStorage)) {
@@ -290,6 +315,13 @@ export function createOrchestratorFactory(
           ownerChat.taint,
           "Restore saved chat context",
         )
+        : codingChild
+        ? restoreSession({
+          id: codingChild.id,
+          userId: "owner" as UserId,
+          channelId: channelId as ChannelId,
+          createdAt: codingChild.createdAt,
+        })
         : recoverySessionId
         ? restoreSession({
           id: recoverySessionId,
@@ -348,6 +380,10 @@ export function createOrchestratorFactory(
       });
 
       const skillContextTracker = createSkillContextTracker();
+      // An owner-activated Code skill applies the same Chat skill context:
+      // its declared tools filter the offered and dispatched tools, and its
+      // network domains bound web access, for the turn and its delegates.
+      if (project?.activeSkill) skillContextTracker.setActive(project.activeSkill);
 
       // An isolated delivery has its own durable turn journal and scratch space.
       // Do not copy its messages into the member's shared session history.
@@ -448,7 +484,7 @@ export function createOrchestratorFactory(
       const ordinaryDelegatedSession = options?.delegatedKind === "team"
         ? !teamObservation && !teamChecklistRunId
         : !recoverySessionId;
-      const canReportGoal = !!(options?.delegatedKind && delegatedGoals &&
+      const canReportGoal = !!(!project && options?.delegatedKind && delegatedGoals &&
         factoryMessageStore && ordinaryDelegatedSession &&
         delegatedGoals.supportsReport(options.delegatedKind));
       const recoveredGoalRun =
@@ -763,6 +799,7 @@ export function createOrchestratorFactory(
         }),
         spinePath: infra.spinePath,
         maxIterations: options?.maxIterations,
+        resumeWindowDays: project ? Infinity : undefined,
         maxToolResponseChars: isTrigger ? 8_000 : undefined,
         tools,
         ...(diagnosticRecipient && { getExtraTools: diagnosticDefinitions }),
@@ -846,127 +883,49 @@ export function createOrchestratorFactory(
           }
           : {}),
       };
-      const project = options?.codingTurn;
-      const projectReadTools = [
-        "read_file",
-        "list_directory",
-        "glob_files",
-        "search_files",
-      ];
-      const projectTools = new Set(
-        project?.mode === "plan" ? projectReadTools : [
-          ...projectReadTools,
-          "write_file",
-          "edit_file",
-        ],
-      );
+      const coding = project && configureCodingRuntime({
+            clipboardClassification: () => sourceSettings(config).clipboard,
+            project,
+            config: orchestratorConfig,
+            session,
+            workspace,
+            factory,
+            hasStorage: storage !== undefined,
+            streaming: config.models.streaming !== false,
+            systemPromptSections: options?.systemPromptSections,
+            toolExecutor,
+      });
       const orchestrator = createOrchestrator(
-        project
-          ? {
-            ...orchestratorConfig,
-            providerRegistry: project.registry,
-            tools: orchestratorConfig.tools?.filter(({ name }) =>
-              projectTools.has(name)
-            ),
-            getExtraTools: undefined,
-            onEvent: project.onEvent,
-            toolExecutor: async (name, input, context) => {
-              if (!projectTools.has(name)) {
-                return "Tool unavailable in a coding project.";
-              }
-              const raw = input.path;
-              const relative =
-                typeof raw === "string" && raw.startsWith("repo/")
-                  ? raw.slice(5)
-                  : undefined;
-              if (raw !== "repo" && !isCodingPath(relative)) {
-                return "Use a repository path beginning with repo/.";
-              }
-              let instructions: readonly string[] | undefined;
-              const writing = name === "write_file" || name === "edit_file";
-              try {
-                const path = await projectPath(
-                  project.repository,
-                  relative,
-                  name === "write_file",
-                );
-                const directory =
-                  relative && (await Deno.lstat(path).catch((error) => {
-                      if (
-                        !(error instanceof Deno.errors.NotFound) || !writing
-                      ) throw error;
-                      return undefined;
-                    }))?.isDirectory
-                    ? relative
-                    : relative
-                    ? dirname(relative)
-                    : undefined;
-                instructions = await project.pathInstructions?.(
-                  directory === "." ? undefined : directory,
-                );
-                if (instructions?.length && writing) {
-                  return `Project instructions for this file. Review them and retry the edit.\n\n${
-                    instructions.join("\n\n")
-                  }`;
-                }
-                if (relative && writing) {
-                  await project.beforeFileEdit?.(relative);
-                }
-              } catch {
-                return "The path is unavailable in this checkout.";
-              }
-              const authorize = context?.authorizeRecursiveSearchFile;
-              const prepared = relative && project.formatOnEdit &&
-                  (name === "write_file" || name === "edit_file")
-                ? await projectFormattedInput(
-                  project.repository,
-                  relative,
-                  name,
-                  input,
-                  context?.signal,
-                )
-                : input;
-              const result = await scopedToolExecutor(
-                name,
-                prepared,
-                authorize && {
-                      ...context,
-                      authorizeRecursiveSearchFile: (path) => {
-                        const relative =
-                          path.startsWith(project.repository + "/")
-                            ? path.slice(project.repository.length + 1)
-                            : path.startsWith("repo/")
-                            ? path.slice(5)
-                            : undefined;
-                        return isCodingPath(relative)
-                          ? authorize(path)
-                          : Promise.resolve(null);
-                      },
-                    } || context,
-              );
-              const output = name === "list_directory"
-                ? result.split("\n").filter((line) =>
-                  !/(?:^|\/)\.git\/?$/i.test(line)
-                ).join("\n")
-                : result;
-              return instructions?.length
-                ? instructions.join("\n\n") + "\n\n" + output
-                : output;
-            },
-          }
+        coding ? coding.config
           : (ownerChat?.readProfile ?? chatWorker?.readProfile)
           ? withAgentProfileRuntime(orchestratorConfig, (ownerChat?.readProfile ?? chatWorker?.readProfile)!)
           : orchestratorConfig,
       );
 
       return {
-        orchestrator: options?.delegatedKind && delegatedGoals
+        orchestrator: coding
+          ? {
+            ...orchestrator,
+            async executeAgentTurn(options) {
+              let completed = false;
+              try {
+                const result = await orchestrator.executeAgentTurn(options);
+                completed = result.ok && !options.signal?.aborted;
+                return result;
+              } finally {
+                await coding.close(completed);
+              }
+            },
+          }
+          : options?.delegatedKind && delegatedGoals
           ? delegatedGoals.wrap(orchestrator, options.delegatedKind, session.id)
           : configureScheduledGoal
           ? scheduledGoals!.wrap(orchestrator, scheduledGoalSource!, session.id)
           : orchestrator,
         session,
-        toolExecutor: delegated ? scopedToolExecutor : toolExecutor,
+        toolExecutor: coding
+          ? () => Promise.resolve("Coding tools require an authorized project turn.")
+          : delegated ? scopedToolExecutor : toolExecutor,
         ...(savedWorkflowClassification && {
           async runSavedWorkflow(name: string, signal?: AbortSignal) {
             signal?.throwIfAborted();
@@ -984,12 +943,17 @@ export function createOrchestratorFactory(
             return result.value;
           },
         }),
+        ...(coding && {
+          authorizeCodingRead: coding.authorizeRead,
+          authorizeCodingSavedMutation: coding.authorizeSavedMutation,
+        }),
         // Live taint accessor: `session` is reassigned by escalateTaint, so
         // callers must read taint here, not from the creation-time snapshot.
         getSessionTaint: () => session.taint,
       };
     },
   };
+  return factory;
 }
 
 /** Restore or create a session for the orchestrator factory. */

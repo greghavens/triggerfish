@@ -1,3 +1,4 @@
+import { applyChatProgress, emptyChatProgress } from "./chat_progress.js";
 import {chatCanvas} from "./canvas.svelte.js";
 /**
  * Chat store — messages, tool calls, thinking state, images.
@@ -11,7 +12,11 @@ import type {
   TodoItem,
   ToolCall,
 } from "../types.js";
-import { onTopic, send } from "./websocket.svelte.js";
+import type { QueuedPrompt } from "../../../../src/core/conversation/prompt_queue.js";
+import type { PromptEdit } from "./prompt_queue.svelte.js";
+import { chatPromptQueue, editTransientPrompt, listTransientPrompts, type QueuedChatInput } from "./chat_prompt_queue.svelte.js";
+import { OWNER_CHAT, restoreChatDraft } from "./chats.svelte.js";
+import { isConnected, onTopic, send } from "./websocket.svelte.js";
 import { chatAction, chatDestination, type ChatAction } from "../chat_actions.js";
 import { navigateTo } from "./nav.svelte.js";
 import { chatAttachments, extractText, type ChatAttachment, type MessageContent } from "../../../../src/core/image/content.ts";
@@ -31,7 +36,7 @@ function genId(): string {
 let _messages: ChatMessage[] = $state([]);
 
 /** Active tool calls. */
-let _toolCalls: ToolCall[] = $state([]);
+const live = $state(emptyChatProgress());
 
 /** Whether this chat connection is in Sentinel mode. */
 let _sentinelMode = $state(false);
@@ -70,7 +75,7 @@ export function closeSideQuestions() {
 let _thinking: boolean = $state(false);
 
 /** Current partial assistant text being streamed. */
-let _partialText: string = $state("");
+
 
 /** Pending file and image attachments. */
 let _pendingAttachments: ChatAttachment[] = $state([]);
@@ -84,12 +89,6 @@ let _visionActive: boolean = $state(false);
 /** Whether the user just toggled bumpers (suppresses initial status message). */
 let _bumpersTogglePending = false;
 
-const WEB_TOOLS = new Set([
-  "web_search",
-  "web_fetch",
-  "brave_search",
-  "google_search",
-]);
 const TODO_TOOLS = new Set(["todo", "todo_list", "todo_update"]);
 
 /** Get all chat messages. */
@@ -103,7 +102,7 @@ export function getSentinelMode(): boolean {
 
 /** Get active tool calls. */
 export function getToolCalls(): ToolCall[] {
-  return _toolCalls;
+  return live.tools;
 }
 
 /** Get whether the LLM is currently generating. */
@@ -113,7 +112,7 @@ export function getThinking(): boolean {
 
 /** Get current partial assistant text being streamed. */
 export function getPartialText(): string {
-  return _partialText;
+  return live.partial;
 }
 
 /** Get pending attachments. */
@@ -139,25 +138,99 @@ interface OwnerTurn {
 
 let turnInFlight = false;
 let activeUserId: string | undefined;
-let waitingForModel = $state(false);
-const queue: OwnerTurn[] = $state([]);
-export function getOwnerQueueLength() { return queue.length; }
-export function getWaitingForModel() { return waitingForModel; }
+let activeTurn: OwnerTurn | undefined;
+let activeFailure = false;
+let stopping = false;
+let clearing = false;
 
-function dispatchNextTurn(): void {
-  if (turnInFlight) return;
-  const turn = queue.shift();
-  if (!turn) return;
+const transientQueue: (OwnerTurn & { id: string })[] = $state([]);
+const pendingInputs = chatPromptQueue("owner");
+let queueDispatch = $state<string>();
+let queueGeneration = $state(0);
+export function getOwnerQueueLength() {
+  return transientQueue.length + (_sentinelMode ? 0 : pendingInputs.items.filter(item => item.id !== queueDispatch).length);
+}
+export function ownerPromptQueue() {
+  return {
+    binding: queueGeneration,
+    items: [...(_sentinelMode ? [] : pendingInputs.items.filter((item) => item.id !== queueDispatch)), ...listTransientPrompts(transientQueue)],
+    async edit(item: QueuedPrompt<QueuedChatInput>, change: PromptEdit) {
+      if (transientQueue.some(({ id }) => id === item.id)) {
+        editTransientPrompt(transientQueue, item, change, (existing, content) => ({
+          ...existing, content, text: extractText(content),
+        }));
+      } else await pendingInputs.edit(item, change);
+    },
+    setEditing(value: boolean) {
+      pendingInputs.setEditing(value);
+      if (!value) dispatchNextTurn();
+    },
+  };
+}
+export function getWaitingForModel() { return live.waitingForModel; }
+
+function transmitTurn(turn: OwnerTurn, queueId?: string) {
   turnInFlight = true;
+  queueDispatch = queueId;
+  activeTurn = queueId || _sentinelMode || /^\/sentinel(?:\s|$)/.test(turn.text.trim()) ? undefined : turn;
+  activeFailure = false;
   _thinking = true;
   activeUserId = genId();
   _messages.push({ id: activeUserId, role: "user", text: turn.text, attachments: chatAttachments(turn.content), timestamp: Date.now() });
-  send({ type: "message", content: turn.content, supportsOwnerQuestions: true, streamReplies: true, selectedOutput:turn.selectedOutput });
+  send({ type: "message", content: turn.content, supportsOwnerQuestions: true, streamReplies: true, selectedOutput:turn.selectedOutput, queueId });
+}
+
+function dispatchNextTurn() {
+  if (!isConnected() || turnInFlight || queueDispatch || stopping || clearing || pendingInputs.busy) return;
+  const saved = !_sentinelMode ? pendingInputs.items[0] : undefined;
+  if (saved) {
+    const next = pendingInputs.next;
+    if (next) transmitTurn({ ...next.value, text: extractText(next.value.content) }, next.id);
+    return;
+  }
+  const transient = transientQueue.shift();
+  if (transient) transmitTurn(transient);
+}
+
+function submitInput(content: MessageContent) {
+  const turn = { content, selectedOutput: chatCanvas("owner").activeId, text: extractText(content) };
+  const command = /^\/sentinel(?:\s|$)/.test(turn.text.trim());
+  const value = { content, selectedOutput: turn.selectedOutput };
+  const retryWrite = pendingInputs.hasFailedWrite(value);
+  const busy = turnInFlight || stopping || clearing || pendingInputs.busy || getOwnerQueueLength() || retryWrite;
+  if (!turnInFlight && !stopping && !clearing) pendingInputs.resume();
+  if (!busy) { transmitTurn(turn); return; }
+  if (clearing || _sentinelMode || command || !pendingInputs.supported || transientQueue.length) {
+    transientQueue.push({ ...turn, id: crypto.randomUUID() });
+    dispatchNextTurn();
+    return;
+  }
+  const generation = queueGeneration;
+  void pendingInputs.add(value).catch(error => {
+    if (generation === queueGeneration) {
+      _messages.push({ id: genId(), role: "error", text: String(error), timestamp: Date.now() });
+      restoreChatDraft(OWNER_CHAT, content);
+    }
+  }).finally(dispatchNextTurn);
+}
+
+function refreshOwnerQueue(attempted?: string, userId?: string, reportRetained = false) {
+  if (!pendingInputs.supported || _sentinelMode) { dispatchNextTurn(); return; }
+  void pendingInputs.refresh(attempted).then(retained => {
+    if (retained && userId) _messages = _messages.filter(message => message.id !== userId || !!message.messageId);
+    if (retained && reportRetained) _messages.push({
+      id: genId(), role: "error", text: "The queued message could not be sent.", timestamp: Date.now(),
+    });
+  }).catch(error => {
+    if (isConnected() && !clearing && !_sentinelMode) {
+      _messages.push({ id: genId(), role: "error", text: String(error), timestamp: Date.now() });
+    }
+  }).finally(dispatchNextTurn);
 }
 
 /** Send a user message. */
 export function sendMessage(text: string,pasted=false,clipboardTicket?:string): void {
-  if(pasted){const content=markClipboardText(buildChatContent(text,_pendingAttachments),clipboardTicket);_pendingAttachments=[];queue.push({content,selectedOutput:chatCanvas("owner").activeId,text:extractText(content)});dispatchNextTurn();return;}
+  if(pasted){const content=markClipboardText(buildChatContent(text,_pendingAttachments),clipboardTicket);_pendingAttachments=[];submitInput(content);return;}
   if (!text.trim() && _pendingAttachments.length === 0) return;
 
   const trimmed = text.trim();
@@ -180,7 +253,11 @@ export function sendMessage(text: string,pasted=false,clipboardTicket?:string): 
   }
 
   if (trimmed === "/clear" || trimmed === "/reset") {
-    clearChat();
+    if (clearing) return;
+    if (pendingInputs.supported) {
+      clearing = true;
+      transientQueue.length = 0;
+    } else clearChat();
     send({ type: "clear" });
     return;
   }
@@ -208,19 +285,21 @@ export function sendMessage(text: string,pasted=false,clipboardTicket?:string): 
 
   const content = buildChatContent(text, /^\/sentinel(?:\s|$)/.test(trimmed) ? [] : _pendingAttachments);
   if (typeof content !== "string") _pendingAttachments = [];
-  queue.push({ content, selectedOutput:chatCanvas("owner").activeId, text: extractText(content) });
-  dispatchNextTurn();
+  submitInput(content);
 }
 
 /** Cancel the current generation. */
 export function cancelGeneration(): void {
+  if (turnInFlight) stopping = true;
   send({ type: "cancel" });
 }
 
 /** Clear all chat state. */
 export function clearChat(keepQueuedMessages = false): void {
-  if (!keepQueuedMessages) queue.length = 0;
-  waitingForModel = false;
+  if (!keepQueuedMessages) {
+    transientQueue.length = 0;
+  }
+  live.waitingForModel = false;
   _ownerQuestion = null;
   _sideEntries = [];
   _sideStatus = "";
@@ -229,9 +308,9 @@ export function clearChat(keepQueuedMessages = false): void {
   _sentinelMode = false;
   _pendingAttachments = [];
   _messages = [];
-  _toolCalls = [];
+  live.tools = [];
   _thinking = false;
-  _partialText = "";
+  live.partial = "";
   _todoItems = [];
   _visionActive = false;
   _bumpersTogglePending = false;
@@ -311,7 +390,39 @@ function hydrateChatHistory(
 function handleMessage(msg: Record<string, unknown>): void {
   const type = msg.type as string;
 
+  const handled = applyChatProgress(live, msg, _messages, entry => {
+    _messages.push({ ...entry, id: entry.messageId ?? genId() });
+  }, { stream: _thinking });
+  if (handled) {
+    if (type === "llm_start") _thinking = true;
+    if (type === "tool_result" && typeof msg.name === "string" && TODO_TOOLS.has(msg.name)) {
+      const todos = extractTodos(msg.name, "", msg.result as string);
+      if (todos.length) _todoItems = todos;
+    }
+    return;
+  }
+
   switch (type) {
+    case "connected":
+      pendingInputs.advertise(msg.promptQueue === true);
+      refreshOwnerQueue();
+      break;
+    case "cleared": {
+      const attachments = _pendingAttachments;
+      pendingInputs.invalidate(true);
+      queueGeneration++;
+      queueDispatch = undefined;
+      clearing = false;
+      clearChat(true);
+      _pendingAttachments = attachments;
+      refreshOwnerQueue();
+      break;
+    }
+    case "clear_error":
+      clearing = false;
+      _messages.push({ id: genId(), role: "error", text: String(msg.message), timestamp: Date.now() });
+      refreshOwnerQueue();
+      break;
     case "compact_complete": {
       const before = Number(msg.messagesBefore);
       const after = Number(msg.messagesAfter);
@@ -358,25 +469,13 @@ function handleMessage(msg: Record<string, unknown>): void {
       _sideStatus = type === "side_cancelled" ? "Side question cancelled." : String(msg.message);
       break;
     case "sentinel_mode":
+      if (_sentinelMode && msg.active !== true) transientQueue.length = 0;
       clearChat(true);
       _sentinelMode = msg.active === true;
+      pendingInputs.invalidate();
+      if (!_sentinelMode) refreshOwnerQueue();
       break;
 
-    case "tool_progress":
-    case "reviewed_draft": {
-      const entry = msg.entry as ChatHistoryWireEntry;
-      if (type === "tool_progress") {
-        _partialText = "";
-        if (_messages.some((message) => message.messageId === entry.messageId)) break;
-      }
-      _messages.push({
-        ...entry,
-        id: entry.messageId ?? genId(),
-        toolCalls: _toolCalls,
-      });
-      _toolCalls = [];
-      break;
-    }
     case "trigger_context_added": {
       const entry = msg.entry as ChatHistoryWireEntry;
       if (entry.triggerSource) hydrateChatHistory([entry]);
@@ -391,64 +490,29 @@ function handleMessage(msg: Record<string, unknown>): void {
       break;
     }
 
-    case "llm_start":
-      waitingForModel = true;
-      _thinking = true;
-      _partialText = "";
-      break;
-    case "response_chunk":
-      if (_thinking && typeof msg.text === "string") _partialText += msg.text;
-      break;
-    case "llm_complete":
-      waitingForModel = false;
-      break;
-    case "turn_end":
+    case "turn_end": {
+      const attempted = queueDispatch;
+      const userId = activeUserId;
+      const reportRetained = !activeFailure && !stopping;
+      if (activeTurn && activeFailure && !clearing) {
+        restoreChatDraft(OWNER_CHAT, activeTurn.content);
+        _messages = _messages.filter(message => message.id !== userId);
+      }
+      activeTurn = undefined;
       activeUserId = undefined;
+      queueDispatch = undefined;
       turnInFlight = false;
-      waitingForModel = false;
+      stopping = false;
+      live.waitingForModel = false;
       _thinking = false;
-      _partialText = "";
-      dispatchNextTurn();
-      break;
-
-    case "tool_call": {
-      _partialText = "";
-      const name = msg.name as string;
-      const args =
-        typeof msg.args === "string"
-          ? msg.args
-          : JSON.stringify(msg.args ?? {});
-      _toolCalls.push({
-        id: genId(),
-        name,
-        args,
-        state: "running",
-        isWeb: WEB_TOOLS.has(name),
-      });
-      break;
-    }
-
-    case "tool_result": {
-      const name = msg.name as string;
-      const result = msg.result as string;
-      const idx = _toolCalls.findLastIndex(
-        (t) => t.name === name && t.state === "running",
-      );
-      if (idx >= 0) {
-        _toolCalls[idx].state = msg.blocked === true ? "error" : "done";
-        _toolCalls[idx].result = result;
-      }
-
-      if (TODO_TOOLS.has(name)) {
-        const todos = extractTodos(name, "", result);
-        if (todos.length > 0) {
-          _todoItems = todos;
-        }
-      }
+      live.partial = "";
+      if (attempted && !clearing) refreshOwnerQueue(attempted, userId, reportRetained);
+      else dispatchNextTurn();
       break;
     }
 
     case "chat_message_saved": {
+      if (msg.role === "user") activeTurn = undefined;
       const message = msg.role === "user" ? _messages.find(item => item.id === activeUserId) : _messages.at(-1);
       if (message && message.role === msg.role && !message.messageId && typeof msg.messageId === "string") {
         message.messageId = msg.messageId;
@@ -459,9 +523,9 @@ function handleMessage(msg: Record<string, unknown>): void {
     case "response": {
       const text = msg.text as string;
       _thinking = false;
-      _partialText = "";
+      live.partial = "";
       // Preserve tool calls from this turn on the message
-      const turnTools = _toolCalls.length > 0 ? [..._toolCalls] : undefined;
+      const turnTools = live.tools.length > 0 ? [...live.tools] : undefined;
       _messages.push({
         id: genId(),
         role: "assistant",
@@ -474,7 +538,7 @@ function handleMessage(msg: Record<string, unknown>): void {
         generatedImageId: typeof msg.generatedImageId === "string" ? msg.generatedImageId : undefined,
       });
       // Reset tool calls for next turn
-      _toolCalls = [];
+      live.tools = [];
       break;
     }
 
@@ -488,17 +552,17 @@ function handleMessage(msg: Record<string, unknown>): void {
 
     case "cancelled": {
       _thinking = false;
-      _partialText = "";
+      live.partial = "";
       // Fold pending tool calls into a status message so they don't linger
-      if (_toolCalls.length > 0) {
+      if (live.tools.length > 0) {
         _messages.push({
           id: genId(),
           role: "assistant",
           text: "Generation cancelled.",
           timestamp: Date.now(),
-          toolCalls: [..._toolCalls],
+          toolCalls: [...live.tools],
         });
-        _toolCalls = [];
+        live.tools = [];
       }
       break;
     }
@@ -519,10 +583,11 @@ function handleMessage(msg: Record<string, unknown>): void {
     }
 
     case "error": {
+      if (turnInFlight) activeFailure = true;
       _thinking = false;
       _bumpersTogglePending = false;
-      _partialText = "";
-      const errorTools = _toolCalls.length > 0 ? [..._toolCalls] : undefined;
+      live.partial = "";
+      const errorTools = live.tools.length > 0 ? [...live.tools] : undefined;
       _messages.push({
         id: genId(),
         role: "error",
@@ -530,7 +595,7 @@ function handleMessage(msg: Record<string, unknown>): void {
         timestamp: Date.now(),
         toolCalls: errorTools,
       });
-      _toolCalls = [];
+      live.tools = [];
       break;
     }
   }
@@ -541,18 +606,24 @@ onTopic("chat", handleMessage);
 /** Reset thinking and pending flags when the WebSocket disconnects. */
 function handleShellMessage(msg: Record<string, unknown>): void {
   if (msg.type === "ws_disconnected") {
+    pendingInputs.advertise(false);
+    clearing = false;
+    stopping = false;
+    if (activeTurn && !_sentinelMode) restoreChatDraft(OWNER_CHAT, activeTurn.content);
+    activeTurn = undefined;
+    queueDispatch = undefined;
     activeUserId = undefined;
     turnInFlight = false;
-    waitingForModel = false;
-    const unsent = queue.splice(0);
+    live.waitingForModel = false;
+    const unsent = transientQueue.splice(0);
     if (unsent.length && !_sentinelMode) {
       _messages.push({ id: genId(), role: "error", text: "Connection lost. Queued messages were not sent.", timestamp: Date.now() });
-      for (const turn of unsent) _messages.push({ id: genId(), role: "user", text: turn.text, attachments: chatAttachments(turn.content), timestamp: Date.now() });
+      for (const turn of unsent.toReversed()) restoreChatDraft(OWNER_CHAT, turn.content);
     }
     _ownerQuestion = null;
     if (_sentinelMode) clearChat();
     _thinking = false;
-    _partialText = "";
+    live.partial = "";
     _bumpersTogglePending = false;
   }
 }

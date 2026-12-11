@@ -39,6 +39,7 @@ export const STARTUP_BOUND_SECTIONS: Readonly<Record<string, string>> = {
   agent_recovery:
     "recovery executors, the team executor and scheduler recovery are built at startup",
   coding_projects: "coding project executor captures the project map",
+  coding_defaults: "coding project executor captures the operator defaults",
   channels:
     "channel adapters, routing state and notification channels are connected once",
   sentinel:

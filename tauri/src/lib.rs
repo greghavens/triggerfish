@@ -13,6 +13,8 @@ mod session_key;
 mod tray;
 #[cfg(target_os = "linux")]
 mod webview_recovery;
+#[cfg(target_os = "linux")]
+mod window_geometry;
 
 use tauri::{image::Image, webview::NewWindowResponse, WebviewWindowBuilder};
 
@@ -49,9 +51,12 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "linux"))]
     let builder = builder.on_webview_event(file_drop::handle);
+    let window_state = tauri_plugin_window_state::Builder::new();
+    #[cfg(target_os = "linux")]
+    let window_state = window_state.skip_initial_state("main");
     let builder = builder
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_window_state::Builder::new().build())
+        .plugin(window_state.build())
         .invoke_handler(tauri::generate_handler![
             notifications::show_native_notification,
             file_drop::pick_chat_files,
@@ -67,7 +72,18 @@ pub fn run() {
                 .iter()
                 .find(|window| window.label == "main")
                 .expect("main window configuration not found");
-            let window = WebviewWindowBuilder::from_config(app, config)?
+            let window = WebviewWindowBuilder::from_config(app, config)?;
+            #[cfg(target_os = "linux")]
+            let geometry = window_geometry::SavedGeometry::load(app.handle(), &config.label);
+            #[cfg(target_os = "linux")]
+            let window = {
+                let builder = window.visible(false);
+                match geometry.initial_size() {
+                    Some((width, height)) => builder.inner_size(width, height),
+                    None => builder,
+                }
+            };
+            let window = window
                 .on_new_window(|url, _| {
                     if matches!(url.scheme(), "http" | "https")
                         && url.username().is_empty()
@@ -85,6 +101,7 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             {
+                geometry.restore(&window, config)?;
                 image_paste::connect(&window)?;
                 file_drop::connect(&window)?;
                 webview_recovery::connect(&window)?;

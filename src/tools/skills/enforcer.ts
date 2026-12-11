@@ -26,7 +26,7 @@ import { canFlowTo } from "../../core/types/classification.ts";
  */
 export function filterToolsForActiveSkill(
   tools: readonly ToolDefinition[],
-  activeSkill: Skill | null,
+  activeSkill: Pick<Skill, "requiresTools"> | null,
 ): readonly ToolDefinition[] {
   if (!activeSkill) return tools;
   if (activeSkill.requiresTools === null) return tools;

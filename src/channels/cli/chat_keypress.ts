@@ -8,6 +8,8 @@
  * @module
  */
 
+import type { QueuedPrompt } from "../../core/conversation/prompt_queue.ts";
+import { chatCommandName } from "../../core/chat_command.ts";
 import { markClipboardText } from "../../core/image/content.ts";
 import type {
   ImageContentBlock,
@@ -21,18 +23,23 @@ import type { LineEditor } from "../../cli/terminal/terminal.ts";
 import type { ScreenManager } from "../../cli/terminal/screen.ts";
 import type { ChatReplDeps, WsRouterState } from "./chat_ws_types.ts";
 import type { ChatReplState } from "./chat_input.ts";
+import { isCliCodeSkillMention } from "./code_session.ts";
 import { applyClipboardPaste, respondToEnterKeypress } from "./chat_input.ts";
 import {
+  cancelCodeMention,
+  chooseCodeMention,
   deleteWordBackward,
   navigateHistoryDown,
   navigateHistoryUp,
   refreshAutocompleteSuggestion,
+  refreshCodeMentionSuggestion,
+  trackCodeSkillEdit,
 } from "./chat_commands.ts";
 
 /** Loop-level context for the keypress router. */
 export interface KeypressLoopOpts {
   readonly config: TriggerFishConfig;
-  readonly messageQueue: MessageContent[];
+  readonly messageQueue: QueuedPrompt<MessageContent>[];
   readonly historyFilePath: string;
   readonly suggestionEngine: ReturnType<typeof createSuggestionEngine>;
   readonly cleanup: () => void;
@@ -139,7 +146,9 @@ function installSigintHandler(
         respondToEscInterrupt(ws, screen, log);
       } else {
         cleanup();
-        Deno.exit(0);
+        const release = deps.code?.releaseTerminal();
+        if (release) void release.finally(() => Deno.exit(0));
+        else Deno.exit(0);
       }
     });
   } catch (_err: unknown) {
@@ -179,15 +188,65 @@ export async function routeInputKeypress(
     return;
   }
   const target: KeypressTarget = { rs, deps, loopOpts };
+  const before = rs.editor;
+  const scope = deps.code?.mentionScope();
+  trackCodeSkillEdit(rs, before, scope);
+  if (chooseCodeMention(rs, deps, keypress.key)) return;
+  if (keypress.key === "paste_end" || keypress.key === "enter") {
+    cancelCodeMention(rs, deps.screen);
+  }
   switch (keypress.key) {
     case "paste_end": {
       const text = takePasteBuffer(rs);
       if (!text) return;
+      if (deps.code?.active) {
+        rs.editor = rs.editor.insert(text);
+        trackCodeSkillEdit(rs, before, scope);
+        rs.pastedText = true;
+        deps.screen.redrawInput(rs.editor);
+        return;
+      }
       const references = await droppedChatReferences(text);
       insertPastedText(target, text, references);
       return;
     }
     case "enter": {
+      const line = rs.editor.text.trim();
+      if (!deps.state.intakeNonce && deps.code?.accepts(line) && !["/quit", "/exit", "/q"].includes(line)) {
+        if (deps.code.pendingQuestionNotice && (rs.pastedText || !/^\/code permission(?:\s|$)/.test(line))) {
+          deps.screen.writeOutput(deps.code.pendingQuestionNotice);
+          return;
+        }
+        if (deps.state.isProcessing) {
+          deps.screen.writeOutput("Finish the chat turn before opening Code.");
+          return;
+        }
+        if (rs.pendingImages.length) {
+          deps.screen.writeOutput("Use typed input or refer to a file in the selected repository.");
+          return;
+        }
+        if (line) {
+          const trim = rs.editor.text.length - rs.editor.text.trimStart().length;
+          const selected = rs.codeSkills;
+          rs.codeSkills = undefined;
+          const skills = !chatCommandName(line) && selected
+            ? selected.skills
+              .map((mark) => ({ ...mark, start: mark.start - trim, end: mark.end - trim }))
+              .filter((mark) => isCliCodeSkillMention(line, mark))
+            : [];
+          const selection = selected && skills.length ? { scope: selected.scope, skills } : undefined;
+          rs.editor = rs.editor.clear();
+          deps.screen.writeOutput(line);
+          deps.screen.redrawInput(rs.editor);
+          const pasted = rs.pastedText === true;
+          rs.pastedText = false;
+          rs.stashedPastedText = undefined;
+          rs.clipboardTicket = undefined;
+          void deps.code.submit(line, pasted, selection);
+        }
+        return;
+      }
+      rs.codeSkills = undefined;
       let content: MessageContent;
       try {
         content = await resolveCliChatContent(
@@ -201,6 +260,10 @@ export async function routeInputKeypress(
       return submitEditorContent(target, content);
     }
     case "ctrl+v": {
+      if (deps.code?.active) {
+        deps.screen.writeOutput("Refer to a file in the selected repository.");
+        return;
+      }
       const images = await applyClipboardPaste(
         rs.pendingImages,
         deps.screen,
@@ -209,9 +272,42 @@ export async function routeInputKeypress(
       requestClipboardImageApproval(target, images);
       return;
     }
-    default:
-      return applyEditingKeypress(target, keypress);
+    default: {
+      const historyIndex = rs.inputHistory.index;
+      const outcome = applyEditingKeypress(target, keypress);
+      const historyKey = keypress.key === "up" || keypress.key === "down";
+      if (historyKey && rs.inputHistory.index === historyIndex) return outcome;
+      if (historyKey || keypress.key === "ctrl+u") rs.codeSkills = undefined;
+      else trackCodeSkillEdit(rs, before, scope);
+      if (deps.code?.active && rs.editor !== before) {
+        if (keypress.key === "up" && rs.inputHistory.index !== -1) {
+          if (historyIndex === -1) rs.stashedPastedText = before.text ? rs.pastedText : undefined;
+          rs.pastedText = false;
+        } else if (keypress.key === "down") {
+          const restored = rs.inputHistory.index === -1;
+          rs.pastedText = restored && !!rs.editor.text && rs.stashedPastedText === true;
+          if (restored) rs.stashedPastedText = undefined;
+        } else if (!rs.editor.text) {
+          rs.pastedText = false;
+        }
+      }
+      updateCodeMention(target, keypress.key);
+      return outcome;
+    }
   }
+}
+
+/**
+ * Keep `@` checkout-file completion in step with the editor. History recall
+ * and bracketed paste never start a search; every other edit or caret move
+ * supersedes any pending one.
+ */
+function updateCodeMention({ rs, deps }: KeypressTarget, key: string): void {
+  if (key === "up" || key === "down" || key === "esc" || rs.isPasting) {
+    if (cancelCodeMention(rs, deps.screen)) deps.screen.redrawInput(rs.editor);
+    return;
+  }
+  refreshCodeMentionSuggestion(rs, deps);
 }
 
 /** While a clipboard approval is pending, only Ctrl+C or an intake reply may type. */
@@ -480,6 +576,7 @@ function insertPrintableChar(
   rs.editor = rs.editor.insert(char);
   rs.inputHistory = rs.inputHistory.resetNavigation();
   rs.stashedInput = "";
+  rs.stashedPastedText = undefined;
   refreshAutocompleteSuggestion(rs, loopOpts.suggestionEngine);
   deps.screen.redrawInput(rs.editor);
 }

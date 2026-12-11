@@ -145,13 +145,15 @@ export function parseNativeToolCalls(
   rawCalls: readonly unknown[],
   orchLog: ReturnType<typeof createLogger>,
   protectedOutput = false,
+  mapCall?: (call: ParsedToolCall, index: number) => ParsedToolCall,
 ): ParsedToolCall[] {
   return rawCalls
-    .map((tc: unknown): ParsedToolCall | null => {
+    .map((tc: unknown, index): ParsedToolCall | null => {
       const t = tc as Record<string, unknown>;
       if (t === null || typeof t !== "object") return null;
-      return parseOpenAiToolCall(t, orchLog, protectedOutput) ??
+      const call = parseOpenAiToolCall(t, orchLog, protectedOutput) ??
         parseAnthropicToolCall(t, protectedOutput);
+      return call && mapCall ? mapCall(call, index) : call;
     })
     .filter((tc): tc is ParsedToolCall => tc !== null);
 }

@@ -32,6 +32,9 @@ export interface McpServerConfig {
   readonly apiKeyRef?: string;
   readonly additionalInventoryReads?: readonly string[];
   readonly inventoryWriteRequests?: Readonly<Record<string, string>>;
+  /** Static operator-reviewed documentation lookup binding (raw config). */
+  readonly documentationLookup?:
+    import("../core/config_types.ts").DocumentationLookupConfig;
   readonly classification?: ClassificationLevel;
   readonly enabled?: boolean;
   /**
@@ -63,6 +66,11 @@ export interface ConnectedMcpServer {
   readonly inventorySourceDigest?: string;
   readonly inventoryWriteRequests?:
     import("./retained_inventory.ts").InventoryWriteRequests;
+  /** Binding identity this connection was established under, if configured. */
+  readonly documentationBinding?: {
+    readonly digest: string;
+    readonly tool: string;
+  };
   readonly id: string;
   readonly classification: ClassificationLevel | undefined;
   readonly tools: readonly McpToolDefinition[];

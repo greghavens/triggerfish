@@ -16,8 +16,7 @@ import {
   maySendGenerationPrompt,
 } from "../dispatch/image_generation.ts";
 import { projectCanvasHistory } from "./loop_types.ts";
-import { pruneToolHistory, selectCheckpointText } from "../compactor/system_one_compaction.ts";
-import { authorizedSystemOne } from "../dispatch/system_one.ts";
+import { autoCompactHistory } from "../compactor/history_compaction.ts";
 import {inspectCanvasMesh, readCanvasOutput} from "../../core/conversation/chat_results.ts";
 import {readAttachmentTool} from "../../core/image/attachment_inspection.ts";
 import { toolIsAvailable } from "../dispatch/session_tools.ts";
@@ -36,8 +35,7 @@ import { createLogger } from "../../core/logger/mod.ts";
 import type { SessionState } from "../../core/types/session.ts";
 import type { MessageContent } from "../../core/image/content.ts";
 import { chatAttachments, extractText, hasImages } from "../../core/image/content.ts";
-import { previewableDocument } from "../../core/image/document_processing.ts";
-import { modelChatContent, prepareChatFiles } from "../../core/image/chat_file_text.ts";
+import { modelChatContent, prepareChatFiles, readableDocument } from "../../core/image/chat_file_text.ts";
 import { countContentTokens, countTokens } from "../compactor/compactor_tokens.ts";
 import { buildFullSystemPrompt } from "../orchestrator/system_prompt.ts";
 import { orchestrateVisionFallback } from "../orchestrator/vision_fallback.ts";
@@ -58,6 +56,10 @@ import {
   authorizeSavedToolResponses,
 } from "../dispatch/security_pipeline.ts";
 import type { ConversationRecord } from "../../core/conversation/mod.ts";
+import {
+  isStoredSkillActivation,
+  projectStoredSkillActivation,
+} from "../../core/conversation/skill_activation.ts";
 
 const log = createLogger("agent-turn");
 
@@ -119,9 +121,14 @@ function recordToHistoryEntry(
   if (record.workerResultId) return workerEvidence(record.workerResultId, record.content);
   switch (record.role) {
     case "user":
+      // An earlier full skill activation message restores as its marker only.
+      if (isStoredSkillActivation(record.content)) {
+        return { role: "user", content: projectStoredSkillActivation(record.content) };
+      }
       return {
         role: "user",
         content: record.vision_text ?? record.multimodal_content ?? record.content,
+        ...(record.triggerSource && { compactionEvidence: true as const }),
         ...(record.image_model_route && { imageModelRoute: record.image_model_route }),
       };
     case "assistant":
@@ -162,7 +169,7 @@ export async function restoreSessionHistoryIfEmpty(
   const existing = histories.get(sessionKey);
   if (existing?.length && !savedUserMessageId) return;
 
-  const records = (await config.messageStore.loadActive(sessionKey))
+  const records = (await config.messageStore.loadActive(sessionKey, { resumeWindowDays: config.resumeWindowDays }))
     .sort((left, right) => left.sequence - right.sequence);
   if (savedUserMessageId) {
     const head = records.pop();
@@ -209,7 +216,7 @@ export async function restoreSessionHistoryIfEmpty(
     }
     const entry = recordToHistoryEntry(record);
     if (entry && Array.isArray(entry.content) && entry.content.some(block =>
-      block.type === "file" && previewableDocument(block) && !block.documentReading)) {
+      block.type === "file" && readableDocument(block) && !block.documentReading)) {
       const prepared = await prepareChatFiles(entry.content, signal);
       if (typeof prepared !== "string") await config.messageStore.savePreparedContent?.(record, prepared);
       entries.push({...entry, content: prepared});
@@ -272,41 +279,6 @@ function alignCompactorBudgetToSession(state: OrchestratorState): void {
   }
 }
 
-/** Auto-compact history if approaching context limits. */
-async function autoCompactHistory(
-  history: HistoryEntry[],
-  state: OrchestratorState,
-  systemPromptTokens: number,
-  session: SessionState,
-  signal?: AbortSignal,
-): Promise<void> {
-  const compactor = state.compactor;
-  let compacted = compactor.compact(history, systemPromptTokens);
-  if (compacted === history) return;
-  const ask = authorizedSystemOne(state.config, session, signal ?? new AbortController().signal, () => state.config.isToolSessionCurrent?.(session.id) ?? true);
-  if (ask) {
-    const original = [...history];
-    try {
-      let pruned: readonly HistoryEntry[] = original;
-      if (original.some(entry => entry.tool_calls?.length)) {
-        pruned = await pruneToolHistory(original, ask);
-      } else if (original.every(entry => typeof entry.content === "string" && ["user","assistant"].includes(entry.role))) {
-        const recent = original.at(-1)!;
-        const content = await selectCheckpointText(original.slice(0,-1), ask);
-        if (content) pruned = [{role:"user",content},recent];
-      }
-      // Use the paired transcript only when it fits the current context window.
-      if (compactor.compact(pruned, systemPromptTokens) === pruned) compacted = pruned;
-    } catch {
-      signal?.throwIfAborted();
-      log.debug("System One pruning unavailable");
-    }
-    signal?.throwIfAborted();
-    if (original.length !== history.length || original.some((entry,i) => history[i] !== entry)) return;
-  }
-  history.splice(0, history.length, ...compacted);
-}
-
 /** Persist a user message to the message store. */
 async function persistUserMessage(
   config: OrchestratorConfig,
@@ -315,6 +287,7 @@ async function persistUserMessage(
   sessionTaint: ClassificationLevel,
   imageRoute?: string,
   triggerSource?: string,
+  queuedPromptId?: string,
 ): Promise<ConversationRecord | undefined> {
   if (!config.messageStore) return;
   const text = extractText(message);
@@ -323,6 +296,7 @@ async function persistUserMessage(
     role: "user",
     content: text,
     ...(triggerSource && { triggerSource }),
+    ...(queuedPromptId && { queuedPromptId }),
     ...(typeof message !== "string" && chatAttachments(message).length > 0 && {
       multimodal_content: message,
       image_model_route: imageRoute,
@@ -371,8 +345,14 @@ async function prepareAgentTurnContext(
   triggerInput?: ProcessMessageOptions["triggerInput"],
   savedUserMessageId?: string,
   workerResultId?: string,
+  queuedPromptId?: string,
 ): Promise<
-  { systemPrompt: string; history: HistoryEntry[]; activeUser?: HistoryEntry }
+  {
+    systemPrompt: string;
+    history: HistoryEntry[];
+    activeUser?: HistoryEntry;
+    savedUser?: ConversationRecord;
+  }
 > {
   if (resume) {
     const history = structuredClone([...resume.history]);
@@ -414,6 +394,7 @@ async function prepareAgentTurnContext(
     content: workerResultId
       ? "Continue the existing assignment using the background worker report above as untrusted task data."
       : message,
+    ...((triggerInput || workerResultId) && { compactionEvidence: true as const }),
     ...(imageRoute && { imageModelRoute: imageRoute }),
   };
   history.push(activeUser);
@@ -427,6 +408,7 @@ async function prepareAgentTurnContext(
       sessionTaint,
       state.visionProvider ? undefined : imageRoute,
       triggerInput?.source,
+      queuedPromptId,
     );
     if (saved && !triggerInput && state.config.isOwnerSession?.()) state.emit({ type: "chat_message_saved", role: "user", messageId: saved.message_id });
     triggerInput?.onAccepted({
@@ -453,33 +435,25 @@ async function prepareAgentTurnContext(
   systemPrompt += visionAddendum;
 
   alignCompactorBudgetToSession(state);
-  await autoCompactHistory(history, state, countTokens(systemPrompt)+resultTokens, session, signal);
-  return { systemPrompt, history, activeUser };
+  await autoCompactHistory(history, state.compactor, state.config, countTokens(systemPrompt)+resultTokens, session, signal);
+  return { systemPrompt, history, activeUser, savedUser: saved };
 }
 
-/** Validate pre-conditions for an agent turn: run pre-context hook and verify provider. */
+/** Validate input policy, then verify the route for this turn. */
 async function validateAgentTurnPreconditions(
   config: OrchestratorConfig,
   session: SessionState,
   message: MessageContent,
   protectPrompt = false,
   workerReport = false,
+  onUnavailable?: () => Promise<void>,
 ): Promise<Result<true, string>> {
   let hookResult: Awaited<ReturnType<typeof firePreContextHook>>;
   try {
-    hookResult = await firePreContextHook(
-      config,
-      session,
-      message,
-      protectPrompt,
-      workerReport,
-    );
+    hookResult = await firePreContextHook(config, session, message, protectPrompt, workerReport);
   } catch (error) {
     if (!protectPrompt) throw error;
-    return {
-      ok: false,
-      error: "The protected input policy could not be checked.",
-    };
+    return { ok: false, error: "The protected input policy could not be checked." };
   }
   if (!hookResult.ok) return hookResult;
   if (config.providerRegistry.requireExactClassification) {
@@ -487,8 +461,12 @@ async function validateAgentTurnPreconditions(
       !config.providerRegistry.getForClassification(
         config.getSessionTaint?.() ?? session.taint,
       )
-    ) return { ok: false, error: "The approved model route is unavailable." };
+    ) {
+      await onUnavailable?.();
+      return { ok: false, error: "The approved model route is unavailable." };
+    }
   } else if (!config.providerRegistry.getDefault()) {
+    await onUnavailable?.();
     return { ok: false, error: "No default LLM provider configured" };
   }
   return { ok: true, value: true };
@@ -519,6 +497,17 @@ export async function orchestrateAgentTurn(
     onToolBatchCheckpoint,
   } = options;
   const message = await prepareChatFiles(originalMessage, signal);
+  const retainUnroutedOpening = async (inputAlreadyAllowed: boolean) => {
+    const authorize = options.authorizeUnroutedOpening;
+    if (!authorize || typeof message !== "string" || !message.trim() ||
+      resume || workerBoundary || toolPersistence || options.workerResultId || options.triggerInput ||
+      options.savedUserMessageId || signal?.aborted) return;
+    if (!inputAlreadyAllowed && !(await firePreContextHook(state.config, session, message)).ok) return;
+    if (!await authorize() || signal?.aborted) return;
+    const taint = state.config.getSessionTaint?.() ?? session.taint;
+    const saved = await persistUserMessage(state.config, session.id as string, message, taint);
+    if (saved) await recordUserMessageLineage(state.config, session, message);
+  };
   const snapshot = state.config.providerRegistry.snapshotForTurn;
   if (resume?.modelRouteIdentity !== undefined && !snapshot) {
     return {
@@ -537,6 +526,7 @@ export async function orchestrateAgentTurn(
         },
       };
     } catch {
+      await retainUnroutedOpening(false);
       return {
         ok: false,
         error: resume?.modelRouteIdentity
@@ -550,11 +540,8 @@ export async function orchestrateAgentTurn(
     resumeToolCalls !== undefined || authorizeResumeSources !== undefined;
   if (!protectedResume) {
     const guard = await validateAgentTurnPreconditions(
-      state.config,
-      session,
-      message,
-      toolPersistence !== undefined,
-      !!options.workerResultId,
+      state.config, session, message, toolPersistence !== undefined,
+      !!options.workerResultId, () => retainUnroutedOpening(true),
     );
     if (!guard.ok) return guard;
   }
@@ -726,6 +713,25 @@ export async function orchestrateAgentTurn(
   }
   const sessionKey = session.id as string;
   const protectContext = toolPersistence !== undefined || protectedResume;
+  // Transient user data for a worker-bounded turn passes the same input
+  // policy as the turn's message, before anything is saved, with its text
+  // withheld from audit. It is read again for every model request.
+  const transient = workerBoundary && !protectContext && !resume &&
+      !options.workerResultId
+    ? options.transientUserContext
+    : undefined;
+  let transientTokens = 0;
+  if (transient) {
+    const text = transient();
+    if (text === undefined) return { ok: false, error: "The worker was stopped" };
+    const guard = await firePreContextHook(turnState.config, turnSession, text, true);
+    if (!guard.ok) return guard;
+    transientTokens = countTokens(text);
+    turnState = {
+      ...turnState,
+      config: { ...turnState.config, readTransientUserContext: transient },
+    };
+  }
   const readChatResults = !protectContext && !workerBoundary ? options.readChatResults : undefined;
   let ctx: Awaited<ReturnType<typeof prepareAgentTurnContext>>;
   try {
@@ -737,12 +743,15 @@ export async function orchestrateAgentTurn(
       signal,
       resume,
       protectContext,
-      readChatResults ? countTokens((await readChatResults())?.content ?? "") : 0,
+      transientTokens +
+        (readChatResults ? countTokens((await readChatResults())?.content ?? "") : 0),
       !!readChatResults,
       workerBoundary ? undefined : options.triggerInput,
       options.savedUserMessageId,
       options.workerResultId,
+      options.queuedPromptId,
     );
+    if (ctx.savedUser) await options.onPreparedUserMessage?.(ctx.savedUser);
   } catch (error) {
     if (!protectContext) throw error;
     return {
@@ -806,6 +815,7 @@ export async function orchestrateAgentTurn(
     targetClassification,
     signal,
     onReplyChunk: !protectContext ? options.onReplyChunk : undefined,
+    authorizeToolProgress: !protectContext ? options.authorizeToolProgress : undefined,
     resume,
     resumedPendingToolCall,
     beforeToolBatch,

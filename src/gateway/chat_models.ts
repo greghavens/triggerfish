@@ -110,6 +110,12 @@ export function chatModelName(provider: LlmProvider | undefined) {
     (provider?.name === "triggerfish" ? "auto" : undefined);
 }
 
+/** Name the exact route in status payloads, including its selected variant. */
+export function chatDisplayModelName(provider: LlmProvider | undefined) {
+  const base = chatModelName(provider);
+  return base && provider?.variant ? `${base}#${provider.variant}` : base;
+}
+
 export function isChatModelCommand(content: string): boolean {
   return /^\/models?(?:\s|$)/.test(content.trim());
 }

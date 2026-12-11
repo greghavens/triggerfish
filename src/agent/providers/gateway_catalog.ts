@@ -106,6 +106,8 @@ export function catalogConnection(
     models: {
       [model.id]: {
         ...route,
+        ...(model.catalogPrice?.endpoint === baseURL && model.catalogPrice &&
+          { catalogPrice: model.catalogPrice }),
         settings: {
           ...modelSettings,
           ...(baseURL && { baseURL }),

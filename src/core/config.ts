@@ -6,7 +6,7 @@
  * @module
  */
 
-import { codingNamePattern, isCodingProject } from "./coding_config.ts";
+import { codingNamePattern, isCodingProject, isCodingSessionDefaults } from "./coding_config.ts";
 import { parse as parseYaml } from "@std/yaml";
 import { modelRecord, validateModelsConfig } from "./model_config_validation.ts";
 import { validPlannerHeartbeatSeconds } from "./evidence_task_progression.ts";
@@ -85,6 +85,9 @@ function parseConfigSource(raw: string): Result<TriggerFishConfig, string> {
 export function enforceConfig(
   obj: Record<string, unknown>,
 ): Result<void, string> {
+  if (obj.coding_defaults !== undefined && !isCodingSessionDefaults(obj.coding_defaults)) {
+    return { ok: false, error: "Invalid coding_defaults configuration." };
+  }
   if (
     obj.coding_projects !== undefined &&
     (!modelRecord(obj.coding_projects) ||

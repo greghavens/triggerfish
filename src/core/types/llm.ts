@@ -37,6 +37,8 @@ export interface ResponseFeedbackRef {
 export interface LlmCompletionResult {
   readonly content: string;
   readonly toolCalls: readonly unknown[];
+  /** A provider reported tool input, possibly without a complete call. */
+  readonly toolInputObserved?: true;
   readonly responseFeedback?: ResponseFeedbackRef;
   readonly usage: LlmUsage;
   /** Provider-reported stop reason (e.g. "stop", "length", "tool_calls"). */
@@ -74,6 +76,8 @@ export interface LlmStreamChunk {
   readonly done: boolean;
   /** An immutable, fully assembled native tool call, also present in the final batch. */
   readonly completedToolCall?: unknown;
+  /** A provider reported tool input, possibly without a complete call. */
+  readonly toolInputObserved?: true;
   /** Gateway feedback capability attached to the terminal chunk. */
   readonly responseFeedback?: ResponseFeedbackRef;
   /** Usage statistics, available on the final chunk. */

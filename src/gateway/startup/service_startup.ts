@@ -11,6 +11,16 @@
 import { namedConversations } from "../../core/named_records.ts";
 import { readJailedConversationIds, readNamedConversationContext } from "../named_conversation_turns.ts";
 import { createCodingProjects } from "../coding_projects.ts";
+import { stopCodingJobs } from "./factory/coding_job_store.ts";
+import {
+  CodeRepositoryConnectionError,
+  createCodeRepositories,
+} from "../code_repositories.ts";
+import { createGitHubClient, resolveGitHubToken } from "../../integrations/github/mod.ts";
+import { buildGitHubClientConfig } from "./services/browser_init.ts";
+import { createSsrfCheckedFetch } from "../../core/security/mod.ts";
+import { sourceSettings } from "../../core/security/intake_settings.ts";
+import { getEgressUpstream } from "../../core/security/egress_upstream.ts";
 import { createModelManagement } from "./services/model_management.ts";
 import {
   authenticatedChatEndpoint,
@@ -34,7 +44,10 @@ import { createNotificationWebhookTransport } from "../notifications/webhook_tra
 import { createDomainPolicy } from "../../tools/web/policy.ts";
 import { buildDomainSecurityConfig } from "./factory/web_tools.ts";
 import { listSelectableModelProfiles } from "../../core/model_profile_selection.ts";
-import { liveProviderRouteSettings } from "../../agent/providers/live_routes.ts";
+import {
+  enableLiveProviderRoutes,
+  liveProviderRouteSettings,
+} from "../../agent/providers/live_routes.ts";
 import type { ModelsConfig } from "../../agent/providers/config.ts";
 import { readSentinelAdmissionSettings } from "../sentinel_admission_settings.ts";
 import { createWorkflowObservationVerifier } from "../scheduled_observation_tool.ts";
@@ -182,13 +195,63 @@ export function buildMainChatSession(
   if (goalWorkflowMonitor) {
     goalWorkflowMonitor.stop = workflows.startGoalEnrollmentMonitor().stop;
   }
+  const fetchGitHub = createSsrfCheckedFetch();
+  const codeRepositories = createCodeRepositories(
+    bootstrap.baseDir,
+    coreInfra.storage,
+    async (signal) => {
+      if (!bootstrap.config.github || bootstrap.config.github.enabled === false) {
+        throw new CodeRepositoryConnectionError(
+          "Enable the GitHub integration in Triggerfish to use Code repositories.",
+        );
+      }
+      if (
+        bootstrap.config.network?.egress?.mode === "tor" && !getEgressUpstream()
+      ) {
+        throw new CodeRepositoryConnectionError(
+          "Protected network access to GitHub is unavailable.",
+        );
+      }
+      const token = await resolveGitHubToken({
+        secretStore: toolInfra.mainKeychain,
+      });
+      if (!token.ok || signal?.aborted) return;
+      const config = buildGitHubClientConfig(bootstrap.config, token.value);
+      return {
+        token: token.value,
+        apiBase: config.baseUrl,
+        client: createGitHubClient({
+          ...config,
+          fetchFn: (input, init) => {
+            const timeout = AbortSignal.timeout(15_000);
+            return fetchGitHub(input, {
+              ...init,
+              signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+            });
+          },
+        }),
+      };
+    },
+  );
   const executeProject = createCodingProjects(
     bootstrap.baseDir,
     bootstrap.config.coding_projects ?? {},
     coreInfra.factory,
-    toolInfra.registry,
+    enableLiveProviderRoutes(
+      toolInfra.registry,
+      bootstrap.baseDir,
+      liveRouteAllowlist,
+    ),
     coreInfra.storage,
-    bootstrap.config.models.live_route_allowlists,
+    liveRouteAllowlist,
+    {
+      resourceReader: toolInfra.mcpWiring?.resourceReader,
+      documentationLookup: toolInfra.mcpWiring?.documentationLookup,
+      repositories: codeRepositories,
+      defaults: bootstrap.config.coding_defaults,
+      hookRunner: toolInfra.hookRunner,
+      inputClassifications: () => sourceSettings(bootstrap.config),
+    },
   );
   const models = createModelManagement(
     bootstrap.baseDir,
@@ -532,6 +595,31 @@ export async function launchTidepoolService(
     port,
     coreInfra.storage,
     canvasStls,
+    (host) => registerTidepoolChats({
+      configPath: resolveConfigPath(bootstrap.baseDir),
+      onModelChanged: () => {
+        const event = { type: "model_status", provider: chatSession.providerName, model: chatSession.modelName } as const;
+        coreInfra.gatewayServerRef.value?.broadcastChatEvent(event);
+        host.broadcastChatEvent(event);
+      },
+      sentinelChat: tidepoolChatSession,
+      ownerChat: tidepoolChatSession,
+      storage: coreInfra.storage,
+      host,
+      canvasStls,
+      baseDir: bootstrap.baseDir,
+      factory: coreInfra.factory,
+      messages: coreInfra.messageStore,
+      registry: toolInfra.registry,
+      allowlists: bootstrap.config.models.live_route_allowlists,
+      hookRunner: toolInfra.hookRunner,
+      mainModel: () => {
+        const { providerName, modelName } = chatSession;
+        return providerName === "triggerfish" && modelName === "auto"
+          ? providerName
+          : `${providerName}/${modelName}`;
+      },
+    }),
   );
   toolInfra.tidepoolToolsRef.value = createTidePoolTools(
     tidepoolHost,
@@ -555,32 +643,6 @@ export async function launchTidepoolService(
     baseDir: bootstrap.baseDir,
     ownerContextId: () => chatSession.ownerContextId?.(),
     messages: coreInfra.messageStore,
-  });
-
-  registerTidepoolChats({
-    configPath: resolveConfigPath(bootstrap.baseDir),
-    onModelChanged: () => {
-      const event = { type: "model_status", provider: chatSession.providerName, model: chatSession.modelName } as const;
-      coreInfra.gatewayServerRef.value?.broadcastChatEvent(event);
-      tidepoolHost.broadcastChatEvent(event);
-    },
-    sentinelChat: tidepoolChatSession,
-    ownerChat: tidepoolChatSession,
-    storage: coreInfra.storage,
-    host: tidepoolHost,
-    canvasStls,
-    baseDir: bootstrap.baseDir,
-    factory: coreInfra.factory,
-    messages: coreInfra.messageStore,
-    registry: toolInfra.registry,
-    allowlists: bootstrap.config.models.live_route_allowlists,
-    hookRunner: toolInfra.hookRunner,
-    mainModel: () => {
-      const { providerName, modelName } = chatSession;
-      return providerName === "triggerfish" && modelName === "auto"
-        ? providerName
-        : `${providerName}/${modelName}`;
-    },
   });
 
   registerTidepoolTopicHandlers(
@@ -713,6 +775,7 @@ export function assembleShutdownDeps(
   return {
     signalDaemonState,
     schedulerService: coreInfra.schedulerService,
+    stopCodingJobs: () => stopCodingJobs(coreInfra.storage),
     server,
     tidepoolHost,
     memoryDb: toolInfra.memoryDb,

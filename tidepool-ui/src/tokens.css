@@ -55,6 +55,8 @@
   --leading-body: 1.5;
   --chat-gutter-max: 100px;
   --session-panel-width: 176px;
+  --code-launch-width: 42rem;
+  --code-terminal-height: clamp(6rem, 24dvh, 15rem);
   --target-min: 24px;
   --control-height: 36px;
 
@@ -66,6 +68,7 @@
   --space-6: 24px;
   --screen-inset: var(--space-4);
   --nav-width: 218px;
+  --nav-row-action-height: 26px;
   --radius: 8px;
   --radius-sm: 4px;
   --radius-lg: 12px;

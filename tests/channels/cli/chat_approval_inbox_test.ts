@@ -61,7 +61,10 @@ Deno.test("terminal approval commands use an independent socket request while th
       isPasting: false,
       inputHistory: createInputHistory(),
     };
-    const messageQueue = ["Existing pending ordinary message"];
+    const messageQueue = [{
+      id: "queued",
+      value: "Existing pending ordinary message",
+    }];
     const historyFilePath = join(dir, "history");
     assertEquals(
       respondToEnterKeypress(local, deps, {
@@ -71,7 +74,10 @@ Deno.test("terminal approval commands use an independent socket request while th
       }).shouldExit,
       false,
     );
-    assertEquals(messageQueue, ["Existing pending ordinary message"]);
+    assertEquals(messageQueue, [{
+      id: "queued",
+      value: "Existing pending ordinary message",
+    }]);
     assertEquals(deps.state.isProcessing, true);
     assertEquals(sent[0].type, "approval_inbox_list");
     const options = { config, displayMode: "compact" as const };
@@ -120,7 +126,7 @@ Deno.test("terminal approval commands use an independent socket request while th
 
 Deno.test("terminal approval output keeps the parent turn and queue intact", () => {
   const { deps, output, sent } = fixture();
-  const messageQueue = ["parent"];
+  const messageQueue = [{ id: "queued", value: "parent" }];
   const router = createWsMessageRouter(
     {
       ...deps,
@@ -155,7 +161,7 @@ Deno.test("terminal approval output keeps the parent turn and queue intact", () 
     }),
   );
   assertEquals(sent, []);
-  assertEquals(messageQueue, ["parent"]);
+  assertEquals(messageQueue, [{ id: "queued", value: "parent" }]);
   assert(deps.state.isProcessing);
   assertStringIncludes(output[0], id.toLowerCase());
   assertStringIncludes(output[0], "completed  approved  returned");
@@ -190,7 +196,7 @@ Deno.test("a terminal question reply stays on the waiting socket and out of the 
       isPasting: false,
       inputHistory: createInputHistory(),
     };
-    const messageQueue = ["already queued"];
+    const messageQueue = [{ id: "queued", value: "already queued" }];
     const historyFilePath = join(dir, "history");
     respondToEnterKeypress(local, deps, {
       config,
@@ -202,7 +208,7 @@ Deno.test("a terminal question reply stays on the waiting socket and out of the 
       nonce: id,
       answer: "private report preference",
     }]);
-    assertEquals(messageQueue, ["already queued"]);
+    assertEquals(messageQueue, [{ id: "queued", value: "already queued" }]);
     assertEquals(await Deno.stat(historyFilePath).catch(() => null), null);
     dispatch({ type: "owner_question_closed", nonce: "different" });
     assertEquals(deps.state.ownerQuestionNonce, id);

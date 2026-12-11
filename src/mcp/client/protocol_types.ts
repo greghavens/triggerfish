@@ -54,6 +54,18 @@ export interface McpResource {
   readonly mimeType?: string;
 }
 
+export interface McpResourceTemplate {
+  readonly uriTemplate: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly mimeType?: string;
+}
+
+export interface McpResourceContent extends McpToolContent {
+  readonly uri?: string;
+  readonly blob?: string;
+}
+
 /** Remote prompt metadata, available separately from executable tools. */
 export interface McpPrompt {
   readonly name: string;
@@ -87,8 +99,14 @@ export interface McpClient {
     isCurrent?: () => boolean,
   ): Promise<McpToolResult>;
   /** List available resources from the MCP server. */
-  listResources(): Promise<readonly McpResource[]>;
-  readResource?(uri: string): Promise<readonly McpToolContent[]>;
+  listResources(isCurrent?: () => boolean): Promise<readonly McpResource[]>;
+  listResourceTemplates?(
+    isCurrent?: () => boolean,
+  ): Promise<readonly McpResourceTemplate[]>;
+  readResource?(
+    uri: string,
+    isCurrent?: () => boolean,
+  ): Promise<readonly McpResourceContent[]>;
   listPrompts?(): Promise<readonly McpPrompt[]>;
   getPrompt?(
     name: string,

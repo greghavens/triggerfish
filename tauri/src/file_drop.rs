@@ -31,7 +31,7 @@ fn dispatch(webview: &Webview<Wry>, detail: Value) {
 
 pub(crate) fn read_files(paths: Vec<PathBuf>) -> Result<Vec<Value>, &'static str> {
     const LIMIT: &str = "Attach up to 16 files totaling 10 MB per message.";
-    const UNREADABLE: &str = "Could not read the dropped files.";
+    const UNREADABLE: &str = "Could not read the selected files.";
     if paths.len() > MAX_FILES {
         return Err(LIMIT);
     }

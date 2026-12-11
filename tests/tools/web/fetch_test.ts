@@ -297,7 +297,7 @@ Deno.test("WebFetcher: returns error for HTTP 404", async () => {
 
 // ─── Readability Fallback ───────────────────────────────────────────────────
 
-Deno.test("WebFetcher: falls back to raw when Readability extracts too little", async () => {
+Deno.test("WebFetcher: falls back to plain text when Readability extracts too little", async () => {
   const html =
     "<html><head><title>Tiny</title></head><body><p>Hi</p></body></html>";
 
@@ -317,7 +317,7 @@ Deno.test("WebFetcher: falls back to raw when Readability extracts too little", 
     const result = await fetcher.fetch("https://example.com/tiny");
     assertEquals(result.ok, true);
     if (result.ok) {
-      assertEquals(result.value.content.includes("<html>"), true);
+      assertEquals(result.value.content, "Hi");
     }
   } finally {
     globalThis.fetch = originalFetch;

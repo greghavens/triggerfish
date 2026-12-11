@@ -71,15 +71,8 @@ export function tidepoolSessionKey(): string | null {
 export function connect(): void {
   if (ws) return;
 
-  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const key = tidepoolSessionKey();
-  const url = new URL(`${protocol}//${location.host}/`);
-  if (key) url.searchParams.set("key", key);
-  const revision = document.querySelector<HTMLMetaElement>('meta[name="tidepool-ui"]')?.content;
-  if (revision) url.searchParams.set("ui", revision);
-
   _connectionState = "connecting";
-  ws = new WebSocket(url);
+  ws = new WebSocket(tidepoolSocketUrl());
 
   ws.onopen = () => {
     _connectionState = "connected";
@@ -119,6 +112,18 @@ export function connect(): void {
   };
 }
 
+/** Use the same authenticated endpoint for each Tidepool socket. */
+export function tidepoolSocketUrl(): URL {
+  const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  const key = tidepoolSessionKey();
+  const url = new URL(`${protocol}//${location.host}/`);
+  if (key) url.searchParams.set("key", key);
+  const revision = document.querySelector<HTMLMetaElement>('meta[name="tidepool-ui"]')?.content;
+  if (revision) url.searchParams.set("ui", revision);
+
+  return url;
+}
+
 /** Schedule a reconnection with exponential backoff. */
 function scheduleReconnect(): void {
   if (reconnectTimer) return;
@@ -131,14 +136,18 @@ function scheduleReconnect(): void {
 
 /** Disconnect the WebSocket. */
 export function disconnect(): void {
+  const wasConnected = ws !== null || _connectionState !== "disconnected";
   if (reconnectTimer) {
     clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
   if (ws) {
     ws.onclose = null;
+    ws.onopen = null;
+    ws.onmessage = null;
     ws.close();
     ws = null;
   }
   _connectionState = "disconnected";
+  if (wasConnected) dispatch({ topic: "shell", type: "ws_disconnected" });
 }

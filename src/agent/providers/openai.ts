@@ -13,9 +13,10 @@ import type {
   LlmMessage,
   LlmProvider,
   LlmStreamChunk,
+  LlmUsage,
 } from "../llm.ts";
 import { resolveModelInfo } from "../models.ts";
-import { convertOpenAiContent } from "./openai_compat.ts";
+import { convertOpenAiContent, parseChatCompletionUsage } from "./openai_compat.ts";
 
 /** Configuration for the OpenAI provider. */
 export interface OpenAiConfig {
@@ -130,25 +131,21 @@ function parseOpenAiCompletionResponse(
   return {
     content: choice?.message?.content ?? "",
     toolCalls: choice?.message?.tool_calls ?? [],
-    usage: {
-      inputTokens: response.usage?.prompt_tokens ?? 0,
-      outputTokens: response.usage?.completion_tokens ?? 0,
-    },
+    usage: parseChatCompletionUsage(response.usage),
     ...(finishReason ? { finishReason } : {}),
   };
 }
 
 /** Build the final done:true stream chunk from accumulated usage and tool calls. */
 function buildOpenAiFinalStreamChunk(
-  inputTokens: number,
-  outputTokens: number,
+  usage: LlmUsage,
   toolCallAccum: Map<number, { id?: string; name: string; arguments: string }>,
 ): LlmStreamChunk {
   const toolCalls = assembleOpenAiToolCalls(toolCallAccum);
   return {
     text: "",
     done: true,
-    usage: { inputTokens, outputTokens },
+    usage,
     ...(toolCalls.length > 0 ? { toolCalls } : {}),
   };
 }
@@ -158,8 +155,7 @@ async function* consumeOpenAiStream(
   // deno-lint-ignore no-explicit-any
   stream: AsyncIterable<any>,
 ): AsyncIterable<LlmStreamChunk> {
-  let inputTokens = 0;
-  let outputTokens = 0;
+  let usage: LlmUsage = { inputTokens: 0, outputTokens: 0 };
   let finishReason: string | undefined;
   const toolCallAccum = new Map<
     number,
@@ -176,14 +172,12 @@ async function* consumeOpenAiStream(
       finishReason = chunk.choices[0].finish_reason as string;
     }
     if (chunk.usage) {
-      inputTokens = chunk.usage.prompt_tokens ?? 0;
-      outputTokens = chunk.usage.completion_tokens ?? 0;
+      usage = parseChatCompletionUsage(chunk.usage);
     }
   }
 
   const final = buildOpenAiFinalStreamChunk(
-    inputTokens,
-    outputTokens,
+    usage,
     toolCallAccum,
   );
   yield { ...final, ...(finishReason ? { finishReason } : {}) };

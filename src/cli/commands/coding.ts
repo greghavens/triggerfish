@@ -30,6 +30,7 @@ const actions = new Set([
   "usage",
   "jobs",
   "cancel_job",
+  "session.move",
   "reload_models",
   "reconnect_connector",
 ]);
@@ -82,6 +83,10 @@ export async function runCodingCommand(
       worktree: flags.worktree,
       directory: flags.directory,
       session: flags.session,
+      ...(action === "session.move" && {
+        targetWorktree: flags["target-worktree"],
+        token: flags.token,
+      }),
       mode: flags.plan === true ? "plan" : undefined,
       model: flags.model,
       prompt,

@@ -30,7 +30,12 @@ Deno.test("Codex submits Triggerfish functions and replays their results without
       return Response.json({
         status: "completed",
         output,
-        usage: { input_tokens: 10, output_tokens: 8 },
+        usage: {
+          input_tokens: 10,
+          output_tokens: 8,
+          input_tokens_details: { cached_tokens: 6, cache_write_tokens: 0 },
+          output_tokens_details: { reasoning_tokens: 3 },
+        },
       });
     },
   );
@@ -48,6 +53,13 @@ Deno.test("Codex submits Triggerfish functions and replays their results without
     const first = await completeCodexModel(client, "gpt-5.3-codex", 1024, [
       request,
     ], tools);
+    assertEquals(first.usage, {
+      inputTokens: 10,
+      outputTokens: 8,
+      cachedInputTokens: 6,
+      cacheWriteInputTokens: 0,
+      reasoningTokens: 3,
+    });
     assertEquals(first.toolCalls, [{
       id: "call_fixture",
       type: "function",

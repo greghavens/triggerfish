@@ -12,12 +12,14 @@
   import { statusToColor } from "./lib/types.js";
   import type { ScreenId, StatusColor } from "./lib/types.js";
 
+  import CodeHistory from "./screens/Management/CodeHistory.svelte";
   import ChatHistory from "./screens/Chat/ChatHistory.svelte";
   import { SECTIONS, settingsLabels, getActiveSection, requestSection } from "./lib/stores/settings.svelte.js";
   import { getWorkflowView, selectRunHistory, selectSavedWorkflows } from "./lib/stores/workflows.svelte.js";
 
   const labels: Record<ScreenId, string> = {
     chat: "Chats",
+    code: "Code",
     projects: "Projects",
     agents: "Agents",
     sentinel: "Sentinel",
@@ -31,6 +33,7 @@
 
   const iconNames: Record<ScreenId, string> = {
     chat: "chat",
+    code: "terminal",
     projects: "folder",
     agents: "agents",
     sentinel: "sentinel",
@@ -42,7 +45,7 @@
     memory: "memory",
   };
 
-  const sections = new Set<ScreenId>(["chat", "workflows", "tools", "settings"]);
+  const sections = new Set<ScreenId>(["chat", "code", "workflows", "tools", "settings"]);
   function destinations(screen: ScreenId) {
     switch (screen) {
       case "workflows":
@@ -115,6 +118,8 @@
           {#if isActive}
             {#if screen === "chat"}
               <ChatHistory />
+            {:else if screen === "code"}
+              <CodeHistory />
             {:else}
             {#each destinations(screen) as item}
               <button class="destination" aria-current={item.active ? "page" : undefined}

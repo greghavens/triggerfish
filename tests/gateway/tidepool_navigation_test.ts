@@ -89,8 +89,13 @@ Deno.test({
               return [item.textContent?.trim(), x, width, height];
             }));
         const expected = await geometry();
+        assertEquals(expected.slice(0, 2).map(([label]) => label), ["Chats", "Code"]);
+        await page.focus('.nav-item[title="Workflows"]');
+        await page.keyboard.press("Tab");
+        assertEquals(await page.$eval(":focus", (node) => node.getAttribute("title")), "Agents");
         for (
           const name of [
+            "Code",
             "Projects",
             "Agents",
             "Workflows",
@@ -107,11 +112,10 @@ Deno.test({
           await page.click(row);
           assertEquals(await geometry(), expected);
           if (name !== "Chats") {
-            // Each active view identifies itself with the same title geometry.
             const titles = await page.$$eval("main h1", (headings) => headings
               .filter((heading) => heading.getClientRects().length)
               .map((heading) => [getComputedStyle(heading).fontSize, getComputedStyle(heading).fontWeight]));
-            assertEquals(titles, [["20px", "600"]], name);
+            assertEquals(titles, name === "Code" ? [] : [["20px", "600"]], name);
           }
           const navStyle = await page.$eval(row, (button) => {
             const style = getComputedStyle(button);
@@ -147,16 +151,17 @@ Deno.test({
           }
           if (submenu) {
             const panel = `#${submenu}`;
-            await page.waitForSelector(`${panel} .destination`, { visible: true });
-            assert(await page.$eval(panel, (node) => {
+            const content = name === "Code" ? "ul" : ".destination";
+            await page.waitForSelector(`${panel} ${content}`);
+            assert(await page.$eval(panel, (node, selector) => {
               const row = node.previousElementSibling!;
               const next = node.nextElementSibling!;
               const bounds = node.getBoundingClientRect();
               return row.getAttribute("aria-controls") === node.id &&
                 row.getBoundingClientRect().bottom === bounds.top &&
-                node.querySelector(".destination")!.getBoundingClientRect().top - bounds.top === 8 &&
+                node.querySelector(selector)!.getBoundingClientRect().top - bounds.top === 8 &&
                 bounds.height > 0 && bounds.bottom <= next.getBoundingClientRect().top;
-            }));
+            }, content));
             await page.focus(row);
             await page.keyboard.press("Enter");
             await page.waitForSelector(panel, { hidden: true });

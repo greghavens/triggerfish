@@ -10,6 +10,8 @@
  * @module
  */
 
+import { claimOwnerPrompt, ownerPromptClaimed, ownerQueueLock, queuedChatDelivery } from "./chat_queued_input.ts";
+import { promptQueueKey } from "../core/conversation/prompt_queue.ts";
 import { acceptWorkerReport, backgroundAgent, workerReport } from "./startup/services/chat_workers.ts";
 import { isolateTidepoolPanelOperations } from "./tidepool_panel_session.ts";
 import { chatCommandName } from "../core/chat_command.ts";
@@ -20,7 +22,7 @@ import {
 import {
   saveActiveChatModel,
   canSelectChatModel,
-  chatModelName,
+  chatDisplayModelName,
   chatModelRef,
   findChatModel,
   isChatModelCommand,
@@ -1354,7 +1356,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
     send?.({
       type: "model_status",
       provider: model?.name ?? "",
-      model: chatModelName(model) ?? "",
+      model: chatDisplayModelName(model) ?? "",
     });
   }
   async function handleModelCommand(
@@ -2500,7 +2502,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
       }
     },
     executeCodingAction: config.executeCodingAction,
-    async executeAgentTurn(content, sendEvent, signal, onReplyChunk, readChatResults) {
+    async executeAgentTurn(content, sendEvent, signal, onReplyChunk, readChatResults, queuedPromptId) {
       if (
         typeof content === "string" && /^\/connect(?:\s|$)/.test(content.trim())
       ) {
@@ -3168,6 +3170,11 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         if (!signal?.aborted) sendEvent({type:"error",message:error instanceof Error ? error.message : "Input approval failed."});
         return;
       }
+      const socketCurrent = captureOwnerSocket(session);
+      const queued = queuedPromptId && config.namedConversationStorage && config.messageStore
+        ? queuedChatDelivery(config.namedConversationStorage, config.messageStore, intakeSession, () => socketCurrent() && state.ownerSessionId === intakeSession)
+        : undefined;
+      if (queuedPromptId && !queued) return;
       await orchestrateOwnerAgentTurn(
         state,
         orchestrator,
@@ -3202,7 +3209,8 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
           }
           : undefined,
         onReplyChunk,
-        { readChatResults, admit: () => {
+        { readChatResults, queuedPromptId, admit: async () => {
+          if (queuedPromptId && !await queued?.read(queuedPromptId)) return false;
           const current = ownerTaint();
           if (state.ownerSessionId !== intakeSession || !canFlowTo(initialTaint, current)) {
             throw Error("Chat context changed. Send the message again.");
@@ -3214,6 +3222,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
           }
         } },
       );
+      if (queued && queuedPromptId && socketCurrent()) await queued.settle(queuedPromptId);
     },
     registerChannel: (channelType, channelConfig) =>
       registerChannelState(
@@ -3236,6 +3245,8 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         handleModelCommand,
       ),
     clear() {
+      const queueKey = promptQueueKey(state.ownerSessionId);
+      void config.namedConversationStorage?.delete(queueKey).catch(() => chatLog.warn("Could not clear the retired prompt queue"));
       stopWorkers?.(state.ownerSessionId);
       clearIntakeChoices(state.ownerSessionId);
       questionLifetime.abort();
@@ -3346,7 +3357,7 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         ownerGetTaint?.() ?? getSession().taint,
       );
       if (!provider) return "unknown";
-      return chatModelName(provider) ?? config.primaryModelName ??
+      return chatDisplayModelName(provider) ?? config.primaryModelName ??
         provider?.name ?? "unknown";
     },
     get workspacePath() {
@@ -3395,7 +3406,19 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         });
       if (state.ownerSessionId === job.contextId) send({ type: "chat_history", entries: await loadChatHistoryEntries(store, job.contextId) });
     },
+    async readQueuedPrompt(id) {
+      const scope = state.ownerSessionId;
+      const current = captureOwnerSocket(session);
+      const { namedConversationStorage: storage, messageStore } = config;
+      if (!storage || !messageStore || !authenticatedChatEndpoint()) return;
+      return await navigator.locks.request(ownerQueueLock, async () => {
+        if (ownerPromptClaimed(scope, id)) return;
+        const input = await queuedChatDelivery(storage, messageStore, scope, () => current() && scope === state.ownerSessionId).read(id);
+        if (input) return { ...input, release: claimOwnerPrompt(scope, id) };
+      });
+    },
     ownerContextId: () => state.ownerSessionId,
+    ownerContextTaint: () => ownerGetTaint?.() ?? state.sessionStates.get(state.ownerSessionId)?.taint ?? "PUBLIC",
     get sessionTaint() {
       return getSessionTaint();
     },
@@ -3413,6 +3436,10 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
       try {
         const available = () => current() && state.ownerSessionId === id && state.activeSessionId === id;
         if (!config.messageStore || !available()) throw Error("The active chat changed.");
+        if (config.namedConversationStorage) {
+          const delivery = queuedChatDelivery(config.namedConversationStorage, config.messageStore, id, available);
+          if ((await delivery.pending()).length) throw Error("Finish or clear queued prompts before editing chat history.");
+        }
         const entries = await editChatHistory(config.messageStore, id, edit, available);
         stopWorkers?.(id, new Set((await config.messageStore.loadSession(id)).map(row => row.message_id)));
         orchestrator.clearHistory(id);

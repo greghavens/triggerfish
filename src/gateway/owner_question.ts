@@ -8,6 +8,10 @@ import {
   parseBrowserAnnotation,
 } from "../core/types/browser_annotation.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
+import {
+  type OwnerQuestionField,
+  questionMessage,
+} from "../core/types/owner_question.ts";
 import type { ChatEventSender } from "../core/types/chat_event.ts";
 import type { ToolDefinition } from "../core/types/tool.ts";
 
@@ -47,12 +51,7 @@ export const ownerQuestionTool: ToolDefinition = {
   },
 };
 
-type Question = {
-  question: string;
-  header?: string;
-  multiSelect?: boolean;
-  options: { label: string; description?: string }[];
-};
+type Question = OwnerQuestionField;
 
 function safeText(s: unknown, max: number): s is string {
   return typeof s === "string" && s.length <= max && !!s.trim() &&
@@ -75,21 +74,10 @@ function validQuestion(q: unknown): q is Question {
     new Set(q.options.map((o) => o.label)).size === q.options.length;
 }
 
-function questionMessage(q: Question): string {
-  return [
-    q.header ? q.header + " · " + q.question : q.question,
-    ...q.options.map((o, index) =>
-      (index + 1) + ". " + o.label +
-      (o.description ? " — " + o.description : "")
-    ),
-    q.multiSelect
-      ? "Enter choice numbers separated by commas, or type your own answer."
-      : "Enter a choice number, or type your own answer.",
-    'For a numeric free-form answer, type "Other:" followed by the number.',
-  ].join("\n");
-}
-
-function parseAnswer(raw: unknown, q: Question): string[] | null {
+export function parseOwnerQuestionAnswer(
+  raw: unknown,
+  q: Question,
+): string[] | null {
   if (!safeText(raw, 1000)) return null;
   const value = raw.trim();
   if (/^other:/i.test(value)) {
@@ -106,11 +94,51 @@ function parseAnswer(raw: unknown, q: Question): string[] | null {
   return parts.map((part) => q.options[Number(part) - 1].label);
 }
 
+export function parseOwnerQuestionSelection(
+  raw: unknown,
+  q: Question,
+): string[] | null {
+  if (typeof raw === "string") return parseOwnerQuestionAnswer(raw, q);
+  if (
+    !Array.isArray(raw) || !raw.length ||
+    raw.length > (q.multiSelect ? q.options.length + 1 : 1) ||
+    !raw.every((value): value is string => safeText(value, 1000))
+  ) return null;
+  const values = raw.map((value) =>
+    q.options.some((option) => option.label === value) ? value : value.trim()
+  );
+  if (
+    new Set(values).size !== values.length ||
+    values.filter((value) =>
+        !q.options.some((option) => option.label === value)
+      ).length > 1
+  ) return null;
+  return values;
+}
+
+type AskForm = (
+  questions: readonly Question[],
+  signal: AbortSignal,
+  current: () => boolean,
+  authorize: (
+    direction: "question" | "answer",
+    content: string,
+  ) => Promise<boolean>,
+  acceptClipboard?: () => boolean,
+) => Promise<string>;
+
+const formTurn = new AsyncLocalStorage<AskForm>();
+
+export function withOwnerQuestionForm<T>(ask: AskForm, turn: () => T): T {
+  return formTurn.run(ask, turn);
+}
+
 type Ask = (
   q: Question,
   message: string,
   signal: AbortSignal,
   annotation?: BrowserAnnotationImage,
+  acceptClipboard?: () => boolean,
 ) => Promise<string[] | null>;
 const questionTurn = new AsyncLocalStorage<
   { ask: Ask; lifetime: AbortSignal }
@@ -119,7 +147,10 @@ const questionTurn = new AsyncLocalStorage<
 /** Each authenticated socket owns its private reply handler. */
 export function createOwnerQuestionSocket() {
   const connection = new AbortController();
-  let pending: { nonce: string; answer(raw: unknown): void } | undefined;
+  let pending: {
+    nonce: string;
+    answer(raw: unknown, clipboard?: boolean): void;
+  } | undefined;
   return {
     close() {
       connection.abort();
@@ -135,7 +166,13 @@ export function createOwnerQuestionSocket() {
         turnSignal,
         lifetime.signal,
       ]);
-      const ask: Ask = async (q, message, signal, annotation) => {
+      const ask: Ask = async (
+        q,
+        message,
+        signal,
+        annotation,
+        acceptClipboard,
+      ) => {
         const wait = AbortSignal.any([
           signal,
           turnLifetime,
@@ -147,14 +184,23 @@ export function createOwnerQuestionSocket() {
         const cancel = () => settled.resolve(null);
         pending = {
           nonce,
-          answer(raw) {
+          answer(raw, clipboard) {
+            if (clipboard && acceptClipboard && !acceptClipboard()) {
+              send({
+                type: "owner_question_invalid",
+                nonce,
+                message:
+                  "The workspace classification policy blocks this clipboard input.",
+              });
+              return;
+            }
             if (wait.aborted || raw === null) return cancel();
             const marks = annotation
               ? parseBrowserAnnotation(raw, annotation)
               : undefined;
             const answer = annotation
               ? (marks ? [JSON.stringify(marks)] : null)
-              : parseAnswer(raw, q);
+              : parseOwnerQuestionAnswer(raw, q);
             if (answer) settled.resolve(answer);
             else {
               send({
@@ -186,13 +232,14 @@ export function createOwnerQuestionSocket() {
         () => lifetime.abort(),
       );
     },
-    reply(nonce: unknown, answer: unknown) {
-      if (pending && pending.nonce === nonce) pending.answer(answer);
+    reply(nonce: unknown, answer: unknown, clipboard?: boolean) {
+      if (pending && pending.nonce === nonce) pending.answer(answer, clipboard);
     },
   };
 }
 
 export function ownerQuestionAvailable(): boolean {
+  if (formTurn.getStore()) return true;
   const scope = questionTurn.getStore();
   return !!scope && !scope.lifetime.aborted;
 }
@@ -206,10 +253,12 @@ export async function askOwnerQuestions(
     direction: "question" | "answer",
     content: string,
   ) => Promise<boolean>,
+  acceptClipboard?: () => boolean,
 ): Promise<string> {
   const ask = questionTurn.getStore()?.ask;
+  const form = formTurn.getStore();
   const questions = args.questions;
-  if (!ask || !current()) {
+  if ((!ask && !form) || !current()) {
     return "Error: An authenticated owner question session is unavailable.";
   }
   if (
@@ -218,13 +267,32 @@ export async function askOwnerQuestions(
   ) {
     return "Error: Provide one to four questions with two to four valid choices each.";
   }
+  if (form) {
+    const fields = questions.map((
+      { question, header, multiSelect, options },
+    ) => ({
+      question,
+      ...(header !== undefined && { header }),
+      ...(multiSelect !== undefined && { multiSelect }),
+      options: options.map((
+        { label, description }: Question["options"][number],
+      ) => ({
+        label,
+        ...(description !== undefined && { description }),
+      })),
+    }));
+    return form(fields, signal, current, authorize, acceptClipboard);
+  }
+  if (!ask) {
+    return "Error: An authenticated owner question session is unavailable.";
+  }
   const answers = [];
   for (const q of questions) {
     const message = questionMessage(q);
     if (!await authorize("question", message) || !current() || signal.aborted) {
       return "Error: Question delivery was denied.";
     }
-    const selected = await ask(q, message, signal);
+    const selected = await ask(q, message, signal, undefined, acceptClipboard);
     if (!selected || signal.aborted || !current()) return "Question cancelled.";
     answers.push({ question: q.question, selected });
   }

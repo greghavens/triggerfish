@@ -3,6 +3,8 @@
  * @module
  */
 
+import { isCodingPath } from "../core/coding_config.ts";
+import type { JailSnapshot } from "./memory_jail.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import { getToolEgressProxyUrl, toolIsolationRequired } from "../core/security/tool_egress_proxy.ts";
 import {
@@ -17,6 +19,7 @@ import { prepareTerminal, runTerminal } from "./terminal_linux.ts";
 
 export interface TerminalTransport {
   readonly write: (bytes: Uint8Array) => Promise<void>;
+  readonly resize: (rows: number, cols: number) => Promise<boolean>;
   readonly output: ReadableStream<Uint8Array>;
   readonly status: Promise<number>;
   readonly close: () => Promise<void>;
@@ -26,6 +29,45 @@ export interface TerminalTransport {
 const log = createLogger("isolated-terminal");
 const unavailable = () => new Error("Isolated terminal unavailable.");
 const maximumWrite = 64 * 1024;
+const maximumProjectBytes = 32 * 1024 * 1024;
+export interface TerminalProjectSnapshot {
+  readonly snapshot: JailSnapshot;
+  readonly directory?: string;
+}
+
+async function sendProjectSnapshot(
+  writer: WritableStreamDefaultWriter<Uint8Array>,
+  project: TerminalProjectSnapshot,
+  current: () => boolean,
+) {
+  const { files, directories } = project.snapshot;
+  if (files.length + directories.length > 16_000 ||
+      files.reduce((bytes, file) => bytes + file.data.length, 0) > maximumProjectBytes ||
+      (project.directory && !isCodingPath(project.directory))) throw unavailable();
+  const encoder = new TextEncoder();
+  const counts = new Uint8Array(8);
+  const view = new DataView(counts.buffer);
+  view.setUint32(0, directories.length);
+  view.setUint32(4, files.length);
+  await writer.write(counts);
+  async function entry(path: string, data?: Uint8Array, mode = 0) {
+    if (!current() || !isCodingPath(path)) throw unavailable();
+    const name = encoder.encode(path);
+    const header = new Uint8Array(8 + name.length);
+    const fields = new DataView(header.buffer);
+    fields.setUint16(0, name.length);
+    fields.setUint32(2, data?.length ?? 0);
+    fields.setUint16(6, mode & 0o777);
+    header.set(name, 8);
+    await writer.write(header);
+    if (data?.length) await writer.write(data);
+  }
+  for (const path of directories) await entry(path);
+  for (const { path, data, mode } of files) await entry(path, data, mode);
+  const directory = project.directory ?? "";
+  if (directory) await entry(directory);
+  else await writer.write(new Uint8Array(8));
+}
 export const terminalLifetime = 2 * 60 * 60_000;
 export const terminalOutputLimit = 8 * 1024 * 1024;
 
@@ -76,6 +118,7 @@ export async function startTerminal(
   options: {
     readonly network?: boolean;
     readonly proxy?: string;
+    readonly project?: TerminalProjectSnapshot;
   } = {},
 ): Promise<TerminalTransport> {
   if (
@@ -83,6 +126,7 @@ export async function startTerminal(
     command.includes("\0") || !command.isWellFormed() ||
     command.length > 8192 ||
     ![rows, cols].every((n) => Number.isInteger(n) && n >= 1 && n <= 512) ||
+    (options.project && (options.network === true || options.proxy !== undefined)) ||
     (options.network !== undefined && typeof options.network !== "boolean") ||
     (options.proxy !== undefined &&
       (typeof options.proxy !== "string" || options.proxy.length > 2048))
@@ -111,6 +155,7 @@ export async function startTerminal(
       String(cols),
       String(terminalOutputLimit),
       ...(network ? ["network"] : []),
+      ...(options.project ? ["project"] : []),
       ...(proxy ? ["proxy", proxy] : []),
       ...(sealed ? ["seal"] : []),
     ],
@@ -162,7 +207,7 @@ export async function startTerminal(
     await status;
     if (!proc.stdout.locked) await proc.stdout.cancel().catch(() => {});
   };
-  const timeout = setTimeout(kill, 10_000);
+  const timeout = setTimeout(kill, options.project ? 30_000 : 10_000);
   let stage = "sandbox-startup";
   let revoked = false;
   function startupCurrent() {
@@ -222,6 +267,7 @@ export async function startTerminal(
     new DataView(launch.buffer).setUint32(0, bytes.length);
     launch.set(bytes, 4);
     await input.write(launch);
+    if (options.project) await sendProjectSnapshot(input, options.project, startupCurrent);
     await marker(67);
     stage = "authority";
     if (!startupCurrent()) throw unavailable();
@@ -244,26 +290,46 @@ export async function startTerminal(
   }).catch(() => {}).finally(() => startup.cancel().catch(() => {}));
   let pendingBytes = 0;
   let pendingWrites = 0;
+  async function send(frame: Uint8Array) {
+    if (stopped || pendingWrites >= 8 || frame.length > maximumWrite + 4 - pendingBytes) {
+      throw unavailable();
+    }
+    pendingBytes += frame.length;
+    pendingWrites++;
+    try {
+      await input.write(frame);
+    } finally {
+      pendingBytes -= frame.length;
+      pendingWrites--;
+    }
+  }
   return {
     output: proc.stdout,
     status: Promise.all([status, endMarker]).then(([code]) => code),
     stopReason: () => reason,
     close,
     async write(bytes) {
-      if (
-        stopped || !(bytes instanceof Uint8Array) || pendingWrites >= 8 ||
-        bytes.length > maximumWrite - pendingBytes
-      ) {
-        throw unavailable();
-      }
-      const size = bytes.length;
-      pendingBytes += size;
-      pendingWrites++;
+      if (!(bytes instanceof Uint8Array) || bytes.length > maximumWrite) throw unavailable();
+      if (!bytes.length) return;
+      const frame = new Uint8Array(4 + bytes.length);
+      new DataView(frame.buffer).setUint32(0, bytes.length);
+      frame.set(bytes, 4);
+      await send(frame);
+    },
+    async resize(rows, cols) {
+      if (![rows, cols].every(n => Number.isInteger(n) && n >= 1 && n <= 512)) throw unavailable();
+      // A zero-length data frame carries a pair of network-order dimensions.
+      const frame = new Uint8Array(8);
+      const size = new DataView(frame.buffer);
+      size.setUint16(4, rows);
+      size.setUint16(6, cols);
+      if (stopped) return false;
       try {
-        await input.write(bytes.slice());
-      } finally {
-        pendingBytes -= size;
-        pendingWrites--;
+        await send(frame);
+        return true;
+      } catch (error) {
+        if (stopped || error instanceof Deno.errors.BrokenPipe) return false;
+        throw error;
       }
     },
   };

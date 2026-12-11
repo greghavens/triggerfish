@@ -5,23 +5,30 @@
   import { getThread, OWNER_CHAT, saveJailEntry } from "../../lib/stores/chats.svelte.js";
   import Icon from "../../lib/components/Icon.svelte";
   import ProjectPicker from "../../lib/components/ProjectPicker.svelte";
-  import type { ToolCall } from "../../lib/types.js";
+  import type { ChatMessage, ToolCall } from "../../lib/types.js";
   import type { ProjectReference } from "../../../../src/tools/tidepool/project_protocol.ts";
 
-  let { chatId, cursor }: { chatId: string; cursor?: string } = $props();
+  let { chatId, cursor, messages: supplied, messageIds, activeTools }: {
+    chatId: string; cursor?: string; messages?: readonly Omit<ChatMessage, "timestamp">[];
+    messageIds?: readonly string[]; activeTools?: readonly ToolCall[];
+  } = $props();
   let adding = $state<{ reference: ProjectReference; label: string }>();
-  const owner = $derived(chatId === OWNER_CHAT);
-  const thread = $derived(owner ? undefined : getThread(chatId));
+  // Supplied rows belong to a scoped conversation (a repo session) whose id is not a Chat thread.
+  const scoped = $derived(supplied !== undefined);
+  const owner = $derived(!scoped && chatId === OWNER_CHAT);
+  const thread = $derived(owner || scoped ? undefined : getThread(chatId));
   const sentinel = $derived(owner ? getSentinelMode() : thread?.sentinel);
-  const canvas = $derived(chatCanvas(chatId));
-  const allMessages = $derived(owner ? getMessages() : (sentinel ? thread?.sentinelMessages : thread?.messages) ?? []);
-  const boundary = $derived(cursor ? allMessages.findIndex(row => row.id === cursor) : -1);
-  const historical = $derived(boundary >= 0 && boundary < allMessages.length - 1);
-  const outputs = $derived(sentinel || historical ? [] : canvas.renders);
+  const canvas = $derived(scoped ? undefined : chatCanvas(chatId));
+  const allMessages = $derived(supplied ?? (owner ? getMessages() : (sentinel ? thread?.sentinelMessages : thread?.messages) ?? []));
+  // The cursor is one of the timeline ids, which a scoped conversation supplies alongside its rows.
+  const timelineIds = $derived(messageIds ?? allMessages.map(row => row.id));
+  const boundary = $derived(cursor ? timelineIds.indexOf(cursor) : -1);
+  const historical = $derived(boundary >= 0 && boundary < timelineIds.length - 1);
+  const outputs = $derived(sentinel || historical || !canvas ? [] : canvas.renders);
   const messages = $derived(historical ? allMessages.slice(0, boundary + 1) : allMessages);
   const images = $derived(messages.filter(message => message.generatedImageId));
   const triggers = $derived(messages.filter(message => message.triggerSource));
-  const tools = $derived(historical ? [] : owner ? getToolCalls() : thread?.tools ?? []);
+  const tools = $derived(historical ? [] : activeTools ?? (owner ? getToolCalls() : thread?.tools ?? []));
   const jailEntries = $derived((!historical && thread?.jailed) ? thread.jailEntries : []);
   const files = $derived.by(() => {
     const latest = new Map<string, ChatFileChange & { anchor: string }>();
@@ -70,7 +77,7 @@
   {#if empty}
     <p class="empty">No outputs or code changes yet.</p>
   {/if}
-  {#if outputs.length}
+  {#if outputs.length && canvas}
     <section>
       <h2>Canvas outputs</h2>
       {#each outputs as output (output.id)}
@@ -90,7 +97,7 @@
       {#each images as message, index (message.generatedImageId)}
         <div class="output-row">
           <button onclick={() => showGeneratedImage(message.generatedImageId!, message.id)}>Image {index + 1}</button>
-          {#if message.messageId}
+          {#if message.messageId && !scoped}
             <button class="remove" aria-label={`Add Image ${index + 1} to project`} title="Add to project" onclick={() => adding = {
               reference: { kind: "image", chatId, messageId: message.messageId! }, label: `Image ${index + 1}`
             }}><Icon name="folder" size={13} /></button>

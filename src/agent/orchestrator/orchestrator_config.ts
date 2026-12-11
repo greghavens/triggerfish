@@ -41,6 +41,8 @@ type ReplyReviewerMode = false | "bundled" | "installed";
 
 /** Configuration for creating an orchestrator. */
 export interface OrchestratorConfig {
+  /** Native Code only. Permit checked resource reads after a source-bound catalog result. */
+  readonly sourceBoundMcpResources?: boolean;
   /** Honesty reviewer mode or live setting to resolve at the start of each turn. */
   readonly replyReviewer?: ReplyReviewerMode | (() => ReplyReviewerMode);
   readonly hookRunner: HookRunner;
@@ -49,12 +51,18 @@ export interface OrchestratorConfig {
   readonly getGenerationConnections?: () => import("../../core/generation_config.ts").GenerationConnections;
   readonly publishGeneratedMesh?: (data: string, current: () => boolean) => Promise<void>;
   readonly spinePath?: string;
+  /** Compact long-running tool conversations before another model call. */
+  readonly compactBetweenToolBatches?: boolean;
   /**
    * Maximum tool call iterations before stopping the agent loop.
    * Defaults to MAX_TOOL_ITERATIONS (25) when not set.
    * Use lower values for short-lived sessions like explore subagents.
    */
   readonly maxIterations?: number;
+  /** Capture per-call context usage for session statistics. */
+  readonly recordStepUsage?: boolean;
+  /** Code restores every retained turn, including imported messages with historical timestamps. */
+  readonly resumeWindowDays?: number;
   /** Preserve short JSON objects for callers that consume structured output. */
   readonly allowJsonResponse?: boolean;
   /** Tool definitions available to the agent. */
@@ -196,6 +204,22 @@ export interface OrchestratorConfig {
   readonly getMaxIterations?: () => number | undefined;
   /** Signal an eligible protected model failure without exposing provider error data. */
   readonly onProtectedModelFailure?: (transient: boolean) => void;
+  /**
+   * Code runtime only. Revalidates the turn's authority before a
+   * worker-bounded history is compacted after an explicit context overflow,
+   * and again before the rebuilt model call. Its presence is what makes such
+   * protected calls eligible for overflow recovery; resolving false (or
+   * throwing) denies recovery and leaves history unchanged.
+   */
+  readonly reauthorizeContextOverflow?: (
+    signal?: AbortSignal,
+  ) => Promise<boolean>;
+  /**
+   * Set only by the agent turn from a worker-bounded turn's
+   * `transientUserContext`. Read when each model request is built; its text
+   * is never part of the stored or in-memory history.
+   */
+  readonly readTransientUserContext?: () => string | undefined;
   readonly getIterationWrapupPrompt?: () => string | undefined;
   /** Soft turn deadline, independent of cancellation and hard lease deadlines. */
   readonly getTaskTimeoutWrapup?: () => {
@@ -203,6 +227,18 @@ export interface OrchestratorConfig {
     readonly prompt?: string;
     readonly maxAttempts: number;
   } | undefined;
+  /**
+   * Project authorized tool definitions for the model without changing their
+   * policy identities. Resolve to an original name, reject with null, or
+   * leave an unrelated call unchanged with undefined.
+   */
+  readonly toolPresentation?: {
+    readonly present: (authorized: readonly ToolDefinition[]) => readonly ToolDefinition[];
+    readonly resolve: (name: string, args: Record<string, unknown>) =>
+      | { readonly name: string; readonly args: Record<string, unknown> }
+      | null
+      | undefined;
+  };
   /** Optional settings snapshot for a registered tool, held through dispatch. */
   readonly configureToolCall?: (
     name: string,

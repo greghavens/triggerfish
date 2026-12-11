@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ConversationNavRow from "../../lib/components/ConversationNavRow.svelte";
   import Icon from "../../lib/components/Icon.svelte";
   import Modal from "../../lib/components/Modal.svelte";
   import ProjectPicker from "../../lib/components/ProjectPicker.svelte";
@@ -45,21 +46,16 @@
 
 {#snippet row(chat: ChatSummary)}
   {@const action = chat.archived ? "Restore" : "Archive"}
-  <div class="chat-row" data-chat-id={chat.id}>
-    {#if chat.archived}
-      <span class="destination" title={chat.name}>{chat.name}</span>
-    {:else}
-      <button class="destination" title={chat.name} aria-current={getSelectedChat() === chat.id ? "page" : undefined}
-        onclick={() => openChat(chat.id)}>{chat.name}</button>
-    {/if}
-    <div class="row-actions">
+  <ConversationNavRow title={chat.name} chatId={chat.id} selected={getSelectedChat() === chat.id}
+    onopen={chat.archived ? undefined : () => openChat(chat.id)}>
+    {#snippet actions()}
       <button title="Add to project" aria-label={"Add " + chat.name + " to project"} onclick={() => adding = chat.id}><Icon name="folder" size={15} /></button>
       <button title={action} aria-label={action + " " + chat.name} onclick={() => updateChat(chat, chat.archived ? "restore" : "archive")}>
         <Icon name={chat.archived ? "restore" : "archive"} size={15} />
       </button>
       <button title="Delete" aria-label={"Delete " + chat.name} onclick={() => askToDelete(chat)}><Icon name="trash" size={15} /></button>
-    </div>
-  </div>
+    {/snippet}
+  </ConversationNavRow>
 {/snippet}
 
 {#snippet descendants(groups: Map<string, ChatSummary[]>, parent: string)}
@@ -77,13 +73,11 @@
 
 <ul>
   <li>
-    <div class="chat-row">
-      <button class="destination" title="Owner chat" aria-current={getSelectedChat() === OWNER_CHAT ? "page" : undefined}
-        onclick={() => openChat(OWNER_CHAT)}>Owner chat</button>
-      <div class="row-actions">
+    <ConversationNavRow title="Owner chat" selected={getSelectedChat() === OWNER_CHAT} onopen={() => openChat(OWNER_CHAT)}>
+      {#snippet actions()}
         <button title="Add to project" aria-label="Add Owner chat to project" onclick={() => adding = OWNER_CHAT}><Icon name="folder" size={15} /></button>
-      </div>
-    </div>
+      {/snippet}
+    </ConversationNavRow>
     {@render descendants(active, OWNER_CHAT)}
   </li>
 </ul>
@@ -112,14 +106,6 @@
 <style>
   ul { list-style: none; margin: 0; padding: 0; }
   ul.branches { padding-inline-start: min(var(--space-3), 5%); }
-  .chat-row { display:flex;align-items:center;min-width:0; }
-  .chat-row .destination { flex:1;min-width:0; }
-  .row-actions { display:flex; }
-  .row-actions button { display:grid;place-items:center;width:24px;height:26px;color:var(--fg2);border-radius:var(--radius-sm); }
-  .row-actions button:hover { background:var(--bg4);color:var(--fg); }
-  @media (hover:hover) {
-    .chat-row:not(:hover):not(:focus-within) .row-actions { width:0;overflow:hidden; }
-  }
   summary { cursor:pointer;padding:var(--space-2);color:var(--fg2); }
   label { display:flex;align-items:center;gap:var(--space-2);margin-block:var(--space-3); }
   .dialog-actions { display:flex;gap:var(--space-2);justify-content:flex-end; }

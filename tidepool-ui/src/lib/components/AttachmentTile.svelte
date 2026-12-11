@@ -5,10 +5,11 @@
   import { getConnectionState, offTopic, onTopic, send } from "../stores/websocket.svelte.js";
   import Icon from "./Icon.svelte";
 
-  let { attachment, chatId, onremove }: {
+  let { attachment, chatId, onremove, onedit }: {
     attachment: ChatAttachmentPreview;
     chatId: string;
     onremove?: () => void;
+    onedit?: (event: MouseEvent) => void;
   } = $props();
   let tile: HTMLSpanElement;
   let restored = $state<string>();
@@ -45,6 +46,11 @@
 <span class="tile" bind:this={tile}>
   {#if thumbnail}
     <img class="attachment-thumbnail" src={"data:image/jpeg;base64," + thumbnail} alt={attachment.name} />
+  {:else if onedit}
+    <button type="button" class="file-chip" title={attachment.name}
+      aria-label={"Edit " + attachment.name} onclick={onedit}>
+      <Icon name={attachment.kind} size={16} /><span>{attachment.name}</span>
+    </button>
   {:else}
     <span class="file-chip" title={attachment.name}>
       <Icon name={attachment.kind} size={16} /><span>{attachment.name}</span>
@@ -69,6 +75,7 @@
     display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2);
     color: var(--fg2); background: var(--bg3); border-radius: var(--radius); font-size: var(--text-meta);
   }
+  button.file-chip { min-height: var(--target-min); text-align: start; }
   .file-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-chip :global(svg) { flex: none; }
   .remove {

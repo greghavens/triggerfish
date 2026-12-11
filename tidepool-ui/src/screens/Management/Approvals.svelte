@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ApprovalRequest from "../../lib/components/ApprovalRequest.svelte";
   import { decideApproval, listApprovals, type Approval } from "../../lib/management.js";
 
   import { managementView } from "../../lib/stores/nav.svelte.js";
@@ -54,17 +55,10 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if approvals}
     {#each approvals as item (item.id)}
-      <article>
-        <p><strong>{item.tool}</strong> · {item.status}</p>
-        <p>{item.description}</p>
-        {#if item.mcpLifecycle}
-          <p>{item.mcpLifecycle.action} · {item.mcpLifecycle.connectorId}</p>
-        {/if}
-        {#if item.status === "pending" && (item.tool === "mcp_manage" || item.tool === "custom_tool_manage")}
-          <button type="button" disabled={busy} onclick={() => decide(item.id, true)}>Approve</button>
-          <button type="button" disabled={busy} onclick={() => decide(item.id, false)}>Deny</button>
-        {/if}
-      </article>
+      <ApprovalRequest tool={item.tool} status={item.status} description={item.description} disabled={busy}
+        details={item.mcpLifecycle && `${item.mcpLifecycle.action} · ${item.mcpLifecycle.connectorId}`}
+        decide={item.status === "pending" && (item.tool === "mcp_manage" || item.tool === "custom_tool_manage")
+          ? approved => void decide(item.id, approved) : undefined} />
     {:else}
       <p>No approval requests.</p>
     {/each}

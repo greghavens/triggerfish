@@ -8,6 +8,7 @@
  * @module
  */
 
+import type { QueuedPrompt } from "../../core/conversation/prompt_queue.ts";
 import { chatMessageText } from "../../core/image/content.ts";
 import type { MessageContent } from "../../core/image/content.ts";
 import type { ClassificationLevel } from "../../core/types/classification.ts";
@@ -88,6 +89,9 @@ export function isPromptActive(state: WsRouterState): boolean {
  * `runChat()` and threaded through the call tree.
  */
 export interface ChatReplDeps {
+  readonly code?: import("./code_session.ts").CliCodeSession;
+  /** Debounce before an `@` checkout-file search; tests shorten it. */
+  readonly codeMentionDelayMs?: number;
   readonly ws: WebSocket;
   readonly screen: ScreenManager;
   readonly state: WsRouterState;
@@ -102,7 +106,7 @@ export interface WsRouterDeps {
   readonly getEditor: () => LineEditor;
   readonly eventHandler: (evt: OrchestratorEvent) => void;
   readonly state: WsRouterState;
-  readonly messageQueue: MessageContent[];
+  readonly messageQueue: QueuedPrompt<MessageContent>[];
   readonly ws: WebSocket;
   readonly resolveConnected: () => void;
 }
@@ -116,7 +120,8 @@ export interface WsRouterDeps {
 export function sendNextQueuedMessage(deps: WsRouterDeps): void {
   const { messageQueue, screen, state, ws } = deps;
   if (messageQueue.length === 0) return;
-  const next = messageQueue.shift()!;
+  const queued = messageQueue.shift()!;
+  const next = queued.value;
   const editor = deps.getEditor();
   screen.writeOutput(
     `  ${taintColor(screen.getTaint())}\x1b[1m❯\x1b[0m ${chatMessageText(next)}`,
