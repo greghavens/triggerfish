@@ -7,12 +7,15 @@
  * @module
  */
 
-import { createPendingRestartSections } from "../services/config_reload_sections.ts";
+import {
+  createLiveRepoClassifier,
+  subscribeIntegrationClassifications,
+  subscribeRepoClassificationOverrides,
+} from "../services/integration_reload.ts";
 import { createExecTools } from "../../../exec/tools.ts";
 import { createTodoManager } from "../../../tools/mod.ts";
 import { mapToolPrefixClassifications } from "../../../agent/orchestrator/orchestrator_types.ts";
 import { createFilesystemSandbox } from "../../../exec/sandbox/mod.ts";
-import { getCachedRepoClassification } from "../../../integrations/github/client_http.ts";
 import type { BootstrapResult } from "../bootstrap.ts";
 import type { CoreInfraResult } from "../infra/core_infra.ts";
 import { initializeLlmProviders } from "../infra/storage.ts";
@@ -98,12 +101,18 @@ export async function initializeBaseToolDeps(
       const { all, integrations } = mapToolPrefixClassifications(
         bootstrap.config,
       );
+      subscribeIntegrationClassifications(bootstrap.config, {
+        all,
+        integrations,
+      });
       return {
         toolClassifications: all,
         integrationClassifications: integrations,
       };
     })(),
-    classifyGitHubRepo: getCachedRepoClassification,
-    pendingRestart: createPendingRestartSections(),
+    classifyGitHubRepo: (() => {
+      subscribeRepoClassificationOverrides(bootstrap.config);
+      return createLiveRepoClassifier(bootstrap.config);
+    })(),
   };
 }

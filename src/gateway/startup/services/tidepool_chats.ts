@@ -49,7 +49,7 @@ import {
   namedConversations,
   type NamedRecord,
 } from "../../../core/named_records.ts";
-import type { ModelProfileAllowlists } from "../../../core/model_profile_selection.ts";
+import type { ModelProfileAllowlistSource } from "../../../core/model_profile_selection.ts";
 import {
   authenticatedChatEndpoint,
   captureOwnerSocket,
@@ -123,7 +123,7 @@ export function registerTidepoolChats(options: {
     | "readSentinelOutputLanguage"
     | "sentinelWebContainmentConfigured"
   >;
-  allowlists?: ModelProfileAllowlists;
+  allowlists?: ModelProfileAllowlistSource;
   configPath?: string;
   onModelChanged?: () => void;
   mainModel: () => string;
@@ -1091,10 +1091,14 @@ export function registerTidepoolChats(options: {
           const chat = options.sentinelChat;
           mode = {
             chat: createSentinelSocketMode(chat?.sentinelSnapshotPath, {
-              createAgent: chat?.createSentinelAgent,
+              get createAgent() {
+                return chat?.createSentinelAgent;
+              },
               resolveCase: chat?.resolveSentinelChatCase,
               readOutputLanguage: chat?.readSentinelOutputLanguage,
-              webContainmentConfigured: chat?.sentinelWebContainmentConfigured,
+              get webContainmentConfigured() {
+                return chat?.sentinelWebContainmentConfigured;
+              },
             }),
           };
           sessions.set(id, mode);

@@ -10,6 +10,10 @@
 import { join } from "@std/path";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import {
+  type ClassificationSource,
+  currentClassification,
+} from "../infra/live_security_config.ts";
 import type { SessionId } from "../../../core/types/session.ts";
 import type { createSession } from "../../../core/types/session.ts";
 import type { createProviderRegistry } from "../../../agent/llm.ts";
@@ -149,7 +153,7 @@ export function buildSchedulerSkillLoader(
 /** Build path classifier for scheduler workspace if config available. */
 export function buildSchedulerPathClassifier(
   fsPathMap: ReadonlyMap<string, ClassificationLevel> | undefined,
-  fsDefault: ClassificationLevel | undefined,
+  fsDefault: ClassificationSource | undefined,
   workspace: Awaited<ReturnType<typeof createWorkspace>>,
   opts?: { readonly resolveCwd?: () => string },
 ) {
@@ -157,7 +161,9 @@ export function buildSchedulerPathClassifier(
   return createPathClassifier(
     {
       paths: fsPathMap,
-      defaultClassification: fsDefault ?? "CONFIDENTIAL",
+      get defaultClassification() {
+        return currentClassification(fsDefault ?? "CONFIDENTIAL");
+      },
     },
     {
       basePath: workspace.path,

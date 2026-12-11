@@ -74,6 +74,40 @@ export function filterProfileByAvailability(
   return profile.filter((g) => !unavailableGroups.has(g));
 }
 
+/** Availability with every service-gated group unavailable. */
+export const NO_SERVICES_AVAILABLE: ServiceAvailability = {
+  google: false,
+  github: false,
+  caldav: false,
+  notion: false,
+  x: false,
+  obsidian: false,
+  signal: false,
+  telegram: false,
+  discord: false,
+  whatsapp: false,
+};
+
+/**
+ * The service-gated groups of a profile whose service is available now.
+ * Read on each turn so a config reload changes the offered tools.
+ */
+export function listAvailableServiceGroups(
+  profile: ToolProfile,
+  availability: ServiceAvailability,
+): ToolProfile {
+  const available = new Set<ToolGroupName>();
+  for (
+    const [service, group] of Object.entries(SERVICE_TO_GROUP) as [
+      keyof ServiceAvailability,
+      ToolGroupName,
+    ][]
+  ) {
+    if (availability[service]) available.add(group);
+  }
+  return profile.filter((group) => available.has(group));
+}
+
 /** Human-readable setup instructions per service. */
 const SERVICE_SETUP_HINTS: Readonly<
   Record<keyof ServiceAvailability, string>

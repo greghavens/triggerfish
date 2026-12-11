@@ -450,7 +450,7 @@ export function createTidepoolSentinelHandler(
           id,
           ...(status ?? { status: "not_started" }),
           ...(checkPending && status?.status === "paused" && {
-            pendingInputs: hasPendingSentinelInputs(path, webContainment),
+            pendingInputs: hasPendingSentinelInputs(path, webContainment()),
           }),
           ...(status?.status === "running" && id !== "main" &&
             coordinatorState && {
@@ -463,7 +463,8 @@ export function createTidepoolSentinelHandler(
     });
   }
 
-  const webContainment =
+  // web.domains.sentinel_containment is live: read it at each use.
+  const webContainment = () =>
     bootstrap.config.web?.domains?.sentinel_containment === true;
   return async (
     message: Record<string, unknown>,
@@ -720,7 +721,7 @@ export function createTidepoolSentinelHandler(
         case "containment_overview": {
           const policyPath = sentinelContainmentPath(bootstrap.baseDir);
           if (message.type !== "containment_overview") {
-            if (!webContainment) {
+            if (!webContainment()) {
               throw new SentinelAssignmentError("Web containment is disabled.");
             }
             const { target, reason, ttlSeconds, expectedRevision } = message;
@@ -768,7 +769,7 @@ export function createTidepoolSentinelHandler(
           }
           let policy;
           try {
-            if (webContainment) {
+            if (webContainment()) {
               policy = readSentinelContainmentOverview(policyPath);
             }
           } catch {
@@ -800,7 +801,7 @@ export function createTidepoolSentinelHandler(
           const state = startSentinelAssessment(path, {
             goal: goal?.trim() || undefined,
             inventoryCoverageEnabled,
-          }, webContainment);
+          }, webContainment());
           advanceAdaptiveSentinel(path, state);
           break;
         }
@@ -861,7 +862,7 @@ export function createTidepoolSentinelHandler(
           pauseSentinelAssessment(path);
           break;
         case "resume": {
-          const state = resumeSentinelAssessment(path, webContainment);
+          const state = resumeSentinelAssessment(path, webContainment());
           if (state) advanceAdaptiveSentinel(path, state);
           break;
         }
@@ -946,7 +947,7 @@ export function createTidepoolSentinelHandler(
               revision,
               expectedGoal,
               note,
-              webContainment,
+              webContainment(),
               suppliedProof
                 ? { runId: runId as string, digest: goalProofDigest as string }
                 : null,
@@ -962,7 +963,7 @@ export function createTidepoolSentinelHandler(
           stopSentinelAssessment(path);
           break;
         case "refresh": {
-          const state = refreshSentinelAssessment(path, webContainment);
+          const state = refreshSentinelAssessment(path, webContainment());
           if (state) advanceAdaptiveSentinel(path, state);
           break;
         }
@@ -1162,7 +1163,7 @@ export function createTidepoolSentinelHandler(
             });
             return;
           }
-          const state = refreshSentinelAssessment(path, webContainment);
+          const state = refreshSentinelAssessment(path, webContainment());
           if (state) advanceAdaptiveSentinel(path, state);
           break;
         }
@@ -2374,9 +2375,9 @@ export function createTidepoolSentinelHandler(
             targetCase,
           );
           const activated = action === "continue"
-            ? continueSentinelAssessment(targetPath, webContainment)
+            ? continueSentinelAssessment(targetPath, webContainment())
             : action === "resume"
-            ? resumeSentinelAssessment(targetPath, webContainment)
+            ? resumeSentinelAssessment(targetPath, webContainment())
             : undefined;
           const changed = action === "continue" || action === "resume"
             ? activated !== undefined
@@ -2414,7 +2415,7 @@ export function createTidepoolSentinelHandler(
               "Could not synchronize shared relationships. Check the published inventories.",
             );
           }
-          const state = refreshSentinelAssessment(path, webContainment);
+          const state = refreshSentinelAssessment(path, webContainment());
           if (state) advanceAdaptiveSentinel(path, state);
           break;
         }
@@ -3141,7 +3142,7 @@ export function createTidepoolSentinelHandler(
           }
           : null,
         ...(assessment?.paused && {
-          pendingInputs: hasPendingSentinelInputs(path, webContainment),
+          pendingInputs: hasPendingSentinelInputs(path, webContainment()),
         }),
         incidentReviews,
         findingReviews,

@@ -8,7 +8,7 @@ import { Confirm, Select } from "@cliffy/prompt";
 import { resolveConfigPath } from "./paths.ts";
 import { writeConfigYamlFile } from "./config_yaml_writer.ts";
 import { CHANNEL_TYPES, PLUGIN_TYPES } from "./yaml_paths.ts";
-import { promptDaemonRestart } from "./config_crud.ts";
+import { announceLiveConfigChange } from "./config_crud.ts";
 import {
   promptChannelConfig,
   promptPluginConfig,
@@ -105,14 +105,14 @@ export async function registerChannel(
 
   await writeConfigYamlFile(configPath, parsed);
   console.log(`\n\u2713 ${channelType} added to triggerfish.yaml`);
-  await promptDaemonRestart();
+  await announceLiveConfigChange();
 }
 
 /**
  * Remove a channel from triggerfish.yaml.
  *
  * Backs up the config before writing, confirms with the user,
- * and prompts for a daemon restart if the daemon is running.
+ * and reports that a running daemon applies it live.
  */
 /** Select channel to remove from flags or interactive prompt. */
 async function selectChannelToRemove(
@@ -184,7 +184,7 @@ export async function unregisterChannel(
   parsed.channels = channels;
   await writeConfigYamlFile(configPath, parsed);
   console.log(`\n\u2713 ${channelType} removed from triggerfish.yaml`);
-  await promptDaemonRestart();
+  await announceLiveConfigChange();
 }
 
 /**
@@ -232,7 +232,7 @@ export async function registerPlugin(
 
   await writeConfigYamlFile(configPath, parsed);
   console.log(`\n\u2713 ${pluginType} plugin added to triggerfish.yaml`);
-  await promptDaemonRestart();
+  await announceLiveConfigChange();
 }
 
 /** @deprecated Use registerChannel instead */

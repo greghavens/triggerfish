@@ -87,7 +87,7 @@
       await load();
       if (action === "remove") { selected = undefined; tools = undefined; }
       else await readSelected(review.server_id);
-      notice = "Connector change saved. Restart the gateway to apply saved configuration.";
+      notice = "Connector change saved. The running gateway applies it live.";
     });
   }
 
@@ -96,9 +96,9 @@
     if (!id) return;
     const { timeout, retries } = pendingSettings;
     void act(async () => {
-      const result = await managementCall<{ restart_needed: boolean }>("connectors", "update", { server_id: id, ...(timeout != null && { tool_call_timeout_ms: timeout }), ...(retries != null && { max_retries: retries }) });
+      const result = await managementCall<{ changed: boolean }>("connectors", "update", { server_id: id, ...(timeout != null && { tool_call_timeout_ms: timeout }), ...(retries != null && { max_retries: retries }) });
       await readSelected(id);
-      notice = result.restart_needed ? "Settings saved. Restart the gateway to apply them." : "Settings are up to date.";
+      notice = result.changed ? "Settings saved. The running gateway applies them live." : "Settings are up to date.";
     });
   }
 

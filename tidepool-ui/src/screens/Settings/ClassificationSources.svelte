@@ -51,7 +51,7 @@
         saved=msg.settings as ClassificationSettings;
         clipboard=saved.clipboard; uploads=saved.uploads;
         rows=saved.rules.map(row=>({...row}));
-        notice=msg.restartRequired ? "Saved. Restart the gateway to apply startup policies." : "Changes saved.";
+        notice="Changes saved.";
       } else error=(msg.errors as {message:string}[])?.[0]?.message ?? "Could not save changes.";
     }
     function connection(message: Record<string,unknown>) {

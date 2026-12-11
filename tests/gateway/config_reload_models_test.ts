@@ -23,10 +23,6 @@ import type { LlmProviderRegistry } from "../../src/core/types/llm.ts";
 import { startGatewayConfigReload } from "../../src/gateway/startup/services/config_reload.ts";
 import { buildModelRegistry } from "../../src/gateway/startup/services/model_registry_build.ts";
 import {
-  createPendingRestartSections,
-  type PendingRestartSections,
-} from "../../src/gateway/startup/services/config_reload_sections.ts";
-import {
   createPolicyEngine,
   type PolicyEngine,
 } from "../../src/core/policy/engine.ts";
@@ -133,7 +129,6 @@ interface Harness {
   readonly infos: { message: string; fields?: Record<string, unknown> }[];
   readonly warnings: { message: string; fields?: Record<string, unknown> }[];
   readonly errors: string[];
-  readonly pendingRestart: PendingRestartSections;
 }
 
 /** Reload context parts a test adds to the default harness. */
@@ -159,7 +154,6 @@ async function withReload(
   const infos: Harness["infos"] = [];
   const warnings: Harness["warnings"] = [];
   const errors: string[] = [];
-  const pendingRestart = createPendingRestartSections();
   await Deno.writeTextFile(path, stringify(initial), { mode: 0o600 });
   const stop = startGatewayConfigReload({
     baseDir: dir,
@@ -174,7 +168,6 @@ async function withReload(
   }, {
     registry,
     ...extras,
-    pendingRestart,
     pluginRegistry: createPluginRegistry(),
     toolClassifications: new Map(),
     integrationClassifications: new Map(),
@@ -190,7 +183,6 @@ async function withReload(
       infos,
       warnings,
       errors,
-      pendingRestart,
     });
   } finally {
     stop();
@@ -314,7 +306,7 @@ Deno.test("models hot reload: an invalid models section rolls back and keeps the
   });
 });
 
-Deno.test("hot reload: a pending startup-only change does not hold back baseURL, debug or tool_approval edits", async () => {
+Deno.test("hot reload: every changed key applies live; nothing waits for a restart", async () => {
   const engine = createPolicyEngine();
   installToolApprovalRules(engine, undefined);
   const decision = (tool: string) =>
@@ -323,14 +315,7 @@ Deno.test("hot reload: a pending startup-only change does not hold back baseURL,
   globalThis.fetch = fakeModels([]);
   try {
     await withReload(async (harness) => {
-      const { path, registry, config, warnings, pendingRestart } = harness;
-      const pendingOnly = { ...INITIAL, owner_context_compaction: true };
-      await replaceYaml(path, pendingOnly);
-      await until(() => pendingRestart.list().length === 1);
-      assertEquals(
-        pendingRestart.list()[0].section,
-        "owner_context_compaction",
-      );
+      const { path, registry, config, warnings, infos } = harness;
       const edited = {
         ...modelsConfig(
           { vllm: vllm(8001, "model-a", false) },
@@ -349,20 +334,17 @@ Deno.test("hot reload: a pending startup-only change does not hold back baseURL,
       assertEquals(await answerOf(registry), "8001");
       assertEquals(config.debug, true);
       assertEquals(config.tool_approval, ["run_command"]);
-      // The startup-only setting keeps its running value and stays pending.
-      assertEquals(config.owner_context_compaction, undefined);
-      assertEquals(
-        pendingRestart.list().map(({ section }) => section),
-        ["owner_context_compaction"],
+      assertEquals(config.owner_context_compaction, true);
+      assert(!warnings.some(({ message }) => message.includes("restart")));
+      const reloaded = infos.findLast(({ message }) =>
+        message === "Configuration reloaded"
       );
-      const warning = warnings.findLast(({ message }) =>
-        message.includes("until a restart")
-      );
-      assertEquals(warning?.fields?.sections, ["owner_context_compaction"]);
-      // Reverting the startup-only setting clears the pending record.
-      const { owner_context_compaction: _pending, ...reverted } = edited;
-      await replaceYaml(path, reverted);
-      await until(() => pendingRestart.list().length === 0);
+      assertEquals(reloaded?.fields?.sections, [
+        "debug",
+        "models",
+        "owner_context_compaction",
+        "tool_approval",
+      ]);
     }, { policyEngines: [engine] });
   } finally {
     globalThis.fetch = previousFetch;
@@ -383,7 +365,11 @@ Deno.test("tool_approval hot reload: approval rules change in every engine in th
       decisions("web_fetch").every((action) => action === "REQUIRE_APPROVAL")
     );
     assertEquals(config.tool_approval, ["web_fetch"]);
-    assert(infos.some(({ fields }) => fields?.section === "tool_approval"));
+    assert(
+      infos.some(({ fields }) =>
+        (fields?.sections as string[] | undefined)?.includes("tool_approval")
+      ),
+    );
     await replaceYaml(path, { ...INITIAL, tool_approval: ["run_command"] });
     await until(() =>
       decisions("run_command").every((action) => action === "REQUIRE_APPROVAL")
@@ -392,7 +378,7 @@ Deno.test("tool_approval hot reload: approval rules change in every engine in th
   }, { policyEngines: engines });
 });
 
-Deno.test("models hot reload: without a live provider registry the models section is not reported as reloaded", async () => {
+Deno.test("models hot reload: without a live provider registry the models change is logged as not applied", async () => {
   const dir = await Deno.makeTempDir();
   const path = join(dir, "triggerfish.yaml");
   const config = structuredClone(INITIAL) as unknown as TriggerFishConfig;
@@ -431,10 +417,6 @@ Deno.test("models hot reload: without a live provider registry the models sectio
         message.includes("no live provider registry")
       ),
     );
-    assertEquals(
-      config.models.providers.vllm.settings?.baseURL,
-      "http://127.0.0.1:8000/v1",
-    );
   } finally {
     stop();
     await Deno.remove(dir, { recursive: true });
@@ -457,54 +439,31 @@ function withoutB(extra: Record<string, unknown> = {}) {
   );
 }
 
-Deno.test("models hot reload: removing an allowlisted provider with its allowlist entry keeps the file and holds the provider until restart", async () => {
+Deno.test("models hot reload: removing an allowlisted provider with its allowlist entry applies at the next turn", async () => {
   const previousFetch = globalThis.fetch;
   globalThis.fetch = fakeModels([]);
   try {
     await withReload(async (harness) => {
-      const { path, registry, config, warnings, errors, pendingRestart } =
-        harness;
+      const { path, registry, config, errors } = harness;
+      const inFlight = registry.snapshotForTurn?.() ?? registry;
       const edited = withoutB();
       await replaceYaml(path, edited);
-      await until(() =>
-        config.models.providers.a?.settings?.baseURL ===
-          "http://127.0.0.1:8002/v1"
-      );
-      // The owner's edit stays on disk for the next restart.
+      await until(() => registry.get("b") === undefined);
       assertEquals(await Deno.readTextFile(path), stringify(edited));
       assertEquals(errors, []);
-      // The other models change is live.
       assertEquals(await answerOf(registry), "8002");
-      // `b` stays usable on the running allowlisted route until restart.
-      const turn = registry.snapshotForTurn?.() ?? registry;
       const allowlists = config.models.live_route_allowlists;
-      assertEquals(allowlists, { PUBLIC: ["a", "b"] });
+      assertEquals(allowlists, { PUBLIC: ["a"] });
+      const turn = registry.snapshotForTurn?.() ?? registry;
       assertEquals(
         listSelectableModelProfiles(turn, "PUBLIC", allowlists).map((
           { provider },
         ) => provider),
-        ["a", "b"],
+        ["a"],
       );
-      const held = await turn.get("b")!.complete(MESSAGES, [], {});
+      // A turn already in flight keeps the provider it started with.
+      const held = await inFlight.get("b")!.complete(MESSAGES, [], {});
       assertEquals(held.content, "8001");
-      assertEquals(
-        pendingRestart.list().map(({ section }) => section),
-        ["models.live_route_allowlists", "models.providers.b"],
-      );
-      const warning = warnings.findLast(({ message }) =>
-        message.includes("until a restart")
-      );
-      assertEquals(warning?.fields?.sections, [
-        "models.live_route_allowlists",
-        "models.providers.b",
-      ]);
-      const reasons = warning?.fields?.reasons as string[];
-      assert(
-        reasons.some((reason) =>
-          reason.startsWith("models.providers.b: ") &&
-          reason.includes("live_route_allowlists")
-        ),
-      );
     }, { initial: REVIEWED });
   } finally {
     globalThis.fetch = previousFetch;

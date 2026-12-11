@@ -3396,7 +3396,7 @@ export function createOperatorRunToolExecutor(options: {
   const providers = {
     sentinel: createOperatorSentinelRuns(
       options.baseDir,
-      options.webContainmentConfigured,
+      () => options.webContainmentConfigured,
     ),
     ...(options.workflows && { workflow: workflowProvider(options.workflows) }),
   };

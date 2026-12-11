@@ -7,7 +7,6 @@
  * @module
  */
 
-import { configKeyRequiresRestart } from "../../startup/services/config_reload_sections.ts";
 import {
   deleteConfigValue,
   readConfigYaml,
@@ -105,7 +104,6 @@ export async function executeConfigSet(
     success: true,
     key,
     message: `Set ${key} successfully.`,
-    restart_needed: configKeyRequiresRestart(key),
   });
 }
 
@@ -146,7 +144,6 @@ export async function executeConfigAddChannel(
     success: true,
     channel_type: channelType,
     message: `Channel '${channelType}' added.`,
-    restart_needed: true,
   });
 }
 
@@ -171,7 +168,6 @@ export async function executeConfigRemoveChannel(
     success: true,
     channel_type: channelType,
     message: `Channel '${channelType}' removed.`,
-    restart_needed: true,
   });
 }
 
@@ -223,7 +219,6 @@ export async function executeConfigSetSearch(
   return JSON.stringify({
     success: true,
     message: `Search provider set to '${provider}'.`,
-    restart_needed: true,
   });
 }
 
@@ -257,6 +252,5 @@ export async function executeConfigSetModels(
   return JSON.stringify({
     success: true,
     message: `Primary model set to '${provider}/${model}'.`,
-    restart_needed: false,
   });
 }

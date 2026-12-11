@@ -90,7 +90,7 @@ export function initializeLlmProviders(
     reviewApprovalAdvice: createApprovalAdvisor(
       baseDir,
       registry,
-      config.models.live_route_allowlists,
+      () => config.models.live_route_allowlists,
     ),
     toolApprovalInbox: createToolApprovalService(
       join(baseDir, "tool-approvals.db"),

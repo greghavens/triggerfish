@@ -151,7 +151,7 @@ Deno.test("config_manage: set writes value and reports it applies live", async (
     assertEquals(result !== null, true);
     const parsed = JSON.parse(result!);
     assertEquals(parsed.success, true);
-    assertEquals(parsed.restart_needed, false);
+    assertEquals("restart_needed" in parsed, false);
 
     // Verify write persisted
     const readResult = await executor("config_manage", {
@@ -233,7 +233,7 @@ Deno.test("config_manage: add_channel writes channel config", async () => {
     assertEquals(result !== null, true);
     const parsed = JSON.parse(result!);
     assertEquals(parsed.success, true);
-    assertEquals(parsed.restart_needed, true);
+    assertEquals("restart_needed" in parsed, false);
 
     // Verify channel was added
     const listResult = await executor("config_manage", {
@@ -594,58 +594,32 @@ Deno.test("config_manage: changes outside models and tool_approval need no appro
   }
 });
 
-Deno.test("config_manage: a live write reports restart_needed false and lists sections still waiting for a restart", async () => {
-  const { configPath, cleanup } = await setupTempConfig();
-  try {
-    const executor = createConfigManageExecutor({
-      configPath,
-      pendingRestart: {
-        list: () => [{ section: "channels", reason: "connected once" }],
-      },
-    });
-    const live = JSON.parse(
-      (await executor("config_manage", {
-        action: "set",
-        key: "logging.level",
-        value: "verbose",
-      }))!,
-    );
-    assertEquals(live.restart_needed, false);
-    assertEquals(live.pending_restart_sections, ["channels"]);
-    const bound = JSON.parse(
-      (await executor("config_manage", {
-        action: "set",
-        key: "scheduler.enabled",
-        value: "true",
-      }))!,
-    );
-    assertEquals(bound.restart_needed, true);
-  } finally {
-    await cleanup();
-  }
-});
-
-Deno.test("config_manage: set_integration reports a restart only for startup-bound sections", async () => {
+Deno.test("config_manage: no write reports a restart, because every key reloads live", async () => {
   const { configPath, cleanup } = await setupTempConfig();
   try {
     const executor = createConfigManageExecutor({ configPath });
-    const google = JSON.parse(
-      (await executor("config_manage", {
-        action: "set_integration",
-        integration: "google",
-        enabled: true,
-      }))!,
-    );
-    assertEquals(google.restart_needed, true);
-    assertEquals("pending_restart_sections" in google, false);
-    const agent = JSON.parse(
-      (await executor("config_manage", {
-        action: "set_integration",
-        integration: "agent",
-        enabled: true,
-      }))!,
-    );
-    assertEquals(agent.restart_needed, false);
+    const writes: Record<string, unknown>[] = [
+      { action: "set", key: "logging.level", value: "verbose" },
+      { action: "set", key: "scheduler.enabled", value: "true" },
+      { action: "set_integration", integration: "google", enabled: true },
+      { action: "set_integration", integration: "agent", enabled: true },
+      {
+        action: "set_tool_floor",
+        tool_prefix: "github_",
+        classification: "INTERNAL",
+      },
+      {
+        action: "set_filesystem_path",
+        path: "/srv/secret",
+        classification: "RESTRICTED",
+      },
+    ];
+    for (const write of writes) {
+      const result = JSON.parse((await executor("config_manage", write))!);
+      assertEquals(result.success, true, JSON.stringify(write));
+      assertEquals("restart_needed" in result, false);
+      assertEquals("pending_restart_sections" in result, false);
+    }
   } finally {
     await cleanup();
   }
@@ -1134,7 +1108,7 @@ Deno.test("config_manage: a write that leaves the config semantically identical 
       assertEquals(fixture.asked.length, 0);
       const parsed = JSON.parse(result!);
       assertEquals(parsed.changed, false);
-      assertEquals(parsed.restart_needed, false);
+      assertEquals("restart_needed" in parsed, false);
       assertEquals(logLines(lines, "INFO", COMMITTED).length, 0);
       assertEquals(logLines(lines, "WARN", NOT_COMMITTED).length, 0);
       const backups = [...Deno.readDirSync(

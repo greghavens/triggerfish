@@ -9,7 +9,10 @@
  */
 
 import { namedConversations } from "../../core/named_records.ts";
-import { readJailedConversationIds, readNamedConversationContext } from "../named_conversation_turns.ts";
+import {
+  readJailedConversationIds,
+  readNamedConversationContext,
+} from "../named_conversation_turns.ts";
 import { createCodingProjects } from "../coding_projects.ts";
 import { stopCodingJobs } from "./factory/coding_job_store.ts";
 import {
@@ -65,18 +68,22 @@ import {
   resolveSentinelCasePath,
 } from "../../sentinel/cases.ts";
 import { sentinelSnapshotPath } from "../../sentinel/paths.ts";
-import { createKeychain } from "../../core/secrets/keychain/keychain.ts";
-import { configuredSentinelWorkflowReader } from "./factory/sentinel_workflow_source.ts";
-import {
-  configuredDependencyReview,
-  configuredSentinelRepositoryVisibilityReader,
-} from "./factory/sentinel_repository_visibility_source.ts";
+import { MAX_SENTINEL_ASSESSMENT_CONCURRENCY } from "../../core/config_types.ts";
 import { createOperatorRunToolExecutor } from "../operator_run_tool.ts";
 import { createOperatorWorkflowRuns } from "../operator_workflow_runs.ts";
 import {
-  buildExecutionTracePayloadAuthorizer,
-  buildWorkflowRecoveryExecutor,
-} from "./factory/agent_recovery.ts";
+  createLiveCodingProjects,
+  createLiveOperatorWorkflows,
+  createLiveOwnerContextCompaction,
+  gatePlannerOnModelAccess,
+  gatewayLiveSections,
+  liveConfigRegistry,
+  liveDelegatedRecoveryResolver,
+  liveExecutionEvidenceAuthorizer,
+  liveOwnerTurnRecovery,
+  liveWorkflowReader,
+  refuseWorkersWithoutModelAccess,
+} from "./live_config/mod.ts";
 import { buildOwnerSubagentRecoveryCommand } from "./factory/owner_subagent_recovery.ts";
 import { buildSubagentFactory } from "./factory/subagent.ts";
 import type { createLogger } from "../../core/logger/mod.ts";
@@ -85,7 +92,6 @@ import type { buildSchedulerConfig } from "./factory/scheduler_config.ts";
 import { createTidePoolTools } from "../../tools/tidepool/mod.ts";
 import { createChatSession } from "../chat.ts";
 import { createSentinelSubagent } from "../sentinel_agent.ts";
-import { sentinelAssessmentModelRouting } from "../sentinel_model_routing.ts";
 import {
   readSentinelSharedAssetDiscoveries,
   submitSentinelAssetDiscovery,
@@ -113,6 +119,7 @@ import {
   type UserId,
 } from "../../core/types/session.ts";
 import type { ShutdownDeps } from "./shutdown.ts";
+import type { ChannelConfigSubscriber } from "./channels/channel_reload.ts";
 import {
   assembleChatSession,
   startGatewayServer,
@@ -131,13 +138,28 @@ import {
   withManagementConfirmation,
 } from "./services/tidepool_management.ts";
 
+/** The live sections shared by the chat session and the Sentinel runtime. */
+function liveSections(bootstrap: BootstrapResult, toolInfra: ToolInfraResult) {
+  return gatewayLiveSections(bootstrap.config, {
+    baseDir: bootstrap.baseDir,
+    log: bootstrap.log,
+    keychain: toolInfra.mainKeychain,
+    providers: toolInfra.registry,
+    ownerTaint: () => toolInfra.state.session.taint,
+  });
+}
+
 function configuredNotificationChannels(
   bootstrap: BootstrapResult,
   coreInfra: CoreInfraResult,
   toolInfra: ToolInfraResult,
 ) {
-  const sentinelIncidents =
-    bootstrap.config.sentinel?.notify_incident_increases === true;
+  const { sentinel } = liveSections(bootstrap, toolInfra);
+  const readIncidentScope = (caseId: string) =>
+    readSentinelIncidentScope(bootstrap.baseDir, caseId);
+  const isCurrentIncident = (
+    source: Parameters<typeof isCurrentSentinelIncident>[1],
+  ) => isCurrentSentinelIncident(bootstrap.baseDir, source);
   return {
     store: createManagedNotificationChannels(coreInfra.storage),
     ...createNotificationWebhookTransport(
@@ -149,13 +171,13 @@ function configuredNotificationChannels(
     isCurrentSentinelFinding: (
       source: Parameters<typeof isCurrentSentinelFindingNotification>[1],
     ) => isCurrentSentinelFindingNotification(bootstrap.baseDir, source),
-    readSentinelIncidentScope: sentinelIncidents
-      ? (caseId: string) => readSentinelIncidentScope(bootstrap.baseDir, caseId)
-      : undefined,
-    isCurrentSentinelIncident: sentinelIncidents
-      ? (source: Parameters<typeof isCurrentSentinelIncident>[1]) =>
-        isCurrentSentinelIncident(bootstrap.baseDir, source)
-      : undefined,
+    // Read on each delivery: sentinel.notify_incident_increases is live.
+    get readSentinelIncidentScope() {
+      return sentinel.notifyIncidents() ? readIncidentScope : undefined;
+    },
+    get isCurrentSentinelIncident() {
+      return sentinel.notifyIncidents() ? isCurrentIncident : undefined;
+    },
   };
 }
 
@@ -169,17 +191,12 @@ export function buildMainChatSession(
   onSentinelAdmissionChanged?: () => void,
   goalWorkflowMonitor?: { stop?: () => void },
 ) {
-  const liveRouteAllowlist =
+  const liveRouteAllowlist = () =>
     (bootstrap.config.models as ModelsConfig).live_route_allowlists;
-  const authorizeExecutionEvidence = buildExecutionTracePayloadAuthorizer(
-    bootstrap.config,
-    toolInfra.mainKeychain,
-  );
-  const readLiveWorkflow = configuredSentinelWorkflowReader(
-    bootstrap.config,
-    bootstrap.baseDir,
-    createKeychain,
-  );
+  const live = liveSections(bootstrap, toolInfra);
+  const liveConfig = liveConfigRegistry(bootstrap.config);
+  const { evidence, recovery, sentinel } = live;
+  const authorizeExecutionEvidence = liveExecutionEvidenceAuthorizer(evidence);
   const workflows = createOperatorWorkflowRuns(
     toolInfra.workflowRunRegistry,
     bootstrap.config.operator_workflows ?? [],
@@ -188,7 +205,7 @@ export function buildMainChatSession(
       bootstrap.baseDir,
       authorizeExecutionEvidence,
       Date.now,
-      readLiveWorkflow,
+      liveWorkflowReader(evidence),
     ),
   );
   workflows.recoverWaiting();
@@ -233,9 +250,21 @@ export function buildMainChatSession(
       };
     },
   );
+  liveConfig.track(
+    createLiveOperatorWorkflows(bootstrap.config, bootstrap.log, {
+      workflows,
+      monitor: goalWorkflowMonitor,
+    }),
+  );
+  const codingProjects = liveConfig.track(
+    createLiveCodingProjects(bootstrap.config, bootstrap.log),
+  );
+  const ownerCompaction = liveConfig.track(
+    createLiveOwnerContextCompaction(bootstrap.config, bootstrap.log),
+  );
   const executeProject = createCodingProjects(
     bootstrap.baseDir,
-    bootstrap.config.coding_projects ?? {},
+    codingProjects.current,
     coreInfra.factory,
     enableLiveProviderRoutes(
       toolInfra.registry,
@@ -248,10 +277,15 @@ export function buildMainChatSession(
       resourceReader: toolInfra.mcpWiring?.resourceReader,
       documentationLookup: toolInfra.mcpWiring?.documentationLookup,
       repositories: codeRepositories,
-      defaults: bootstrap.config.coding_defaults,
+      get defaults() { return bootstrap.config.coding_defaults; },
       hookRunner: toolInfra.hookRunner,
       inputClassifications: () => sourceSettings(bootstrap.config),
     },
+  );
+  const liveRouteSettings = liveProviderRouteSettings(
+    toolInfra.registry,
+    bootstrap.baseDir,
+    liveRouteAllowlist,
   );
   const models = createModelManagement(
     bootstrap.baseDir,
@@ -311,15 +345,16 @@ export function buildMainChatSession(
       }
     },
     customToolsBaseDir: bootstrap.baseDir,
-    enableOwnerContextCompaction:
-      bootstrap.config.owner_context_compaction === true,
+    enableOwnerContextCompaction: ownerCompaction.current,
+    readSentinelSettings: () => sentinel.current().settings,
     sideQuestionTracePath: join(bootstrap.baseDir, "execution-traces.db"),
     ownerRecoveryTracePath: join(bootstrap.baseDir, "execution-traces.db"),
     resolveSideQuestionSession: (id) =>
       coreInfra.enhancedSessionManager.get(id as SessionId),
     operatorRunExecutor: createOperatorRunToolExecutor({
       baseDir: bootstrap.baseDir,
-      readJailedConversationIds: () => readJailedConversationIds(coreInfra.storage),
+      readJailedConversationIds: () =>
+        readJailedConversationIds(coreInfra.storage),
       notificationChannels: configuredNotificationChannels(
         bootstrap,
         coreInfra,
@@ -327,49 +362,49 @@ export function buildMainChatSession(
       ),
       resumeScheduledExecution: coreInfra.schedulerService
         ?.resumeScheduledExecution,
-      readLiveWorkflow,
-      dependencyReview: configuredDependencyReview(
-        bootstrap.config,
-        bootstrap.baseDir,
-        createKeychain,
-      ),
+      // Evidence readers and Sentinel settings are getters: each operator
+      // action reads the live value once, when it starts.
+      get readLiveWorkflow() {
+        return evidence.current().readLiveWorkflow;
+      },
+      get dependencyReview() {
+        return evidence.current().dependencyReview;
+      },
       scopeSentryConnector: toolInfra.mcpWiring?.executor
         ? {
           lookup: () => toolInfra.mcpWiring?.getConnectorTools("scopesentry"),
           execute: toolInfra.mcpWiring.executor,
         }
         : undefined,
-      readRepositoryVisibility: configuredSentinelRepositoryVisibilityReader(
-        bootstrap.config,
-        bootstrap.baseDir,
-        createKeychain,
-      ),
-      sentinelModelAccess:
-        bootstrap.config.sentinel?.allow_model_access === true,
-      sentinelGatewayWorkerLimit:
-        bootstrap.config.sentinel?.model_worker_limit ?? 2,
-      sentinelAdmission:
-        bootstrap.config.sentinel?.assessment_concurrency !== undefined
-          ? {
-            configuredLimit: bootstrap.config.sentinel.assessment_concurrency,
-            onChanged: onSentinelAdmissionChanged,
-          }
-          : undefined,
-      authorizeExecutionTracePayload: authorizeExecutionEvidence,
+      get readRepositoryVisibility() {
+        return evidence.current().readRepositoryVisibility;
+      },
+      get sentinelModelAccess() {
+        return sentinel.modelAccess();
+      },
+      get sentinelGatewayWorkerLimit() {
+        return sentinel.workerLimit();
+      },
+      get sentinelAdmission() {
+        const configuredLimit = sentinel.admissionLimit();
+        return configuredLimit !== undefined
+          ? { configuredLimit, onChanged: onSentinelAdmissionChanged }
+          : undefined;
+      },
+      get authorizeExecutionTracePayload() {
+        return evidence.current().authorizeExecutionEvidence;
+      },
       workflows,
       confirm: (request) =>
         (currentManagementConfirmation() ??
           toolInfra.state.activeConfirmPrompt)(request),
-      webContainmentConfigured:
-        bootstrap.config.web?.domains?.sentinel_containment === true,
+      get webContainmentConfigured() {
+        return bootstrap.config.web?.domains?.sentinel_containment === true;
+      },
       pluginRegistry: toolInfra.pluginRegistry,
-      liveModelRoutes: liveRouteAllowlist
-        ? liveProviderRouteSettings(
-          toolInfra.registry,
-          bootstrap.baseDir,
-          liveRouteAllowlist,
-        )
-        : undefined,
+      get liveModelRoutes() {
+        return liveRouteAllowlist() ? liveRouteSettings : undefined;
+      },
       profiles: (ceiling) =>
         listEffectiveModelProfiles(toolInfra.registry, ceiling),
       approvalReviewerProfiles: () =>
@@ -378,54 +413,24 @@ export function buildMainChatSession(
           "INTERNAL",
           liveRouteAllowlist,
         ),
-      sentinelProfiles: bootstrap.config.sentinel?.allow_model_access === true
-        ? sentinelAssessmentModelRouting(
-          toolInfra.registry,
-          bootstrap.config.sentinel.model_profile_allowlists,
-        ).list
-        : undefined,
+      get sentinelProfiles() {
+        return sentinel.modelAccess()
+          ? sentinel.current().routing.list
+          : undefined;
+      },
     }),
     runTeamRecoveryCommand: toolInfra.runTeamRecoveryCommand,
     runSubagentRecoveryCommand: buildOwnerSubagentRecoveryCommand(
       buildSubagentFactory(coreInfra.factory, {
         executionTracePath: join(bootstrap.baseDir, "execution-traces.db"),
       }),
-      buildWorkflowRecoveryExecutor(
-        bootstrap.config,
-        bootstrap.baseDir,
-        toolInfra.mainKeychain,
-        undefined,
-        undefined,
-        false,
-        { checklistRole: "delegated" },
-      ),
-      (source) =>
-        buildWorkflowRecoveryExecutor(
-          bootstrap.config,
-          bootstrap.baseDir,
-          toolInfra.mainKeychain,
-          undefined,
-          source,
-          false,
-          { checklistRole: "delegated" },
-        ),
-    ),
-    recoverAgentTurn: buildWorkflowRecoveryExecutor(
-      bootstrap.config,
-      bootstrap.baseDir,
-      toolInfra.mainKeychain,
-      () => toolInfra.state.session.taint,
       undefined,
-      true,
-      {
-        readLiveWorkflow: configuredSentinelWorkflowReader(
-          bootstrap.config,
-          bootstrap.baseDir,
-          createKeychain,
-        ),
-        authorizeExecutionTracePayload: authorizeExecutionEvidence,
-      },
+      liveDelegatedRecoveryResolver(recovery, {
+        baseDir: bootstrap.baseDir,
+        keychain: toolInfra.mainKeychain,
+      }),
     ),
+    recoverAgentTurn: liveOwnerTurnRecovery(recovery),
     goalCompletionPath: join(bootstrap.baseDir, "goal-completion.db"),
     async runManagedGoalCommand(command, ceiling, traceAccess) {
       if (
@@ -574,19 +579,30 @@ export async function launchTidepoolService(
     toolInfra.cliCredentialPrompt,
     toolInfra.cliConfirmPrompt,
   );
-  const canvasStls = createCanvasStlStore(join(bootstrap.baseDir, "canvas-stl"));
+  const canvasStls = createCanvasStlStore(
+    join(bootstrap.baseDir, "canvas-stl"),
+  );
   try {
     await canvasStls.collectOrphans(coreInfra.storage, async () => {
-      const chats = namedConversations(bootstrap.baseDir).list(Number.MAX_SAFE_INTEGER, 0, true);
+      const chats = namedConversations(bootstrap.baseDir).list(
+        Number.MAX_SAFE_INTEGER,
+        0,
+        true,
+      );
       const liveContexts = new Set<string>();
       for (const chat of chats) {
-        const context = await readNamedConversationContext(coreInfra.storage, chat.id);
+        const context = await readNamedConversationContext(
+          coreInfra.storage,
+          chat.id,
+        );
         liveContexts.add(context.contextId);
       }
       return liveContexts;
     });
   } catch (err) {
-    bootstrap.log.warn("Canvas STL cleanup deferred until next startup", { err });
+    bootstrap.log.warn("Canvas STL cleanup deferred until next startup", {
+      err,
+    });
   }
   const tidepoolHost = await startTidepoolHost(
     tidepoolChatSession,
@@ -611,7 +627,7 @@ export async function launchTidepoolService(
       factory: coreInfra.factory,
       messages: coreInfra.messageStore,
       registry: toolInfra.registry,
-      allowlists: bootstrap.config.models.live_route_allowlists,
+      allowlists: () => bootstrap.config.models.live_route_allowlists,
       hookRunner: toolInfra.hookRunner,
       mainModel: () => {
         const { providerName, modelName } = chatSession;
@@ -768,7 +784,7 @@ export function assembleShutdownDeps(
   coreInfra: CoreInfraResult,
   toolInfra: ToolInfraResult,
   log: ReturnType<typeof createLogger>,
-  signalDaemonState: Awaited<ReturnType<typeof wireMessageChannels>>,
+  signalDaemonState: ShutdownDeps["signalDaemonState"],
   server: Awaited<ReturnType<typeof startGatewayServer>>,
   tidepoolHost: Awaited<ReturnType<typeof startTidepoolHost>>,
 ): ShutdownDeps {
@@ -784,12 +800,18 @@ export function assembleShutdownDeps(
   };
 }
 
+/** The running services: shutdown handles plus live-config subscribers. */
+export interface GatewayServices extends ShutdownDeps {
+  /** Rewires the messaging channels on a config change (subscribe it). */
+  readonly applyChannelsChange: ChannelConfigSubscriber;
+}
+
 /** Build chat session and start Tidepool + Gateway servers. */
 export async function startServicesAndChannels(
   bootstrap: BootstrapResult,
   coreInfra: CoreInfraResult,
   toolInfra: ToolInfraResult,
-): Promise<ShutdownDeps> {
+): Promise<GatewayServices> {
   const isTidepoolCallRef = { value: false };
   const isOwnerTurnRef = { value: true };
   const caseManagerRef: {
@@ -808,15 +830,15 @@ export async function startServicesAndChannels(
   bootstrap.log.info("Main session created");
   toolInfra.mcpBroadcastRefs.chatSession = chatSession;
 
-  const configuredAdmissionLimit = bootstrap.config.sentinel
-    ?.assessment_concurrency;
-  const releaseCaseAdmission = configuredAdmissionLimit !== undefined
-    ? bindSentinelCaseAdmission(
-      bootstrap.baseDir,
-      (id, generation) =>
-        caseManagerRef.current?.isAdmitted(id, generation) === true,
-    )
-    : undefined;
+  const { sentinel, evidence } = liveSections(bootstrap, toolInfra);
+  // Admission follows the live limit: ordered when one is configured, open
+  // (every case may work) when none is.
+  const releaseCaseAdmission = bindSentinelCaseAdmission(
+    bootstrap.baseDir,
+    (id, generation) =>
+      sentinel.admissionLimit() === undefined ||
+      caseManagerRef.current?.isAdmitted(id, generation) === true,
+  );
   const { tidepoolHost, server } = await startNetworkServices(
     bootstrap,
     coreInfra,
@@ -829,11 +851,12 @@ export async function startServicesAndChannels(
     releaseCaseAdmission?.();
     throw error;
   });
-  const signalDaemonState = await wireMessageChannels(
+  const channelReloader = await wireMessageChannels(
     bootstrap.config,
     chatSession,
     coreInfra.notificationService,
     toolInfra.channelAdapters,
+    toolInfra.serviceAvailability,
   );
   logSchedulerStart(
     coreInfra.schedulerService,
@@ -844,7 +867,7 @@ export async function startServicesAndChannels(
     coreInfra,
     toolInfra,
     bootstrap.log,
-    signalDaemonState,
+    channelReloader.daemonState,
     server,
     tidepoolHost,
   );
@@ -856,37 +879,26 @@ export async function startServicesAndChannels(
       ),
   );
   const snapshotPath = sentinelSnapshotPath(bootstrap.baseDir);
-  const webContainmentConfigured =
+  // web.domains.sentinel_containment is live: read it at each use.
+  const webContainmentConfigured = () =>
     bootstrap.config.web?.domains?.sentinel_containment === true;
   type AssessmentState = NonNullable<ReturnType<typeof readSentinelAssessment>>;
-  const liveWorkflowReader = configuredSentinelWorkflowReader(
-    bootstrap.config,
-    bootstrap.baseDir,
-    createKeychain,
-  );
-  const repositoryVisibilityReader =
-    configuredSentinelRepositoryVisibilityReader(
-      bootstrap.config,
-      bootstrap.baseDir,
-      createKeychain,
-    );
-  const authorizeSentinelExecutionEvidence =
-    buildExecutionTracePayloadAuthorizer(
-      bootstrap.config,
-      toolInfra.mainKeychain,
-    );
-  const modelRouting = sentinelAssessmentModelRouting(
-    toolInfra.registry,
-    bootstrap.config.sentinel?.model_profile_allowlists,
-  );
-  const workerFactory = bootstrap.config.sentinel?.allow_model_access === true
-    ? (casePath: string) =>
-    (
+  // A worker binds the routing, settings and evidence readers current when
+  // it is created; a reload applies to the next worker. No worker starts
+  // while model access is off.
+  const workerFactory = (casePath: string) =>
+    refuseWorkersWithoutModelAccess((
       state: AssessmentState,
       assignedTaskId?: string,
       assignedTaskLeaseToken?: string,
       role?: "planner" | "reporter" | "recheck",
     ) => {
+      const { routing: modelRouting, settings } = sentinel.current();
+      const {
+        readLiveWorkflow: liveWorkflowReader,
+        readRepositoryVisibility: repositoryVisibilityReader,
+        authorizeExecutionEvidence: authorizeSentinelExecutionEvidence,
+      } = evidence.current();
       const routing = modelRouting.workerOptions(
         state.plan.modelProfile,
         state.plan.runId
@@ -965,7 +977,7 @@ export async function startServicesAndChannels(
           : undefined,
         readRetainedWorkflow: liveWorkflowReader,
         readRepositoryVisibility: repositoryVisibilityReader,
-        futureWorkflowScopes: bootstrap.config.sentinel?.github_workflow_reads,
+        futureWorkflowScopes: settings.github_workflow_reads,
         readLiveWorkflowStatus:
           liveWorkflowReader && assignedTaskId && assignedTaskLeaseToken
             ? ({ task, evidenceRevision, signal, authorize, resumeOnly }) => {
@@ -1030,71 +1042,80 @@ export async function startServicesAndChannels(
             bootstrap.log.warn("Sentinel model usage could not be recorded");
           }
         },
-        outputLanguage: bootstrap.config.sentinel?.output_language,
+        outputLanguage: settings.output_language,
         readOutputLanguage: () =>
           readSentinelModelSettings(casePath)?.outputLanguage,
-        webContainmentConfigured,
+        webContainmentConfigured: webContainmentConfigured(),
       });
-    }
-    : undefined;
-  const reserveModelWorker = createSentinelWorkerPool(
-    bootstrap.config.sentinel?.model_worker_limit ?? 2,
-  );
+    }, sentinel.modelAccess);
+  const reserveModelWorker = createSentinelWorkerPool(sentinel.workerLimit);
   const reserveMainWorker = () => reserveModelWorker(snapshotPath);
-  const createWorker = workerFactory?.(snapshotPath);
-  const modelPlanner = createWorker
-    ? createSentinelModelPlanner(
+  const createWorker = workerFactory(snapshotPath);
+  const modelPlanner = gatePlannerOnModelAccess(
+    createSentinelModelPlanner(
       snapshotPath,
       createWorker,
       reserveMainWorker,
       Date.now,
       webContainmentConfigured,
-      bootstrap.config.sentinel?.planner_heartbeat_seconds,
-    )
-    : undefined;
+      sentinel.plannerHeartbeat,
+    ),
+    sentinel.modelAccess,
+    snapshotPath,
+  );
   const stopMainAdaptive = () => {
     reserveModelWorker.cancelWait(snapshotPath);
-    modelPlanner?.stop();
+    modelPlanner.stop();
   };
   const notifyIncidentIncrease =
-    bootstrap.config.sentinel?.notify_incident_increases === true
-      ? (caseId: string) => async (revision: number) => {
-        let outcome: "delivered" | "queued" | undefined;
-        await coreInfra.notificationService.deliver({
-          userId: "owner" as UserId,
-          classification: "INTERNAL",
-          priority: "normal",
-          sentinelReceipt: { caseId, revision },
-          onImmediateOutcome: (state) => outcome = state,
-          message:
-            "Sentinel detected an increase in incident candidates. Review the assessment in Tidepool.",
-        });
-        return outcome;
-      }
-      : undefined;
-  const notifyManagedIncidentIncrease = notifyIncidentIncrease
-    ? createSentinelIncidentDelivery(
-      bootstrap.baseDir,
-      configuredNotificationChannels(bootstrap, coreInfra, toolInfra),
-      toolInfra.hookRunner,
-    )
-    : undefined;
+    (caseId: string) => async (revision: number) => {
+      let outcome: "delivered" | "queued" | undefined;
+      await coreInfra.notificationService.deliver({
+        userId: "owner" as UserId,
+        classification: "INTERNAL",
+        priority: "normal",
+        sentinelReceipt: { caseId, revision },
+        onImmediateOutcome: (state) => outcome = state,
+        message:
+          "Sentinel detected an increase in incident candidates. Review the assessment in Tidepool.",
+      });
+      return outcome;
+    };
+  const deliverManagedIncidentIncrease = createSentinelIncidentDelivery(
+    bootstrap.baseDir,
+    configuredNotificationChannels(bootstrap, coreInfra, toolInfra),
+    toolInfra.hookRunner,
+  );
   const notifyManagedFindings = createSentinelFindingDelivery(
     bootstrap.baseDir,
     configuredNotificationChannels(bootstrap, coreInfra, toolInfra),
     toolInfra.hookRunner,
   );
+  // Coordinators read these getters per tick, so
+  // notify_incident_increases is live. Do not spread them.
+  const notifyMainIncidentIncrease = notifyIncidentIncrease("main");
   const sentinelAssessment = startSentinelAssessmentCoordinator({
     snapshotPath,
-    webContainmentConfigured,
-    notifyIncidentIncrease: notifyIncidentIncrease?.("main"),
-    notifyManagedIncidentIncrease,
+    get webContainmentConfigured() {
+      return webContainmentConfigured();
+    },
+    get notifyIncidentIncrease() {
+      return sentinel.notifyIncidents()
+        ? notifyMainIncidentIncrease
+        : undefined;
+    },
+    get notifyManagedIncidentIncrease() {
+      return sentinel.notifyIncidents()
+        ? deliverManagedIncidentIncrease
+        : undefined;
+    },
     notifyManagedFindings,
     advanceAdaptive(state) {
       advanceAdaptiveSentinel(snapshotPath, state);
-      modelPlanner?.advance(state);
+      modelPlanner.advance(state);
     },
     createWorker,
+    modelAccess: sentinel.modelAccess,
     reserveWorker: reserveMainWorker,
     stopAdaptive: stopMainAdaptive,
     onError() {
@@ -1112,32 +1133,46 @@ export async function startServicesAndChannels(
         }
         reserveModelWorker.cancelWait(casePath);
       };
-      const createCaseWorker = workerFactory?.(casePath);
-      const planner = createCaseWorker
-        ? createSentinelModelPlanner(
+      const createCaseWorker = workerFactory(casePath);
+      const planner = gatePlannerOnModelAccess(
+        createSentinelModelPlanner(
           casePath,
           createCaseWorker,
           reserveCaseWorker,
           Date.now,
           webContainmentConfigured,
-          bootstrap.config.sentinel?.planner_heartbeat_seconds,
-        )
-        : undefined;
+          sentinel.plannerHeartbeat,
+        ),
+        sentinel.modelAccess,
+        casePath,
+      );
       const stopCaseAdaptive = () => {
         reserveModelWorker.cancelWait(casePath);
-        planner?.stop();
+        planner.stop();
       };
+      const notifyCaseIncidentIncrease = notifyIncidentIncrease(caseId);
       const coordinator = startSentinelAssessmentCoordinator({
         snapshotPath: casePath,
-        webContainmentConfigured,
-        notifyIncidentIncrease: notifyIncidentIncrease?.(caseId),
-        notifyManagedIncidentIncrease,
+        get webContainmentConfigured() {
+          return webContainmentConfigured();
+        },
+        get notifyIncidentIncrease() {
+          return sentinel.notifyIncidents()
+            ? notifyCaseIncidentIncrease
+            : undefined;
+        },
+        get notifyManagedIncidentIncrease() {
+          return sentinel.notifyIncidents()
+            ? deliverManagedIncidentIncrease
+            : undefined;
+        },
         notifyManagedFindings,
         advanceAdaptive(state) {
           advanceAdaptiveSentinel(casePath, state);
-          planner?.advance(state);
+          planner.advance(state);
         },
         createWorker: createCaseWorker,
+        modelAccess: sentinel.modelAccess,
         reserveWorker: reserveCaseWorker,
         stopAdaptive: stopCaseAdaptive,
         onError() {
@@ -1146,7 +1181,7 @@ export async function startServicesAndChannels(
       });
       return {
         canYield: () =>
-          !planner?.hasInFlightWork() && !coordinator.hasInFlightWork(),
+          !planner.hasInFlightWork() && !coordinator.hasInFlightWork(),
         stop() {
           stopCaseAdaptive();
           coordinator.stop();
@@ -1154,22 +1189,24 @@ export async function startServicesAndChannels(
       };
     },
     {
-      concurrency: configuredAdmissionLimit,
-      readConcurrency: configuredAdmissionLimit !== undefined
-        ? () =>
-          readSentinelAdmissionSettings(
-            bootstrap.baseDir,
-            configuredAdmissionLimit,
-          ).effectiveLimit
-        : undefined,
+      concurrency: sentinel.admissionLimit(),
+      readOrdered: () => sentinel.admissionLimit() !== undefined,
+      readConcurrency: () => {
+        const configuredLimit = sentinel.admissionLimit();
+        return configuredLimit === undefined
+          ? MAX_SENTINEL_ASSESSMENT_CONCURRENCY
+          : readSentinelAdmissionSettings(bootstrap.baseDir, configuredLimit)
+            .effectiveLimit;
+      },
       isActiveCase: needsSentinelAssessmentCoordinator,
-      ...(workerFactory &&
-        { hasCompletedCaseWork: hasSentinelCompletedFindingWork }),
+      hasCompletedCaseWork: (path) =>
+        sentinel.modelAccess() && hasSentinelCompletedFindingWork(path),
     },
   );
   caseManagerRef.current = caseManager;
   return {
     ...shutdown,
+    applyChannelsChange: channelReloader.applyChannelsChange,
     sentinelAssessment: {
       stop() {
         topologySync.stop();

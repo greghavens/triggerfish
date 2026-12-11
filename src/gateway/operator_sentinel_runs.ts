@@ -75,7 +75,7 @@ import {
 
 export function createOperatorSentinelRuns(
   baseDir: string,
-  webContainmentConfigured?: boolean,
+  webContainment?: boolean | (() => boolean | undefined),
 ): OperatorRunProvider & {
   discovery(
     ref: OperatorRunRef,
@@ -154,6 +154,9 @@ export function createOperatorSentinelRuns(
     },
   ): ReturnType<typeof requestSentinelWorkerControl>;
 } {
+  // web.domains.sentinel_containment is live: read it at each use.
+  const webContainmentConfigured = () =>
+    typeof webContainment === "function" ? webContainment() : webContainment;
   const ids = () => ["main", ...listSentinelCaseIds(baseDir)];
   function pathFor(ref: OperatorRunRef) {
     if (ref.kind !== "sentinel" || !ids().includes(ref.id)) return undefined;
@@ -330,7 +333,7 @@ export function createOperatorSentinelRuns(
     } else if (status.status !== "running") {
       const state = resumeSentinelAssessment(
         path,
-        webContainmentConfigured,
+        webContainmentConfigured(),
         ref.revision,
         expectedRunId,
       );
@@ -436,7 +439,7 @@ export function createOperatorSentinelRuns(
           path,
           ref.id,
           organizationId,
-          webContainmentConfigured,
+          webContainmentConfigured(),
         )
         : undefined;
     },
@@ -542,7 +545,7 @@ export function createOperatorSentinelRuns(
       const started = startSentinelAssessment(
         stage,
         link.childGoal === undefined ? {} : { goal: link.childGoal },
-        webContainmentConfigured,
+        webContainmentConfigured(),
         {
           ...link,
           caseId: ref.id,
@@ -592,7 +595,7 @@ export function createOperatorSentinelRuns(
         const state = startSentinelAssessment(
           path,
           current?.plan,
-          webContainmentConfigured,
+          webContainmentConfigured(),
         );
         advanceAdaptiveSentinel(path, state);
         return inspect(ref);

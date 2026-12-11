@@ -68,6 +68,38 @@ Deno.test("Slash toggles change contexts and a normal chat can create an isolate
   assertEquals(await handle("ordinary message"), false);
 });
 
+Deno.test("A connected Sentinel socket follows a live model-access reload at its next message", async () => {
+  let allowModelAccess = false;
+  const created: boolean[] = [];
+  const signal = new AbortController().signal;
+  const factory = (worker = false) => {
+    created.push(worker);
+    return {
+      execute(content: unknown, send: (event: ChatEvent) => void) {
+        send({ type: "response", text: String(content) });
+        return Promise.resolve();
+      },
+      clear() {},
+    };
+  };
+  const mode = createSentinelSocketMode("operator-snapshot.json", {
+    clearContext: () => Promise.resolve(),
+    get createAgent() {
+      return allowModelAccess ? factory : undefined;
+    },
+  });
+  const handle = (content: string) => mode.handle(content, () => {}, signal);
+
+  assertEquals(await handle("/sentinel-agent summarize evidence"), true);
+  assertEquals(created, []);
+  allowModelAccess = true;
+  assertEquals(await handle("/sentinel-agent summarize evidence"), true);
+  assertEquals(created, [true]);
+  allowModelAccess = false;
+  assertEquals(await handle("/sentinel-agent summarize evidence"), true);
+  assertEquals(created, [true]);
+});
+
 Deno.test("Unauthenticated chat has no access to Sentinel", async () => {
   const mode = createSentinelSocketMode();
   const sent: ChatEvent[] = [];

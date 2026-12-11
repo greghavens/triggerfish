@@ -90,10 +90,15 @@ export function createSessionRegistry() {
 export function buildSpawnMemberSession(
   factory: OrchestratorFactory,
   registry: ReturnType<typeof createSessionRegistry>,
-  recovery?: { readonly path: string; readonly profileBinding: string },
+  recovery?: {
+    readonly path: string;
+    readonly profileBinding: string;
+    readonly enabled?: () => boolean;
+  },
 ): (options: SpawnMemberOptions) => Promise<SpawnedMember> {
   return async (options: SpawnMemberOptions): Promise<SpawnedMember> => {
-    const recoverable = recovery && options.recoveryOwner &&
+    const recoverable = recovery && recovery.enabled?.() !== false &&
+      options.recoveryOwner &&
       options.classificationCeiling !== undefined;
     const recoverySessionId = recoverable
       ? crypto.randomUUID() as SessionId

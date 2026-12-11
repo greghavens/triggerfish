@@ -15,7 +15,7 @@ function buildDaemonManageDef(): ToolDefinition {
   return {
     name: "daemon_manage",
     description: "Daemon lifecycle management. Actions: restart, status.\n" +
-      "- restart: restart the Triggerfish daemon to apply config changes. " +
+      "- restart: restart the Triggerfish daemon (config changes apply live and never need it). " +
       "Prompts user for approval unless auto-approve is configured.\n" +
       "- status: show daemon running state, PID, uptime, and manager type.",
     parameters: {
@@ -42,13 +42,11 @@ export function getDaemonManageToolDefinitions(): readonly ToolDefinition[] {
 /** System prompt section explaining daemon_manage to the LLM. */
 export const DAEMON_MANAGE_SYSTEM_PROMPT = `## Daemon Management
 
-Use \`daemon_manage\` to restart the Triggerfish daemon after configuration changes.
+Use \`daemon_manage\` to check or restart the Triggerfish daemon. Configuration changes never need a restart: every triggerfish.yaml setting, including MCP servers, applies live at the next tool call or turn.
 
 - \`action: "status"\` — check if daemon is running, PID, uptime
-- \`action: "restart", reason: "Applied new channel configuration"\` — restart to apply config changes
+- \`action: "restart", reason: "Daemon is unresponsive"\` — restart the daemon process
 
-**When to restart:** After any \`config_manage\` write action that returns \`restart_needed: true\`, call \`daemon_manage(action: "restart", reason: "...")\` to apply the changes. Always provide a reason explaining what changed.
+**When to restart:** Only when the owner asks for it or the daemon itself is unhealthy. Always provide a reason.
 
-The user will be prompted to approve the restart through a secure out-of-band prompt (not in chat). If they have configured \`daemon.auto_approve_restart: true\` in triggerfish.yaml, the restart proceeds automatically.
-
-Restart after an approved MCP configuration change when \`mcp_manage\` returns \`restart_needed: true\`. The running daemon continues to use the previous connector configuration until it restarts.`;
+The user will be prompted to approve the restart through a secure out-of-band prompt (not in chat). If they have configured \`daemon.auto_approve_restart: true\` in triggerfish.yaml, the restart proceeds automatically.`;

@@ -95,7 +95,7 @@ export function createMcpServerManager(): McpServerManager {
       });
       launchMcpServerRetryLoop(config, { secretStore, mcpLog, state });
     },
-    async removeServer(id) {
+    async removeServer(id, options) {
       const status = state.statusMap.get(id);
       if (!status) {
         mcpLog.warn(`MCP server '${id}' not found for removal`, {
@@ -110,6 +110,7 @@ export function createMcpServerManager(): McpServerManager {
       notifyMcpStatusListeners(state);
       if (status.server) {
         try {
+          await options?.beforeDisconnect?.();
           await status.server.transport.disconnect();
         } catch (err: unknown) {
           mcpLog.warn(

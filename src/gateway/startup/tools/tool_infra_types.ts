@@ -4,7 +4,6 @@
  * @module
  */
 
-import type { PendingRestartSections } from "../services/config_reload_sections.ts";
 import type { PolicyEngine } from "../../../core/policy/engine.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
@@ -32,6 +31,7 @@ import type { ServiceAvailability } from "../../tools/defs/tool_profiles.ts";
 import type { WorkflowRunRegistry } from "../../../workflow/mod.ts";
 import type { PluginRegistry } from "../../../plugin/mod.ts";
 import { createLogger } from "../../../core/logger/logger.ts";
+import { detectChannelAvailability } from "../channels/channel_availability.ts";
 
 const availabilityLog = createLogger("service-availability");
 
@@ -46,8 +46,6 @@ export interface ToolInfraResult {
   readonly hookRunner: ReturnType<typeof createHookRunner>;
   /** Every gateway policy engine; config reload swaps their tool-approval rules. */
   readonly policyEngines: readonly PolicyEngine[];
-  /** Startup-bound config changes saved but waiting for a restart. */
-  readonly pendingRestart: PendingRestartSections;
   readonly spinePath: string;
   readonly mainWorkspace: Awaited<ReturnType<typeof createWorkspace>>;
   readonly pathClassifier: ReturnType<typeof createPathClassifier>;
@@ -132,11 +130,7 @@ export async function detectServiceAvailability(
     notion: config.notion?.enabled === true && notionResult.ok,
     x: config.x?.enabled === true && xResult.ok,
     obsidian: config.plugins?.obsidian?.enabled === true,
-    signal: config.channels?.signal !== undefined,
-    telegram: (config.channels?.telegram as { botToken?: string } | undefined)
-      ?.botToken !== undefined,
-    discord: config.channels?.discord !== undefined,
-    whatsapp: config.channels?.whatsapp !== undefined,
+    ...detectChannelAvailability(config),
   };
 
   availabilityLog.info("Service availability detected", {

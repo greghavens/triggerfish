@@ -123,7 +123,7 @@ import {
   findChatModel,
   withOwnerChatModel,
 } from "./chat_models.ts";
-import type { ModelProfileAllowlists } from "../core/model_profile_selection.ts";
+import { currentModelProfileAllowlists, type ModelProfileAllowlistSource } from "../core/model_profile_selection.ts";
 import { agentProfilePermitsTool } from "../agent/orchestrator/agent_profile_runtime.ts";
 import {
   type AgentProfileRevision,
@@ -367,13 +367,18 @@ async function runGit(args: string[], cwd: string, signal?: AbortSignal) {
   return new TextDecoder().decode(result.stdout).slice(0, 131_072);
 }
 
+/**
+ * Create the owner coding-project executor. A getter for `projectConfig` is
+ * read once per request, so a reloaded project map applies to the next
+ * request while a running one keeps its snapshot.
+ */
 export function createCodingProjects(
   baseDir: string,
-  projects: Readonly<Record<string, CodingProjectConfig>>,
+  projectConfig: Readonly<Record<string, CodingProjectConfig>> | (() => Readonly<Record<string, CodingProjectConfig>>),
   factory: OrchestratorFactory & { readonly codeSkills?: CodeSessionSkills },
   registry: LlmProviderRegistry,
   storage: StorageProvider,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
   repositoryOptions?: {
     readonly defaults?: CodingSessionDefaults;
     readonly repositories?: CodeRepositories;
@@ -424,7 +429,7 @@ export function createCodingProjects(
   const remoteModelRouteAvailable = (classification: ClassificationLevel) =>
     (classification !== "CONFIDENTIAL" && classification !== "RESTRICTED") ||
     !!registry.getClassificationOverride?.(classification) ||
-    Object.hasOwn(live ?? {}, classification);
+    Object.hasOwn(currentModelProfileAllowlists(live) ?? {}, classification);
   function modelStatus(
     route: LlmProviderRegistry | undefined,
     taint: ClassificationLevel,
@@ -432,7 +437,7 @@ export function createCodingProjects(
     try {
       const snapshot = route?.snapshotForTurn?.() ?? route;
       const override = snapshot?.getClassificationOverride?.(taint);
-      const target = Object.hasOwn(live ?? {}, taint)
+      const target = Object.hasOwn(currentModelProfileAllowlists(live) ?? {}, taint)
         ? override
         : snapshot?.requireExactClassification
         ? snapshot.getForClassification(taint)
@@ -579,6 +584,8 @@ export function createCodingProjects(
     if (
       !current() || !input || typeof input !== "object" || Array.isArray(input)
     ) return;
+    const projects = typeof projectConfig === "function" ? projectConfig() : projectConfig;
+    const defaults = repositoryOptions?.defaults;
     let request = input as ProjectRequest;
     const supportsQuestionForms = request.ownerQuestionForms === true;
     let send: ChatEventSender = (event) => {
@@ -793,8 +800,8 @@ export function createCodingProjects(
     }
     const config = {
       ...configured,
-      subagent_depth: configured?.subagent_depth ?? repositoryOptions?.defaults?.subagent_depth,
-      format_on_edit: configured?.format_on_edit ?? repositoryOptions?.defaults?.format_on_edit,
+      subagent_depth: configured?.subagent_depth ?? defaults?.subagent_depth,
+      format_on_edit: configured?.format_on_edit ?? defaults?.format_on_edit,
       classification,
     };
     const defaultMode = config.mode ?? "build";
@@ -1562,7 +1569,7 @@ export function createCodingProjects(
               remote &&
               (classification === "CONFIDENTIAL" || classification === "RESTRICTED") &&
               !registry.getClassificationOverride?.(classification) &&
-              !Object.hasOwn(live ?? {}, classification)
+              !Object.hasOwn(currentModelProfileAllowlists(live) ?? {}, classification)
             ) {
               throw new CodeSessionGenerateError(
                 "unavailable",
@@ -3884,7 +3891,7 @@ export function createCodingProjects(
         (config.classification === "CONFIDENTIAL" ||
           config.classification === "RESTRICTED") &&
         !registry.getClassificationOverride?.(config.classification) &&
-        !Object.hasOwn(live ?? {}, config.classification)
+        !Object.hasOwn(currentModelProfileAllowlists(live) ?? {}, config.classification)
       ) {
         checked();
         send({

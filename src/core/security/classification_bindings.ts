@@ -26,7 +26,6 @@ export interface ClassificationInventory {
 }
 
 export interface Binding extends RuleSelector {
-  live?: boolean;
   path: string[];
   list?: readonly [string, string];
   suffix?: string;
@@ -112,13 +111,11 @@ export function buildClassificationBindings(
   }
   const fs = ["filesystem", "paths"];
   targets(sourceKinds.directory, "", fs, sourceKinds.directory, {
-    live: true,
     matches: isDirectoryPattern,
     normalize: (k) => k && !k.endsWith("*") ? k.replace(/\/$/, "") + "/**" : k,
     valid: (k) => isAbsolutePattern(k) && isDirectoryPattern(k),
   });
   targets(sourceKinds.file, "", fs, "File path", {
-    live: true,
     matches: (k) => !isDirectoryPattern(k),
     valid: (k) => isAbsolutePattern(k) && !k.endsWith("*"),
   });
@@ -128,7 +125,6 @@ export function buildClassificationBindings(
     ["web", "domains", "classifications"],
     "Host or address",
     {
-      live: true,
       valid: (key) =>
         key.length <= 255 &&
         /^(?:\*\.)?[a-z0-9][a-z0-9.-]*$|^\[[a-f0-9:]+\]$/i.test(key),

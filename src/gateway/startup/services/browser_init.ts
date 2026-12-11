@@ -27,29 +27,42 @@ import { createExploreToolExecutor } from "../../../tools/explore/mod.ts";
 import type { createHookRunner } from "../../../core/policy/hooks/hooks.ts";
 import { wireMcpServers } from "../infra/mcp.ts";
 import type { McpBroadcastRefs } from "../infra/mcp.ts";
+import {
+  configuredMcpServers,
+  subscribeMcpServers,
+} from "../infra/mcp_server_plan.ts";
 import type { LineageStore } from "../../../core/session/lineage_types.ts";
 import { enforceSkillDomainRestriction } from "../../../tools/web/tools.ts";
 import { buildSubagentFactory } from "../factory/subagent.ts";
+import { liveDomainClassifications } from "../factory/web_config_reload.ts";
 
-/** Build browser domain policy from web config. */
-export function buildBrowserDomainPolicyFromConfig(
-  config: Pick<TriggerFishConfig, "web">,
-  getActiveSkillDomains?: () => readonly string[] | null,
-) {
-  const deployment = createBrowserDomainPolicy({
+/** The browser domain policy of the live `web.domains` section. */
+function liveBrowserDomainPolicy(config: Pick<TriggerFishConfig, "web">) {
+  return createBrowserDomainPolicy({
     allowList: (config.web?.domains?.allowlist ?? []) as string[],
     denyList: (config.web?.domains?.denylist ?? []) as string[],
     classifications: Object.fromEntries(
-      (config.web?.domains?.classifications ?? []).map((
+      liveDomainClassifications(config).map((
         c,
       ) => [c.pattern, c.classification]),
     ),
   });
+}
+
+/**
+ * Build the browser domain policy. Each check reads the live `web.domains`
+ * section, so a config reload applies to the next navigation.
+ */
+export function buildBrowserDomainPolicyFromConfig(
+  config: Pick<TriggerFishConfig, "web">,
+  getActiveSkillDomains?: () => readonly string[] | null,
+) {
   return {
-    ...deployment,
-    getClassification(url:string) { return createBrowserDomainPolicy({allowList:[], denyList:[], classifications:Object.fromEntries((config.web?.domains?.classifications ?? []).map(c => [c.pattern,c.classification]))}).getClassification(url); },
+    getClassification(url: string) {
+      return liveBrowserDomainPolicy(config).getClassification(url);
+    },
     isAllowed(url: string) {
-      return deployment.isAllowed(url) &&
+      return liveBrowserDomainPolicy(config).isAllowed(url) &&
         enforceSkillDomainRestriction(url, getActiveSkillDomains) === null;
     },
   };
@@ -122,7 +135,11 @@ export function buildGitHubExecutor(
   return { executor, keychain };
 }
 
-/** Connect MCP servers if configured (non-blocking background connection). */
+/**
+ * Connect the configured MCP servers (non-blocking background connection)
+ * and keep them in step with the live configuration. Wiring exists even with
+ * no servers, so servers added by a later reload connect without a restart.
+ */
 export function initializeMcpServers(
   config: TriggerFishConfig,
   hookRunner: ReturnType<typeof createHookRunner>,
@@ -133,12 +150,8 @@ export function initializeMcpServers(
   keychain: ReturnType<typeof createKeychain>,
   lineageStore: LineageStore,
 ) {
-  const mcpServers = config.mcp?.servers ?? config.mcp_servers;
-  if (!mcpServers || Object.keys(mcpServers).length === 0) {
-    return { mcpExecutor: undefined, mcpWiring: null };
-  }
   const mcpWiring = wireMcpServers(
-    mcpServers,
+    configuredMcpServers(config),
     hookRunner,
     getSession,
     toolClassifications,
@@ -147,6 +160,7 @@ export function initializeMcpServers(
     keychain,
     lineageStore,
   );
+  subscribeMcpServers(config, mcpWiring);
   return { mcpExecutor: mcpWiring.executor, mcpWiring };
 }
 

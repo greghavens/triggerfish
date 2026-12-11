@@ -8,7 +8,10 @@
  * @module
  */
 
-import type { ModelProfileAllowlists } from "../core/model_profile_selection.ts";
+import type {
+  ModelProfileAllowlists,
+  ModelProfileAllowlistSource,
+} from "../core/model_profile_selection.ts";
 import type { SentinelOutputLanguage } from "../core/config_types.ts";
 import type { ManagedGoalTraceAccess } from "../core/goal_completion.ts";
 import type { ClassificationLevel } from "../core/types/classification.ts";
@@ -105,7 +108,8 @@ export interface ChatSessionConfig {
    * shared gateway config in step with it (used after a chat connect).
    */
   readonly reloadModels?: (current: () => boolean) => Promise<void>;
-  readonly enableOwnerContextCompaction?: boolean;
+  /** Whether owner context compaction is on; a getter is re-read at each owner turn. */
+  readonly enableOwnerContextCompaction?: boolean | (() => boolean);
   readonly sideQuestionTracePath?: string;
   readonly ownerRecoveryTracePath?: string;
   readonly resolveSideQuestionSession?: (
@@ -133,8 +137,8 @@ export interface ChatSessionConfig {
   readonly resolveSentinelChatCase?: (caseId: string) => string | undefined;
   readonly allowSentinelModelAccess?: boolean;
   readonly sentinelModelProfileAllowlists?: ModelProfileAllowlists;
-  readonly liveModelRouteAllowlists?: ModelProfileAllowlists;
-  readonly agentModelProfileAllowlists?: ModelProfileAllowlists;
+  readonly liveModelRouteAllowlists?: ModelProfileAllowlistSource;
+  readonly agentModelProfileAllowlists?: ModelProfileAllowlistSource;
   readonly sentinelOutputLanguage?: SentinelOutputLanguage;
   readonly sentinelWebContainmentConfigured?: boolean;
   readonly hookRunner: HookRunner;

@@ -47,6 +47,8 @@ export interface SentinelAssessmentCoordinatorOptions {
   readonly webContainmentConfigured?: boolean;
   readonly createWorker?: (state: AssessmentState) => SentinelAgent;
   readonly reserveWorker?: () => (() => void) | undefined;
+  /** Read before new model work; false stops new reviews, in-flight ones finish. */
+  readonly modelAccess?: () => boolean;
   readonly advanceAdaptive?: (state: AssessmentState) => void;
   readonly stopAdaptive?: () => void;
   readonly notifyIncidentIncrease?: (revision: number) => Promise<
@@ -162,6 +164,9 @@ export function startSentinelAssessmentCoordinator(
   options: SentinelAssessmentCoordinatorOptions,
 ): { stop(): void; hasInFlightWork(): boolean } {
   let stopped = false;
+  // Read per tick: model access can be turned off or on by a config reload.
+  const modelReviewsAllowed = () =>
+    !!options.createWorker && options.modelAccess?.() !== false;
   let active: ActiveReview | undefined;
   let attempt: { revision: number; after: number } | undefined;
   let lastPollError: string | undefined;
@@ -276,7 +281,7 @@ export function startSentinelAssessmentCoordinator(
       if (!state?.active || state.paused || !state.result) {
         active?.cancel.abort();
         if (
-          state?.completion && options.createWorker &&
+          state?.completion && modelReviewsAllowed() &&
           hasSentinelCompletedFindingWork(options.snapshotPath, state)
         ) {
           options.advanceAdaptive?.(state);
@@ -329,7 +334,7 @@ export function startSentinelAssessmentCoordinator(
         return;
       }
       if (
-        !options.createWorker ||
+        !modelReviewsAllowed() ||
         (attempt?.revision === state.revision && Date.now() < attempt.after)
       ) return;
 
@@ -425,7 +430,7 @@ export function startSentinelAssessmentCoordinator(
           const current = readSentinelAssessment(options.snapshotPath);
           if (
             current && !current.paused &&
-            (current.active || (options.createWorker &&
+            (current.active || (modelReviewsAllowed() &&
               hasSentinelCompletedFindingWork(
                 options.snapshotPath,
                 current,

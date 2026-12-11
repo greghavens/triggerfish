@@ -34,6 +34,11 @@ import {
 } from "../../../mcp/mod.ts";
 import type { McpServerConfig, McpServerManager } from "../../../mcp/mod.ts";
 import { createLogger } from "../../../core/logger/mod.ts";
+import {
+  createMcpCallTracker,
+  type McpServerChangePlan,
+  planMcpServerChanges,
+} from "./mcp_server_plan.ts";
 import type { ToolDefinition } from "../../../core/types/tool.ts";
 
 const log = createLogger("startup-mcp");
@@ -86,6 +91,13 @@ export interface McpWiringResult {
   ) => Promise<ReturnType<McpServerManager["prepareToolRefresh"]>>;
   /** Withdraw model-visible operations until the next configured connection startup. */
   readonly withdrawConnectorTools: (id: string) => Promise<void>;
+  /**
+   * Replace the configured servers: removed and changed servers disconnect,
+   * changed and added servers reconnect, unchanged servers are untouched.
+   */
+  readonly reconfigureServers: (
+    next: Readonly<Record<string, ConfiguredMcpServer>>,
+  ) => Promise<McpServerChangePlan>;
   /** Live getter for MCP system prompt section (for getExtraSystemPromptSections). */
   readonly getSystemPrompt: () => string | null;
 }
@@ -99,6 +111,40 @@ function validMcpSetting(
       value >= min && value <= max
     ? value
     : undefined;
+}
+
+/** Convert one configured server to the manager's server config. */
+export function toMcpServerConfig(
+  id: string,
+  serverCfg: ConfiguredMcpServer,
+): McpServerConfig {
+  let classification: ClassificationLevel | undefined;
+  if (serverCfg.classification) {
+    const parsed = parseClassification(serverCfg.classification);
+    if (parsed.ok) classification = parsed.value;
+  }
+  return {
+    id,
+    command: serverCfg.command,
+    args: serverCfg.args,
+    env: serverCfg.env,
+    url: serverCfg.url,
+    transport: serverCfg.transport,
+    oauth: serverCfg.oauth,
+    bearerTokenRef: serverCfg.bearer_token_ref,
+    apiKeyRef: serverCfg.api_key_ref,
+    additionalInventoryReads: serverCfg.additional_inventory_reads,
+    inventoryWriteRequests: serverCfg.inventory_write_requests,
+    documentationLookup: serverCfg.documentation_lookup,
+    classification,
+    enabled: serverCfg.enabled,
+    toolCallTimeoutMs: validMcpSetting(
+      serverCfg.tool_call_timeout_ms,
+      1_000,
+      60_000,
+    ),
+    maxRetries: validMcpSetting(serverCfg.max_retries, 1, 10),
+  };
 }
 
 /**
@@ -130,36 +176,26 @@ export function wireMcpServers(
   const mcpManager = createMcpServerManager();
   const withdrawn = new Set<string>();
 
-  const mcpConfigs: McpServerConfig[] = [];
-  for (const [id, serverCfg] of Object.entries(mcpServersConfig)) {
-    let classification: ClassificationLevel | undefined;
-    if (serverCfg.classification) {
-      const parsed = parseClassification(serverCfg.classification);
-      if (parsed.ok) classification = parsed.value;
+  let servers = mcpServersConfig;
+  const configured = new Map<string, {
+    config: McpServerConfig;
+    binding?: BoundDocumentation;
+  }>();
+  function configureServer(
+    id: string,
+    source: ConfiguredMcpServer,
+  ): McpServerConfig {
+    const config = toMcpServerConfig(id, source);
+    const binding = documentationBindingFor(config);
+    if (binding === null) {
+      log.warn(`MCP server '${id}': documentation lookup binding rejected`);
     }
-    mcpConfigs.push({
-      id,
-      command: serverCfg.command,
-      args: serverCfg.args,
-      env: serverCfg.env,
-      url: serverCfg.url,
-      transport: serverCfg.transport,
-      oauth: serverCfg.oauth,
-      bearerTokenRef: serverCfg.bearer_token_ref,
-      apiKeyRef: serverCfg.api_key_ref,
-      additionalInventoryReads: serverCfg.additional_inventory_reads,
-      inventoryWriteRequests: serverCfg.inventory_write_requests,
-      documentationLookup: serverCfg.documentation_lookup,
-      classification,
-      enabled: serverCfg.enabled,
-      toolCallTimeoutMs: validMcpSetting(
-        serverCfg.tool_call_timeout_ms,
-        1_000,
-        60_000,
-      ),
-      maxRetries: validMcpSetting(serverCfg.max_retries, 1, 10),
-    });
+    configured.set(id, { config, binding: binding ?? undefined });
+    return config;
   }
+  const mcpConfigs = Object.entries(servers).map(([id, source]) =>
+    configureServer(id, source)
+  );
 
   // Create MCP gateway for policy enforcement
   const mcpGateway = createMcpGateway({ hookRunner, lineageStore });
@@ -167,21 +203,21 @@ export function wireMcpServers(
   // The configured credential is looked up at each use, so a removed or
   // revoked secret withdraws authority immediately.
   const credentialCurrent = async (id: string) => {
-    const configured = mcpConfigs.find((entry) => entry.id === id);
-    const key = configured?.oauth
-      ? providerOAuthSecretName("mcp:" + id, configured.oauth)
-      : configured?.bearerTokenRef?.slice("keychain:".length);
+    const cfg = configured.get(id)?.config;
+    const key = cfg?.oauth
+      ? providerOAuthSecretName("mcp:" + id, cfg.oauth)
+      : cfg?.bearerTokenRef?.slice("keychain:".length);
     if (!key || withdrawn.has(id)) return false;
     const credential = await keychain.getSecret(key);
-    return credential.ok && !!credential.value && !withdrawn.has(id);
+    return credential.ok && !!credential.value && !withdrawn.has(id) &&
+      cfg === configured.get(id)?.config;
   };
   const authenticatedConnections = () =>
     mcpManager.getConnected().filter(({ id }) => {
-      const configured = mcpConfigs.find((entry) => entry.id === id);
-      return !!configured && !withdrawn.has(id) &&
-        configured.enabled !== false &&
-        configured.transport === "streamable_http" && !configured.apiKeyRef &&
-        !!(configured.oauth || configured.bearerTokenRef);
+      const cfg = configured.get(id)?.config;
+      return !!cfg && !withdrawn.has(id) && cfg.enabled !== false &&
+        cfg.transport === "streamable_http" && !cfg.apiKeyRef &&
+        !!(cfg.oauth || cfg.bearerTokenRef);
     });
 
   const resourceReader = createMcpResourceReader({
@@ -194,31 +230,23 @@ export function wireMcpServers(
     connections: authenticatedConnections,
   });
 
-  // Bindings come only from the static operator config loaded at startup.
-  const documentationBindings = new Map<string, BoundDocumentation>();
-  for (const cfg of mcpConfigs) {
-    const bound = documentationBindingFor(cfg);
-    if (bound) documentationBindings.set(cfg.id, bound);
-    else if (bound === null) {
-      log.warn(`MCP server '${cfg.id}': documentation lookup binding rejected`);
-    }
-  }
-
   // Create MCP executor with live getter
-  const executor = createMcpExecutor({
+  const inFlight = createMcpCallTracker();
+  const untracked = createMcpExecutor({
     gateway: mcpGateway,
     getServers: () => mcpManager.getConnected(),
     getSession,
     isServerAvailable: (id) => !withdrawn.has(id),
     getReservedServerIds: () => [...withdrawn],
   });
+  const executor = inFlight.track(untracked);
 
   const documentationLookup = createMcpDocumentationLookup({
     hookRunner,
     connections: authenticatedConnections,
     serverIds: () => [...mcpManager.getConnected().map(({ id }) => id), ...withdrawn],
     binding: (id) =>
-      withdrawn.has(id) ? undefined : documentationBindings.get(id),
+      withdrawn.has(id) ? undefined : configured.get(id)?.binding,
     credentialCurrent,
     authorize: (grant) => mcpGateway.authorizeDocumentation(grant),
     execute: executor,
@@ -353,7 +381,7 @@ export function wireMcpServers(
       });
     },
     reconnectHttpConnector(id) {
-      const config = mcpConfigs.find((entry) => entry.id === id);
+      const config = configured.get(id)?.config;
       if (
         !config || config.enabled === false ||
         config.transport !== "streamable_http" || withdrawn.has(id)
@@ -362,11 +390,11 @@ export function wireMcpServers(
       return true;
     },
     async prepareToolRefresh(id, saved) {
-      if (!Object.hasOwn(mcpServersConfig, id)) return;
+      if (!Object.hasOwn(servers, id)) return;
       const matchesRuntime = async () => {
         const current = await resolveConfigSecrets(saved, keychain);
         return !withdrawn.has(id) && current.ok &&
-          isDeepStrictEqual(current.value, mcpServersConfig[id]);
+          isDeepStrictEqual(current.value, servers[id]);
       };
       if (!await matchesRuntime()) return;
       const refresh = mcpManager.prepareToolRefresh(id);
@@ -379,6 +407,25 @@ export function wireMcpServers(
       if (mcpManager.getStatus().some((status) => status.id === id)) {
         await mcpManager.removeServer(id);
       }
+    },
+    async reconfigureServers(next) {
+      const plan = planMcpServerChanges(servers, next);
+      servers = next;
+      for (const id of [...plan.removed, ...plan.changed]) configured.delete(id);
+      const removals = [...plan.removed, ...plan.changed].filter((id) =>
+        mcpManager.getStatus().some((status) => status.id === id)
+      ).map((id) =>
+        mcpManager.removeServer(id, { beforeDisconnect: inFlight.drain })
+      );
+      for (const id of [...plan.changed, ...plan.added]) {
+        withdrawn.delete(id);
+        const serverConfig = configureServer(id, next[id]);
+        if (serverConfig.enabled !== false) {
+          mcpManager.addServer(serverConfig, keychain);
+        }
+      }
+      await Promise.all(removals);
+      return plan;
     },
     getSystemPrompt: () =>
       buildMcpSystemPrompt(

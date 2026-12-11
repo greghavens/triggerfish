@@ -1960,9 +1960,13 @@ export function setSentinelOutputLanguage(
 const MAX_WAITING_CASES = 64;
 const CASE_WAIT_MS = 15_000;
 
-/** Reserve background capacity against both limits and yield to waiting cases. */
+/**
+ * Reserve background capacity against both limits and yield to waiting cases.
+ * A getter for `configuredLimit` is read on every reservation: a lower limit
+ * blocks new reservations until held ones are released; none is revoked.
+ */
 export function createSentinelWorkerPool(
-  globalLimit: number,
+  configuredLimit: number | (() => number),
   now: () => number = () => performance.now(),
 ) {
   let active = 0;
@@ -1970,6 +1974,9 @@ export function createSentinelWorkerPool(
   const waiting = new Map<string, number>();
 
   function reserve(snapshotPath: string) {
+    const globalLimit = typeof configuredLimit === "function"
+      ? configuredLimit()
+      : configuredLimit;
     const current = now();
     for (const [path, expires] of waiting) {
       if (expires <= current) waiting.delete(path);
@@ -6284,9 +6291,12 @@ export function createSentinelModelPlanner(
   ) => import("./sentinel_agent.ts").SentinelAgent,
   reserve?: () => (() => void) | undefined,
   now: () => number = Date.now,
-  webContainmentConfigured?: boolean,
-  defaultHeartbeatSeconds?: number,
+  webContainment?: boolean | (() => boolean),
+  defaultHeartbeatSeconds?: number | (() => number | undefined),
 ) {
+  // web.domains.sentinel_containment is live: read it at each use.
+  const webContainmentConfigured = () =>
+    typeof webContainment === "function" ? webContainment() : webContainment;
   const superseded = Symbol("Sentinel plan superseded");
   let permitPlannerWake = true;
   const planningGate = createEvidencePlanningGate(
@@ -8596,7 +8606,7 @@ export function createSentinelModelPlanner(
             snapshotPath,
             goal.scope,
             [],
-            webContainmentConfigured,
+            webContainmentConfigured(),
             protectedProofs,
           ).assessmentCompleted
         ) abortWorkers();
@@ -8652,7 +8662,10 @@ export function createSentinelModelPlanner(
         goalCompletion.status === "completed"
       ) {
         if (
-          reconcileSentinelAutomaticGoal(snapshotPath, webContainmentConfigured)
+          reconcileSentinelAutomaticGoal(
+            snapshotPath,
+            webContainmentConfigured(),
+          )
         ) {
           abortWorkers();
           return;
@@ -8727,7 +8740,9 @@ export function createSentinelModelPlanner(
         : baseIdentity;
       let roundIdentity = journalIdentity;
       const heartbeatSeconds = state.plan.plannerHeartbeatSeconds ??
-        defaultHeartbeatSeconds;
+        (typeof defaultHeartbeatSeconds === "function"
+          ? defaultHeartbeatSeconds()
+          : defaultHeartbeatSeconds);
       if (
         heartbeatSeconds !== undefined && goalCompletion?.status !== "completed"
       ) {
@@ -11267,7 +11282,7 @@ export function createSentinelModelPlanner(
             snapshotPath,
             goalCompletion.scope,
             goalReport,
-            webContainmentConfigured,
+            webContainmentConfigured(),
             protectedProofs,
           );
           updatedPlan ||= progress.assessmentCompleted ||

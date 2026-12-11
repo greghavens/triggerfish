@@ -371,7 +371,6 @@ mcp_servers:
           enabled: false,
           changed: true,
           approval_request_id: disabledId,
-          restart_needed: true,
           _classification: "INTERNAL",
         });
         const live = JSON.parse(await turn("List inventory tools"));
@@ -449,7 +448,7 @@ mcp_servers:
         const enabled = JSON.parse(await enabling);
         assertEquals(enabled.enabled, true);
         assertEquals(enabled.approval_request_id, pending.id);
-        assertEquals(enabled.restart_needed, true);
+        assertEquals("restart_needed" in enabled, false);
         assertEquals(
           JSON.parse(await turn("List inventory tools")).connected,
           false,
@@ -513,7 +512,6 @@ mcp_servers:
           removed: true,
           changed: true,
           approval_request_id: removedId,
-          restart_needed: true,
           _classification: "INTERNAL",
         });
         const completed = await nextApproval(
@@ -623,7 +621,6 @@ mcp_servers:
           created: true,
           enabled: false,
           approval_request_id: createdId,
-          restart_needed: false,
           _classification: "INTERNAL",
         });
         const saved = readConfigYaml(configPath);
@@ -744,7 +741,6 @@ mcp_servers:
           replaced: true,
           enabled: false,
           approval_request_id: replacedId,
-          restart_needed: true,
           _classification: "INTERNAL",
         });
         const saved = readConfigYaml(configPath);

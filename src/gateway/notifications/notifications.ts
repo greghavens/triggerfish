@@ -217,6 +217,11 @@ export function createNotificationService(
       channels.push(channel);
     },
 
+    unregisterChannel(name: string): void {
+      const kept = channels.filter((channel) => channel.name !== name);
+      channels.splice(0, channels.length, ...kept);
+    },
+
     async flushPending(
       userId: UserId,
       options?: { sentinelTidepoolOnly: boolean },

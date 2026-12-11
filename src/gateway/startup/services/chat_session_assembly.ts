@@ -11,7 +11,6 @@ import { configuredReplyReviewer } from "../../../plugin/reply_review.ts";
 import { decodePluginToolName } from "../../../plugin/mod.ts";
 import { authenticatedChatEndpoint } from "../../../core/owner_socket.ts";
 import { publishMeshToCanvas } from "./tidepool_chat_canvas.ts";
-import { TOOL_GROUPS } from "../../tools/defs/tool_groups.ts";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
 import { createSession, updateTaint } from "../../../core/types/session.ts";
@@ -31,6 +30,8 @@ import {
 import {
   buildUnconfiguredServicesPrompt,
   filterProfileByAvailability,
+  listAvailableServiceGroups,
+  NO_SERVICES_AVAILABLE,
   TOOL_PROFILES,
 } from "../../tools/defs/tool_profiles.ts";
 import { createChatToolPrompt } from "../../tools/defs/tool_profile_defs.ts";
@@ -133,7 +134,10 @@ export function buildChatSessionDynamicOptions(
     getExtraTools: () => [
       ...extraTools(),
       ...(owner() ? registry?.getToolDefinitions() ?? [] : []),
-      ...(deps.serviceAvailability.github ? TOOL_GROUPS.github() : []),
+      // Service-gated tools follow the live availability (config reloads).
+      ...resolveToolsForProfile(
+        listAvailableServiceGroups(TOOL_PROFILES.cli, deps.serviceAvailability),
+      ),
     ],
     getExtraSystemPromptSections: async () => {
       const unconfigured = buildUnconfiguredServicesPrompt(
@@ -174,6 +178,15 @@ export function buildChatSessionDynamicOptions(
   };
 }
 
+/** The accepted `sentinel` section of the chat session's gateway. */
+function sentinelSettings(
+  deps: import("./chat_session.ts").ChatSessionDeps,
+) {
+  return deps.readSentinelSettings
+    ? deps.readSentinelSettings()
+    : deps.config.sentinel;
+}
+
 /** Create the main chat session with all orchestrator config. */
 export function assembleChatSession(
   deps: import("./chat_session.ts").ChatSessionDeps,
@@ -186,7 +199,7 @@ export function assembleChatSession(
   );
   const filteredProfile = filterProfileByAvailability(
     TOOL_PROFILES.cli,
-    { ...deps.serviceAvailability, github: false },
+    NO_SERVICES_AVAILABLE,
   );
   return createChatSession({
     executeCodingAction: deps.executeCodingAction,
@@ -206,14 +219,22 @@ export function assembleChatSession(
     sentinelSnapshotPath: deps.sentinelSnapshotPath,
     sentinelSharedInventoryBaseDir: deps.sentinelSharedInventoryBaseDir,
     resolveSentinelChatCase: deps.resolveSentinelChatCase,
-    sentinelWebContainmentConfigured:
-      deps.config.web?.domains?.sentinel_containment === true,
-    allowSentinelModelAccess: deps.config.sentinel?.allow_model_access === true,
-    sentinelModelProfileAllowlists: deps.config.sentinel
-      ?.model_profile_allowlists,
-    liveModelRouteAllowlists: deps.config.models.live_route_allowlists,
-    agentModelProfileAllowlists: deps.config.models.live_route_allowlists,
-    sentinelOutputLanguage: deps.config.sentinel?.output_language,
+    get sentinelWebContainmentConfigured() {
+      return deps.config.web?.domains?.sentinel_containment === true;
+    },
+    // Sentinel settings are getters: each new Sentinel agent reads the
+    // accepted section, so a reload applies without a restart.
+    get allowSentinelModelAccess() {
+      return sentinelSettings(deps)?.allow_model_access === true;
+    },
+    get sentinelModelProfileAllowlists() {
+      return sentinelSettings(deps)?.model_profile_allowlists;
+    },
+    liveModelRouteAllowlists: () => deps.config.models.live_route_allowlists,
+    agentModelProfileAllowlists: () => deps.config.models.live_route_allowlists,
+    get sentinelOutputLanguage() {
+      return sentinelSettings(deps)?.output_language;
+    },
     hookRunner: deps.hookRunner,
     providerRegistry: deps.registry,
     getGenerationConnections: () => deps.config.models,

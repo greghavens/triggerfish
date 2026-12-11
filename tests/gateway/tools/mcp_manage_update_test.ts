@@ -206,7 +206,7 @@ Deno.test("Owner gateway approves exact MCP settings and validates root hooks", 
     assertEquals(
       prompts,
       Array(3).fill(
-        "Update MCP server 'inventory' with tool_call_timeout_ms = 15000, max_retries = 3? Changes apply on daemon restart.",
+        "Update MCP server 'inventory' with tool_call_timeout_ms = 15000, max_retries = 3? The running gateway applies it live.",
       ),
     );
     const config = readConfigYaml(configPath);

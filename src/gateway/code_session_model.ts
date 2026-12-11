@@ -21,7 +21,7 @@ import {
   renderAgentProfilePrompt,
 } from "../core/agent_profiles.ts";
 import {
-  type ModelProfileAllowlists,
+  type ModelProfileAllowlistSource,
   selectedModelProvider,
 } from "../core/model_profile_selection.ts";
 import { validModelId } from "../core/model_connection_config.ts";
@@ -200,7 +200,7 @@ export function resolveCodeSessionModel(
   registry: LlmProviderRegistry,
   reference: string,
   classification: ClassificationLevel,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ): LlmProvider {
   if (!validModelId(reference)) {
     throw new CodeSessionSelectionError("Choose a configured model.");
@@ -223,7 +223,7 @@ export function resolveCodeSessionModel(
 export function listCodeSessionModels(
   registry: LlmProviderRegistry,
   classification: ClassificationLevel,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ): readonly string[] {
   if (!canSelectChatModel(registry, classification, live)) return [];
   return (registry.listModels?.() ?? []).flatMap((provider) => {
@@ -242,7 +242,7 @@ function codeProfileProblem(
   revision: AgentProfileRevision | undefined,
   registry: LlmProviderRegistry,
   classification: ClassificationLevel,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ): string | undefined {
   const definition = revision?.definition;
   if (!revision || !definition || reservedAgentProfiles.has(revision.id)) {
@@ -273,7 +273,7 @@ export function resolveCodeSessionAgent(
   id: string,
   registry: LlmProviderRegistry,
   classification: ClassificationLevel,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ): AgentProfileRevision {
   if (!profiles || !isAgentProfileId(id) || reservedAgentProfiles.has(id)) {
     throw new CodeSessionSelectionError("That agent profile is unavailable.");
@@ -289,7 +289,7 @@ export function listCodeSessionAgents(
   profiles: CodeAgentProfiles | undefined,
   registry: LlmProviderRegistry,
   classification: ClassificationLevel,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ): readonly { readonly id: string; readonly name: string }[] {
   if (!profiles) return [];
   return profiles.list().flatMap((revision) =>
@@ -309,7 +309,7 @@ export function codeSessionAgentReader(
   pinned: AgentProfileRevision,
   registry: LlmProviderRegistry,
   classification: ClassificationLevel,
-  live?: ModelProfileAllowlists,
+  live?: ModelProfileAllowlistSource,
 ): () => AgentProfileRevision | null {
   return () => {
     try {

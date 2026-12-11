@@ -9,7 +9,6 @@ export {
   buildSchedulerInfrastructure,
   buildSecurityConfig,
   initializeCoreInfrastructure,
-  warnPublicFilesystemDefault,
 } from "./core_infra.ts";
 export {
   initializeLlmProviders,

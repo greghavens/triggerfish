@@ -9,6 +9,10 @@
 
 import { join } from "@std/path";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import {
+  type ClassificationSource,
+  currentClassification,
+} from "./live_security_config.ts";
 import { createWorkspace } from "../../../exec/workspace.ts";
 import { createPathClassifier } from "../../../core/security/path_classification.ts";
 import { createSqliteStorage } from "../../../core/storage/sqlite.ts";
@@ -43,12 +47,17 @@ export async function initializeMainWorkspace(
 /** Build path classifier for a workspace with filesystem security config. */
 export function buildMainPathClassifier(
   fsPathMap: Map<string, ClassificationLevel>,
-  fsDefault: ClassificationLevel,
+  fsDefault: ClassificationSource,
   mainWorkspace: Awaited<ReturnType<typeof createWorkspace>>,
   opts?: { readonly resolveCwd?: () => string },
 ) {
   return createPathClassifier(
-    { paths: fsPathMap, defaultClassification: fsDefault },
+    {
+      paths: fsPathMap,
+      get defaultClassification() {
+        return currentClassification(fsDefault);
+      },
+    },
     {
       basePath: mainWorkspace.path,
       publicPath: mainWorkspace.publicPath,

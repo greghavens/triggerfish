@@ -19,7 +19,8 @@ import { delegatedSubagentIdentity } from "./delegated_agent_recovery.ts";
 import { withReviewedAgentModel } from "../../../agent/providers/reviewed_agent_model.ts";
 import { isCustomToolName } from "../../../core/custom_tool_intent.ts";
 import { createCustomToolBindings } from "../../custom_tool_bindings.ts";
-import { buildManagedDelegatedObservationGrant } from "./managed_delegated_observation_grant.ts";
+import { liveConfigRegistry } from "../live_config/live_config_registry.ts";
+import { createLiveDelegatedGoals } from "../live_config/recovery/delegated_goals.ts";
 import { managedObservationGrantDigest } from "./managed_scheduled_observation_grant.ts";
 import { readRecoveredGoalState } from "./recovered_goal_state.ts";
 import { backgroundGoalStateTool } from "./background_goal_state.ts";
@@ -39,6 +40,7 @@ import { configureCodingRuntime } from "./coding_runtime.ts";
 import type { TriggerFishConfig } from "../../../core/config.ts";
 import { sentinelLocalObservationKind } from "../../../core/config_types.ts";
 import type { ClassificationLevel } from "../../../core/types/classification.ts";
+import type { ClassificationSource } from "../infra/live_security_config.ts";
 import {
   canFlowTo,
   maxClassification,
@@ -118,8 +120,8 @@ import {
   symlinkSpineToWorkspace,
 } from "./orchestrator_factory_infra.ts";
 import { isValidSessionId } from "../tools/tool_infra_session.ts";
+import { subscribeConfig } from "../services/config_bus.ts";
 import {
-  buildDelegatedGoalCompletion,
   delegatedGoalReportTool,
 } from "./delegated_goal_completion.ts";
 
@@ -139,10 +141,12 @@ export function createOrchestratorFactory(
   storage?: StorageProvider,
   enhancedSessionManager?: EnhancedSessionManager,
   fsPathMap?: ReadonlyMap<string, ClassificationLevel>,
-  fsDefault?: ClassificationLevel,
+  fsDefault?: ClassificationSource,
   schedulerToolFloorRegistry?: ToolFloorRegistry,
   serviceAvailability?: ServiceAvailability,
-  scheduledGoals?: SchedulerGoalController,
+  configuredScheduledGoals?:
+    | SchedulerGoalController
+    | (() => SchedulerGoalController | undefined),
   workflowRunRegistry?: WorkflowRunRegistry,
 ): OrchestratorFactory & {
   registry: ReturnType<typeof initializeFactoryInfra>["registry"];
@@ -155,22 +159,27 @@ export function createOrchestratorFactory(
   const ownerMemory = storage && createMemoryStore({ storage });
   const triggerStore = storage && createTriggerStore(storage);
   const diagnostics = createCustomToolBindings(baseDir);
-  const delegatedGoals = buildDelegatedGoalCompletion(
-    baseDir,
-    config.delegated_goal_completion,
-    storage ? createMessageStore(storage) : undefined,
-    config.delegated_goal_completion?.length
-      ? buildManagedDelegatedObservationGrant(
-        config,
-        baseDir,
-        storage,
-        buildExecutionTracePayloadAuthorizer(config, infra.keychain),
-        configuredSentinelWorkflowReader(config, baseDir, () => infra.keychain),
-      )
-      : undefined,
+  const liveConfig = liveConfigRegistry(config);
+  const liveDelegatedGoals = liveConfig.track(
+    createLiveDelegatedGoals(config, log, {
+      baseDir,
+      storage,
+      keychain: infra.keychain,
+    }),
   );
+  const readScheduledGoals = typeof configuredScheduledGoals === "function"
+    ? configuredScheduledGoals
+    : () => configuredScheduledGoals;
   const skillState = { discovered: false, prompt: "" };
   let cachedAvailability: ServiceAvailability | undefined = serviceAvailability;
+  // Detected availability follows the config: every accepted file drops the
+  // cache so the next orchestrator re-detects the enabled services.
+  if (!serviceAvailability) {
+    subscribeConfig(config, {
+      name: "orchestrator.service_availability",
+      apply: () => void (cachedAvailability = undefined),
+    });
+  }
 
   const factory: ReturnType<typeof createOrchestratorFactory> = {
     registry: infra.registry,
@@ -179,10 +188,15 @@ export function createOrchestratorFactory(
       skillLoader: infra.skillLoader,
       skillScanner: createSkillScanner(),
     }),
-    ...(delegatedGoals && {
-      runDelegatedGoalCommand: delegatedGoals.runCommand,
-    }),
+    runDelegatedGoalCommand: (...args) =>
+      liveDelegatedGoals.current()?.runCommand(...args) ??
+        Promise.resolve(undefined),
     async create(channelId: string, options?: OrchestratorCreateOptions) {
+      // Each orchestrator binds the goal controllers and live settings
+      // current at creation; a later reload applies to the next one.
+      const delegatedGoals = liveDelegatedGoals.current();
+      const scheduledGoals = readScheduledGoals();
+      const current = liveConfig.read();
       await discoverSkillsOnce(infra.skillLoader, skillState);
       if (!cachedAvailability) {
         cachedAvailability = await detectServiceAvailability(
@@ -242,7 +256,7 @@ export function createOrchestratorFactory(
       const subagentRegistry = selectedSubagentModel && pinSubagentModel(
         infra.registry,
         selectedSubagentModel,
-        config.models.subagent_allowlists,
+        () => config.models.subagent_allowlists,
       );
       const eventTools = new Set([
         "read_file",
@@ -268,7 +282,7 @@ export function createOrchestratorFactory(
         throw new Error("Invalid trusted recovery session taint");
       }
       const observationGrant = selectAgentObservationRead(
-        config.sentinel,
+        current.sentinel,
         options,
       );
       const teamObservation = options?.teamObservation;
@@ -404,7 +418,7 @@ export function createOrchestratorFactory(
       const localObservation = observationGrant &&
         sentinelLocalObservationKind(observationGrant.observation_id);
       const authorizeObservation = observationGrant
-        ? buildExecutionTracePayloadAuthorizer(config, infra.keychain)
+        ? buildExecutionTracePayloadAuthorizer(current, infra.keychain)
         : undefined;
       const readObservation =
         observationGrant && (localObservation || authorizeObservation)
@@ -416,7 +430,7 @@ export function createOrchestratorFactory(
             localObservation === "finding_recheck" ||
               localObservation === "finding"
               ? configuredSentinelWorkflowReader(
-                config,
+                current,
                 baseDir,
                 () => infra.keychain,
               )
@@ -426,7 +440,7 @@ export function createOrchestratorFactory(
       const triggerManageExecutor = ownerChat && ownerMemory
         ? createTriggerManageExecutor({
           triggerMdPath: join(baseDir, "TRIGGER.md"),
-          triggerConfig: resolveSchedulerTriggerConfig(config),
+          triggerConfig: resolveSchedulerTriggerConfig(current),
           triggerStore,
           memoryStore: ownerMemory,
           getSessionId: () => session.id,
@@ -475,7 +489,7 @@ export function createOrchestratorFactory(
       const recoveredScheduledGoal = !delegated && recoverySessionId &&
           options.scheduledGoalRecovery &&
           (localObservation ||
-            config.agent_recovery?.github_repositories?.length) &&
+            current.agent_recovery?.github_repositories?.length) &&
           options.executionChecklistRunId ===
             options.scheduledGoalRecovery.id &&
           scheduledGoals?.supportsReport(options.scheduledGoalRecovery)
@@ -490,7 +504,7 @@ export function createOrchestratorFactory(
       const recoveredGoalRun =
         recoverySessionId && options.executionChecklistRunId &&
           (localObservation ||
-            config.agent_recovery?.github_repositories?.length) &&
+            current.agent_recovery?.github_repositories?.length) &&
           options.delegatedKind &&
           delegatedGoals?.supportsReport(options.delegatedKind)
           ? options.delegatedKind === "subagent" &&
@@ -787,7 +801,7 @@ export function createOrchestratorFactory(
             ? withReviewedAgentModel(
               infra.registry,
               () => eventRecipient.isCurrent() ? eventRecipient.profile : null,
-              config.models.live_route_allowlists,
+              () => config.models.live_route_allowlists,
             )
             : infra.registry),
         ...(ownerChat && { getGenerationConnections: () => config.models }),

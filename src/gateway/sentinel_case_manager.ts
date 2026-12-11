@@ -31,6 +31,12 @@ interface SentinelCaseManagerOptions {
   readonly now?: () => number;
   readonly concurrency?: number;
   readonly readConcurrency?: () => number;
+  /**
+   * Read on each refresh: true for ordered admission under a configured
+   * limit, false for open rotation. Absent keeps the mode set by
+   * `concurrency`.
+   */
+  readonly readOrdered?: () => boolean;
   /** Return false to release a coordinator slot for a paused or stopped assessment. */
   readonly isActiveCase?: (path: string) => boolean;
   /** Whether a completed case has an exact reviewed assignment awaiting execution. */
@@ -53,7 +59,7 @@ export function startSentinelCaseManager(
   if (!Number.isSafeInteger(interval) || interval < 100 || interval > 300_000) {
     throw new Error("Sentinel case polling interval must be 100–300000ms");
   }
-  const ordered = options.concurrency !== undefined;
+  let ordered = options.concurrency !== undefined;
   const initialConcurrency = options.concurrency ??
     MAX_SENTINEL_ASSESSMENT_CONCURRENCY;
   if (
@@ -71,6 +77,8 @@ export function startSentinelCaseManager(
   >();
   const waiting = new Set<string>();
   const draining = new Set<string>();
+  // Cases started under the previous admission mode; they drain, not stop.
+  const modeDraining = new Set<string>();
   let concurrency = initialConcurrency;
   let stopped = false;
 
@@ -84,6 +92,7 @@ export function startSentinelCaseManager(
 
   function stopCase(id: string, handle: SentinelCaseHandle) {
     coordinators.delete(id);
+    modeDraining.delete(id);
     try {
       handle.stop();
     } catch (error) {
@@ -91,10 +100,20 @@ export function startSentinelCaseManager(
     }
   }
 
+  /** Follow a live switch between ordered admission and open rotation. */
+  function updateAdmissionMode() {
+    const next = options.readOrdered?.() ?? ordered;
+    if (next === ordered) return;
+    ordered = next;
+    if (!ordered) concurrency = MAX_SENTINEL_ASSESSMENT_CONCURRENCY;
+    for (const id of coordinators.keys()) modeDraining.add(id);
+  }
+
   function refresh() {
     if (stopped) return;
     let candidates: string[];
     try {
+      updateAdmissionMode();
       const limit = ordered ? options.readConcurrency?.() : undefined;
       if (limit !== undefined) {
         if (
@@ -150,18 +169,30 @@ export function startSentinelCaseManager(
         report(error);
       }
     }
+    const heldAcrossModeChange: string[] = [];
     for (const [id, { handle, admission }] of coordinators) {
       const candidate = paths.get(id);
       if (!candidate || (ordered && candidate.admission !== admission)) {
-        stopCase(id, handle);
+        // A case started before an admission-mode change finishes its
+        // in-flight work before it gives up the slot.
+        if (
+          candidate && modeDraining.has(id) && handle.canYield?.() === false
+        ) heldAcrossModeChange.push(id);
+        else stopCase(id, handle);
       }
     }
     draining.clear();
+    for (const id of heldAcrossModeChange) draining.add(id);
     if (ordered && coordinators.size > concurrency) {
-      const incumbents = [...coordinators].sort(([left, a], [right, b]) =>
-        a.admission! - b.admission! || left.localeCompare(right)
-      );
-      for (const [id, { handle }] of incumbents.slice(concurrency)) {
+      const incumbents = [...coordinators].filter(([id]) => !draining.has(id))
+        .sort(([left, a], [right, b]) =>
+          a.admission! - b.admission! || left.localeCompare(right)
+        );
+      for (
+        const [id, { handle }] of incumbents.slice(
+          Math.max(0, concurrency - draining.size),
+        )
+      ) {
         if (handle.canYield?.() === false) draining.add(id);
         else stopCase(id, handle);
       }

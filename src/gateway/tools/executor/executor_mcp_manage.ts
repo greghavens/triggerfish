@@ -3,7 +3,8 @@
  *
  * Handles configuration changes and live tool discovery for
  * the mcp_manage tool. All operations are config-file-only — writes
- * modify triggerfish.yaml and require a daemon restart to take effect.
+ * modify triggerfish.yaml; the running gateway reconnects only the changed
+ * server when the config watcher publishes the file.
  *
  * @module
  */
@@ -237,7 +238,6 @@ async function executeProposal(
     ...(replace ? { replaced: true } : { created: true }),
     enabled: false,
     approval_request_id: request,
-    restart_needed: replace,
     _classification: "INTERNAL",
   });
 }
@@ -296,7 +296,6 @@ async function executeUpdate(
       success: true,
       changed: false,
       server_id: serverId,
-      restart_needed: false,
       _classification: "INTERNAL",
     });
   }
@@ -305,7 +304,7 @@ async function executeUpdate(
     `${key} = ${value}`
   ).join(", ");
   const approved = await ctx.getConfirmPrompt()(
-    `Update MCP server '${serverId}' with ${details}? Changes apply on daemon restart.`,
+    `Update MCP server '${serverId}' with ${details}? The running gateway applies it live.`,
   );
   if (!approved) return "MCP configuration update cancelled by the owner.";
   const isUnchanged = () => {
@@ -328,7 +327,6 @@ async function executeUpdate(
     changed: true,
     server_id: serverId,
     ...changes,
-    restart_needed: true,
     _classification: "INTERNAL",
   });
 }
@@ -409,7 +407,6 @@ async function executeLifecycle(
     ...(remove ? { removed: true } : { enabled: enable }),
     changed,
     approval_request_id: request,
-    restart_needed: changed,
     _classification: "INTERNAL",
   });
 }

@@ -66,6 +66,9 @@ export interface NotificationService {
   /** Register a channel for notification delivery. */
   registerChannel(channel: DeliveryChannel): void;
 
+  /** Remove every delivery channel registered under this name. */
+  unregisterChannel(name: string): void;
+
   /**
    * Flush pending notifications — re-attempt delivery of queued notifications.
    * Acknowledges successfully delivered ones. Returns the count still blocked.

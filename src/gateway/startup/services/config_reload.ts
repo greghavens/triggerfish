@@ -1,5 +1,7 @@
 /**
- * Apply gateway settings whose live consumers can be updated together.
+ * The one watcher on triggerfish.yaml. When the file changes it is parsed,
+ * validated and published to every config subscriber (see `config_bus.ts`).
+ * An invalid file is rejected and the previous YAML restored.
  * @module
  */
 
@@ -7,26 +9,18 @@ import { dirname } from "@std/path";
 import { resolveConfigPath } from "../../../cli/config/paths.ts";
 import { enforceConfig } from "../../../core/config.ts";
 import type { TriggerFishConfig } from "../../../core/config_types.ts";
-import { USER_LEVEL_MAP } from "../../../core/logger/mod.ts";
 import { resolveConfigSecrets } from "../../../core/secrets/resolver.ts";
 import { resolveGitHubToken } from "../../../integrations/github/mod.ts";
 import { withPluginRegistryChange } from "../../../plugin/registry.ts";
 import type { BootstrapResult } from "../bootstrap.ts";
-import { preparePluginChanges } from "../tools/tool_infra_plugins.ts";
-import type { ToolInfraResult } from "../tools/tool_infra_types.ts";
 import { createConfigWatcher } from "./config_watcher.ts";
 import type { TorNetworkController } from "./tor_network.ts";
-import { stageToolApprovalRules } from "../infra/tool_approval_reload.ts";
+import { changedConfigKeys, publishConfig } from "./config_bus.ts";
 import {
-  assignConfigSections,
-  type ConfigSectionChange,
-  type LiveReloadPlan,
-  type PendingRestartSections,
-  planLiveReload,
-  type StagedModelsChange,
-  stageModelsChange,
-} from "./config_reload_sections.ts";
-import type { PolicyEngine } from "../../../core/policy/engine.ts";
+  type CoreReloadContext,
+  type ReloadTools,
+  subscribeCoreConfig,
+} from "./config_reload_core.ts";
 
 const MAX_CONFIG_BYTES = 4 * 1024 * 1024;
 const CREDENTIAL_CHECK_MS = 5_000;
@@ -131,51 +125,6 @@ function checkConfigTree(config: unknown) {
   visit(config, 0);
 }
 
-function stageLogLevel(logging: TriggerFishConfig["logging"]): string {
-  if (
-    logging !== undefined && (
-      !logging || typeof logging !== "object" || Array.isArray(logging) ||
-      Object.keys(logging).some((key) => key !== "level")
-    )
-  ) throw new Error("Invalid logging configuration");
-  const level = logging?.level ??
-    (Deno.env.get("TRIGGERFISH_DEBUG") === "1" ? "debug" : "normal");
-  if (
-    typeof level !== "string" ||
-    !Object.hasOwn(USER_LEVEL_MAP, level.trim().toLowerCase())
-  ) {
-    throw new Error("Invalid log level");
-  }
-  return level;
-}
-
-/** Services a reload updates in place. */
-type ReloadTools =
-  & Pick<
-    ToolInfraResult,
-    | "pluginRegistry"
-    | "keychain"
-    | "state"
-    | "toolClassifications"
-    | "integrationClassifications"
-    | "serviceAvailability"
-  >
-  & {
-    /** The live provider registry; models changes are applied to it. */
-    readonly registry?: ToolInfraResult["registry"];
-    /** Every gateway policy engine; tool_approval changes are applied to them. */
-    readonly policyEngines?: readonly PolicyEngine[];
-    /** Where startup-bound changes waiting for a restart are recorded. */
-    readonly pendingRestart?: PendingRestartSections;
-  };
-
-/** Everything one reload needs. */
-interface ReloadContext {
-  readonly bootstrap: BootstrapResult;
-  readonly tools: ReloadTools;
-  readonly torNetwork?: Pick<TorNetworkController, "applyConfig">;
-}
-
 /** Validate a parsed candidate and resolve its secrets. */
 async function resolveCandidate(
   raw: Record<string, unknown>,
@@ -196,189 +145,26 @@ async function resolveCandidate(
   return resolved.value as TriggerFishConfig;
 }
 
-/** Changes staged for one reload; nothing is live until commit. */
-interface StagedReload {
-  readonly level?: string;
-  readonly plugins?: Awaited<ReturnType<typeof preparePluginChanges>>;
-  readonly models?: StagedModelsChange;
-  readonly toolApproval?: () => void;
-}
-
-/** Reject a plugins section that is not a map of plugin entries. */
-function requirePluginMap(plugins: TriggerFishConfig["plugins"]): void {
-  if (
-    plugins !== undefined &&
-    (!plugins || typeof plugins !== "object" || Array.isArray(plugins))
-  ) throw new Error("Invalid plugin configuration");
-}
-
-/** Validate and prepare every changed live section; plugins load last. */
-async function stageLiveSections(
-  context: ReloadContext,
-  next: TriggerFishConfig,
-  sections: readonly string[],
-): Promise<StagedReload> {
-  requirePluginMap(next.plugins);
-  const staged = stageInProcessSections(context, next, sections);
-  // Plugin staging loads workers, so it runs only after every check passed.
-  const plugins = sections.includes("plugins")
-    ? await preparePluginChanges(
-      context.bootstrap.config.plugins,
-      next.plugins,
-      () => context.tools.state.session.taint,
-    )
-    : undefined;
-  return { ...staged, plugins };
-}
-
-/** Validate and prepare the live sections that load no code. */
-function stageInProcessSections(
-  context: ReloadContext,
-  next: TriggerFishConfig,
-  sections: readonly string[],
-): Omit<StagedReload, "plugins"> {
-  const changed = (section: string) => sections.includes(section);
-  return {
-    level: changed("logging") ? stageLogLevel(next.logging) : undefined,
-    toolApproval: changed("tool_approval")
-      ? stageToolApprovalRules(
-        context.tools.policyEngines ?? [],
-        next.tool_approval,
-      )
-      : undefined,
-    models: changed("models") ? stageModelsReload(context, next) : undefined,
-  };
-}
-
-/**
- * Stage the models section, logging the reason when it is rejected. Without
- * a live provider registry nothing can be swapped, so the section is left
- * unapplied (and is not reported as reloaded).
- */
-function stageModelsReload(
-  context: ReloadContext,
-  next: TriggerFishConfig,
-): StagedModelsChange | undefined {
-  const { config, baseDir, log } = context.bootstrap;
-  const fields = { operation: "configReload", section: "models" };
-  const registry = context.tools.registry;
-  if (!registry) {
-    log.warn("Models section not reloaded: no live provider registry", fields);
-    return undefined;
-  }
-  try {
-    return stageModelsChange(baseDir, registry, config.models, next.models);
-  } catch (err: unknown) {
-    log.warn("Configuration reload rejected: invalid models section", {
-      ...fields,
-      reason: err instanceof Error ? err.message : "Models section invalid",
-    });
-    throw err;
-  }
-}
-
-/** The staged sections that will actually change at commit. */
-function appliedSections(
-  sections: readonly string[],
-  staged: StagedReload,
-): string[] {
-  return sections.filter((section) =>
-    section !== "models" || staged.models !== undefined
-  );
-}
-
-/** Make every staged section live and log what changed. */
-function commitLiveSections(
-  context: ReloadContext,
-  next: TriggerFishConfig,
-  sections: readonly string[],
-  staged: StagedReload,
+/** Log the top-level keys a committed reload changed. */
+function logReloadedKeys(
+  context: CoreReloadContext,
+  keys: readonly string[],
 ): void {
-  const { bootstrap, tools, torNetwork } = context;
-  staged.plugins?.commit(
-    tools.pluginRegistry,
-    tools.toolClassifications,
-    tools.integrationClassifications,
-  );
-  staged.models?.commit();
-  staged.toolApproval?.();
-  assignConfigSections(bootstrap.config, next, sections);
-  if (sections.includes("network")) reconcileNetwork(context, torNetwork);
-  if (staged.level !== undefined) bootstrap.setLogLevel?.(staged.level);
-  for (const section of sections) {
-    bootstrap.log.info("Configuration section reloaded", {
-      operation: "configReload",
-      section,
-      ...(section === "models" && staged.models?.detail),
-    });
-  }
-}
-
-/** Reconnect Tor egress for a changed network section. */
-function reconcileNetwork(
-  context: ReloadContext,
-  torNetwork: ReloadContext["torNetwork"],
-): void {
-  void torNetwork?.applyConfig().catch((err: unknown) => {
-    context.bootstrap.log.error(
-      "Tor egress reconcile failed after config reload",
-      {
-        operation: "configReload",
-        err,
-      },
-    );
+  if (!keys.length) return;
+  context.bootstrap.log.info("Configuration reloaded", {
+    operation: "configReload",
+    sections: keys,
   });
 }
 
-/** Record the startup-bound changes that wait for a restart and report them. */
-function recordPendingRestart(
-  context: ReloadContext,
-  pending: readonly ConfigSectionChange[],
-): void {
-  context.tools.pendingRestart?.replace(pending);
-  if (!pending.length) return;
-  context.bootstrap.log.warn(
-    "Configuration reload applied the live settings. Startup-only settings keep their running value until a restart.",
-    {
-      operation: "configReload",
-      sections: pending.map(({ section }) => section),
-      reasons: pending.map(({ section, reason }) => `${section}: ${reason}`),
-    },
-  );
-}
-
 /**
- * Split the candidate into live and pending changes, logging the reason when
- * it is rejected (its models section could not start on its own providers).
- */
-function planCandidateReload(
-  context: ReloadContext,
-  next: TriggerFishConfig,
-): LiveReloadPlan {
-  try {
-    return planLiveReload(context.bootstrap.config, next);
-  } catch (err: unknown) {
-    context.bootstrap.log.warn(
-      "Configuration reload rejected: invalid models section",
-      {
-        operation: "configReload",
-        section: "models",
-        reason: err instanceof Error ? err.message : "Models section invalid",
-      },
-    );
-    throw err;
-  }
-}
-
-/**
- * Apply one candidate. Every live section is applied even when the file also
- * changes startup-only settings, which keep their running value and are
- * recorded as pending. Returns true once the candidate is accepted, false when
- * it is stale, and throws when it is invalid so the watcher restores the
- * previous file.
+ * Apply one candidate: validate the whole file, then publish it to every
+ * subscriber. Returns true once the candidate is accepted, false when it is
+ * stale, and throws when it is invalid so the watcher restores the previous
+ * file.
  */
 async function applyCandidate(
-  context: ReloadContext,
+  context: CoreReloadContext,
   raw: Record<string, unknown>,
   isCurrent: () => boolean,
   accept: () => void,
@@ -387,35 +173,13 @@ async function applyCandidate(
   const next = await resolveCandidate(raw, context.tools.keychain);
   if (next === "retry-secrets") return next;
   if (!isCurrent()) return false;
-  const plan = planCandidateReload(context, next);
-  const accepted = () => {
-    accept();
-    recordPendingRestart(context, plan.pending);
-  };
-  if (!plan.live.length) {
-    accepted();
-    return true;
-  }
-  return await commitIfCurrent(context, plan, isCurrent, accepted);
-}
-
-/** Stage the live sections and commit them if the candidate is still current. */
-async function commitIfCurrent(
-  context: ReloadContext,
-  plan: LiveReloadPlan,
-  isCurrent: () => boolean,
-  accept: () => void,
-): Promise<boolean> {
-  const staged = await stageLiveSections(context, plan.effective, plan.live);
-  try {
-    if (!isCurrent()) return false;
-    const sections = appliedSections(plan.live, staged);
-    commitLiveSections(context, plan.effective, sections, staged);
-    accept();
-    return true;
-  } finally {
-    staged.plugins?.dispose();
-  }
+  const { config, log } = context.bootstrap;
+  const keys = changedConfigKeys(config, next);
+  const published = await publishConfig(config, next, { log, isCurrent });
+  if (!published) return false;
+  accept();
+  logReloadedKeys(context, keys);
+  return true;
 }
 
 /** Watch live configuration for the lifetime of the gateway. */
@@ -426,7 +190,8 @@ export function startGatewayConfigReload(
 ): () => void {
   const { log } = bootstrap;
   const path = resolveConfigPath(bootstrap.baseDir);
-  const context: ReloadContext = { bootstrap, tools, torNetwork };
+  const context: CoreReloadContext = { bootstrap, tools, torNetwork };
+  const stopCore = subscribeCoreConfig(context);
   let validSource = bootstrap.configSource;
   let stopWatcher: (() => void) | undefined;
   try {
@@ -519,5 +284,6 @@ export function startGatewayConfigReload(
     stopped = true;
     clearInterval(timer);
     stopWatcher?.();
+    stopCore();
   };
 }

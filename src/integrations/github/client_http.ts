@@ -72,6 +72,14 @@ export function getCachedRepoClassification(
   return repoClassificationCache.get(repoFullName) ?? null;
 }
 
+/**
+ * Forget every cached repo classification. Called when the configured
+ * per-repo overrides change, so no repo keeps a level from old overrides.
+ */
+export function clearRepoClassificationCache(): void {
+  repoClassificationCache.clear();
+}
+
 /** Fetch classification for a repo by querying its metadata. */
 export async function fetchRepoClassification(
   apiRequest: ApiRequestFn,

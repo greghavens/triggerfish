@@ -2,7 +2,7 @@
  * MCP server management tool definition.
  *
  * Provides an owner tool for managing MCP server configuration. Writes
- * persist in the configuration and take effect on restart.
+ * persist in the configuration and the running gateway applies them live.
  *
  * @module
  */
@@ -14,7 +14,7 @@ function buildMcpManageDef(): ToolDefinition {
   return {
     name: "mcp_manage",
     description:
-      "MCP server configuration management. Load saved settings after daemon restart. An approved disable or removal immediately withdraws that connector's model tools.\n" +
+      "MCP server configuration management. Saved settings apply live: only the changed connector reconnects. An approved disable or removal immediately withdraws that connector's model tools.\n" +
       "Actions: list, creation_status, add, create, replace, update, remove, enable, disable, status, lifecycle_status, tools, refresh_tools.\n" +
       "- list: list all configured MCP servers from config file\n" +
       "- create: stage a model-authored connector proposal object and request owner inbox approval to save it as a disabled connector. Params: server_id and proposal\n" +
@@ -84,7 +84,7 @@ scopesentry with its exact HTTPS MCP URL and api_key_ref pointing to an
 operator-managed keychain entry. The operator can select additional read methods and stage exact JSON arguments for project creation or asset tagging. Those writes require a separate live owner approval. Use \`creation_status\` to get its opaque review revision, then
 call \`add\` with that revision. The owner approval inbox authorizes the
 exact proposal. The saved connector starts disabled. A separate \`enable\`
-decision is required before it can connect after restart.
+decision is required before it can connect.
 
 To replace a configured connector, first disable it. The operator stages
 the new entry in the same private proposal directory. Read creation_status
@@ -94,8 +94,8 @@ until a separate enable approval.
 For \`enable\`, \`disable\`, and \`remove\`, read the saved connector's
 current revision with \`lifecycle_status\` and use it in the approval request.
 An approved disable or remove withdraws the connector's tools immediately.
-Use \`update\` to request owner-confirmed timeout or retry changes. When a
-successful write returns \`restart_needed: true\`, use \`daemon_manage(action: "restart")\` to apply it.
+Use \`update\` to request owner-confirmed timeout or retry changes. Every
+saved change applies live; never restart the daemon to apply one.
 
 Use \`list\` or \`status\` for saved settings and \`tools\` for registered
 tool names. Use \`refresh_tools\` to check current availability of previously

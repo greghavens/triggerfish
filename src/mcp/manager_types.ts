@@ -127,8 +127,15 @@ export interface McpServerManager {
   onStatusChange(cb: (status: readonly McpServerStatus[]) => void): () => void;
   /** Add a server at runtime and start its background connection loop. */
   addServer(config: McpServerConfig, secretStore?: SecretStore): void;
-  /** Disconnect and remove a server by ID. */
-  removeServer(id: string): Promise<void>;
+  /**
+   * Remove a server by ID. Its tools leave the connected list at once; the
+   * transport disconnects after `beforeDisconnect` settles (when given), so
+   * calls already running on it can finish.
+   */
+  removeServer(
+    id: string,
+    options?: { readonly beforeDisconnect?: () => Promise<void> },
+  ): Promise<void>;
   /** Capture a classified connection for an owner-reviewed catalog refresh. */
   prepareToolRefresh(id: string):
     | ((authorize: () => Promise<boolean>) => Promise<boolean>)

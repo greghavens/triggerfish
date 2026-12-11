@@ -99,6 +99,14 @@ export function createSentinelSocketMode(
   let agent: SentinelWorker | undefined;
   let generation = 0;
   const workers = new Set<SentinelWorker>();
+  // Read at each message: sentinel.allow_model_access reloads live, so a
+  // connected socket follows it from its next message.
+  const liveCreateAgent = () => options.createAgent;
+  function requireAgentFactory() {
+    const factory = options.createAgent;
+    if (!factory) throw new Error("Sentinel model access is unavailable.");
+    return factory;
+  }
 
   function clearAgents() {
     assessmentIntake = undefined;
@@ -146,11 +154,11 @@ export function createSentinelSocketMode(
       if (attached) {
         if (!enabled) return false;
         const path = casePath(caseId);
-        if (!path || !options.createAgent) {
+        if (!path || !liveCreateAgent()) {
           sendCurrent({ type: "error", message: "Sentinel model access is unavailable." });
           return true;
         }
-        agent ??= options.createAgent(false, path);
+        agent ??= requireAgentFactory()(false, path);
         await executeCaseChat(path, agent, content, sendCurrent, signal, true);
         return true;
       }
@@ -213,7 +221,7 @@ export function createSentinelSocketMode(
 
       if (workerCommand) {
         const task = text.slice("/sentinel-agent".length).trim();
-        if (!task || !options.createAgent) {
+        if (!task || !liveCreateAgent()) {
           send({
             type: "response",
             text: t(
@@ -222,7 +230,7 @@ export function createSentinelSocketMode(
           });
           return true;
         }
-        const worker = options.createAgent(true, snapshotPath);
+        const worker = requireAgentFactory()(true, snapshotPath);
         workers.add(worker);
         try {
           await executeCaseChat(
@@ -275,8 +283,8 @@ export function createSentinelSocketMode(
           const response = await handleSentinelFormalGoalChat(
             snapshotPath,
             text,
-            options.createAgent
-              ? () => options.createAgent!(false, snapshotPath, "goals")
+            liveCreateAgent()
+              ? () => requireAgentFactory()(false, snapshotPath, "goals")
               : undefined,
             signal,
             options.webContainmentConfigured,
@@ -370,8 +378,8 @@ export function createSentinelSocketMode(
       const structuredQuery =
         /^(?:help|report|coverage)$|^(?:impact|trace|path|provenance)(?:\s|$)/
           .test(text);
-      if (enabled && !modeCommand && !structuredQuery && options.createAgent) {
-        agent ??= options.createAgent(false, snapshotPath);
+      if (enabled && !modeCommand && !structuredQuery && liveCreateAgent()) {
+        agent ??= requireAgentFactory()(false, snapshotPath);
         await executeCaseChat(
           snapshotPath,
           agent,

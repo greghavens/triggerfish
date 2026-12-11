@@ -570,8 +570,8 @@ running gateway currently advertises.
 
 Read the current `lifecycle_revision` with `lifecycle_status` before enabling,
 disabling, or removing a saved connector. The approval applies to the reviewed
-connector and revision. After a successful write with `restart_needed: true`,
-use `daemon_manage(action: "restart")` to apply it.
+connector and revision. The running gateway applies a saved connector change
+live; no restart is needed.
 
 For creation, the operator supplies `mcp-proposals/<server_id>.yaml` beside the
 daemon configuration file. The file contains one connector entry with an
@@ -610,7 +610,7 @@ Use the `config_manage` tool to read or modify triggerfish.yaml settings.
 | `set_filesystem_path`       | `path`, `classification`                    | Classify a filesystem path      |
 | `set_logging`               | `level` (quiet/normal/verbose/debug)        | Set log level                   |
 
-Most config writes require a daemon restart. Secret values must use
+The running gateway applies every accepted config write live. Secret values must use
 `secret:<name>` references.
 
 **Common dotted key paths:**

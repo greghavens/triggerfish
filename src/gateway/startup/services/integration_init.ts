@@ -52,6 +52,12 @@ import { buildCalDavExecutor } from "../factory/caldav_executor.ts";
 import type { CalDavConfig } from "../../../integrations/caldav/mod.ts";
 import { buildNotionExecutor } from "../factory/notion_executor.ts";
 import { buildXExecutor } from "../factory/x_executor.ts";
+import {
+  createReloadableExecutor,
+  type ExecutorBuilder,
+  type ReloadableIntegration,
+  subscribeIntegrationExecutors,
+} from "./integration_reload.ts";
 
 /** Initialize MCP servers and create broadcast refs. */
 export function initializeMcpInfrastructure(
@@ -81,6 +87,52 @@ export function initializeMcpInfrastructure(
   return { mcpBroadcastRefs, mcpExecutor, mcpWiring };
 }
 
+/**
+ * Build the integration executors that hold config (CalDAV, Notion, X,
+ * Obsidian). Each reads the live configuration whenever it is rebuilt.
+ */
+async function buildReloadableIntegrations(
+  config: TriggerFishConfig,
+  state: MainSessionState,
+  workspacePath: string | undefined,
+): Promise<ReloadableIntegration[]> {
+  const taint = () => state.session.taint;
+  const builders: [string, ReloadableIntegration["select"], ExecutorBuilder][] =
+    [
+      ["caldav", (c) => c.caldav, (c) =>
+        buildCalDavExecutor(
+          c.caldav as CalDavConfig | undefined,
+          taint,
+          state.session.id,
+        )],
+      [
+        "notion",
+        (c) => c.notion,
+        (c) => buildNotionExecutor(c, taint, state.session.id),
+      ],
+      ["x", (c) => c.x, (c) => buildXExecutor(c, { workspacePath })],
+      [
+        "obsidian",
+        (c) => c.plugins?.obsidian,
+        async (c) =>
+          c.plugins?.obsidian
+            ? await buildObsidianExecutor(
+              c.plugins.obsidian as ObsidianPluginConfig,
+              taint,
+              state.session.id,
+            )
+            : undefined,
+      ],
+    ];
+  return await Promise.all(
+    builders.map(async ([name, select, build]) => ({
+      name,
+      select,
+      executor: await createReloadableExecutor(name, config, build),
+    })),
+  );
+}
+
 /** Build external service integrations (GitHub, Obsidian, MCP). */
 export async function buildExternalServiceExecutors(
   config: TriggerFishConfig,
@@ -96,27 +148,14 @@ export async function buildExternalServiceExecutors(
     () => state.session,
     { workspacePath: opts?.workspacePath },
   );
-  const caldavExecutor = await buildCalDavExecutor(
-    config.caldav as CalDavConfig | undefined,
-    () => state.session.taint,
-    state.session.id,
-  );
-  const notionExecutor = await buildNotionExecutor(
+  const reloadable = await buildReloadableIntegrations(
     config,
-    () => state.session.taint,
-    state.session.id,
+    state,
+    opts?.workspacePath,
   );
-  const xExecutor = await buildXExecutor(
-    config,
-    { workspacePath: opts?.workspacePath },
-  );
-  const obsidianExecutor = config.plugins?.obsidian
-    ? await buildObsidianExecutor(
-      config.plugins.obsidian as ObsidianPluginConfig,
-      () => state.session.taint,
-      state.session.id,
-    )
-    : undefined;
+  subscribeIntegrationExecutors(config, reloadable);
+  const [caldavExecutor, notionExecutor, xExecutor, obsidianExecutor] =
+    reloadable.map(({ executor }) => executor.executor);
   const mcp = initializeMcpInfrastructure(
     config,
     hookRunner,

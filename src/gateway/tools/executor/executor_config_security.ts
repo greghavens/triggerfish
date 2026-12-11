@@ -7,7 +7,6 @@
  * @module
  */
 
-import { configKeyRequiresRestart } from "../../startup/services/config_reload_sections.ts";
 import { parseClassification } from "../../../core/types/classification.ts";
 import {
   readConfigYaml,
@@ -59,7 +58,6 @@ export async function executeConfigSetIntegration(
     message: `Integration '${integration}' ${
       enabled ? "enabled" : "disabled"
     }.`,
-    restart_needed: configKeyRequiresRestart(integration),
   });
 }
 
@@ -89,7 +87,6 @@ export async function executeConfigSetDomainClassification(
   return JSON.stringify({
     success: true,
     message: `Domain '${domainPattern}' classified as ${classResult.value}.`,
-    restart_needed: true,
   });
 }
 
@@ -119,7 +116,6 @@ export async function executeConfigSetToolFloor(
   return JSON.stringify({
     success: true,
     message: `Tool floor for '${toolPrefix}' set to ${classResult.value}.`,
-    restart_needed: true,
   });
 }
 
@@ -149,7 +145,6 @@ export async function executeConfigSetFilesystemPath(
   return JSON.stringify({
     success: true,
     message: `Path '${path}' classified as ${classResult.value}.`,
-    restart_needed: true,
   });
 }
 
@@ -174,6 +169,5 @@ export async function executeConfigSetLogging(
   return JSON.stringify({
     success: true,
     message: `Log level set to '${level}'.`,
-    restart_needed: false,
   });
 }

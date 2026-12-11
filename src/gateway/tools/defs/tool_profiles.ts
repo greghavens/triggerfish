@@ -21,5 +21,7 @@ export {
   buildUnconfiguredServicesPrompt,
   filterProfileByAvailability,
   getToolDefinitions,
+  listAvailableServiceGroups,
+  NO_SERVICES_AVAILABLE,
   type ServiceAvailability,
 } from "./service_availability.ts";
