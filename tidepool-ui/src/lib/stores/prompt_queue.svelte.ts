@@ -2,7 +2,7 @@ import type { QueuedPrompt } from "../../../../src/core/conversation/prompt_queu
 import type { ImageContentBlock } from "../../../../src/core/image/content.ts";
 import type { CodeDraftCapacity } from "../../../../src/core/conversation/code_prompt_text.ts";
 
-export type QueueOperation = "list" | "add" | "edit" | "take" | "clear" | "cancel" | "move";
+export type QueueOperation = "list" | "add" | "edit" | "take" | "clear" | "cancel" | "move" | "promote";
 /**
  * A returned draft. Context fields appear only when the withdrawal asked for
  * them; callers validate every field before using it.
@@ -86,6 +86,9 @@ export function conversationQueue<T>(request: (operation: QueueOperation, option
         }
         return reply;
       }),
+    promote: (item: QueuedPrompt<T>) => sequence(() => load("promote", {
+      queueId: item.id, version: item.version ?? 0,
+    })),
     /** Reposition one entry against the order and version this client shows. */
     move: (item: QueuedPrompt<T>, position: number) => sequence(() => load("move", {
       queueId: item.id, version: item.version ?? 0, position, order: items.map(({ id }) => id),

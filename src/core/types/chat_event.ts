@@ -68,6 +68,8 @@ export type ChatEvent =
   }
   | { readonly type: "coding_steered" }
   | { readonly type: "coding_steer_rejected"; readonly message: string }
+  | { readonly type: "coding_send_now_committed"; readonly queueId: string }
+  | { readonly type: "coding_send_now_rejected"; readonly message: string }
   | {
     readonly type: "coding_result";
     readonly project: string;
@@ -289,6 +291,12 @@ export interface ChatHistoryWireEntry {
 }
 
 /** Messages the client can send. */
+export interface ChatQueuedSelection {
+  readonly id: string;
+  readonly version: number;
+  readonly context: string;
+}
+
 export type ChatClientMessage =
   | {type:"clipboard";requestId:string}
   | {type:"input_decision"; nonce:string; choice:string; remember?:boolean}
@@ -301,6 +309,7 @@ export type ChatClientMessage =
   | {
     readonly type: "message";
     readonly queueId?: string;
+    readonly requestId?: string;
     readonly content: MessageContent;
     readonly selectedOutput?: string;
     readonly supportsOwnerQuestions?: boolean;
@@ -313,7 +322,7 @@ export type ChatClientMessage =
     readonly nonce: string;
     readonly answer: string | null;
   }
-  | { readonly type: "cancel" }
+  | { readonly type: "cancel"; readonly expectedTurn?: string; readonly expectedPrompt?: ChatQueuedSelection }
   | { readonly type: "clear" }
   | { readonly type: "compact" }
   | {

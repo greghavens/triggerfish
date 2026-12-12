@@ -11,7 +11,7 @@ import { OWNER_CHAT, isNamedChatId, persistTabs, savedTabs, selectedTab } from "
 import { createConversationHistory, forgetOpenedConversation, listConversations, rememberOpenedConversation, requestConversationOpen, selectConversation } from "./conversation_history.svelte.js";
 import type { QueuedPrompt } from "../../../../src/core/conversation/prompt_queue.js";
 import type { PromptEdit } from "./prompt_queue.svelte.js";
-import { chatPromptQueue, editTransientPrompt, listTransientPrompts, type QueuedChatInput } from "./chat_prompt_queue.svelte.js";
+import { chatPromptQueue, editTransientPrompt, listTransientPrompts, promoteTransientPrompt, type QueuedChatInput } from "./chat_prompt_queue.svelte.js";
 
 export { OWNER_CHAT };
 
@@ -49,6 +49,8 @@ interface Thread {
   queue: (QueuedChatInput & { id: string })[];
   pendingInputs: ReturnType<typeof chatPromptQueue>;
   queueDispatch?: string;
+  requestInFlight?: string;
+  prioritizedTransient?: string;
   contextChange?: { action: "clear" | "jail"; requestId: string };
   queueGeneration: number;
   activeInput?: { id: string; content: MessageContent; started?: boolean };
@@ -259,6 +261,23 @@ export function threadPromptQueue(id: string) {
         editTransientPrompt(chat.queue, item, change, (existing, content) => ({ ...existing, content }));
       } else await chat.pendingInputs.edit(item, change);
     },
+    async sendNow(item: QueuedPrompt<QueuedChatInput>) {
+      if (!isConnected() || chat.contextChange) throw Error("Reconnect to send queued prompts.");
+      const generation = chat.queueGeneration;
+      const expectedTurn = chat.requestInFlight;
+      try {
+        const transient = promoteTransientPrompt(chat.queue, item.id);
+        if (!transient && !usesSavedQueue(chat)) throw Error("The queued prompt is no longer available.");
+        const expectedPrompt = transient ? undefined : await chat.pendingInputs.promote(item);
+        if (transient) chat.prioritizedTransient = item.id;
+        if (getThread(id) !== chat || chat.queueGeneration !== generation || !isConnected()) return;
+        if (expectedTurn && (chat.running || chat.pending) && chat.requestInFlight === expectedTurn && !chat.stopping) {
+          request("cancel", id, { expectedTurn, expectedPrompt });
+        }
+      } finally {
+        if (getThread(id) === chat && chat.queueGeneration === generation) sendNext(chat, id);
+      }
+    },
     setEditing(value: boolean) {
       chat.pendingInputs.setEditing(value);
       if (!value && getThread(id) === chat) sendNext(chat, id);
@@ -276,6 +295,7 @@ function transmitThread(chat: Thread, id: string, content: MessageContent, selec
     request("sentinel", id, { content });
   } else {
     const requestId = queueId ?? crypto.randomUUID();
+    chat.requestInFlight = requestId;
     if (!queueId) chat.activeInput = { id: requestId, content };
     request("message", id, { content, selectedOutput, requestId, queueId });
   }
@@ -451,6 +471,14 @@ function replaceHistory(chat: Thread, entries: unknown, edited = false, from = 0
 function sendNext(chat: Thread, id: string) {
   if (!isConnected() || !chat.loaded || chat.running || chat.pending || chat.stopping || chat.contextChange ||
     chat.pendingInputs.busy || chat.queueDispatch) return;
+  if (chat.prioritizedTransient) {
+    const selected = chat.queue[0]?.id === chat.prioritizedTransient && chat.queue.shift();
+    chat.prioritizedTransient = undefined;
+    if (selected) {
+      transmitThread(chat, id, selected.content, selected.selectedOutput);
+      return;
+    }
+  }
   const saved = usesSavedQueue(chat) ? chat.pendingInputs.items[0] : undefined;
   if (saved) {
     const next = chat.pendingInputs.next;
@@ -615,6 +643,7 @@ onTopic("chats", (message) => {
       chat.loaded = true;
       rememberOpenedConversation("chat", { chatId: id }, chat);
       chat.running = message.running === true;
+      chat.requestInFlight = typeof message.activeRequestId === "string" ? message.activeRequestId : undefined;
       chat.turnStart = chat.running ? chat.messages.length : undefined;
       chat.partial = typeof message.preview === "string" ? message.preview : "";
       chat.jailed = message.jailed === true;
@@ -628,6 +657,7 @@ onTopic("chats", (message) => {
       if (chat.activeInput?.id === message.requestId) delete chat.activeInput;
       break;
     case "started":
+      chat.requestInFlight = typeof message.requestId === "string" ? message.requestId : undefined;
       if (chat.activeInput && (chat.activeInput.id === message.requestId || message.requestId === undefined)) {
         chat.activeInput.started = true;
       }
@@ -646,6 +676,9 @@ onTopic("chats", (message) => {
       break;
     case "event":
       if (message.event && typeof message.event === "object") applyEvent(chat, message.event as Record<string, unknown>);
+      break;
+    case "queued_interrupt":
+      if ((chat.running || chat.pending) && message.requestId === chat.requestInFlight) chat.stopping = true;
       break;
     case "finished": {
       if (chat.activeInput && (chat.activeInput.id === message.requestId || message.requestId === undefined)) {
@@ -679,6 +712,7 @@ onTopic("chats", (message) => {
       chat.nextSequence = undefined;
       chat.running = false;
       chat.pending = false;
+      chat.requestInFlight = undefined;
       chat.partial = "";
       chat.tools = [];
       applyModel(chat, message);

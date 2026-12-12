@@ -397,7 +397,7 @@
     {#key `${draftId}:${queued.binding}:${!!sentinel}:${!!thread?.jailed}`}
       <PendingPrompts items={queued.items} text={(item) => extractText(item.content)}
         attachments={(item) => chatAttachments(item.content).map(({ name }) => name)}
-        disabled={!isConnected()} edit={queued.edit} setEditing={queued.setEditing}
+        disabled={!isConnected()} edit={queued.edit} sendNow={queued.sendNow} setEditing={queued.setEditing}
         focusComposer={() => textareaEl?.focus()} />
     {/key}
   {/if}

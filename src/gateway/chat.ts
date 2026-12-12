@@ -10,7 +10,7 @@
  * @module
  */
 
-import { claimOwnerPrompt, ownerPromptClaimed, ownerQueueLock, queuedChatDelivery } from "./chat_queued_input.ts";
+import { claimOwnerPrompt, ownerPromptClaimed, ownerQueueLock, queuedChatDelivery, queuedChatHeadMatches } from "./chat_queued_input.ts";
 import { promptQueueKey } from "../core/conversation/prompt_queue.ts";
 import { acceptWorkerReport, backgroundAgent, workerReport } from "./startup/services/chat_workers.ts";
 import { isolateTidepoolPanelOperations } from "./tidepool_panel_session.ts";
@@ -3425,6 +3425,16 @@ function buildChatSession(config: ChatSessionConfig): ChatSession {
         if (ownerPromptClaimed(scope, id)) return;
         const input = await queuedChatDelivery(storage, messageStore, scope, () => current() && scope === state.ownerSessionId).read(id);
         if (input) return { ...input, release: claimOwnerPrompt(scope, id) };
+      });
+    },
+    async withPromotedPrompt(selection, abort) {
+      const scope = state.ownerSessionId;
+      const current = captureOwnerSocket(session);
+      const { namedConversationStorage: storage } = config;
+      if (!storage || !authenticatedChatEndpoint()) return;
+      await navigator.locks.request(ownerQueueLock, async () => {
+        if (await queuedChatHeadMatches(storage, scope, scope + ":disk", selection,
+          () => current() && scope === state.ownerSessionId) && !ownerPromptClaimed(scope, selection.id)) abort();
       });
     },
     ownerContextId: () => state.ownerSessionId,

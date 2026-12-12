@@ -730,12 +730,13 @@ export async function releaseCodeQueueSteers(
   close: () => readonly string[],
   held: ReadonlyMap<string, HeldCodeSteer> = new Map(),
   messages?: MessageStore,
-  promote = true,
+  shouldPromote = () => true,
 ) {
   const channel = channelPrefix + session;
   await navigator.locks.request(
     codePromptQueueLock(channel),
     async () => {
+      const promote = shouldPromote();
       let failure: unknown;
       const ids = [...close()];
       // Promote in queue order so steers keep their relative order.
@@ -916,6 +917,10 @@ export async function handleCodePromptQueue(options: {
    * turn of the session; false when no such turn can take guidance.
    */
   readonly steer?: (id: string, version: number) => Promise<boolean>;
+  readonly sendNow?: {
+    readonly canCommit: (id: string) => Promise<boolean>;
+    readonly committed: (id: string) => void;
+  };
 }) {
   const {
     request,
@@ -931,6 +936,7 @@ export async function handleCodePromptQueue(options: {
     beforeAdd,
     steering = () => true,
     steer,
+    sendNow,
   } = options;
   const session = request.session;
   if (typeof session !== "string" || !uuid.test(session)) {
@@ -1126,6 +1132,27 @@ export async function handleCodePromptQueue(options: {
           items: snapshot.items.map((item) => ({ ...item, value: publicRun(item.value) })),
           ...(snapshot.pendingWithdrawal && { pendingWithdrawal: snapshot.pendingWithdrawal }),
         };
+      }
+      if (request.operation === "send_now") {
+        const { version } = request;
+        if (typeof queueId !== "string" || !uuid.test(queueId) ||
+          typeof version !== "number" || !Number.isSafeInteger(version) || version < 0 ||
+          !sendNow || !storage.compareAndSetBatch || !raw ||
+          snapshot.pendingWithdrawal || isActive(queueId) || delivered.has(queueId)) {
+          throw new CodePromptQueueError(queuedPromptChanged);
+        }
+        const key = promptQueueKey(channel);
+        const stored = await storage.get(key);
+        const promoted = promotePromptQueueEntry<CodeQueuedRun>(stored, queueId, version, new Set());
+        if (promoted === undefined) throw new CodePromptQueueError(queuedPromptChanged);
+        await reauthorize();
+        if (!await sendNow.canCommit(queueId) || !current() || !await storage.compareAndSetBatch([
+          { key: "session-id:" + channel, expected: raw, value: raw },
+          { key: requestReceiptKey(scope.channelPrefix, queueId), expected: null, value: null },
+          { key, expected: stored, value: promoted },
+        ])) throw new CodePromptQueueError(queuedPromptChanged);
+        sendNow.committed(queueId);
+        return { promoted: queueId };
       }
       if (request.operation === "steer") {
         const { version } = request;

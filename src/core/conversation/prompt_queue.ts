@@ -35,7 +35,7 @@ export function conversationQueueDelivery<T>(
   }
   async function settle(id: string) {
     const saved = await delivered(id);
-    if (saved) await queue.take(scope, id);
+    if (saved) await queue.cancel(scope, id);
     return saved;
   }
   return {
@@ -46,8 +46,7 @@ export function conversationQueueDelivery<T>(
       if (!entries.length) return entries;
       const accepted = deliveredPromptIds(await loadTranscript());
       for (const entry of entries) {
-        if (!accepted.has(entry.id)) break;
-        await queue.take(scope, entry.id);
+        if (accepted.has(entry.id)) await queue.cancel(scope, entry.id);
       }
       return await queue.list(scope);
     },

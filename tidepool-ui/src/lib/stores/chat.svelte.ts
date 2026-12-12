@@ -14,7 +14,7 @@ import type {
 } from "../types.js";
 import type { QueuedPrompt } from "../../../../src/core/conversation/prompt_queue.js";
 import type { PromptEdit } from "./prompt_queue.svelte.js";
-import { chatPromptQueue, editTransientPrompt, listTransientPrompts, type QueuedChatInput } from "./chat_prompt_queue.svelte.js";
+import { chatPromptQueue, editTransientPrompt, listTransientPrompts, promoteTransientPrompt, type QueuedChatInput } from "./chat_prompt_queue.svelte.js";
 import { OWNER_CHAT, restoreChatDraft } from "./chats.svelte.js";
 import { isConnected, onTopic, send } from "./websocket.svelte.js";
 import { chatAction, chatDestination, type ChatAction } from "../chat_actions.js";
@@ -146,6 +146,8 @@ let clearing = false;
 const transientQueue: (OwnerTurn & { id: string })[] = $state([]);
 const pendingInputs = chatPromptQueue("owner");
 let queueDispatch = $state<string>();
+let requestInFlight: string | undefined;
+let prioritizedTransient: string | undefined;
 let queueGeneration = $state(0);
 export function getOwnerQueueLength() {
   return transientQueue.length + (_sentinelMode ? 0 : pendingInputs.items.filter(item => item.id !== queueDispatch).length);
@@ -161,6 +163,22 @@ export function ownerPromptQueue() {
         }));
       } else await pendingInputs.edit(item, change);
     },
+    async sendNow(item: QueuedPrompt<QueuedChatInput>) {
+      if (!isConnected() || clearing) throw Error("Reconnect to send queued prompts.");
+      const generation = queueGeneration;
+      const expectedTurn = requestInFlight;
+      try {
+        const transient = promoteTransientPrompt(transientQueue, item.id);
+        const expectedPrompt = transient ? undefined : await pendingInputs.promote(item);
+        if (transient) prioritizedTransient = item.id;
+        if (generation !== queueGeneration || !isConnected()) return;
+        if (expectedTurn && turnInFlight && requestInFlight === expectedTurn && !stopping) {
+          send({ type: "cancel", expectedTurn, expectedPrompt });
+        }
+      } finally {
+        if (generation === queueGeneration) dispatchNextTurn();
+      }
+    },
     setEditing(value: boolean) {
       pendingInputs.setEditing(value);
       if (!value) dispatchNextTurn();
@@ -171,17 +189,26 @@ export function getWaitingForModel() { return live.waitingForModel; }
 
 function transmitTurn(turn: OwnerTurn, queueId?: string) {
   turnInFlight = true;
+  requestInFlight = crypto.randomUUID();
   queueDispatch = queueId;
   activeTurn = queueId || _sentinelMode || /^\/sentinel(?:\s|$)/.test(turn.text.trim()) ? undefined : turn;
   activeFailure = false;
   _thinking = true;
   activeUserId = genId();
   _messages.push({ id: activeUserId, role: "user", text: turn.text, attachments: chatAttachments(turn.content), timestamp: Date.now() });
-  send({ type: "message", content: turn.content, supportsOwnerQuestions: true, streamReplies: true, selectedOutput:turn.selectedOutput, queueId });
+  send({ type: "message", content: turn.content, supportsOwnerQuestions: true, streamReplies: true, selectedOutput:turn.selectedOutput, queueId, requestId: requestInFlight });
 }
 
 function dispatchNextTurn() {
   if (!isConnected() || turnInFlight || queueDispatch || stopping || clearing || pendingInputs.busy) return;
+  if (prioritizedTransient) {
+    const selected = transientQueue[0]?.id === prioritizedTransient && transientQueue.shift();
+    prioritizedTransient = undefined;
+    if (selected) {
+      transmitTurn(selected);
+      return;
+    }
+  }
   const saved = !_sentinelMode ? pendingInputs.items[0] : undefined;
   if (saved) {
     const next = pendingInputs.next;
@@ -490,6 +517,10 @@ function handleMessage(msg: Record<string, unknown>): void {
       break;
     }
 
+    case "queued_interrupt":
+      if (turnInFlight && msg.requestId === requestInFlight) stopping = true;
+      break;
+
     case "turn_end": {
       const attempted = queueDispatch;
       const userId = activeUserId;
@@ -501,6 +532,7 @@ function handleMessage(msg: Record<string, unknown>): void {
       activeTurn = undefined;
       activeUserId = undefined;
       queueDispatch = undefined;
+      requestInFlight = undefined;
       turnInFlight = false;
       stopping = false;
       live.waitingForModel = false;

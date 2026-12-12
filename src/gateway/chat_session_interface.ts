@@ -158,6 +158,7 @@ export interface ChatSession {
   /** Read the current owner session taint. */
   readonly sessionTaint: ClassificationLevel;
   readQueuedPrompt?(id: string): Promise<import("./chat_queued_input.ts").QueuedChatInput & { release(): void } | undefined>;
+  withPromotedPrompt?(selection: import("../core/types/chat_event.ts").ChatQueuedSelection, abort: () => void): Promise<void>;
   readonly ownerContextId?: () => string;
   readonly ownerContextTaint?: () => ClassificationLevel;
   approveInputDraft?(files?: readonly ChatFileSource[]): Promise<{level:ClassificationLevel;ticket?:string}>;

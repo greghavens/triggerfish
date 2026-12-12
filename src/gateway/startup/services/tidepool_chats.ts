@@ -1,7 +1,8 @@
+import type { ChatQueuedSelection } from "../../../core/types/chat_event.ts";
 /** @module gateway/startup/services/tidepool_chats */
 
 import { retryStorageCleanup } from "../../storage_cleanup.ts";
-import { editQueuedChatInput, ownerPromptClaimed, ownerQueueLock, parseQueuedChatInput, queuedChatDelivery, type QueuedChatInput } from "../../chat_queued_input.ts";
+import { editQueuedChatInput, ownerPromptClaimed, ownerQueueLock, parseQueuedChatInput, queuedChatDelivery, queuedChatHeadMatches, type QueuedChatInput } from "../../chat_queued_input.ts";
 import { applyPromptQueue, conversationPromptQueue, promptQueueKey, queuedPromptChanged } from "../../../core/conversation/prompt_queue.ts";
 import {deployedInputLevel,approveChatIntake,approveDraftInput,clearIntakeChoices,parseDraftFileSources} from "../../../core/security/chat_intake.ts";
 import type { ChatSession } from "../../chat_types.ts";
@@ -99,6 +100,7 @@ const reservedProfiles = new Set([
 interface ChatTurn {
   readonly controller: AbortController;
   readonly queueId?: string;
+  readonly requestId?: string;
   preview: string;
   forceCancel: () => void;
   guardFloor: (floorKey: string, level: ClassificationLevel) => void;
@@ -492,6 +494,7 @@ export function registerTidepoolChats(options: {
     const openingFloors = new Map<string, ClassificationLevel>();
     const turn: ChatTurn = {
       controller,
+      requestId: "requestId" in input ? input.requestId : undefined,
       queueId: "queueId" in input ? input.queueId : undefined,
       preview: "",
       guardFloor(key, level) {
@@ -743,7 +746,7 @@ export function registerTidepoolChats(options: {
     };
     void (async () => {
       if (action === "prompt_queue") {
-        if (!["list", "add", "edit", "clear"].includes(String(request.operation))) throw Error("Unknown prompt queue operation.");
+        if (!["list", "add", "edit", "clear", "promote"].includes(String(request.operation))) throw Error("Unknown prompt queue operation.");
         await navigator.locks.request(id === "owner" ? ownerQueueLock : queueLock(id), async () => {
           const record = isValidSessionId(id) ? records.read(id) : undefined;
           const owner = id === "owner";
@@ -771,12 +774,24 @@ export function registerTidepoolChats(options: {
             const delivery = queuedChatDelivery(store, transcript, scope, allowed);
             for (const item of await delivery.pending()) validate(item.value);
           }
-          const reply = await applyPromptQueue(queue, scope, request, validate, (value, entry) => {
-            if (owner ? ownerPromptClaimed(scope, String(request.queueId)) : active.get(id)?.queueId === request.queueId) {
+          const claimed = () => owner
+            ? ownerPromptClaimed(scope, String(request.queueId))
+            : active.get(id)?.queueId === request.queueId;
+          let reply;
+          if (request.operation === "promote") {
+            const { queueId, version } = request;
+            if (typeof queueId !== "string" || !isValidSessionId(queueId) ||
+              typeof version !== "number" || !Number.isSafeInteger(version) || version < 0 || claimed()) {
               throw Error(queuedPromptChanged);
             }
-            return validate(editQueuedChatInput(value, entry));
-          });
+            const items = await queue.list(scope);
+            reply = { items: await queue.move(scope, queueId, version, items.map(item => item.id), 0) };
+          } else {
+            reply = await applyPromptQueue(queue, scope, request, validate, (value, entry) => {
+              if (claimed()) throw Error(queuedPromptChanged);
+              return validate(editQueuedChatInput(value, entry));
+            });
+          }
           if (allowed()) respond({ type: "prompt_queue", chatId: id, context: binding, ...reply });
         });
         return;
@@ -1144,7 +1159,7 @@ export function registerTidepoolChats(options: {
       }
       const mode = modes.get(socket)?.get(id);
       if (action === "cancel" && mode?.turn) {
-        mode.turn.abort();
+        if (request.expectedTurn === undefined && request.expectedPrompt === undefined) mode.turn.abort();
         return;
       }
       if (
@@ -1170,7 +1185,7 @@ export function registerTidepoolChats(options: {
           respond({
             type: "opened", chatId: id, promptQueue: true,
             messages: isJailed ? [] : entries,
-            canvas, running: !!turn, preview: turn?.preview ?? "", jailed: isJailed,
+            canvas, running: !!turn, activeRequestId: turn?.requestId, preview: turn?.preview ?? "", jailed: isJailed,
             ...modelStatus(record, taint),
           });
         });
@@ -1182,12 +1197,27 @@ export function registerTidepoolChats(options: {
       } else if (action === "cancel") {
         const turn = active.get(id);
         if (turn) {
-          if (turn.controller.signal.aborted) return;
-          turn.controller.abort();
-          // STOP is a guarantee, not a request: if an operation ignores the
-          // abort signal and the turn fails to unwind within the grace
-          // period, force-reset the chat so the owner can keep sending.
-          setTimeout(turn.forceCancel, 3_000);
+          if (request.expectedTurn !== undefined && request.expectedTurn !== turn.requestId) return;
+          function abort() {
+            if (!turn || active.get(id) !== turn || turn.controller.signal.aborted) return;
+            if (request.expectedTurn !== undefined) {
+              respond({ type: "queued_interrupt", chatId: id, requestId: request.expectedTurn });
+            }
+            turn.controller.abort();
+            // An abort-resistant operation gets the existing bounded grace period.
+            setTimeout(turn.forceCancel, 3_000);
+          }
+          if (request.expectedPrompt !== undefined) {
+            if (request.expectedTurn === undefined || !subscriptions.has(id)) return;
+            await navigator.locks.request(queueLock(id), async () => {
+              const revision = visibilityRevision;
+              const { sessionId: scope, isJailed } = await history(record);
+              if (await queuedChatHeadMatches(isJailed ? jailScopeFor(id).storage : options.storage,
+                scope, scope + (isJailed ? ":ram" : ":disk"), request.expectedPrompt as ChatQueuedSelection,
+                () => current() && revision === visibilityRevision && subscriptions.has(id) &&
+                  records.read(id)?.version === record.version && active.get(id) === turn)) abort();
+            });
+          } else abort();
         } else respond({ type: "cancel_idle", chatId: id });
       } else if (action === "continue_message") {
         if (!subscriptions.has(id) || typeof request.messageId !== "string" || !isValidSessionId(request.messageId)) {

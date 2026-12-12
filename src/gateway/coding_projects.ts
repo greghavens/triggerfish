@@ -591,6 +591,8 @@ export function createCodingProjects(
     let send: ChatEventSender = (event) => {
       if (event.type === "error" && request.action === "steer") {
         deliver({ type: "coding_steer_rejected", message: event.message });
+      } else if (event.type === "error" && request.action === "code_send_now") {
+        deliver({ type: "coding_send_now_rejected", message: event.message });
       } else if (event.type === "error" && request.action === "code_question_reply" &&
         typeof request.nonce === "string" && uuid.test(request.nonce)) {
         deliver({ type: "owner_question_invalid", nonce: request.nonce, message: "The question is unavailable." });
@@ -2284,6 +2286,7 @@ export function createCodingProjects(
     // Steering with a queued prompt goes through the authorized queue path.
     const queueSteerRequest = request.action === "steer" &&
       request.queueId !== undefined;
+    const queueSendNowRequest = request.action === "code_send_now";
     if (request.action === "steer" && !queueSteerRequest) {
       const running = endpoint && turns.get(endpoint);
       if (
@@ -2305,7 +2308,7 @@ export function createCodingProjects(
     // Inbox admission shares the queue branch: owner endpoint only, no worktree lock.
     const inboxRequest = codeInboxActions.has(request.action ?? "");
     const queueRequest = request.action === "prompt_queue" || inboxRequest ||
-      queueSteerRequest;
+      queueSteerRequest || queueSendNowRequest;
     const imageInputRequest = request.action === "image_input";
     const checkoutMentionRequest = request.action === "files" && request.mention === true;
     const fileTabPreview = request.action === "preview" && request.fileTab === true;
@@ -2774,6 +2777,31 @@ export function createCodingProjects(
           cancelAdmission: (id: string, session: string) => admissions.cancelQueued(channelPrefix, id, session),
           steering: (id: string) => admissions.isSteering(channelPrefix, id),
         };
+        if (queueSendNowRequest) {
+          const running = endpoint && turns.get(endpoint);
+          if (!running || running.key !== key || running.session !== request.session ||
+            pendingTransition || staged) {
+            throw new CodePromptQueueError("The active Code turn changed.");
+          }
+          await handleCodePromptQueue({
+            ...queueOptions,
+            request: { ...request, operation: "send_now" },
+            sendNow: {
+              async canCommit(id) {
+                const move = await readQueuedCodeMove(storage, channelPrefix + running.session);
+                if (move && !move.intent.preceding.includes(id)) {
+                  throw new CodePromptQueueError("This prompt is queued after the Code session move.");
+                }
+                return !!endpoint && turns.get(endpoint) === running && running.open;
+              },
+              committed(queueId) {
+                running.open = false;
+                send({ type: "coding_send_now_committed", queueId });
+              },
+            },
+          });
+          return;
+        }
         if (queueSteerRequest) {
           // Runs under the session queue lock after the owner, session,
           // classification and every queued entry were checked again. Only
@@ -5335,7 +5363,7 @@ export function createCodingProjects(
             },
             running.held,
             messages,
-            turnCompleted && !signal?.aborted,
+            () => turnCompleted && !signal?.aborted,
           ).catch(() => {}).finally(() => {
             // Unreleased hand-offs are no longer held, so the next queue
             // access returns them.

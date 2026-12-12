@@ -30,6 +30,7 @@ export interface AbortControllerRef {
   questions?: ReturnType<typeof createOwnerQuestionSocket>;
   current: AbortController | null;
   codeRouteId?: string;
+  chatRequestId?: string;
   side?: ReturnType<typeof createSideQuestionSocket>;
 }
 
@@ -67,6 +68,24 @@ export function dispatchClientChatMessage(
         ctx.socket,
         JSON.stringify({ ...event, topic: "coding", codeRouteId: ctx.codeRouteId }),
       );
+    if (msg.request && typeof msg.request === "object" &&
+      "action" in msg.request && msg.request.action === "code_send_now") {
+      const controller = ctx.ref.current;
+      const reject = () => send({ type: "coding_send_now_rejected", message: "The active Code turn changed." });
+      if (!controller || controller.signal.aborted || !ctx.codeRouteId ||
+        ctx.ref.codeRouteId !== ctx.codeRouteId || !authenticatedChatEndpoint() ||
+        !ctx.chatSession.executeCodingAction) {
+        reject();
+        return;
+      }
+      void ctx.chatSession.executeCodingAction(msg.request, (event) => {
+        send(event);
+        if (event.type === "coding_send_now_committed" && ctx.ref.current === controller) {
+          controller.abort();
+        }
+      }, controller.signal).catch(reject);
+      return;
+    }
     if (
       msg.request && typeof msg.request === "object" &&
       "action" in msg.request &&
@@ -157,7 +176,20 @@ export function dispatchClientChatMessage(
   ) return;
 
   if (msg.type === "cancel") {
-    dispatchCancelMessage(ctx.socket, ctx.ref);
+    const turn = ctx.ref.current;
+    if (msg.expectedTurn !== undefined && msg.expectedTurn !== ctx.ref.chatRequestId) return;
+    if (msg.expectedTurn === undefined) {
+      if (msg.expectedPrompt === undefined) dispatchCancelMessage(ctx.socket, ctx.ref);
+      return;
+    }
+    const interrupt = () => {
+      if (!turn || ctx.ref.current !== turn || turn.signal.aborted) return;
+      trySendSocketPayload(ctx.socket, JSON.stringify({ type: "queued_interrupt", requestId: msg.expectedTurn }));
+      dispatchCancelMessage(ctx.socket, ctx.ref);
+    };
+    if (msg.expectedPrompt !== undefined) {
+      void ctx.chatSession.withPromotedPrompt?.(msg.expectedPrompt, interrupt).catch(() => {});
+    } else interrupt();
     return;
   }
   if (msg.type === "clear") {
@@ -266,6 +298,7 @@ export function dispatchClientChatMessage(
       msg.streamReplies === true,
       typeof msg.selectedOutput === "string" ? msg.selectedOutput : undefined,
       msg.queueId,
+      typeof msg.requestId === "string" ? msg.requestId : undefined,
     );
   }
 }
@@ -289,10 +322,12 @@ async function executeAgentTurnFromSocket(
   streamReplies: boolean,
   selectedOutput?: string,
   queueId?: string,
+  requestId?: string,
 ): Promise<void> {
   if (ctx.ref.current) return;
   const controller = new AbortController();
   ctx.ref.current = controller;
+  ctx.ref.chatRequestId = requestId;
   const { signal } = controller;
 
   const send = (evt: unknown) => {
@@ -340,7 +375,10 @@ async function executeAgentTurnFromSocket(
     if (!signal.aborted) send({ type: "error", message: "Chat turn failed" });
   } finally {
     releaseQueuedPrompt?.();
-    if (ctx.ref.current === controller) ctx.ref.current = null;
+    if (ctx.ref.current === controller) {
+      ctx.ref.current = null;
+      ctx.ref.chatRequestId = undefined;
+    }
     send({ type: "turn_end" });
   }
 }

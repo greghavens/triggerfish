@@ -23,6 +23,13 @@ export function editTransientPrompt<T extends QueuedChatInput & { id: string }>(
   queue[index] = replace(existing, content);
 }
 
+export function promoteTransientPrompt<T extends { id: string }>(queue: T[], id: string) {
+  const index = queue.findIndex(item => item.id === id);
+  if (index < 0) return false;
+  if (index > 0) queue.unshift(queue.splice(index, 1)[0]);
+  return true;
+}
+
 export function listTransientPrompts<T extends QueuedChatInput & { id: string }>(queue: T[]) {
   return queue.filter(({ content }) => typeof content !== "string" || !chatCommandName(content))
     .map(({ id, content, selectedOutput }) => ({ id, value: { content, selectedOutput } }));
@@ -159,7 +166,10 @@ export function chatPromptQueue(chatId: string) {
       supported = available;
     },
     invalidate,
-    refresh: (attempted?: string) => delivery.refresh(() => sequence(queue.refresh), attempted),
+    async refresh(attempted?: string) {
+      await delivery.refresh(() => sequence(queue.refresh), attempted);
+      return !!attempted && queue.items.some(item => item.id === attempted);
+    },
     add(value: QueuedChatInput) {
       const key = retryKey(value);
       const id = failedWrites.get(key) ?? crypto.randomUUID();
@@ -177,6 +187,18 @@ export function chatPromptQueue(chatId: string) {
       const expected = revision;
       try {
         await queue.edit(item, entry);
+      } catch (error) {
+        if (expected === revision && isConnected()) await queue.refresh().catch(() => {});
+        throw error;
+      }
+    })),
+    promote: (item: QueuedPrompt<QueuedChatInput>) => delivery.track(() => sequence(async () => {
+      const expected = revision;
+      try {
+        await queue.promote(item);
+        if (expected !== revision || !context) throw Error("The chat changed before its prompt could be sent.");
+        delivery.resume();
+        return { id: item.id, version: item.version ?? 0, context };
       } catch (error) {
         if (expected === revision && isConnected()) await queue.refresh().catch(() => {});
         throw error;

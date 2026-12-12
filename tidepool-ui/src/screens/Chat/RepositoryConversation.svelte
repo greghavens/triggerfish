@@ -299,6 +299,13 @@
   let queueProblem = $state("");
   let drainAfterQueueOperation = false;
   let queuedRunId = $state<string>();
+  let queueSendNow = $state.raw<{
+    id: string;
+    binding: CodeQueue;
+    resolve: () => void;
+    reject: (error: Error) => void;
+    committed: boolean;
+  }>();
   let editingQueue = $state(false);
   let restoringQueueDraft = $state(false);
   let drainAfterDeliveredReceipt = false;
@@ -471,7 +478,7 @@
   const timelineIds = $derived(entries.map((entry, index) => entry.messageId ?? `unpublished-${index}`));
   const reviewingHistory = $derived(timelineCursor !== undefined && timelineIds.includes(timelineCursor) && timelineIds.at(-1) !== timelineCursor);
   const queueLength = $derived(repositoryMode ? codeQueue?.store.items.length ?? 0 : queue.length);
-  const queueBusy = $derived(queueOperations > 0);
+  const queueBusy = $derived(queueOperations > 0 || !!queueSendNow);
   const resumeDisabled = $derived(!connected || !!pending || recoveryPending || !queueReady || queueBusy || queueLength > 0 ||
     !!retryPrompt || !!transitionProblem || !session || !historyHead || entries.findLast(entry => !entry.compaction)?.messageId !== historyHead);
   const idPrefix = $derived(repositoryMode ? "code" : "project");
@@ -571,6 +578,7 @@
     stopping = false;
     steering = undefined;
     loseQueueSteer();
+    failSendNow("The connection closed. Check the Code prompt queue.");
     submittingAnswer = false;
     guidanceStatus = "";
     if (repositoryMode) {
@@ -708,7 +716,7 @@
     const key = timelineKey();
     const current = () => !controller.signal.aborted && readingQuestions === controller && connected &&
       scope.project === project && scope.worktree === worktree && scope.session === session && key === timelineKey();
-    void listCodeQuestions<Question>(scope, controller.signal).then(forms => {
+    return listCodeQuestions<Question>(scope, controller.signal).then(forms => {
       if (!current()) return;
       for (const form of forms) if (!form.live) showQuestion(form);
       queueVerifiedScope = key;
@@ -2220,6 +2228,77 @@
     });
   }
 
+  function failSendNow(message: string) {
+    const waiting = queueSendNow;
+    queueSendNow = undefined;
+    waiting?.reject(Error(message));
+  }
+
+  function sendQueuedPromptNow(item: QueuedPrompt<CodeQueuedPrompt>) {
+    const binding = codeQueue;
+    if (!binding || !queueReady || queueBusy || recoveryPending || !connected ||
+      (pending && (pending.action !== "run" || !admitted || !codeRouteId)) ||
+      stopping || queueSteer || binding.store.pendingWithdrawal ||
+      item.id === queuedRunId || item.value.project !== project ||
+      item.value.worktree !== worktree || item.value.session !== session) {
+      return Promise.reject(Error("The active Code turn changed."));
+    }
+    return new Promise<void>((resolve, reject) => {
+      const waiting = { id: item.id, binding, resolve, reject, committed: false };
+      queueSendNow = waiting;
+      if (!pending) {
+        void binding.store.move(item, 0).then(() => {
+          if (queueSendNow !== waiting) return;
+          waiting.committed = true;
+          return finishSendNow();
+        }).catch(error => {
+          if (queueSendNow === waiting) {
+            failSendNow(error instanceof Error ? error.message : "The Code prompt remains queued.");
+          }
+        });
+        return;
+      }
+      try {
+        if (!isConnected()) throw Error("Socket unavailable.");
+        transmit({
+          topic: "chat", type: "coding",
+          request: baseRequest("code_send_now", { queueId: item.id, version: item.version ?? 0 }),
+        });
+      } catch {
+        failSendNow("The connection closed. Check the Code prompt queue.");
+      }
+    });
+  }
+
+  async function finishSendNow() {
+    const waiting = queueSendNow;
+    if (!waiting?.committed) return;
+    const { binding, id } = waiting;
+    if (!active || !connected || codeQueue !== binding) {
+      failSendNow("The Code conversation changed.");
+      return;
+    }
+    try {
+      await binding.store.refresh();
+      if (queueVerifiedScope !== timelineKey()) await loadCodeQuestions();
+      if (queueSendNow !== waiting) return;
+      if (!active || !connected || codeQueue !== binding) throw Error("The Code conversation changed.");
+      if (binding.store.items[0]?.id !== id) {
+        throw Error("The queued prompt changed or is already being sent.");
+      }
+      queueSendNow = undefined;
+      pausedQueueScope = undefined;
+      queueProblem = "";
+      if (!canDispatchCodeQueue()) throw Error("The Code prompt is still queued.");
+      dispatchNextPrompt();
+      waiting.resolve();
+    } catch (error) {
+      if (queueSendNow === waiting) queueSendNow = undefined;
+      if (codeQueue === binding) pausedQueueScope = timelineKey();
+      waiting.reject(error instanceof Error ? error : Error("The Code prompt is still queued."));
+    }
+  }
+
   function setQueueEditing(value: boolean) {
     editingQueue = value;
     if (!value && active && connected) continueQueueAfterOperation();
@@ -2615,6 +2694,17 @@
   function receive(event: Record<string, unknown>) {
     const current = pending;
     if (!current || (typeof event.requestId === "string" && current.requestId !== event.requestId)) return;
+    if (event.type === "coding_send_now_committed" && queueSendNow &&
+      event.queueId === queueSendNow.id) {
+      queueSendNow.committed = true;
+      stopping = true;
+      drainAfterQueueOperation = false;
+      return;
+    }
+    if (event.type === "coding_send_now_rejected") {
+      failSendNow(String(event.message));
+      return;
+    }
     if (repositoryMode && event.type === "owner_question" && typeof event.nonce === "string" && event.form) {
       const form = event.form as OwnerQuestionForm;
       if (form.project !== project || form.worktree !== worktree ||
@@ -3015,6 +3105,9 @@
       }
     }
     if (event.type === "turn_end") {
+      if (queueSendNow && !queueSendNow.committed) {
+        failSendNow("The active Code turn changed.");
+      }
       const stopped = turnOutcome === "stopped" || stopping && !received;
       const finishedTurn = generating;
       if (finishedTurn) {
@@ -3129,6 +3222,7 @@
       if (recoveryPending && (current.action === "turn_receipt" || current.action === "run")) {
         recoveryError = problem;
         if (!recoveryError) request(session ? "history" : "sessions");
+        else if (queueSendNow?.committed) failSendNow(recoveryError);
         return;
       }
       if (continuation) {
@@ -3179,12 +3273,16 @@
             recoveryPending = false;
             recoveredTurn = !retryPrompt && !continueQueued;
             if (!session) sessionsOpen = true;
-            if (continueQueued) {
+            if (queueSendNow?.committed) {
+              if (retryPrompt) failSendNow("The previous Code turn needs attention.");
+              else void finishSendNow();
+            } else if (continueQueued) {
               drainAfterQueueOperation = true;
               continueQueueAfterOperation();
             } else if (session) loadCodeQuestions();
           }
         }
+        if (recoveryError && queueSendNow?.committed) failSendNow(recoveryError);
         return;
       }
       if (repositoryMode && current.action === "history" && session && !problem) {
@@ -3192,7 +3290,8 @@
         loadCodeQuestions();
         return;
       }
-      if (!repositoryMode) dispatchNextPrompt();
+      if (queueSendNow?.committed) void finishSendNow();
+      else if (!repositoryMode) dispatchNextPrompt();
       else if (finishedTurn && !problem && !turnOutcome && !stopped && session) {
         drainAfterQueueOperation = true;
         continueQueueAfterOperation();
@@ -3333,6 +3432,7 @@
       offTopic("shell", shell);
       if (repositoryMode) {
         if (codeRouteId) transmit({ topic: "chat", type: "cancel" });
+        failSendNow("The Code conversation changed.");
         reopening?.abort();
         openingHistory?.abort();
         readingQuestions?.abort();
@@ -3503,6 +3603,7 @@
         images={(item) => item.imagePreviews ?? []}
         reviewComments={(item) => (item.reviewComments ?? []).map((comment) => ({ name: reviewCommentLabel(comment), text: comment.text }))}
         edit={editQueuedPrompt} move={moveQueuedPrompt} cancel={cancelQueuedPrompt}
+        sendNow={!pending || pending.action === "run" && admitted ? sendQueuedPromptNow : undefined}
         restore={returnQueuedPrompt} restorable={restorableQueuedPrompt}
         steer={steerQueuedPrompt} steerable={steerableQueuedPrompt} setEditing={setQueueEditing}
         disabled={!connected || !queueReady || queueBusy || recoveryPending} focusComposer={() => composer?.focus()} />

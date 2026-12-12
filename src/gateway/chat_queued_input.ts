@@ -1,3 +1,4 @@
+import type { ChatQueuedSelection } from "../core/types/chat_event.ts";
 import { conversationPromptQueue, conversationQueueDelivery } from "../core/conversation/prompt_queue.ts";
 import type { MessageStore } from "../core/conversation/conversation_types.ts";
 import type { StorageProvider } from "../core/storage/provider.ts";
@@ -71,4 +72,19 @@ export function queuedChatDelivery(
 ) {
   const queue = conversationPromptQueue<QueuedChatInput>(storage, current);
   return conversationQueueDelivery(queue, scope, () => messages.loadSession(scope), current);
+}
+
+
+/** Recheck an acknowledged promotion within the conversation's queue lock. */
+export async function queuedChatHeadMatches(
+  storage: StorageProvider,
+  scope: string,
+  binding: string,
+  selection: ChatQueuedSelection,
+  current: () => boolean,
+) {
+  if (!current() || !selection || selection.context !== binding ||
+    typeof selection.id !== "string" || !Number.isSafeInteger(selection.version)) return false;
+  const [head] = await conversationPromptQueue<QueuedChatInput>(storage).list(scope);
+  return current() && head?.id === selection.id && (head.version ?? 0) === selection.version;
 }

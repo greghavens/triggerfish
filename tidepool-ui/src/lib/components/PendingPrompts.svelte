@@ -1,11 +1,12 @@
 <script lang="ts" generics="T">
   import type { ChatAttachmentPreview } from "../../../../src/core/image/content.ts";
+  import Icon from "./Icon.svelte";
   import AttachmentRow from "./AttachmentRow.svelte";
   import { onDestroy, tick } from "svelte";
   import type { QueuedPrompt } from "../../../../src/core/conversation/prompt_queue.js";
   import type { PromptEdit } from "../stores/prompt_queue.svelte.js";
 
-  let { items, text, attachments, checkoutAttachments, images, reviewComments, disabled, edit, move, cancel, restore, restorable, steer, steerable, setEditing, focusComposer }: {
+  let { items, text, attachments, checkoutAttachments, images, reviewComments, disabled, edit, sendNow, move, cancel, restore, restorable, steer, steerable, setEditing, focusComposer }: {
     items: readonly QueuedPrompt<T>[];
     text: (value: T) => string;
     attachments?: (value: T) => string[];
@@ -14,6 +15,7 @@
     reviewComments?: (value: T) => readonly { name: string; text: string }[];
     disabled: boolean;
     edit: (item: QueuedPrompt<T>, change: PromptEdit) => Promise<unknown>;
+    sendNow?: (item: QueuedPrompt<T>) => Promise<unknown>;
     /** Move one entry next to its shown neighbour. */
     move?: (item: QueuedPrompt<T>, neighbour: QueuedPrompt<T>) => Promise<unknown>;
     cancel?: (item: QueuedPrompt<T>) => Promise<unknown>;
@@ -165,18 +167,19 @@
     else focusComposer();
   }
 
-  async function guide(item: QueuedPrompt<T>) {
-    if (!steer || !steerable?.(item) || disabled || changing || selected) return;
+  async function sendQueued(item: QueuedPrompt<T>, kind: "send" | "steer") {
+    const action = kind === "send" ? sendNow : steer;
+    if (!action || disabled || changing || selected) return;
     changing = true;
     error = "";
     try {
-      await steer(item);
+      await action(item);
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : "The queued prompt could not steer the turn.";
+      error = reason instanceof Error ? reason.message : "The queued prompt could not be sent.";
     } finally {
       changing = false;
     }
-    await restoreFocus(() => [`${item.id}:steer`, item.id, ...items.map(({ id }) => id)]);
+    await restoreFocus(() => [`${item.id}:${kind}`, item.id, ...items.map(({ id }) => id)]);
   }
 </script>
 
@@ -191,12 +194,17 @@
       {@const names = [...(attachments?.(item.value) ?? []), ...(checkoutAttachments?.(item.value) ?? []), ...(images?.(item.value) ?? []).map(({ name }) => name), ...(reviewComments?.(item.value) ?? []).map(({ name }) => name)]}
       <li>
         <span class="summary" title={text(item.value)}>{text(item.value)}{text(item.value) && names.length ? " · " : ""}{names.join(", ")}</span>
-        {#if move || cancel}
+        {#if sendNow || move || cancel}
           <span class="actions">
+            {#if sendNow}
+              <button type="button" class="btn" use:trackRowControl={`${item.id}:send`}
+                aria-label="Send now" title="Send now" disabled={disabled || !!selected || changing}
+                onclick={() => sendQueued(item, "send")}><Icon name="send" size={16} /></button>
+            {/if}
             {@render editControl(item)}
             {#if steer && steerable?.(item)}
               <button type="button" class="btn" use:trackRowControl={`${item.id}:steer`}
-                disabled={disabled || !!selected || changing} onclick={() => guide(item)}>Steer</button>
+                disabled={disabled || !!selected || changing} onclick={() => sendQueued(item, "steer")}>Steer</button>
             {/if}
             {#if move}
               <button type="button" class="btn" use:trackRowControl={`${item.id}:up`}
