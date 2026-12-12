@@ -28,7 +28,8 @@ function printGithubSetupInstructions(): void {
   console.log("       - Contents: Read and Write");
   console.log("       - Issues: Read and Write");
   console.log("       - Pull requests: Read and Write");
-  console.log("       - Actions: Read-only");
+  console.log("       - Actions: Read and Write");
+  console.log("       - Workflows: Read and Write");
   console.log("    6. Click Generate token and copy it\n");
 }
 

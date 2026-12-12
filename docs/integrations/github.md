@@ -12,9 +12,20 @@ propagation.
 triggerfish connect github
 ```
 
-This walks you through creating a fine-grained Personal Access Token, validates
-it, and stores it in the OS keychain. That's it -- your agent can now use all
-`github_*` tools.
+Create a fine-grained personal access token for the repositories you want to
+connect. In GitHub, grant these repository permissions. The command verifies
+the token and stores it in the OS keychain.
+
+| Permission | Access | Used for |
+| --- | --- | --- |
+| Contents | Read and write | Reading files and pushing commits |
+| Issues | Read and write | Reading and updating issues |
+| Pull requests | Read and write | Opening and reviewing pull requests |
+| Actions | Read and write | Viewing, starting, and canceling workflow runs |
+| Workflows | Read and write | Publishing changes to files under `.github/workflows/` |
+
+Publishing a workflow file requires both **Contents** and **Workflows** write
+access. [GitHub's workflow file permissions](https://docs.github.com/en/rest/repos/contents#create-or-update-file-contents)
 
 See the [Skills documentation](/integrations/skills) for more on how skills
 work, or run `triggerfish skills list` to see all available tools.
