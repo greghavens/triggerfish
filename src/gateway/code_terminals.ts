@@ -47,7 +47,7 @@ export function ownerCodeTerminalScope(
 export const codeTerminalTool: ToolDefinition = {
   name: "code_terminal",
   description:
-    "Operate a persistent terminal in a disposable copy of the coding checkout. Use file tools or run_command outputs to publish changes.",
+    "Operate a persistent terminal in the coding checkout.",
   parameters: {
     action: {
       type: "string",

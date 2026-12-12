@@ -9,6 +9,29 @@ const maxBytes = 32 * 1024 * 1024;
 const maxGitListingBytes = 2 * 1024 * 1024;
 const maxEntries = 12_000;
 
+/** Check every working-tree entry exposed by a scoped command mount. */
+export async function authorizeProjectCommandMount(
+  repository: string,
+  directory: string | undefined,
+  authorize: (path: string) => Promise<boolean>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (directory && !await authorize(directory)) return false;
+  async function visit(directory: string | undefined): Promise<boolean> {
+    for await (const entry of Deno.readDir(join(repository, directory ?? ""))) {
+      signal?.throwIfAborted();
+      if (!directory && entry.name === ".git") continue;
+      const path = directory ? join(directory, entry.name) : entry.name;
+      if (!isCodingPath(path) || !await authorize(path)) return false;
+      const info = await Deno.lstat(join(repository, path));
+      if (info.isDirectory ? !await visit(path) : !info.isFile || (info.nlink ?? 1) !== 1) return false;
+    }
+    return true;
+  }
+  await projectPath(repository, directory);
+  return await visit(directory);
+}
+
 async function checkoutFiles(
   repository: string,
   directory: string | undefined,

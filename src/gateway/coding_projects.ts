@@ -3088,7 +3088,7 @@ export function createCodingProjects(
           readonly authorizeRead: (path: string) => Promise<boolean>;
         },
         maxOutputBytes?: number,
-        owner?: { readonly scope: string },
+        scope?: string,
       ) => {
         const terminalCurrent = () =>
           authority.current() && current() && !signal?.aborted;
@@ -3113,14 +3113,13 @@ export function createCodingProjects(
           await reauthorize();
         }
         return await terminals.execute(terminal, {
-          // Model-opened terminals keep the established worktree scope.
-          scope: owner?.scope ?? channelPrefix,
+          scope: scope ?? channelPrefix,
           current: terminalCurrent,
           signal: authority.signal,
           open,
           maxOutputBytes,
           readOnOpen: maxOutputBytes === undefined,
-          reportLost: owner !== undefined,
+          reportLost: maxOutputBytes === undefined,
         });
       };
       if (isCodeTerminalRequest(request)) {
@@ -3186,7 +3185,7 @@ export function createCodingProjects(
           current: terminalCurrent,
           signal,
           authorizeRead,
-        }, undefined, { scope: terminalScope });
+        }, undefined, terminalScope);
         try {
           if (
             request.action === "terminal_read" ||
@@ -4921,6 +4920,7 @@ export function createCodingProjects(
                 terminal,
                 authority,
                 codeTerminalModelOutputBytes,
+                commandCheckout ? ownerCodeTerminalScope(channelPrefix, session) : undefined,
               ),
           }),
           prepareRecoveredFileMutation: (path, name, args) =>

@@ -59,7 +59,7 @@ import {
   projectFormattedText,
 } from "../../project_format.ts";
 import { projectPath } from "../../project_instructions.ts";
-import { projectSnapshot } from "../../project_snapshot.ts";
+import { authorizeProjectCommandMount, projectSnapshot } from "../../project_snapshot.ts";
 import { enforceSkillDomainRestriction } from "../../../tools/web/tools.ts";
 import { filterToolsForActiveSkill } from "../../../tools/skills/enforcer.ts";
 import {
@@ -1442,11 +1442,19 @@ export function configureCodingRuntime(options: {
           ) {
             return "Select a sandbox directory that contains the working directory and output paths.";
           }
-          const checkout = command && !scope && outputs.length === 0 &&
-              !project.delegated && !context?.scopedApprovalCurrent
+          const checkout = command && !project.delegated && !project.scope
             ? project.commandCheckout
             : undefined;
-          const snapshot = checkout ? undefined : await projectSnapshot({
+          const isolated = !!checkout &&
+            (!!scope || outputs.length > 0 || !!context?.scopedApprovalCurrent);
+          const metadataOnly = isolated &&
+            !await authorizeProjectCommandMount(
+              project.repository,
+              scope,
+              (path) => authorizePath(path, context),
+              context?.signal,
+            );
+          const snapshot = checkout && !metadataOnly ? undefined : await projectSnapshot({
             repository: project.repository,
             directory: scope,
             include: command ? [...outputs] : relative ? [relative] : [],
@@ -1506,7 +1514,7 @@ export function configureCodingRuntime(options: {
                 executable: (entry.mode & 0o100) !== 0,
               }
               : null;
-            if (!sameFileVersion(captured, original)) {
+            if (snapshot && !sameFileVersion(captured, original)) {
               return "A selected output changed or was unavailable in the command snapshot.";
             }
             if (original) before.set(path, original);
@@ -1531,13 +1539,15 @@ export function configureCodingRuntime(options: {
             (Object.keys(environment ?? {}).length || !await context.scopedApprovalCurrent(input))) {
             return denyExpiredApproval(context);
           }
-          if (!snapshot && (!checkout || !await project.authorizeExecution?.() || !active(context))) {
+          if (checkout && (!await project.authorizeExecution?.() || !active(context))) {
             return "The Code checkout is unavailable.";
           }
           const response = await runProjectCommand({
             command: input.command as string,
             cwd: relative,
-            ...(snapshot ? { snapshot, outputs } : { checkout: checkout! }),
+            snapshot,
+            checkout: checkout && { ...checkout, isolated, scope, metadataOnly },
+            outputs,
             timeoutMs: timeout as number,
             signal: context?.signal,
             environment,

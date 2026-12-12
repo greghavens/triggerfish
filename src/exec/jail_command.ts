@@ -3,7 +3,7 @@
  * @module
  */
 
-import { relative } from "@std/path";
+import { join, relative } from "@std/path";
 import type { JailSnapshot, MemoryJail } from "./memory_jail.ts";
 import type { RunResult } from "./tools.ts";
 import type { ProjectToolchains } from "./project_toolchains.ts";
@@ -167,6 +167,9 @@ export function jailProcessIsolationArgs(offline: boolean): string[] {
 export interface CommandCheckout {
   readonly repository: string;
   readonly commonGitDirectory?: string;
+  readonly isolated?: boolean;
+  readonly scope?: string;
+  readonly metadataOnly?: boolean;
 }
 
 /** Expose a read-only system runtime and the authorized working directory. */
@@ -228,9 +231,29 @@ export function jailCommandArgs(
     "/tmp",
     ...(project?.checkout
       ? [
-        "--bind", project.checkout.repository, home,
+        ...(project.checkout.metadataOnly
+          ? [
+            "--size", String(Math.max(maxBytes, 4096)), "--tmpfs", home,
+            "--ro-bind", join(project.checkout.repository, ".git"), join(home, ".git"),
+          ]
+          : project.checkout.isolated
+          ? [
+            "--overlay-src", join(project.checkout.repository, project.checkout.scope ?? ""),
+            "--tmp-overlay", join(home, project.checkout.scope ?? ""),
+            ...(project.checkout.scope
+              ? [
+                "--ro-bind", join(project.checkout.repository, ".git"), join(home, ".git"),
+                "--setenv", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "1",
+              ]
+              : []),
+          ]
+          : ["--bind", project.checkout.repository, home]),
         ...(project.checkout.commonGitDirectory
-          ? ["--bind", project.checkout.commonGitDirectory, project.checkout.commonGitDirectory]
+          ? [
+            project.checkout.isolated ? "--ro-bind" : "--bind",
+            project.checkout.commonGitDirectory,
+            project.checkout.commonGitDirectory,
+          ]
           : []),
       ]
       : ["--size", String(Math.max(maxBytes, 4096)), "--tmpfs", home]),

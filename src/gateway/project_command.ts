@@ -32,23 +32,19 @@ export async function runProjectCommand(options: {
   readonly signal?: AbortSignal;
   /** Vetted session variables added to the fixed sandbox environment. */
   readonly environment?: CodeSessionEnvironment;
-} & (
-  | { readonly snapshot: JailSnapshot; readonly outputs: readonly string[] }
-  | { readonly checkout: CommandCheckout }
-)): Promise<
+  readonly snapshot?: JailSnapshot;
+  readonly checkout?: CommandCheckout;
+  readonly outputs: readonly string[];
+}): Promise<
   {
     readonly text: string;
     readonly code?: number;
     readonly outputs?: ReadonlyMap<string, FileVersion>;
   }
 > {
-  const { command, cwd, timeoutMs, signal } = options;
-  const checkout = "checkout" in options ? options.checkout : undefined;
+  const { command, cwd, timeoutMs, signal, checkout, outputs } = options;
   const root = checkout?.commonGitDirectory ? checkout.repository : privateRoot;
-  const outputs = "outputs" in options ? options.outputs : [];
-  const snapshot = "snapshot" in options
-    ? options.snapshot
-    : { revision: 0, files: [], directories: [] };
+  const snapshot = options.snapshot ?? { revision: 0, files: [], directories: [] };
   let environment: CodeSessionEnvironment;
   try {
     environment = parseCodeSessionEnvironment(options.environment ?? {});
