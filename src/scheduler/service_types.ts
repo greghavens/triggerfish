@@ -391,11 +391,15 @@ export interface CodingDelegation {
 
 /** Trusted runtime scope for a coding turn and any delegates it creates. */
 export interface CodingTurnScope {
-  readonly githubPush?: (
-    branch: unknown,
-    authorizePath: (path: string) => Promise<boolean>,
-    signal?: AbortSignal,
-  ) => Promise<string>;
+  readonly githubPush?: {
+    readonly repository: string;
+    readonly classification: ClassificationLevel;
+    execute(
+      branch: unknown,
+      authorizePath: (path: string) => Promise<boolean>,
+      signal?: AbortSignal,
+    ): Promise<string>;
+  };
   /** Root operator `subagent_depth`; ignored on delegated scopes. */
   readonly subagentDepth?: number;
   /** Set by the parent for delegated workers only. */

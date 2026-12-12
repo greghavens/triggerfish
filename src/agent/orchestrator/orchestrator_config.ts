@@ -174,6 +174,7 @@ export interface OrchestratorConfig {
   readonly getWorkingDirectory?: () => string;
   readonly getWorkspacePath?: () => string | null;
   readonly getCheckoutCommandDirectory?: import("../dispatch/security_context.ts").SecurityContextConfig["getCheckoutCommandDirectory"];
+  readonly githubPushTarget?: import("../dispatch/security_context.ts").SecurityContextConfig["githubPushTarget"];
   /** Domain classifier for URL-based tool security checks. Uses same infrastructure as pathClassifier. */
   readonly domainClassifier?: DomainClassifier;
   /** Tool floor registry for minimum classification enforcement. */

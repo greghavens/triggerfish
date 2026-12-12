@@ -335,7 +335,7 @@ export function configureCodingRuntime(options: {
       context?.scopedApprovalCurrent && !await context.scopedApprovalCurrent(input)) {
       return "Push is unavailable for this checkout.";
     }
-    return project.githubPush(input.branch, path => authorizePath(path, context), context?.signal);
+    return project.githubPush.execute(input.branch, path => authorizePath(path, context), context?.signal);
   });
   function checkoutDirectory(command = false) {
     try {
@@ -421,6 +421,7 @@ export function configureCodingRuntime(options: {
     ...mcpDocumentation?.tools ?? [],
   ];
   const names = new Set(tools.map(({ name }) => name));
+  const githubPushTarget = names.has("github_repos") ? project.githubPush : undefined;
   // Brokered operations use the same exact-call admission as saved tool reads,
   // without registering the underlying tools or allowing approval fallback.
   const authorizeCall = async (
@@ -886,6 +887,13 @@ export function configureCodingRuntime(options: {
     spinePath: undefined,
     tools,
     toolPresentation: codingSubagentPresentation,
+    githubPushTarget,
+    ...(githubPushTarget && {
+      toolClassifications: new Map([
+        ["github_repos", githubPushTarget.classification],
+        ...config.toolClassifications ?? [],
+      ]),
+    }),
     getCheckoutCommandDirectory(input) {
       try {
         const relative = input.cwd === undefined || input.cwd === "." ? workingDirectory() : repositoryPath(input.cwd);

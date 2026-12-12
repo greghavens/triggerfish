@@ -50,6 +50,11 @@ export interface SecurityContextConfig {
   readonly getCheckoutCommandDirectory?: (
     args: Readonly<Record<string, unknown>>,
   ) => CheckoutCommandDirectory | null;
+  /** Server-bound destination for a Code session's GitHub push. */
+  readonly githubPushTarget?: {
+    readonly repository: string;
+    readonly classification: ClassificationLevel;
+  };
   /** Integration prefix → classification map for CLI tool recognition. */
   readonly integrationClassifications?: ReadonlyMap<
     string,
@@ -179,11 +184,20 @@ type ExtendedResourceClassResult = ResourceClassResult & {
   isOutbound: boolean;
 };
 
-/** Resolve resource classification from filesystem, shell command, or URL tools. */
+/** Resolve resource classification from the bound destination or call arguments. */
 function resolveResourceClassification(
   call: ParsedToolCall,
   config: SecurityContextConfig,
 ): ExtendedResourceClassResult {
+  const push = config.githubPushTarget;
+  if (push && call.name === "github_repos" && call.args.action === "push") {
+    return {
+      classification: push.classification,
+      operation: "write",
+      param: push.repository,
+      isOutbound: true,
+    };
+  }
   const fsResult = classifyFilesystemResource(call, config);
   if (fsResult.classification !== null) {
     return { ...fsResult, isOutbound: false };

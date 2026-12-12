@@ -4885,22 +4885,26 @@ export function createCodingProjects(
           registry: projectRegistry,
           mode,
           ...(mode === "build" && remote && repositories && executionScope && {
-            async githubPush(branch, authorizePath, pushSignal) {
-              if (!await authorizeExecution()) return "The GitHub checkout is no longer authorized.";
-              try {
-                const result = await repositories.push(project, tree, branch, {
-                  signal: pushSignal ?? signal,
-                  checked() {
-                    checked();
-                    pushSignal?.throwIfAborted();
-                    if (removing.has(key) || !agentCurrent()) throw Error("The Code session changed.");
-                  },
-                }, runGit, async path => await authorizeExecution() && await authorizePath(path),
-                turnAuthority.readSessionTaint?.() ?? classification);
-                return JSON.stringify({ repository: remote.repository, branch: result.branch, commit: result.commit });
-              } catch (error) {
-                return error instanceof CodeRepositoryConnectionError ? error.message : "The GitHub push could not be completed.";
-              }
+            githubPush: {
+              repository: remote.repository,
+              classification: remote.classification,
+              async execute(branch, authorizePath, pushSignal) {
+                if (!await authorizeExecution()) return "The GitHub checkout is no longer authorized.";
+                try {
+                  const result = await repositories.push(project, tree, branch, {
+                    signal: pushSignal ?? signal,
+                    checked() {
+                      checked();
+                      pushSignal?.throwIfAborted();
+                      if (removing.has(key) || !agentCurrent()) throw Error("The Code session changed.");
+                    },
+                  }, runGit, async path => await authorizeExecution() && await authorizePath(path),
+                  turnAuthority.readSessionTaint?.() ?? classification);
+                  return JSON.stringify({ repository: remote.repository, branch: result.branch, commit: result.commit });
+                } catch (error) {
+                  return error instanceof CodeRepositoryConnectionError ? error.message : "The GitHub push could not be completed.";
+                }
+              },
             },
           }),
           ...(skillActivation && { activeSkill: skillActivation.skill }),
