@@ -18,7 +18,7 @@ import type {
 import {
   buildRepoPath,
   fetchRepoClassification,
-  fetchRepoClassificationIdentity,
+  readRepoClassificationIdentity,
 } from "../client_http.ts";
 
 import { fetchIdentityBoundPage } from "./client_repos_pages.ts";
@@ -72,14 +72,16 @@ export async function fetchExactRepoBranch(
   >
 > {
   const slug = `${owner}/${repo}`.toLowerCase();
-  const before = await fetchRepoClassificationIdentity(
+  const first = await readRepoClassificationIdentity(
     apiRequest,
     classifyRepo,
     owner,
     repo,
   );
+  if (!first.ok) return first;
+  const before = first.value;
   if (
-    !before || !Number.isSafeInteger(before.repositoryId) ||
+    !Number.isSafeInteger(before.repositoryId) ||
     before.repositoryId <= 0 || before.fullName.toLowerCase() !== slug
   ) {
     return {
@@ -99,16 +101,18 @@ export async function fetchExactRepoBranch(
     })
     : bound;
   if (!result.ok) return result;
-  const current = await fetchRepoClassificationIdentity(
+  const latest = await readRepoClassificationIdentity(
     apiRequest,
     classifyRepo,
     owner,
     repo,
   );
+  if (!latest.ok) return latest;
+  const current = latest.value;
   const data = result.value.data;
   const sha = data?.commit?.sha;
   if (
-    current?.repositoryId !== before.repositoryId ||
+    current.repositoryId !== before.repositoryId ||
     current.fullName.toLowerCase() !== slug ||
     current.classification !== before.classification ||
     data?.name !== branch || typeof sha !== "string" ||

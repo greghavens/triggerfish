@@ -211,6 +211,7 @@ export interface OrchestratorFactory {
      */
     readonly getSessionTaint: () => ClassificationLevel;
     /** Authorize an exact repository file for an offline Code snapshot. */
+    readonly authorizeCodingRestore?: (path: string, signal?: AbortSignal) => Promise<boolean>;
     readonly authorizeCodingRead?: (path: string, signal?: AbortSignal) => Promise<boolean>;
     readonly authorizeCodingSavedMutation?: (
       name: "write_file" | "edit_file",
@@ -390,6 +391,11 @@ export interface CodingDelegation {
 
 /** Trusted runtime scope for a coding turn and any delegates it creates. */
 export interface CodingTurnScope {
+  readonly githubPush?: (
+    branch: unknown,
+    authorizePath: (path: string) => Promise<boolean>,
+    signal?: AbortSignal,
+  ) => Promise<string>;
   /** Root operator `subagent_depth`; ignored on delegated scopes. */
   readonly subagentDepth?: number;
   /** Set by the parent for delegated workers only. */
@@ -451,6 +457,19 @@ export interface CodingTurnScope {
     },
   ) => Promise<string>;
   readonly beforeFileEdit?: (path: string) => Promise<void>;
+  /**
+   * File Rewind capture for one journaled main-checkout mutation. Called after
+   * the edit is journaled and authorized, immediately before it writes, so the
+   * anchor is the transcript position before the edit. Resolves undefined when
+   * capture is off. The recorder receives only changes actually applied and
+   * never fails the edit.
+   */
+  readonly beginFileEditCapture?: () => Promise<
+    | ((
+      changes: readonly import("../gateway/project_snapshots.ts").SnapshotChange[],
+    ) => Promise<void>)
+    | undefined
+  >;
   readonly prepareRecoveredFileMutation?: (
     path: string,
     name: "write_file" | "edit_file",

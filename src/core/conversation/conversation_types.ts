@@ -103,6 +103,16 @@ export interface MessageRetentionConfig {
 export interface MessageStore {
   /** Append a new conversation record. Assigns message_id, timestamp, and sequence. */
   append(input: ConversationAppendInput): Promise<ConversationRecord>;
+  /** Persist the active user input immediately, leaving room for a checkpoint of its preceding history. */
+  appendWithCheckpointSlot?(input: ConversationAppendInput, previousSequence: number): Promise<ConversationRecord | undefined>;
+  /** Fill that slot only while the prompt, source records and authorization are still current. */
+  commitCheckpointBefore?(
+    prompt: ConversationRecord,
+    sources: readonly ConversationRecord[],
+    summary: string,
+    throughSequence: number,
+    current: () => boolean,
+  ): Promise<boolean>;
   /** Append a record in the same transaction as the caller's guarded mutations. */
   appendWithMutations?(
     input: ConversationAppendInput,

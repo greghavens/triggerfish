@@ -9,7 +9,7 @@
   import { autoScroll } from "../../lib/actions/autoScroll.js";
 
   import { getConnectionState } from "../../lib/stores/websocket.svelte.js";
-  import { tick, type Snippet } from "svelte";
+  import { tick, type ComponentProps, type Snippet } from "svelte";
   import ConversationTimeline from "../../lib/components/ConversationTimeline.svelte";
   import type { ChatProgress } from "../../lib/stores/chat_progress.js";
   import type { ChatMessage } from "../../lib/types.js";
@@ -20,6 +20,8 @@
     messageIds: readonly string[];
     attachmentScope: string;
     navigationDisabled: boolean;
+    fileRewind?: ComponentProps<typeof ConversationTimeline>["fileRewind"];
+    timelineControls?: ComponentProps<typeof ConversationTimeline>["trailingControls"];
     editDisabled: boolean;
     thinking?: boolean;
     progress: ChatProgress;
@@ -96,7 +98,8 @@
   });
 </script>
 
-<ConversationTimeline {messageIds} bind:cursor disabled={scoped?.navigationDisabled}
+<ConversationTimeline {messageIds} bind:cursor disabled={scoped?.navigationDisabled} fileRewind={scoped?.fileRewind}
+  trailingControls={scoped?.timelineControls}
   onseek={scoped?.onseek ?? scrollToBottom}>
   {#snippet children({ index, historical, visibleCount, seek })}
     <div class="transcript">

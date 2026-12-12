@@ -7,7 +7,8 @@ import type { ChatEvent, ChatMessage, ClassificationLevel, ToolCall } from "../t
 import { isConnected, offTopic, onTopic, send } from "./websocket.svelte.js";
 import { getPendingAttachments, replaceOwnerTranscript, setPendingAttachments, showChatAction } from "./chat.svelte.js";
 
-import { OWNER_CHAT, isNamedChatId, persistTabs, savedTabs, selectedTab } from "./chat_tabs.js";
+import { OWNER_CHAT, chatTabStorage, isNamedChatId } from "./chat_tabs.js";
+import { createChatWindows } from "./chat_windows.svelte.js";
 import { createConversationHistory, forgetOpenedConversation, listConversations, rememberOpenedConversation, requestConversationOpen, selectConversation } from "./conversation_history.svelte.js";
 import type { QueuedPrompt } from "../../../../src/core/conversation/prompt_queue.js";
 import type { PromptEdit } from "./prompt_queue.svelte.js";
@@ -63,10 +64,17 @@ interface Thread {
   jailEntries: JailEntry[];
 }
 
-let restoreTabs: ReturnType<typeof savedTabs> | undefined = savedTabs();
 // Restore named tabs only after the gateway confirms they are visible.
-let tabs = $state<string[]>(restoreTabs.tabs.filter(id => id === OWNER_CHAT));
-let selected = $state<string | undefined>(tabs[0]);
+const windows = createChatWindows({
+  storage: chatTabStorage,
+  pinned: id => id === OWNER_CHAT,
+  transient: id => getThread(id)?.jailed === true,
+  onFocusChange: showChatAction,
+  onOpen: materializeChat,
+  onRestore: id => {
+    if (!getThread(id)?.loaded) requestConversationOpen("chat", { chatId: id });
+  },
+});
 const chatHistory = createConversationHistory(
   (signal) => listConversations<ChatSummary>("chat", signal),
   openAvailableChatTabs,
@@ -87,8 +95,8 @@ export function setDraftAttachments(id: string, attachments: readonly ChatAttach
 }
 let nextMessageId = 0;
 
-export function getTabs() { return tabs; }
-export function getSelectedChat() { return selected; }
+export function getTabs() { return windows.tabs; }
+export function getSelectedChat() { return windows.selected; }
 export function getChatHistory(archived = false) {
   return records.filter(record => Boolean(record.archived) === archived);
 }
@@ -111,16 +119,6 @@ export function chatName(id: string) {
   return id === OWNER_CHAT ? "Owner chat" : records.find((item) => item.id === id)?.name ?? "New chat";
 }
 
-function saveTabs() {
-  const visible = tabs.filter(id => !getThread(id)?.jailed);
-  if (restoreTabs) {
-    // Authentication may still be listing the stored tabs. An explicit local
-    // selection wins without discarding the unresolved durable tabs.
-    restoreTabs = { tabs: [...new Set([...restoreTabs.tabs, ...visible])], selected };
-    persistTabs(restoreTabs.tabs, restoreTabs.selected);
-  } else persistTabs(visible, selected);
-}
-
 function request(action: string, chatId?: string, fields: Record<string, unknown> = {}) {
   send({ topic: "chats", action, chatId, ...fields });
 }
@@ -133,38 +131,116 @@ function thread(id: string): Thread {
   return threads[id];
 }
 
-export function openChat(id: string) {
-  const reopening = !tabs.includes(id);
-  if (reopening) tabs.push(id);
-  if (selected !== id) showChatAction();
-  selected = id;
+/** Show an opened chat from this connection, or request it from the gateway. */
+function materializeChat(id: string, { reopening }: { readonly reopening: boolean }) {
   problem = "";
-  if (id !== OWNER_CHAT) {
-    const chat = thread(id);
-    selectConversation<Thread>("chat", { chatId: id }, () => {
-      if (reopening) refreshPending(id, chat);
-    }, () => requestConversationOpen("chat", { chatId: id }));
-  }
-  saveTabs();
+  if (id === OWNER_CHAT) return;
+  const chat = thread(id);
+  selectConversation<Thread>("chat", { chatId: id }, () => {
+    if (reopening) refreshPending(id, chat);
+  }, () => requestConversationOpen("chat", { chatId: id }));
 }
 
-export function closeChat(id: string) {
-  const index = tabs.indexOf(id);
-  if (index === -1) return;
-  tabs.splice(index, 1);
-  if (restoreTabs) restoreTabs.tabs = restoreTabs.tabs.filter((tab) => tab !== id);
-  if (selected === id) {
-    showChatAction();
-    selected = tabs[Math.min(index, tabs.length - 1)];
-  }
-  saveTabs();
-}
+export function openChat(id: string) { windows.open(id); }
+export function closeChat(id: string) { windows.close(id); }
 
 export function createChat() {
   if (!isConnected() || creating) return;
   creating = true;
   problem = "";
   request("create");
+}
+
+/**
+ * Draft key of the composer shown while no chat is open. It never names a saved
+ * chat and holds only typed text: a first submission, paste or file selection
+ * creates the named chat, which receives that text and all classified input.
+ */
+export const CHAT_STARTER = "starter";
+
+interface StarterCreation {
+  /** The first submission created the chat; its moved draft is sent once the chat loads. */
+  readonly submit: boolean;
+  /** Paste and file intake waiting for the created chat to be open for classification. */
+  readonly waiters: { resolve: (id: string) => void; reject: (error: Error) => void }[];
+  id?: string;
+}
+// The pending create requested by the starter, until its chat is open.
+let starterCreation: StarterCreation | undefined;
+// Created chats whose moved starter draft is sent once the thread loads.
+const firstSubmissions = new Set<string>();
+
+/** Create a named chat that receives the starter draft as its first submission. */
+export function startChatFromStarter() {
+  if (starterCreation || !isConnected() || creating) return;
+  createChat();
+  starterCreation = { submit: true, waiters: [] };
+}
+
+/** True while the starter's first submission is creating its chat. */
+export function isStarterSubmitting() { return starterCreation?.submit === true; }
+
+/**
+ * Resolve the named chat that starter paste and file intake is classified for,
+ * creating it (with the typed draft, never sent) on first use and waiting until
+ * the gateway has opened it. Concurrent intake shares the one created chat.
+ */
+export function openStarterChat(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!starterCreation) {
+      if (!isConnected()) return reject(Error("Reconnect before adding chat input."));
+      if (creating) return reject(Error("Chat creation is in progress; try again when it opens."));
+      createChat();
+      starterCreation = { submit: false, waiters: [] };
+    } else if (starterCreation.submit) {
+      return reject(Error("Chat creation is sending the first message; add input once it opens."));
+    }
+    starterCreation.waiters.push({ resolve, reject });
+  });
+}
+
+/** True once for a chat whose first submission is the moved starter draft. */
+export function claimFirstSubmission(id: string) { return firstSubmissions.delete(id); }
+
+/** Show a Chat problem raised after the composer that caused it was replaced. */
+export function showChatProblem(message: string) { problem = message; }
+
+/** The starter's chat exists: move the typed draft into it and open it for intake or the first send. */
+function adoptStarterChat(creation: StarterCreation, id: string) {
+  creation.id = id;
+  setDraft(id, getDraft(CHAT_STARTER));
+  drafts.delete(CHAT_STARTER);
+  pastedDrafts.delete(CHAT_STARTER);
+  if (creation.submit) {
+    starterCreation = undefined;
+    firstSubmissions.add(id);
+    openChat(id);
+  } else if (windows.selected === undefined) openChat(id);
+  // Another chat was opened meanwhile: keep it active and only open the new chat for intake.
+  else requestConversationOpen("chat", { chatId: id });
+}
+
+function settleStarterCreation(id: string) {
+  const creation = starterCreation;
+  if (!creation || creation.id !== id) return;
+  starterCreation = undefined;
+  for (const waiter of creation.waiters) waiter.resolve(id);
+}
+
+function abandonStarterCreation(message: string) {
+  const creation = starterCreation;
+  starterCreation = undefined;
+  for (const waiter of creation?.waiters ?? []) waiter.reject(Error(message));
+}
+
+/** Fail the starter's chat creation for `id`, or while it awaits `created` when `id` is absent. */
+function failStarterCreation(message: string, id?: string) {
+  if (starterCreation && starterCreation.id === id) abandonStarterCreation(message);
+}
+
+function endChatCreation(message: string) {
+  creating = false;
+  failStarterCreation(message);
 }
 
 export async function editHistory(chatId: string, action: "resume" | "delete_response", messageId: string, headId: string): Promise<boolean> {
@@ -529,14 +605,7 @@ function applyEvent(chat: Thread, event: Record<string, unknown>, messages = cha
 
 function openAvailableChatTabs(listed: readonly ChatSummary[]) {
   const available = new Set(listed.filter(record => !record.archived).map(({ id }) => id));
-  tabs = (restoreTabs?.tabs ?? tabs).filter((id) => id === OWNER_CHAT || available.has(id));
-  const previous = restoreTabs?.selected ?? selected;
-  selected = selectedTab(tabs, previous);
-  restoreTabs = undefined;
-  for (const id of tabs) {
-    if (id !== OWNER_CHAT && !getThread(id)?.loaded) requestConversationOpen("chat", { chatId: id });
-  }
-  saveTabs();
+  windows.reconcile(id => available.has(id));
 }
 
 onTopic("chats", (message) => {
@@ -550,6 +619,8 @@ onTopic("chats", (message) => {
     if (record.archived || record.deleted) {
       closeChat(record.id);
       forgetOpenedConversation("chat", { chatId: record.id });
+      firstSubmissions.delete(record.id);
+      failStarterCreation("The new chat was closed before it opened.", record.id);
       delete threads[record.id];
       chatCanvas(record.id).receive({ type: "canvas_clear" });
       if (record.deleted) {
@@ -565,12 +636,14 @@ onTopic("chats", (message) => {
     if (message.type === "created") {
       creating = false;
       if (message.jailed === true) thread(record.id).jailed = true;
-      openChat(record.id);
+      const creation = starterCreation;
+      if (creation && creation.id === undefined) adoptStarterChat(creation, record.id);
+      else openChat(record.id);
     }
     return;
   }
   if (message.type === "record_error") {
-    creating = false;
+    endChatCreation(String(message.message));
     problem = String(message.message);
     return;
   }
@@ -593,7 +666,7 @@ onTopic("chats", (message) => {
   }
   if (typeof id !== "string" || !isNamedChatId(id)) {
     if (message.type === "error") {
-      creating = false;
+      endChatCreation(String(message.message));
       problem = String(message.message);
     }
     return;
@@ -648,10 +721,11 @@ onTopic("chats", (message) => {
       chat.partial = typeof message.preview === "string" ? message.preview : "";
       chat.jailed = message.jailed === true;
       chat.pendingInputs.advertise(message.promptQueue === true);
-      saveTabs();
+      windows.persist();
       if (chat.jailed) requestJailEntries(id);
       applyModel(chat, message);
       refreshPending(id, chat);
+      settleStarterCreation(id);
       break;
     case "input_saved":
       if (chat.activeInput?.id === message.requestId) delete chat.activeInput;
@@ -754,7 +828,7 @@ onTopic("chats", (message) => {
         chat.jailed = message.jailed;
         rotateQueue(chat);
         refreshPending(id, chat);
-        saveTabs();
+        windows.persist();
         if (Array.isArray(message.canvas)) chatCanvas(id).restore(message.canvas as ChatEvent[]);
         chat.jailEntries = message.jailed ? chat.jailEntries : [];
         if (chat.jailed) requestJailEntries(id);
@@ -765,6 +839,8 @@ onTopic("chats", (message) => {
       applyModel(chat, message);
       break;
     case "error": {
+      // Before `opened`, an error for the starter's created chat is its open failing.
+      failStarterCreation(String(message.message), id);
       if (chat.activeInput && message.requestId === chat.activeInput.id) {
         restoreChatDraft(id, chat.activeInput.content);
         delete chat.activeInput;
@@ -790,13 +866,16 @@ onTopic("chats", (message) => {
 
 onTopic("chat", (message) => {
   if (message.type === "model_status") {
-    for (const id of tabs) if (id !== OWNER_CHAT) request("model_status", id);
+    for (const id of windows.tabs) if (id !== OWNER_CHAT) request("model_status", id);
   }
 });
 
 onTopic("shell", (message) => {
   if (message.type === "ws_disconnected") {
     creating = false;
+    abandonStarterCreation("Connection lost before the new chat opened.");
+    // A moved starter draft stays in its chat's composer instead of sending on reconnect.
+    firstSubmissions.clear();
     for (const [id, chat] of Object.entries(threads)) {
       if (chat.jailed) {
         closeChat(id);

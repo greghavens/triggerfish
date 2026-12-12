@@ -40,12 +40,16 @@
   import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
   import PendingPrompts from "../../lib/components/PendingPrompts.svelte";
   import ChatComposer from "./ChatComposer.svelte";
+  import SessionStarter from "../../lib/components/SessionStarter.svelte";
   import { cancelGeneration, getThinking, getSentinelMode, getPendingAttachments, setPendingAttachments, ownerPromptQueue } from "../../lib/stores/chat.svelte.js";
   import BrowserAnnotation from "./BrowserAnnotation.svelte";
   import { getOwnerQuestion, replyToOwnerQuestion } from "../../lib/stores/chat.svelte.js";
   import { chatCommandName, submitChatInput } from "../../lib/chat_submit.js";
   import { approveDraftInput } from "../../lib/clipboard_intake.js";
-  import { pastedDrafts, getDraft, getDraftAttachments, setDraft, setDraftAttachments, getThread, OWNER_CHAT, stopThread, threadPromptQueue } from "../../lib/stores/chats.svelte.js";
+  import { pastedDrafts, getDraft, getDraftAttachments, setDraft, setDraftAttachments, getThread, OWNER_CHAT, stopThread, threadPromptQueue,
+    CHAT_STARTER, claimFirstSubmission, getCreatingChat, isStarterSubmitting, openStarterChat, showChatProblem,
+    startChatFromStarter } from "../../lib/stores/chats.svelte.js";
+  import { untrack } from "svelte";
   import { isConnected } from "../../lib/stores/websocket.svelte.js";
   import { pickChatFiles, isNativeApp } from "../../lib/tauri.js";
 
@@ -58,6 +62,7 @@
     class: className = "",
     before,
     after,
+    opening,
   }: {
     chatId?: string;
     /** False while this screen is mounted but hidden; it then takes no window file drops. */
@@ -70,6 +75,11 @@
     before?: Snippet;
     /** Host rows below the composer (mentions, mode). */
     after?: Snippet;
+    /**
+     * Present a blank chat as the shared session opening form, with this model picker beneath
+     * its prompt, in place of the composer. Submission and intake stay this component's.
+     */
+    opening?: Snippet;
   } = $props();
   let filePicker: HTMLInputElement;
   let dropping = $state(false);
@@ -113,13 +123,50 @@
   const ownerQuestion = $derived(host || chatId ? null : getOwnerQuestion());
   const sideCommand = $derived(!!chatCommandName(inputText));
 
+  // The starter draft has no chat until a first submission, paste or file selection creates one; it is held while that runs.
+  const starter = $derived(!host && chatId === CHAT_STARTER);
+  const starting = $derived(starter && getCreatingChat());
   const queued = $derived(host ? undefined : chatId ? threadPromptQueue(chatId) : ownerPromptQueue());
   const hasDraft = $derived(host ? host.hasDraft : Boolean(inputText.trim()) || attachments.length > 0);
-  const sendDisabled = $derived(!!host?.sendDisabled || readingFiles > 0);
+  const sendDisabled = $derived(!!host?.sendDisabled || readingFiles > 0 || starting);
   const queueing = $derived(host ? host.queueing : thinking && !sideCommand);
   const stopping = $derived(host?.stopping ?? false);
   const field: ComposerField = $derived(host ? host.field ?? {} :
-    { onkeydown: handleKeydown, oninput: handleInput, onpaste: handlePaste });
+    { onkeydown: handleKeydown, oninput: handleInput, onpaste: handlePaste, readonly: starting });
+
+  // A chat created by the starter sends the moved draft through the ordinary send once it loads.
+  $effect(() => {
+    if (!host && chatId && thread?.loaded && claimFirstSubmission(chatId)) untrack(handleSend);
+  });
+
+  const ATTACHMENT_LIMIT = "Attach up to 16 files totaling 10 MB per message.";
+
+  /** Report an intake problem here, or on the Chat screen once the starter has given way to its chat. */
+  function reportIntake(message: string) {
+    if (starter && !textareaEl?.isConnected) showChatProblem(message);
+    else attachmentError = message;
+  }
+
+  /**
+   * Starter files are classified for the chat the starter creates, then read and
+   * added to that chat's draft, whichever chat is shown by then.
+   */
+  async function attachToStarterChat(files: readonly File[], pasted: boolean, bytes: number) {
+    const id = await openStarterChat();
+    const ticket = await approveDraftInput(id, files.map(file => chatFileSource(file, pasted)));
+    const added = await Promise.all(files.map((file) => readChatFile(file, pasted)));
+    if (!fits(id, added.length, bytes)) {
+      reportIntake(ATTACHMENT_LIMIT);
+      return;
+    }
+    setDraftAttachments(id, [...getDraftAttachments(id), ...added.map(file => ticket ? {...file, intakeTicket: ticket} : file)]);
+  }
+
+  /** Insert approved text at the starter's selection, or after the draft if it has changed since. */
+  function insertIntoDraft(id: string, text: string, typed: string, start: number, end: number) {
+    const draft = getDraft(id);
+    setDraft(id, draft === typed ? typed.slice(0, start) + text + typed.slice(end) : draft + text);
+  }
 
   function handleStop(): void {
     if (host) host.stop();
@@ -135,6 +182,10 @@
     }
     if (!isConnected()) return;
     if (!hasDraft) return;
+    if (starter) {
+      startChatFromStarter();
+      return;
+    }
     const id = draftId;
     if (!submitChatInput(inputText, chatId, pastedDrafts.has(id), pastedDrafts.get(id))) return;
     pastedDrafts.delete(id);
@@ -174,12 +225,12 @@
     const existing = pending(id);
     if (existing.length + count <= MAX_CHAT_ATTACHMENTS &&
       existing.reduce((total, file) => total + attachmentBytes(file), bytes) <= MAX_IMAGE_BYTES) return true;
-    if (id === chatId) attachmentError = "Attach up to 16 files totaling 10 MB per message.";
+    if (id === chatId) attachmentError = ATTACHMENT_LIMIT;
     return false;
   }
 
   async function attachFiles(files: readonly File[], pasted = false): Promise<void> {
-    if (!files.length) return;
+    if (!files.length || (starter && isStarterSubmitting())) return;
     const id = chatId;
     if (files.some((file) => !validAttachmentName(file.name))) {
       attachmentError = "Choose files with valid names.";
@@ -190,6 +241,10 @@
     attachmentError = "";
     readingFiles++;
     try {
+      if (starter) {
+        await attachToStarterChat(files, pasted, bytes);
+        return;
+      }
       const target = textareaEl;
       const ticket = await approveDraftInput(id ?? OWNER_CHAT, files.map(file => chatFileSource(file, pasted)));
       if (!target?.isConnected || target !== textareaEl || id !== chatId) return;
@@ -199,7 +254,7 @@
       }
     } catch (error) {
       if (id === chatId && !(error instanceof Error && error.message === "Input cancelled.")) {
-        attachmentError = error instanceof Error ? error.message : "Could not read the selected files.";
+        reportIntake(error instanceof Error ? error.message : "Could not read the selected files.");
       }
     } finally {
       readingFiles--;
@@ -248,15 +303,18 @@
     void attachDroppedFiles(Array.from(event.dataTransfer?.files ?? []));
   }
 
-  async function admitPaste(insert: (ticket?:string) => void | Promise<void>) {
+  /** `insert` receives the ticket and the draft it was approved for: the starter's created chat, else this one. */
+  async function admitPaste(insert: (ticket: string | undefined, id: string) => void | Promise<void>) {
     const input=textareaEl, id=draftId;
+    if (starter && isStarterSubmitting()) return;
     readingFiles++;
     attachmentError="";
     try {
-      const ticket=await approveDraftInput(id);
-      if (id === draftId && input?.isConnected && input === textareaEl) await insert(ticket);
+      const target = starter ? await openStarterChat() : id;
+      const ticket=await approveDraftInput(target);
+      if (starter || (id === draftId && input?.isConnected && input === textareaEl)) await insert(ticket, target);
     } catch(error) {
-      if(input?.isConnected &&error instanceof Error && error.message!=="Input cancelled.") attachmentError=error.message;
+      if((starter || input?.isConnected) &&error instanceof Error && error.message!=="Input cancelled.") reportIntake(error.message);
     } finally {readingFiles--;}
   }
 
@@ -285,7 +343,12 @@
       event.preventDefault();
       const input=textareaEl;
       const value=input.value, start=input.selectionStart, end=input.selectionEnd;
-      void admitPaste(ticket => {
+      void admitPaste((ticket, id) => {
+        if (id !== draftId) {
+          insertIntoDraft(id, text, value, start, end);
+          pastedDrafts.set(id, ticket);
+          return;
+        }
         input.setRangeText(text,input.value===value?start:input.selectionStart,input.value===value?end:input.selectionEnd,"end");
         pastedDrafts.set(draftId,ticket);
         input.dispatchEvent(new Event("input",{bubbles:true}));
@@ -352,9 +415,11 @@
     attachmentError = "";
     readingFiles++;
     try {
-      await admitPaste(async clipboardTicket => {
+      await admitPaste(async (clipboardTicket, id) => {
         const preview = await withThumbnail({...image,clipboardTicket});
-        if (fits(target.chatId, 1, bytes)) setPending(target.chatId, [...pending(target.chatId), preview]);
+        const into = id === draftId ? target.chatId : id;
+        if (fits(into, 1, bytes)) setPending(into, [...pending(into), preview]);
+        else if (into !== chatId) reportIntake(ATTACHMENT_LIMIT);
       });
     } finally {
       readingFiles--;
@@ -370,6 +435,21 @@
   ondrop={handleFileDrop}
 />
 
+<input type="file" multiple hidden bind:this={filePicker} onchange={handleFileSelection} />
+{#if opening && !host}
+  <SessionStarter class={dropping ? "dropping" : ""} submit={handleSend} model={opening} {...field}
+    aria-label="Message" placeholder={sentinel ? "Ask Sentinel…" : "Send a message..."}
+    bind:element={textareaEl} bind:value={inputText}>
+    {#snippet inset()}
+      {#if attachments.length > 0}
+        <AttachmentRow attachments={chatAttachments(attachments)} chatId={draftId} onremove={discardAttachment} />
+      {/if}
+    {/snippet}
+    {#snippet footer()}
+      {#if attachmentError}<p role="alert">{attachmentError}</p>{/if}
+    {/snippet}
+  </SessionStarter>
+{:else}
 <div class="input-area chat-column {className}" class:dropping>
   {#if ownerQuestion}
     {#key ownerQuestion.nonce}
@@ -414,8 +494,7 @@
 
   {@render before?.()}
 
-  <input type="file" multiple hidden bind:this={filePicker} onchange={handleFileSelection} />
-  <ChatComposer class={host?.barClass} attach={host ? host.attach : { run: openFilePicker }}
+  <ChatComposer class={host?.barClass} attach={host ? host.attach : { run: openFilePicker, disabled: starting }}
     send={!thinking || hasDraft ? {
       run: handleSend, disabled: sendDisabled,
       label: queueing ? "Queue message" : "Send",
@@ -430,6 +509,7 @@
   />
   {@render after?.()}
 </div>
+{/if}
 
 <style>
   .input-area {
@@ -444,7 +524,7 @@
 
   .draft-previews { margin-bottom: var(--attachment-gap); }
 
-  .dropping :global(.input-bar) {
+  .dropping :global(.input-bar), :global(.session-opening.dropping .launch-composer) {
     outline: 2px dashed var(--accent);
     outline-offset: 3px;
   }

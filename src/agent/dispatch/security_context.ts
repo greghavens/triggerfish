@@ -26,6 +26,11 @@ import { classifyShellCommandResource } from "./command_classification.ts";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
+export interface CheckoutCommandDirectory {
+  readonly path: string;
+  readonly hasFile: (operand: string) => boolean;
+}
+
 /**
  * Subset of OrchestratorConfig consumed by assembleSecurityContext.
  *
@@ -41,6 +46,10 @@ export interface SecurityContextConfig {
   readonly isTriggerSession?: () => boolean;
   readonly getNonOwnerCeiling?: () => ClassificationLevel | null;
   readonly getWorkspacePath?: () => string | null;
+  /** The Code sandbox's canonical checkout cwd and its regular-file boundary. */
+  readonly getCheckoutCommandDirectory?: (
+    args: Readonly<Record<string, unknown>>,
+  ) => CheckoutCommandDirectory | null;
   /** Integration prefix → classification map for CLI tool recognition. */
   readonly integrationClassifications?: ReadonlyMap<
     string,

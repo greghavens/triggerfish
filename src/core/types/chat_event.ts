@@ -183,6 +183,7 @@ export type ChatEvent =
   | {
     readonly type: "error";
     readonly message: string;
+    readonly retryAt?: number;
     readonly codeTransitionConflict?: true;
     readonly codeAttachmentInvalid?: true;
     readonly sentinelRecheckCommand?: string;

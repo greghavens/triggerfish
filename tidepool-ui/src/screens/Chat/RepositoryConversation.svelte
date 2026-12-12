@@ -27,11 +27,13 @@
   import { FULL_TRANSCRIPT_LIMIT } from "../../../../src/core/conversation/transcript_limits.ts";
   import { formatCodeChanges } from "../../../../src/core/types/code_changes.ts";
   import { onDestroy, onMount, tick, untrack, type Snippet } from "svelte";
+  import { repositorySlug } from "../../../../src/core/coding_git_ref.ts";
   import CodeRepositoryPicker, { type CodeRepositorySelection } from "../Management/CodeRepositoryPicker.svelte";
   import CodeTerminal from "../Management/CodeTerminal.svelte";
   import CodePermissions from "../Management/CodePermissions.svelte";
   import ChatScreen from "./ChatScreen.svelte";
   import StatusBar from "./StatusBar.svelte";
+  import SessionStarter from "../../lib/components/SessionStarter.svelte";
   import { getProvider, getModel, getTaint } from "../../lib/stores/session.svelte.js";
   import { getSelectedChat, getThread, OWNER_CHAT } from "../../lib/stores/chats.svelte.js";
   import CloseableTabs from "../../lib/components/CloseableTabs.svelte";
@@ -44,6 +46,7 @@
   import { recentModelReferences, rememberRecentModel } from "../../lib/model_recents.js";
   import { isNativeApp, pickChatFiles } from "../../lib/tauri.js";
   import CodeDiffReview from "../Management/CodeDiffReview.svelte";
+  import UnifiedDiff from "../../lib/components/UnifiedDiff.svelte";
   import CodeReviewCommentEditor from "../Management/CodeReviewCommentEditor.svelte";
   import { parseCodeReviewComments, reviewCommentLabel, type CodeReviewComment, type CodeReviewPreview } from "../../../../src/core/conversation/code_review_comment.ts";
   import AttachmentRow from "../../lib/components/AttachmentRow.svelte";
@@ -57,7 +60,7 @@
   import SectionHeading from "../../lib/components/SectionHeading.svelte";
   import { applyChatProgress, emptyChatProgress } from "../../lib/stores/chat_progress.js";
   import type { ClassificationLevel, ToolCall } from "../../lib/types.js";
-  import { approveCodeImageInput, codeFirstTurnSession, codeNavigation, codeSessionHistory, findCodePrompts, listCodeBranches, searchCodeRepositories, readOlderCodeTranscript, readCodeFileTab, listCodeCheckoutMentions, markCodeSessionViewed, refreshCodeSessions, requestCodePromptQueue, setActiveCodeSession, type CodeMention, type CodeSessionIdentity, type CodeSessionSummary, type CodeTranscriptPage } from "../../lib/stores/code_sessions.svelte.js";
+  import { allowsCodeLocationReopen, approveCodeImageInput, codeFirstTurnSession, codeSessionHistory, findCodePrompts, searchCodeRepositories, readOlderCodeTranscript, readCodeFileTab, listCodeCheckoutMentions, markCodeSessionViewed, refreshCodeSessions, reportCodeView, requestCodePromptQueue, selectOpenCodeSession, type CodeMention, type CodeSessionIdentity, type CodeSessionSummary, type CodeTranscriptPage } from "../../lib/stores/code_sessions.svelte.js";
   import { forgetCodeConversation, forgetCodeConversations, listCodeQuestions, rememberCodeConversation, selectCodeConversation } from "../../lib/stores/code_sessions.svelte.js";
   import { holdQueueDraft, queueDraftKey, readQueueDraft } from "../../lib/stores/code_queue_draft.js";
   import { conversationQueue } from "../../lib/stores/prompt_queue.svelte.js";
@@ -65,9 +68,13 @@
   import { getConnectionState, isConnected, offTopic, onTopic, send } from "../../lib/stores/websocket.svelte.js";
   import { openCodeConversation } from "../../lib/stores/conversation_history.svelte.js";
 
-  let { management, active = true }: {
+  let { management, active = true, viewId, target }: {
     management?: Snippet<[ManagementCodingView]>;
     active?: boolean;
+    /** The Code tab view this conversation reports to; each open session has its own. */
+    viewId?: string;
+    /** The listed session this view opens when it is first shown. */
+    target?: CodeSessionSummary;
   } = $props();
   const repositoryMode = $derived(management === undefined);
 
@@ -99,6 +106,7 @@
     classification?: ClassificationLevel;
   };
   type SessionActivity = { type: "running" | "idle"; idle?: number; viewed?: number };
+  type FileRewind = { enabled: boolean; fileCursor: string | null };
   type SessionHistory = {
     entries: Entry[];
     older?: string;
@@ -107,10 +115,11 @@
     staged?: StagedRevert;
     selection?: SessionSelection;
     activity?: SessionActivity;
+    fileRewind?: FileRewind;
   };
   let openingHistory: AbortController | undefined;
   let readingQuestions: AbortController | undefined;
-  type OpenedTimeline = Pick<SessionHistory, "entries" | "older" | "headId"> & { preview?: boolean };
+  type OpenedTimeline = Pick<SessionHistory, "entries" | "older" | "headId" | "fileRewind"> & { preview?: boolean };
 
   type SessionMetadata = {
     id: string;
@@ -315,7 +324,7 @@
   let pendingPrompt: PromptSubmission | undefined;
   let attachmentRejected = false;
   let retryPrompt = $state<PromptSubmission>();
-  let editReceipt = $state<{ text: string; snapshot?: string }>();
+  let editReceipt = $state<{ text: string; snapshot?: string; feedback?: "alert" | "status" }>();
   let recoveryPending = $state(false);
   let receiptScope: CodeReceiptScope | undefined;
   let recoverAfterHistory = false;
@@ -330,6 +339,13 @@
   let transitionPreview = $state<TransitionRecovery>();
   let turnOutcome = $state<"failed" | "stopped">();
   let repositories = $state<Repository[]>([]);
+  const knownRepositories = $derived.by(() => {
+    const known = new Map(repositories.map(row => [row.name.toLowerCase(), row]));
+    for (const { repository } of codeSessionHistory.rows) {
+      if (repositorySlug(repository) && !known.has(repository.toLowerCase())) known.set(repository.toLowerCase(), { name: repository });
+    }
+    return [...known.values()];
+  });
   let repositorySelection = $state<CodeRepositorySelection>();
   let forkLaunch: ForkLaunch | undefined;
   let forkStarting = $state(false);
@@ -381,6 +397,10 @@
   );
   let entries = $state<Entry[]>([]);
   let timelineCursor = $state<string>();
+  let fileRewind = $state<FileRewind>();
+  let verifiedHistory = $state(false);
+  let resultRevision = $state(0);
+  let fileNavigationFocus: HTMLElement | undefined;
   let historyHead = $state<string>();
   let olderHistory = $state<string>();
   let historyLoading = $state(false);
@@ -422,7 +442,8 @@
   let continuation: Request | undefined;
   let codeRouteId: string | undefined;
   let initializedConnection = false;
-  let repositoryListRevision = $state(0);
+  let repositoryListProblem = $state("");
+  let browseRepositories: (() => void) | undefined;
   let transcript = $state<HTMLDivElement>();
   let composer = $state<HTMLTextAreaElement>();
   let mention = $state<ReturnType<typeof checkoutMention>>();
@@ -468,20 +489,28 @@
     });
   });
   let confirmation = $state<{ title: string; apply: () => void }>();
-  let handledNavigation: object | undefined;
 
   const connected = $derived(getConnectionState() === "connected");
   const questionDisabled = $derived(!connected || stopping || submittingAnswer ||
     (!!pending && (!question?.live || pending.action !== "run")));
   const currentSession = $derived(sessionMetadata[session]);
   const generating = $derived(pending?.action === "run" || pending?.action === "command" && !pending.background);
+  const clearingSession = $derived(pending?.action === "session.clear");
+  const resultScope = $derived(repositoryMode && workspace && session && active && connected && !clearingSession
+    ? { project, worktree, session } : undefined);
   const timelineIds = $derived(entries.map((entry, index) => entry.messageId ?? `unpublished-${index}`));
-  const reviewingHistory = $derived(timelineCursor !== undefined && timelineIds.includes(timelineCursor) && timelineIds.at(-1) !== timelineCursor);
+  const reviewingHistory = $derived(timelineCursor !== undefined && timelineIds.at(-1) !== timelineCursor &&
+    (timelineIds.includes(timelineCursor) || fileRewind?.fileCursor === timelineCursor));
   const queueLength = $derived(repositoryMode ? codeQueue?.store.items.length ?? 0 : queue.length);
   const queueBusy = $derived(queueOperations > 0 || !!queueSendNow);
+  const navigationDisabled = $derived(!connected || !!pending || queueBusy || queueLength > 0 ||
+    !verifiedHistory || historyLoading || !!fileRewind && !currentSession?.archived && (recoveryPending || !!stagedRevert ||
+      !!transitionProblem || !historyHead && !!entries.length || !!fileRewind.fileCursor && !timelineIds.includes(fileRewind.fileCursor)));
   const resumeDisabled = $derived(!connected || !!pending || recoveryPending || !queueReady || queueBusy || queueLength > 0 ||
     !!retryPrompt || !!transitionProblem || !session || !historyHead || entries.findLast(entry => !entry.compaction)?.messageId !== historyHead);
-  const idPrefix = $derived(repositoryMode ? "code" : "project");
+  // Every open Code tab stays mounted; only the shown one carries the page-level ids.
+  const idPrefix = $derived(repositoryMode ? active ? "code" : instanceId + "-code" : "project");
+  const openingFormId = $derived(idPrefix + "-opening-form");
 
   const classificationLevels: readonly string[] = ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"];
   function classificationLevel(value: unknown): ClassificationLevel | undefined {
@@ -524,18 +553,10 @@
     return fallbackTaint && { provider: route?.provider ?? "", model: route?.model ?? "", taint: fallbackTaint };
   });
 
-  async function selectOpeningModel(reference: string, newlyConnected = false) {
-    const picked = repositorySelection;
-    if (newlyConnected && picked && !repoModels?.models.includes(reference)) {
-      try {
-        const inventory = await listCodeBranches(picked.repository, 1, AbortSignal.timeout(15_000), { includeModels: true });
-        if (!active || workspace || repositorySelection !== picked || !inventory.models) return;
-        openingInventory = { repository: picked.repository, models: inventory.models, modelStatus: inventory.modelStatus };
-        if (!inventory.models.includes(reference)) return;
-      } catch {
-        if (active && !workspace && repositorySelection === picked) problem = "Could not load models for this repository.";
-        return;
-      }
+  function selectOpeningModel(reference: string, newlyConnected = false) {
+    if (newlyConnected && repoModels && !repoModels.models.includes(reference)) {
+      // A connected route is checked against the selected checkout when the turn starts.
+      openingInventory = { ...repoModels, models: [...repoModels.models, reference] };
     }
     openingModel = reference;
   }
@@ -551,6 +572,8 @@
   }
 
   function interrupted() {
+    verifiedHistory = false;
+    fileNavigationFocus = undefined;
     queueVerifiedScope = undefined;
     catalogRows = undefined;
     resetSessionPages();
@@ -636,18 +659,57 @@
   }
 
   $effect(() => {
-    repositoryListRevision;
-    if (!repositoryMode || !active || !connected || workspace || codeNavigation.request?.target) return;
+    if (!connected) {
+      repositories = [];
+      repositorySelection = undefined;
+      openingInventory = undefined;
+      repositoryListProblem = "";
+      return;
+    }
+    if (!repositoryMode || !active || workspace || target) return;
     const controller = new AbortController();
-    void searchCodeRepositories(undefined, controller.signal).then(rows => {
-      if (!controller.signal.aborted) {
-        repositories = rows;
-        if (problem.includes("triggerfish connect github")) problem = "";
+    let inventoryRead = 0;
+    let lastApplied = 0;
+    let refreshing = false;
+    let refreshed = false;
+    async function readCached() {
+      const request = ++inventoryRead;
+      try {
+        const rows = await searchCodeRepositories(undefined, controller.signal, true);
+        if (!controller.signal.aborted && request > lastApplied) {
+          lastApplied = request;
+          repositories = rows;
+        }
+      } catch {
+        // An interrupted local read does not remove the options already shown on this connection.
       }
-    }).catch(error => {
-      if (!controller.signal.aborted) problem = error instanceof Error ? error.message : "GitHub is unavailable.";
-    });
-    return () => controller.abort();
+    }
+    async function refresh() {
+      if (refreshing || refreshed || controller.signal.aborted) return;
+      refreshing = true;
+      try {
+        const rows = await searchCodeRepositories(undefined, controller.signal);
+        if (controller.signal.aborted) return;
+        lastApplied = ++inventoryRead;
+        repositories = rows;
+        repositoryListProblem = "";
+        refreshed = true;
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        repositoryListProblem = error instanceof Error ? error.message : "GitHub is unavailable.";
+        // A definitive denial may have withdrawn a cached entry. A transient failure
+        // leaves the last confirmed inventory intact.
+        await readCached();
+      } finally {
+        refreshing = false;
+      }
+    }
+    void readCached();
+    browseRepositories = refresh;
+    return () => {
+      controller.abort();
+      browseRepositories = undefined;
+    };
   });
 
   function attachQuestion() {
@@ -697,7 +759,8 @@
     const classification = workspace?.classification;
     if (!repositoryMode || !classification || !session || !isConnected()) return;
     rememberCodeConversation({ project, worktree, session, classification },
-      { entries: $state.snapshot(data.entries), older: data.older, headId: data.headId } satisfies OpenedTimeline);
+      { entries: $state.snapshot(data.entries), older: data.older, headId: data.headId,
+        fileRewind: data.fileRewind && { ...data.fileRewind } } satisfies OpenedTimeline);
   }
 
   function forgetTimeline() {
@@ -740,6 +803,7 @@
 
   function loadOpenedHistory() {
     openingHistory?.abort();
+    verifiedHistory = false;
     readingQuestions?.abort();
     const classification = workspace?.classification;
     const scope = { project, worktree, session, classification };
@@ -770,6 +834,8 @@
       entries = structuredClone(opened.entries);
       olderHistory = opened.older;
       historyHead = opened.preview ? undefined : opened.headId;
+      fileRewind = opened.fileRewind;
+      timelineCursor = fileRewind?.fileCursor ?? undefined;
       scrollTranscript();
       open();
     }, open);
@@ -789,9 +855,9 @@
   async function reopenCodeLocation() {
     if (!active || !connected || workspace || pending || openingPrompt.trim() || reopening) return;
     const saved = savedCodeLocation();
-    if (!saved) return;
-    const navigation = codeNavigation.request;
-    if (navigation && handledNavigation !== navigation) return;
+    const view = viewId;
+    // Only the load-time starter reopens; open tabs restore their own sessions.
+    if (!saved || !view || !allowsCodeLocationReopen(view)) return;
     const controller = new AbortController();
     reopening = controller;
     try {
@@ -804,7 +870,8 @@
         entry.session === selected && entry.project === saved.project && entry.worktree === saved.worktree
       );
       if (exact && !controller.signal.aborted && active && connected &&
-        !workspace && !pending && !openingPrompt.trim() && codeNavigation.request === navigation) {
+        !workspace && !pending && !openingPrompt.trim() && allowsCodeLocationReopen(view) &&
+        !selectOpenCodeSession(exact, view)) {
         openSavedWorkspace(exact, selected, saved.requestId);
       }
     } catch { /* Keep the locator for the next authorized connection. */ }
@@ -820,7 +887,16 @@
   }
 
   function displayReceipt(lastTurn: LastTurn) {
-    editReceipt = { text: turnMessages[lastTurn.outcome], snapshot: lastTurn.snapshot };
+    // Recovery reads both the admission and history. Keep the gateway's specific
+    // live failure while those reads return a summary or the preceding turn.
+    if (!recoveryPending || !editReceipt?.feedback) {
+      editReceipt = {
+        text: turnMessages[lastTurn.outcome],
+        snapshot: lastTurn.snapshot,
+        feedback: lastTurn.outcome === "failed" || lastTurn.outcome === "interrupted" ? "alert"
+          : lastTurn.outcome === "stopped" ? "status" : undefined,
+      };
+    }
     if (lastTurn.snapshot) snapshot = lastTurn.snapshot;
   }
 
@@ -1260,6 +1336,8 @@
     openingHistory?.abort();
     saveDraft();
     if (session !== id) {
+      fileRewind = undefined;
+      verifiedHistory = false;
       progress = emptyChatProgress();
       question = undefined;
       nextQuestions = [];
@@ -1493,7 +1571,7 @@
     entries = page.entries;
     historyHead = page.headId;
     olderHistory = page.older;
-    if (!entries.some(({ messageId }) => messageId === timelineCursor)) timelineCursor = undefined;
+    if (timelineCursor !== fileRewind?.fileCursor && !entries.some(({ messageId }) => messageId === timelineCursor)) timelineCursor = undefined;
   }
 
   async function loadOlderTranscript(target?: string) {
@@ -1653,6 +1731,13 @@
     if (transcript) transcript.scrollTop = transcript.scrollHeight;
   }
 
+  function requestFileRewind(messageId: string | undefined, enabled?: boolean) {
+    if (navigationDisabled || !fileRewind) return;
+    if (messageId ? !entries.some(entry => entry.messageId === messageId) : enabled === undefined || entries.length) return;
+    fileNavigationFocus = document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined;
+    request("session.fileRewind", { messageId: messageId ?? null, headId: historyHead ?? null, cursor: fileRewind.fileCursor, enabled });
+  }
+
   function resumeAt(entry: Entry) {
     if (resumeDisabled || !reviewingHistory || !entry.messageId || timelineCursor !== entry.messageId ||
       entry.compaction || entry.toolProgress || entry.reviewRedirected) return;
@@ -1685,6 +1770,9 @@
     }
     historyHead = headId ?? saved.at(-1)?.messageId;
     displayStagedRevert(staged);
+    fileRewind = data.fileRewind;
+    verifiedHistory = true;
+    if (!staged && fileRewind?.enabled) timelineCursor = fileRewind.fileCursor ?? undefined;
     sessionActivity = activity;
     if (focusAfterRevert) {
       focusAfterRevert = false;
@@ -1704,8 +1792,9 @@
         scrollTranscript();
       }
     }
-    if (staged?.messageId && olderHistory && !entries.some(({ messageId }) => messageId === staged.messageId)) {
-      void loadOlderTranscript(staged.messageId);
+    const boundary = staged?.messageId ?? fileRewind?.fileCursor;
+    if (boundary && olderHistory && !entries.some(({ messageId }) => messageId === boundary)) {
+      void loadOlderTranscript(boundary);
     }
     cacheTimeline(data);
   }
@@ -1738,6 +1827,7 @@
     stopping = false;
     guidanceStatus = "";
     if (repositoryMode && (request.action === "run" || request.action === "command")) {
+      editReceipt = undefined;
       response = "";
       progress = emptyChatProgress();
     }
@@ -1762,6 +1852,8 @@
     return true;
   }
   function checkoutChanged() {
+    fileRewind = undefined;
+    verifiedHistory = false;
     queueVerifiedScope = undefined;
     openingHistory?.abort();
     session = "";
@@ -2644,8 +2736,7 @@
       !queueBusy && !editingQueue && queueReady && !!queueVerifiedScope && queueVerifiedScope === timelineKey() &&
       !queueHistoryOnly && pausedQueueScope !== queueVerifiedScope && !queueProblem && !draftQueueId && !question &&
       !stagedRevert && !currentSession?.archived && !transitionProblem &&
-      !codeQueue?.store.pendingWithdrawal && !!codeQueue?.store.items.length && !queueSteered &&
-      (!codeNavigation.request || codeNavigation.request === handledNavigation);
+      !codeQueue?.store.pendingWithdrawal && !!codeQueue?.store.items.length && !queueSteered;
   }
 
   function dispatchNextPrompt() {
@@ -2815,6 +2906,8 @@
         recoveredAdmission = admission;
         if (admission.receipt) {
           if (admission.receipt.session) session = admission.receipt.session;
+          // A completed admission for this request supersedes its earlier live error.
+          if (admission.receipt.outcome === "completed") editReceipt = undefined;
           displayReceipt(admission.receipt);
           if (receiptScope && session) {
             receiptScope = { ...receiptScope, session };
@@ -2829,7 +2922,8 @@
       if (event.outcome === "failed" || event.outcome === "stopped") {
         turnOutcome = event.outcome;
         progress = emptyChatProgress();
-        editReceipt = { text, snapshot: typeof event.snapshot === "string" ? event.snapshot : undefined };
+        editReceipt = { text, snapshot: typeof event.snapshot === "string" ? event.snapshot : undefined,
+          feedback: event.outcome === "failed" ? "alert" : "status" };
         return;
       }
       if (event.usage) {
@@ -2940,6 +3034,9 @@
         }
         case "import":
         case "fork": {
+          fileRewind = undefined;
+          verifiedHistory = false;
+          editReceipt = undefined;
           progress = emptyChatProgress();
           session = (JSON.parse(text) as { session: string }).session;
           if (repositoryMode) mode = "";
@@ -2958,6 +3055,22 @@
               applySessionHistory(history);
             }
           } else response = history.entries.map(({ role, content }) => `${role}\n${content}`).join("\n\n");
+          break;
+        }
+        case "session.fileRewind": {
+          if (current.project !== project || current.worktree !== worktree || current.session !== session) break;
+          const state = JSON.parse(text) as FileRewind & { headId: string | null };
+          const enabled = current.enabled ?? true;
+          const expected = enabled && current.messageId !== current.headId ? current.messageId : null;
+          if (state.headId !== (historyHead ?? null) || state.headId !== current.headId || state.enabled !== enabled || state.fileCursor !== expected) {
+            problem = "Could not confirm the file rewind position.";
+            break;
+          }
+          fileRewind = { enabled: state.enabled, fileCursor: state.fileCursor };
+          if (state.enabled) timelineCursor = state.fileCursor ?? undefined;
+          cacheTimeline({ entries, headId: historyHead, older: olderHistory, fileRewind });
+          resultRevision++;
+          void tick().then(scrollToTimelinePosition);
           break;
         }
         case "session.clear": {
@@ -3123,6 +3236,15 @@
       const failedAttachments = attachmentRejected ? pendingPrompt : undefined;
       attachmentRejected = false;
       pending = undefined;
+      if (current.action === "session.fileRewind") {
+        const focused = fileNavigationFocus;
+        fileNavigationFocus = undefined;
+        void tick().then(() => {
+          if (!active || !focused || document.activeElement !== document.body || current.session !== session) return;
+          if (focused.isConnected && !focused.matches(":disabled")) focused.focus();
+          else transcript?.closest(".chat-main")?.querySelector<HTMLButtonElement>(".timeline button:enabled")?.focus();
+        });
+      }
       pendingPrompt = undefined;
       queuedRunId = undefined;
       if (finishedTurn) {
@@ -3205,6 +3327,7 @@
       if (repositoryMode && current.action === "run" && receiptScope) {
         if (received && !problem && !recoveredAdmission && !wasQueued) clearReceipt();
         else {
+          if (problem) editReceipt = { text: problem, feedback: "alert" };
           rejectedPrompt = rejected ?? rejectedPrompt;
           recoveryPending = true;
           drainAfterDeliveredReceipt = wasQueued && received && !problem && !turnOutcome && !stopped && !recoveredAdmission;
@@ -3256,7 +3379,8 @@
         if (!recoveryError) {
           const outcome = recoveredAdmission?.receipt?.outcome;
           if (outcome !== "pending" && outcome !== "running") {
-            if (rejectedPrompt) {
+            // The saved prompt already has a Play control after history refreshes.
+            if (rejectedPrompt && !rejectedPrompt.request.continueMessageId) {
               const firstTurn = rejectedPrompt.request.session === undefined;
               // A terminal receipt names the allocation, not a saved owner row.
               // Only a freshly loaded empty first session can prove this case.
@@ -3363,25 +3487,14 @@
     if (repositoryMode && canDispatchCodeQueue()) untrack(dispatchNextPrompt);
   });
 
+  // A tab view opens its listed session the first time it is shown. Other
+  // sessions open in their own views, so this one never switches mid-turn.
+  let openedTarget = false;
   $effect(() => {
-    const navigation = codeNavigation.request;
-    if (!repositoryMode || !active || !connected || pending || queueBusy || forkStarting || !navigation || handledNavigation === navigation) return;
-    handledNavigation = navigation;
-    untrack(() => {
-      reopening?.abort();
-      const selected = navigation.target;
-      if (selected) {
-        openSavedWorkspace(selected, selected.session);
-      } else {
-        rememberCodeLocation();
-        saveDraft();
-        workspace = undefined;
-        checkoutChanged();
-        problem = "";
-        openingWorkspace = undefined;
-        void tick().then(() => { if (active) document.getElementById("code-start-prompt")?.focus(); });
-      }
-    });
+    if (!repositoryMode || !active || !connected || openedTarget || !target) return;
+    openedTarget = true;
+    const selected = target;
+    untrack(() => openSavedWorkspace(selected, selected.session));
   });
 
   $effect(() => {
@@ -3390,7 +3503,15 @@
   });
 
   $effect(() => {
-    if (repositoryMode) setActiveCodeSession(workspace && session ? { project, worktree, session } : undefined);
+    if (!repositoryMode || !viewId) return;
+    const id = viewId;
+    // Until it is first shown, a tab view holds the session it will open.
+    const state = {
+      identity: workspace ? session ? { project, worktree, session } : undefined : target,
+      running: generating || forkStarting || pending?.action === "code_start",
+      busy: !!pending || forkStarting || queueBusy,
+    };
+    untrack(() => reportCodeView(id, state));
   });
 
   $effect(() => {
@@ -3474,7 +3595,7 @@
 
 <svelte:window onkeydown={openModelPicker} onfocus={() => {
   if (!active || !repositoryMode || !connected || pending) return;
-  if (!workspace && problem.includes("triggerfish connect github")) repositoryListRevision++;
+
   else if (session && queueReady && !queueBusy && !recoveryPending) refreshHistoryBoundaries();
 }} />
 
@@ -3502,6 +3623,8 @@
       {@const local = row.project === project && row.worktree === worktree}
       <button type="button" class="list-row" disabled={!!pending || !connected || queueBusy}
         aria-pressed={local && session === row.session} title={row.session} onclick={() => {
+          // A session already open in another tab is shown there, never in two conversations.
+          if (viewId && selectOpenCodeSession(row, viewId)) return;
           if (local) openSession(row.session);
           else openSavedWorkspace(row, row.session);
           if (catalogRows || !local) {
@@ -3649,15 +3772,16 @@
       {/each}
     </div>
   {/if}
-  <div class="code-mode">
-    <label for={instanceId + "-mode"}>Mode</label>
-    <select id={instanceId + "-mode"} value={effectiveCodeMode ?? ""}
+{/snippet}
+
+{#snippet modeControl(historical: boolean)}
+  {#if !historical && effectiveCodeMode}
+    {@const value = effectiveCodeMode === "plan" ? "Plan" : "Build"}
+    <span>Mode</span>
+    <ChatIconButton label={`Mode: ${value}`} text={value}
       disabled={!connected || !!pending || !!currentSession?.archived}
-      onchange={(event) => { mode = event.currentTarget.value; }}>
-      <option value="build">Build</option>
-      <option value="plan">Plan</option>
-    </select>
-  </div>
+      onclick={() => { mode = effectiveCodeMode === "plan" ? "build" : "plan"; }} />
+  {/if}
 {/snippet}
 
 {#snippet promptComposer()}
@@ -3791,46 +3915,38 @@
   {/if}
   {#if transitionStatus}<p role="status">{transitionStatus}</p>{/if}
   {#if problem && problem !== recoveryError && problem !== transitionProblem}<p role="alert">{problem}</p>{/if}
+  {#if editReceipt?.feedback && editReceipt.text !== problem && editReceipt.text !== recoveryError && editReceipt.text !== transitionProblem}
+    <p role={editReceipt.feedback}>{editReceipt.text}</p>
+  {/if}
   {#if !repositoryMode && usage}<p class="row-meta">{usage}</p>{/if}
 {/snippet}
 
 {#if repositoryMode}
   <section class="code-screen" class:opened={!!workspace} aria-label="Code">
     {#if !workspace}
-      <div class="code-opening">
-        <div class="launch-block">
-          <div class="launch-repository">
-            <CodeRepositoryPicker {repositories} bind:selection={repositorySelection} {connected} {active}
-              form="code-opening-form" disabled={!!pending || forkStarting}
-              onmodels={(inventory) => { openingInventory = inventory; }} />
-          </div>
-          <div class="composer launch-composer">
-            <form id="code-opening-form" onsubmit={(event) => event.preventDefault()}>
-            <textarea id="code-start-prompt" aria-label="Coding task" placeholder="Describe your coding task…"
-              rows="3" maxlength="75000" required bind:value={openingPrompt}
-              readonly={pending?.action === "code_start" || forkStarting}
-              onpaste={() => { openingPaste = true; }}
-              oninput={(event) => { if (!event.currentTarget.value) openingPaste = false; }}
-              onkeydown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-                  event.preventDefault();
-                  if (event.currentTarget.form?.reportValidity()) startSession();
-                }
-              }}></textarea>
-            </form>
-            <div class="launch-model">
-              <StatusBar pickerOnly {active} code={{
-                ...openingRoute, taint: getTaint(), models: repositorySelection ? repoModels?.models ?? [] : undefined,
-                onSelect: selectOpeningModel,
-                disabled: !!pending || forkStarting,
-              }} />
-            </div>
-          </div>
-          {#if problem}<p role="alert">{problem}</p>
+      <SessionStarter form={openingFormId} submit={startSession} bind:value={openingPrompt}
+        id={idPrefix + "-start-prompt"} aria-label="Coding task" placeholder="Describe your coding task…"
+        maxlength={75000} required readonly={pending?.action === "code_start" || forkStarting}
+        onpaste={() => { openingPaste = true; }}
+        oninput={(event) => { if (!event.currentTarget.value) openingPaste = false; }}>
+        {#snippet header()}
+          <CodeRepositoryPicker repositories={knownRepositories} bind:selection={repositorySelection} {connected} {active}
+            form={openingFormId} onbrowse={() => browseRepositories?.()} disabled={!!pending || forkStarting}
+            onmodels={(inventory) => { openingInventory = inventory; }} />
+        {/snippet}
+        {#snippet model()}
+          <StatusBar pickerOnly {active} code={{
+            ...openingRoute, taint: getTaint(), models: repositorySelection ? repoModels?.models ?? [] : undefined,
+            onSelect: selectOpeningModel,
+            disabled: !!pending || forkStarting,
+          }} />
+        {/snippet}
+        {#snippet footer()}
+          {#if problem || repositoryListProblem}<p role="alert">{problem || repositoryListProblem}</p>
           {:else if forkStarting}<p role="status">Preparing fork…</p>
           {:else if pending?.action === "code_start"}<p role="status">Syncing repository…</p>{/if}
-        </div>
-      </div>
+        {/snippet}
+      </SessionStarter>
     {:else}
       {#snippet codeMessageActions(message: { messageId?: string; compaction?: boolean })}
         {#if message.messageId && !message.compaction}
@@ -3838,7 +3954,7 @@
             onclick={() => request("fork", { beforeMessage: message.messageId })} />
         {/if}
       {/snippet}
-      <ChatScreen {active} chatId={draftKey()} bind:this={statusBar} bind:cursor={timelineCursor} bind:viewport={transcript}
+      <ChatScreen {active} chatId={draftKey()} {resultScope} {resultRevision} bind:this={statusBar} bind:cursor={timelineCursor} bind:viewport={transcript}
         input={composerHost} bind:draft={prompt} bind:inputElement={composer}
         {beforeInput} {afterInput} replaceInput={shellDraft ? shellInput : undefined} hideInput={!!stagedRevert}
         status={{
@@ -3856,7 +3972,10 @@
             })),
             messageIds: timelineIds,
             attachmentScope: draftKey(),
-            navigationDisabled: !!pending || queueBusy || queueLength > 0,
+            navigationDisabled,
+            timelineControls: !stagedRevert && !shellDraft && effectiveCodeMode ? modeControl : undefined,
+            fileRewind: fileRewind && !currentSession?.archived ? { enabled: fileRewind.enabled, move: requestFileRewind,
+              toggle: () => requestFileRewind(timelineCursor ?? historyHead, !fileRewind?.enabled) } : undefined,
             editDisabled: resumeDisabled,
             onseek: scrollToTimelinePosition,
             onscroll: () => {
@@ -3920,7 +4039,7 @@
               {@render status()}
               {#if active && connected && session}
                 {#key project + "/" + worktree + "/" + session}
-                  <CodePermissions scope={{ project, worktree, session }}
+                  <CodePermissions scope={{ project, worktree, session }} running={generating || recoveryPending}
                     current={scope => active && connected && scope.project === project && scope.worktree === worktree && scope.session === session}
                     restoreFocus={() => composer?.focus()} />
                 {/key}
@@ -3939,7 +4058,7 @@
                   <summary>Changes</summary>
                   {#each stagedRevert.preview as file}
                     <p><code>{file.path}</code></p>
-                    {#if file.diff}<pre>{file.diff}</pre>{/if}
+                    {#if file.diff}<UnifiedDiff diff={file.diff} />{/if}
                   {/each}
                 </details>
               {/if}
@@ -4063,7 +4182,7 @@
         {/each}
         {#each revision.preview ?? [] as file}
           <p><code>{file.path}</code></p>
-          {#if file.diff}<pre>{file.diff}</pre>{/if}
+          {#if file.diff}<UnifiedDiff diff={file.diff} />{/if}
         {/each}
         <div class="management-actions session-actions">
           <button type="button" onclick={() => turnRevision = undefined}>Cancel</button>
@@ -4121,23 +4240,6 @@
 
   .code-screen { height: 100%; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .code-screen.opened { display: contents; }
-  .code-opening { flex: 1; display: grid; place-items: center; min-height: 0; padding: var(--screen-inset); overflow: auto; }
-  .launch-block { position: relative; width: min(100%, var(--code-launch-width)); min-width: 0; }
-  .launch-repository { container-type: inline-size; min-width: 0; margin-block-end: var(--space-2); }
-  .launch-composer { position: relative; container-type: inline-size; display: grid; gap: var(--space-2); }
-  .launch-model {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-width: 0;
-    min-height: var(--control-height);
-    padding-inline: var(--space-2);
-    color: var(--fg2);
-    font-size: var(--text-control);
-  }
-  #code-opening-form { display: grid; min-width: 0; }
-  .launch-composer textarea { margin: 0; resize: none; background: transparent; padding: var(--space-2); }
-  .launch-block > p { margin-block-start: var(--space-2); }
   .code-screen :global(.management-actions) {
     display: flex;
     flex-wrap: wrap;
@@ -4176,7 +4278,7 @@
   }
   .code-screen :global(button:disabled) { opacity: .5; }
   .code-screen :global([role="alert"]) { color: var(--status-red); }
-  .code-screen :global(button[aria-pressed="true"]) { color: var(--accent); border-color: var(--accent); }
+  .code-screen :global(button[aria-pressed="true"]:not(.timeline button)) { color: var(--accent); border-color: var(--accent); }
   .turn-status, .composer { flex-shrink: 0; }
   .literal { white-space: pre-wrap; }
   .turn-status { overflow-wrap: anywhere; }
@@ -4188,16 +4290,6 @@
   }
   .composer:has(textarea:focus) { border-color: var(--composer-focus-border); }
 
-  .code-mode {
-    margin-block-start: var(--space-3);
-    display: flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: var(--space-2);
-    color: var(--fg2);
-    font-size: var(--text-control);
-    white-space: nowrap;
-  }
   .retry-prompt {
     max-height: 25%;
     overflow: auto;

@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { recentModelReferences, rememberRecentModel } from "../../lib/model_recents.js";
   import { offTopic, onTopic, send, isConnected } from "../../lib/stores/websocket.svelte.js";
+  import StatusDot from "../../lib/components/StatusDot.svelte";
 
   type Model = {
     provider: string; model: string; default: boolean; contextWindow?: number;
@@ -53,6 +54,7 @@
   }
   const listed = $derived(models.filter(offered));
   const providers = $derived([...new Set(listed.map((model) => model.provider))].sort());
+  const search = $derived(query.trim().toLowerCase());
   const shown = $derived(listed.filter((model) =>
     (!provider || model.provider === provider) && (!favoritesOnly || favorites.includes(ref(model))) &&
     ref(model).toLowerCase().includes(query.trim().toLowerCase())
@@ -61,9 +63,32 @@
     (recents.indexOf(ref(a)) + 1 || 999) - (recents.indexOf(ref(b)) + 1 || 999) ||
     ref(a).localeCompare(ref(b))
   ));
+  const options = $derived(listed.filter((model) => !provider || model.provider === provider)
+    .flatMap((model) => {
+      const id = ref(model);
+      return [
+        ...(permits(id) ? [{ reference: id, outcome: model.lastCall?.outcome, current: model.default }] : []),
+        ...variantsOf(model).map((variant) => ({
+          reference: id + "#" + variant,
+          outcome: undefined,
+          current: false,
+        })),
+      ];
+    }).filter(({ reference }) => reference.toLowerCase().includes(search))
+    .sort((a, b) => a.reference.localeCompare(b.reference)));
   const chosen = $derived(listed.find((model) => ref(model) === selected));
   const chosenVariants = $derived(chosen ? variantsOf(chosen) : []);
-  const chosenReference = $derived(chosen ? ref(chosen) + (variant ? "#" + variant : "") : "");
+  const callStatus = {
+    success: { color: "green", label: "Last call succeeded" },
+    failed: { color: "red", label: "Last call failed" },
+    cancelled: { color: "gray", label: "Last call cancelled" },
+    unknown: { color: "gray", label: "No calls recorded" },
+  } as const;
+
+  function statusFor(outcome?: string) {
+    if (outcome === "success" || outcome === "failed" || outcome === "cancelled") return callStatus[outcome];
+    return callStatus.unknown;
+  }
   function sum(field: "cachedInputTokens" | "reasoningTokens" | "reportedCostUsd") {
     const records = chosen?.usage.map((value) => value[field]).filter((value): value is number => typeof value === "number");
     return records?.length ? records.reduce((total, value) => total + value, 0) : undefined;
@@ -139,8 +164,10 @@
     if (event.type === "error") error = String(event.message);
   }
   onMount(() => {
-    favorites = getPreference("triggerfish.modelFavorites");
-    recents = recentModelReferences();
+    if (!choose && !agentsOnly) {
+      favorites = getPreference("triggerfish.modelFavorites");
+      recents = recentModelReferences();
+    }
     const socket = (event: Record<string, unknown>) => {
       if (event.type === "ws_connected") request("list");
       if (event.type === "ws_disconnected") { busy = ""; key = ""; device = undefined; authLink = ""; }
@@ -163,9 +190,9 @@
     <label>Provider <select bind:value={provider}><option value="">All providers</option>
       {#each providers as name}<option value={name}>{name}</option>{/each}
     </select></label>
-    <button type="button" aria-pressed={favoritesOnly} onclick={() => favoritesOnly = !favoritesOnly}>Favorites</button>
-    <button type="button" disabled={!!busy} onclick={() => request("list")}>Refresh status</button>
     {#if !choose}
+      <button type="button" aria-pressed={favoritesOnly} onclick={() => favoritesOnly = !favoritesOnly}>Favorites</button>
+      <button type="button" disabled={!!busy} onclick={() => request("list")}>Refresh status</button>
       <button type="button" disabled={!!busy} onclick={() => request("reload")}>Reload models from YAML</button>
     {/if}
   </div>
@@ -181,7 +208,32 @@
     {#if agentsOnly && !agents.length && !busy}<p>No reviewed agent profiles are configured.</p>{/if}
   {/if}
 
-  {#if !agentsOnly}
+  {#if choose && !agentsOnly}
+    {#if options.length}
+      <ul class="model-options" aria-label="Configured models">
+        {#each options as option (option.reference)}
+          {@const status = statusFor(option.outcome)}
+          <li>
+            <button type="button" class="model-option"
+              aria-pressed={activeReference === undefined ? option.current : activeReference === option.reference}
+              disabled={chooseDisabled} title={status.label}
+              onclick={() => {
+                if (chooseDisabled || !permits(option.reference)) return;
+                rememberRecentModel(option.reference.split("#", 1)[0]);
+                choose?.(option.reference);
+              }}>
+              <StatusDot color={status.color} />
+              <span>{option.reference}<span class="sr-only">, {status.label}</span></span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {:else if busy}
+      <p role="status">Loading models…</p>
+    {:else if !error}
+      <p>{query.trim() || provider ? "No matching models." : "No configured models available."}</p>
+    {/if}
+  {:else if !agentsOnly}
   {#each shown as model (ref(model))}
     <article>
       <button type="button" aria-pressed={selected === ref(model)} onclick={() => pick(model)}>{ref(model)}</button>
@@ -213,10 +265,7 @@
     <div class="management-actions">
       <button type="button" disabled={!!busy} onclick={() => request("probe", { provider: chosen.provider, model: chosen.model })}>Test connection</button>
       {#if ["probe", "sign_in", "discover"].includes(busy)}<button type="button" onclick={() => request("cancel")}>Cancel</button>{/if}
-      {#if choose}
-        <button type="button" disabled={chooseDisabled || !permits(chosenReference)}
-          onclick={() => { if (!chooseDisabled && permits(chosenReference)) choose?.(chosenReference); }}>Use in chat</button>
-      {:else if chosen.provider !== "triggerfish"}
+      {#if chosen.provider !== "triggerfish"}
         {#if chosen.accountSignIn}
           {#if account}<span>{account}</span>{/if}
           <button type="button" disabled={!!busy} onclick={() => request("sign_in", { provider: chosen.provider })}>
@@ -257,3 +306,18 @@
   {#if notice}<p role="status">{notice}</p>{/if}
   {#if error}<p role="alert">{error}</p>{/if}
 </section>
+
+<style>
+  .model-options { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
+  .model-option {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    text-align: start;
+    overflow-wrap: anywhere;
+    border-color: transparent;
+    background: transparent;
+  }
+  .model-option[aria-pressed="true"], .model-option:hover:enabled { background: var(--bg3); }
+</style>

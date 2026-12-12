@@ -5,13 +5,75 @@
   import { getThread, OWNER_CHAT, saveJailEntry } from "../../lib/stores/chats.svelte.js";
   import Icon from "../../lib/components/Icon.svelte";
   import ProjectPicker from "../../lib/components/ProjectPicker.svelte";
+  import {
+    readCodeSessionResults, type CodeSessionIdentity, type CodeSessionResults,
+  } from "../../lib/stores/code_sessions.svelte.js";
   import type { ChatMessage, ToolCall } from "../../lib/types.js";
   import type { ProjectReference } from "../../../../src/tools/tidepool/project_protocol.ts";
 
-  let { chatId, cursor, messages: supplied, messageIds, activeTools }: {
+  let { chatId, cursor, messages: supplied, messageIds, activeTools, resultScope, resultRevision, codingTurn, selectedPath, selectDiff }: {
     chatId: string; cursor?: string; messages?: readonly Omit<ChatMessage, "timestamp">[];
     messageIds?: readonly string[]; activeTools?: readonly ToolCall[];
+    resultScope?: CodeSessionIdentity; resultRevision?: number; codingTurn?: boolean; selectedPath?: string; selectDiff: (path?: string) => void;
   } = $props();
+  let results = $state.raw<CodeSessionResults>();
+  let resultsProblem = $state("");
+  // The panel is keyed to the authorized workspace and session. The checkout can
+  // also change outside a Code turn, for example when a terminal pushes a commit.
+  function loadResults<T>(
+    read: (signal: AbortSignal) => Promise<T>,
+    update: (value: T) => void,
+    failed: (message: string) => void,
+    watch?: (value: T) => boolean,
+  ) {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let loading = false;
+    async function refresh() {
+      clearTimeout(timer);
+      if (loading || document.hidden || controller.signal.aborted) return;
+      loading = true;
+      try {
+        const next = await read(controller.signal);
+        if (!controller.signal.aborted) {
+          update(next);
+          if (watch?.(next)) timer = setTimeout(refresh, 15000);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) failed(error instanceof Error ? error.message : String(error));
+      } finally {
+        loading = false;
+      }
+    }
+    void refresh();
+    if (watch) {
+      window.addEventListener("focus", refresh);
+      document.addEventListener("visibilitychange", refresh);
+    }
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }
+
+  $effect(() => {
+    const scope = resultScope;
+    if (!scope) return;
+    codingTurn;
+    resultRevision;
+    return loadResults(signal => readCodeSessionResults(scope, signal), next => {
+      results = next;
+      resultsProblem = "";
+      if (selectedPath && !next.files.some(file => file.path === selectedPath)) selectDiff();
+    }, message => {
+      results = undefined;
+      selectDiff();
+      resultsProblem = message;
+    }, next => next.files.length > 0);
+  });
+
   let adding = $state<{ reference: ProjectReference; label: string }>();
   // Supplied rows belong to a scoped conversation (a repo session) whose id is not a Chat thread.
   const scoped = $derived(supplied !== undefined);
@@ -31,6 +93,7 @@
   const tools = $derived(historical ? [] : activeTools ?? (owner ? getToolCalls() : thread?.tools ?? []));
   const jailEntries = $derived((!historical && thread?.jailed) ? thread.jailEntries : []);
   const files = $derived.by(() => {
+    if (scoped) return [];
     const latest = new Map<string, ChatFileChange & { anchor: string }>();
     function add(change: ChatFileChange, anchor: string) {
       latest.set(change.path, { ...change, anchor });
@@ -51,7 +114,8 @@
     return Array.from(latest.values());
   });
 
-  const empty = $derived(!outputs.length && !images.length && !files.length && !triggers.length && !(!historical && thread?.jailed));
+  const empty = $derived(!outputs.length && !images.length && !files.length && !triggers.length &&
+    !results?.files.length && !results?.commits.length && !(!historical && thread?.jailed));
 
   function formatBytes(bytes: number) {
     if (bytes < 1024) return `${bytes} B`;
@@ -71,10 +135,25 @@
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center" });
   }
+
+  function fileLocation(path: string) {
+    const split = path.lastIndexOf("/") + 1;
+    const directory = split ? Array.from("./" + path.slice(0, split)) : [];
+    const middle = Math.ceil(directory.length * 2 / 3);
+    return {
+      start: directory.slice(0, middle).join(""),
+      end: directory.slice(middle).join(""),
+      name: path.slice(split),
+    };
+  }
 </script>
 
 {#snippet items()}
-  {#if empty}
+  {#if resultsProblem}
+    <p class="empty" role="alert">{resultsProblem}</p>
+  {:else if resultScope && !results}
+    <p class="empty" role="status">Loading…</p>
+  {:else if empty}
     <p class="empty">No outputs or code changes yet.</p>
   {/if}
   {#if outputs.length && canvas}
@@ -130,7 +209,29 @@
       {/each}
     </section>
   {/if}
-  {#if files.length}
+  {#if results?.files.length}
+    <section>
+      <h2>Code changes</h2>
+      {#each results.files as file (file.path)}
+        {@const location = fileLocation(file.path)}
+        <button class="file-change" title={file.path} onclick={() => selectDiff(file.path)}>
+          <span class="sr-only">{file.path}</span>
+          {#if location.start}
+            <span class="directory" aria-hidden="true">
+              <span class="directory-start">{location.start}</span><span class="directory-end"><bdi>{location.end}</bdi></span>
+            </span>
+          {/if}
+          <span class="filename" aria-hidden="true">{location.name}</span>
+          <small>
+            {#if file.change === "added"}<span class="added">Added</span>
+            {:else if file.change === "deleted"}<span class="removed">Deleted</span>
+            {:else if file.added === null}Binary
+            {:else}<span class="added">+{file.added}</span> <span class="removed">-{file.removed}</span>{/if}
+          </small>
+        </button>
+      {/each}
+    </section>
+  {:else if files.length}
     <section>
       <h2>Code changes</h2>
       {#each files as file (file.path)}
@@ -138,6 +239,17 @@
           <span>{file.path}</span>
           <small>{file.operation === "Wrote" ? "Written" : file.operation}</small>
         </button>
+      {/each}
+    </section>
+  {/if}
+  {#if results?.commits.length}
+    <section>
+      <h2>Pushed commits</h2>
+      {#each results.commits as commit (commit.hash)}
+        <div class="commit" title={commit.subject}>
+          <code>{commit.hash.slice(0, 7)}</code>
+          <span>{commit.subject}</span>
+        </div>
       {/each}
     </section>
   {/if}
@@ -156,7 +268,6 @@
 {#if adding}
   <ProjectPicker reference={adding.reference} label={adding.label} onclose={() => adding = undefined} />
 {/if}
-
 <style>
   .session-panel {
     align-self: flex-start; flex: 0 0 var(--session-panel-width); min-width: 0;
@@ -176,6 +287,12 @@
     font-size: var(--text-control); text-align: start; overflow-wrap: anywhere;
   }
   .output-row { display: flex; align-items: center; gap: var(--space-1); }
+  .commit {
+    display: flex; align-items: baseline; gap: var(--space-2);
+    min-height: var(--target-min); font-size: var(--text-control);
+  }
+  .commit code { color: var(--fg2); font-size: var(--text-meta); }
+  .commit span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .output-row button:first-child { flex: 1; min-width: 0; }
   .output-row button[aria-pressed="true"] { color: var(--accent); }
   .output-row .remove { flex: none; width: var(--target-min); align-items: center; justify-content: center; color: var(--fg2); }
@@ -186,6 +303,24 @@
     color: var(--fg2);
     font-size: var(--text-meta);
   }
+  .added { color: var(--status-green); }
+  .removed { color: var(--status-red); }
+  .file-change {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .directory {
+    display: flex;
+    grid-column: 1 / -1;
+    color: var(--fg2);
+    font-size: var(--text-meta);
+    white-space: nowrap;
+  }
+  .directory-start, .directory-end, .filename { overflow: hidden; white-space: nowrap; }
+  .directory-start, .filename { text-overflow: ellipsis; }
+  .directory-end { direction: rtl; }
+  .directory-end bdi { display: inline-block; }
   details { display: none; }
   @container chat-region (max-width: 56rem) {
     .wide { display: none; }

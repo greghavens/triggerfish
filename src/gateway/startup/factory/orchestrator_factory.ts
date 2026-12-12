@@ -812,7 +812,7 @@ export function createOrchestratorFactory(
             ),
         }),
         spinePath: infra.spinePath,
-        maxIterations: options?.maxIterations,
+        maxIterations: options?.maxIterations ?? (project ? Infinity : undefined),
         resumeWindowDays: project ? Infinity : undefined,
         maxToolResponseChars: isTrigger ? 8_000 : undefined,
         tools,
@@ -959,6 +959,7 @@ export function createOrchestratorFactory(
         }),
         ...(coding && {
           authorizeCodingRead: coding.authorizeRead,
+          authorizeCodingRestore: coding.authorizeRestore,
           authorizeCodingSavedMutation: coding.authorizeSavedMutation,
         }),
         // Live taint accessor: `session` is reassigned by escalateTaint, so

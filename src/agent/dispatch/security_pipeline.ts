@@ -505,6 +505,17 @@ export async function dispatchSecurityEnforcedToolCall(
         blocked: true,
       };
     }
+    // A shell command may read and return data even though it is classified
+    // as a write for outbound-flow checks. Enforce its ceiling before tainting
+    // the session, requesting approval, or giving the command to an executor.
+    if (call.name === "run_command" && !secCtx.isOwner && secCtx.nonOwnerCeiling &&
+      secCtx.resourceClassification && !canFlowTo(secCtx.resourceClassification, secCtx.nonOwnerCeiling)) {
+      return {
+        resultText: `Error: run_command was denied before execution. Its resource classification ` +
+          `(${secCtx.resourceClassification}) exceeds the session ceiling (${secCtx.nonOwnerCeiling}).`,
+        blocked: true,
+      };
+    }
     if (config.planManager?.isToolBlocked(sessionKey, call.name, call.args)) {
       return {
         resultText:

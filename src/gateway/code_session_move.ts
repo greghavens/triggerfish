@@ -25,6 +25,8 @@ import {
   createCodeTurnRecovery,
 } from "./code_turn_recovery.ts";
 import { projectPath } from "./project_instructions.ts";
+import { codeFileRewindKey } from "./code_file_rewind.ts";
+import { codeSessionResultsKey } from "./code_session_results.ts";
 import { codeReplKey } from "./code_repl_store.ts";
 import { codeSessionSelectionKey } from "./code_session_model.ts";
 import {
@@ -448,6 +450,14 @@ export async function moveCodeSession(options: {
     ) {
       await transfer(prefix + from, prefix + to, rejectArtifacts);
     }
+    await transfer(codeFileRewindKey(from),codeFileRewindKey(to),(raw) => {
+      if (JSON.parse(raw).fileCursor) throw checkoutArtifact();
+      return raw;
+    });
+    await transfer(codeSessionResultsKey(from), codeSessionResultsKey(to), (raw) => {
+      if (JSON.parse(raw).edits?.length) throw checkoutArtifact();
+      return raw;
+    });
     const targetLog = sessionEventLogKey(to);
     await transfer(sessionEventLogKey(from), targetLog, rejectArtifacts);
     await transfer(instructionEntriesKey(from), instructionEntriesKey(to));

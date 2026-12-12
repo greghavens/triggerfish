@@ -19,10 +19,13 @@ import type { ClassificationLevel } from "../../core/types/classification.ts";
 import type { SessionId } from "../../core/types/session.ts";
 import type { LlmProvider, LlmProviderRegistry } from "../llm.ts";
 import type { Compactor, CompactResult } from "./compactor.ts";
-import { estimateHistoryTokens } from "./compactor.ts";
+import { createCompactor, estimateHistoryTokens } from "./compactor.ts";
 import type { HistoryEntry } from "../orchestrator/orchestrator_types.ts";
 import { createLogger } from "../../core/logger/mod.ts";
-import { localContinuationHandoff } from "./continuation_handoff.ts";
+import {
+  isContinuationCheckpoint,
+  localContinuationHandoff,
+} from "./continuation_handoff.ts";
 
 const log = createLogger("agent.compactor.history-compaction");
 
@@ -116,6 +119,20 @@ function alignCompactorBudgetToProvider(
   compactor.updateBudget(budget);
 }
 
+/** Pick the configured summarization route for a classification. */
+function selectCompactionRoute(
+  providerRegistry: LlmProviderRegistry,
+  taint: ClassificationLevel,
+) {
+  const ordinary = providerRegistry.getForClassification(taint);
+  const utility =
+    taint === "PUBLIC" && !providerRegistry.requireExactClassification &&
+      !providerRegistry.getClassificationOverride?.(taint)
+      ? providerRegistry.getPublicCompactionModel?.()
+      : undefined;
+  return { ordinary, utility, provider: utility ?? ordinary };
+}
+
 /**
  * Compact a session's history using summarization or sliding-window fallback.
  *
@@ -139,13 +156,7 @@ export async function compactSessionHistory(
   const messagesBefore = history.length;
   const tokensBefore = estimateHistoryTokens(history);
   providerRegistry = providerRegistry.snapshotForTurn?.() ?? providerRegistry;
-  const ordinary = providerRegistry.getForClassification(taint);
-  const utility =
-    taint === "PUBLIC" && !providerRegistry.requireExactClassification &&
-      !providerRegistry.getClassificationOverride?.(taint)
-      ? providerRegistry.getPublicCompactionModel?.()
-      : undefined;
-  const provider = utility ?? ordinary;
+  const { ordinary, utility, provider } = selectCompactionRoute(providerRegistry, taint);
   let systemOneFallback: readonly HistoryEntry[] | undefined;
   function localHandoff() {
     const summary = systemOneFallback?.[0] ??
@@ -262,17 +273,28 @@ export async function compactSessionHistory(
     100_000,
   );
   const denied = new Error("Compaction delivery denied");
-  const guarded = {
+  let selected = provider;
+  const guarded: LlmProvider = {
     ...provider,
-    async complete(
-      messages: readonly LlmMessage[],
-      tools: readonly unknown[],
-      options: Record<string, unknown>,
-    ) {
-      if (!await policy.maySummarize(provider, messages)) throw denied;
-      const reply = await provider.complete(messages, tools, options);
-      if (!policy.available()) throw denied;
-      return reply;
+    async complete(messages, tools, options) {
+      async function deliver(route: LlmProvider) {
+        const allowed = await policy!.maySummarize(route, messages).catch(() => false);
+        if (!allowed || !policy!.available()) throw denied;
+        const reply = await route.complete(messages, tools, options);
+        if (!policy!.available()) throw denied;
+        return reply;
+      }
+      try {
+        return await deliver(selected);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (
+          error === denied || !compactor.continuationHandoff || !policy.available() ||
+          selected !== utility || !ordinary || ordinary === selected
+        ) throw error;
+        selected = ordinary;
+        return await deliver(selected);
+      }
     },
   };
   try {
@@ -405,6 +427,119 @@ export async function compactProtectedHistoryAfterOverflow(
   return "compacted";
 }
 
+/** Both auxiliary and ordinary deliveries must pass the current Code worker grant. */
+function handoffPolicy(
+  config: OrchestratorConfig,
+  session: SessionState,
+  signal: AbortSignal,
+  toolCalls: boolean,
+) {
+  let denied = false;
+  const current = () => !denied && (config.isToolSessionCurrent?.(session.id) ?? true);
+  const hookRunner: OrchestratorConfig["hookRunner"] = {
+    ...config.hookRunner,
+    async evaluateHook(hook, context) {
+      try {
+        const verdict = await config.hookRunner.evaluateHook(hook, context);
+        const allowed = verdict.allowed && verdict.action === "ALLOW" && current() &&
+          (!config.reauthorizeContextOverflow || await config.reauthorizeContextOverflow(signal) === true);
+        if (allowed) return verdict;
+      } catch {
+        signal.throwIfAborted();
+      }
+      // A rejected delivery ends external attempts for this compaction.
+      denied = true;
+      log.warn("Code auto-compaction delivery denied", {
+        operation: context.input.operation,
+        sessionId: session.id,
+        destination: context.input.destination,
+      });
+      throw new Error("Code auto-compaction delivery denied");
+    },
+  };
+  const policy = compactionPolicy({ ...config, hookRunner }, session, signal, current);
+  // Native calls require a handoff. System One would prune their pairs instead.
+  return toolCalls ? { ...policy, ask: undefined } : policy;
+}
+
+/**
+ * Summarize everything before the retained active exchange through the same
+ * System One selection, classified route and local fallback as manual
+ * compaction. Returns undefined when no handoff was produced.
+ */
+async function summarizeHandoffPrefix(
+  history: readonly HistoryEntry[],
+  local: readonly HistoryEntry[],
+  config: OrchestratorConfig,
+  session: SessionState,
+  signal: AbortSignal,
+): Promise<readonly HistoryEntry[] | undefined> {
+  const keep = local.slice(1);
+  const source = history.filter((entry) => !keep.includes(entry));
+  if (source.length <= 2) return;
+  const taint = config.getSessionTaint?.() ?? session.taint;
+  const toolCalls = source.some((entry) => entry.tool_calls?.length);
+  const prefix = [...source];
+  await compactSessionHistory(
+    session.id,
+    new Map([[session.id as string, prefix]]),
+    config.providerRegistry,
+    createCompactor({ continuationHandoff: true }),
+    taint,
+    signal,
+    handoffPolicy(config, { ...session, taint }, signal, toolCalls),
+  );
+  const [summary] = prefix;
+  if (
+    prefix.length !== 1 || source.includes(summary) ||
+    !isContinuationCheckpoint(summary)
+  ) return;
+  return [summary, ...keep];
+}
+
+/**
+ * Replace a Code history with the model handoff plus the retained active
+ * exchange, or with the local handoff when the model handoff is denied or
+ * unavailable. Leaves history alone if it changed meanwhile; throws on abort.
+ */
+async function replaceWithContinuationHandoff(
+  history: HistoryEntry[],
+  local: readonly HistoryEntry[],
+  config: OrchestratorConfig,
+  session: SessionState,
+  signal?: AbortSignal,
+): Promise<void> {
+  const original = [...history];
+  let replacement: readonly HistoryEntry[] | undefined;
+  try {
+    replacement = await summarizeHandoffPrefix(
+      original,
+      local,
+      config,
+      session,
+      signal ?? new AbortController().signal,
+    );
+  } catch (err) {
+    signal?.throwIfAborted();
+    log.warn("Code auto-compaction model handoff unavailable", {
+      operation: "autoCompactHistory",
+      sessionId: session.id,
+      err,
+    });
+  }
+  signal?.throwIfAborted();
+  if (
+    original.length !== history.length ||
+    original.some((entry, index) => history[index] !== entry)
+  ) return;
+  log.debug("Code auto-compaction handoff selected", {
+    operation: "autoCompactHistory",
+    sessionId: session.id,
+    source: replacement ? "shared_compaction" : "local_handoff",
+  });
+  history.splice(0, history.length, ...(replacement ?? local));
+}
+
 /** Auto-compact history if approaching context limits. */
 export async function autoCompactHistory(
   history: HistoryEntry[],
@@ -416,6 +551,9 @@ export async function autoCompactHistory(
 ): Promise<void> {
   let compacted = compactor.compact(history, systemPromptTokens);
   if (compacted === history) return;
+  if (compactor.continuationHandoff) {
+    return await replaceWithContinuationHandoff(history, compacted, config, session, signal);
+  }
   const ask = authorizedSystemOne(
     config,
     session,

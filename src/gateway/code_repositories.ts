@@ -2,6 +2,7 @@
 
 import { codeBranchName, repositorySlug } from "../core/coding_git_ref.ts";
 import { dirname, join } from "@std/path";
+import { createLogger } from "../core/logger/mod.ts";
 import { createWorkspace } from "../exec/workspace.ts";
 import type { StorageProvider } from "../core/storage/provider.ts";
 import {
@@ -12,8 +13,9 @@ import {
 } from "../core/types/classification.ts";
 import { createEgressProxy } from "../core/security/egress_proxy.ts";
 import { resolveAndCheck } from "../core/security/ssrf.ts";
-import type { GitHubClient } from "../integrations/github/client.ts";
+import { type GitHubClient, visibilityToClassification } from "../integrations/github/client.ts";
 import type {
+  GitHubClassificationConfig,
   GitHubBranch,
   GitHubError,
   GitHubRepo,
@@ -23,7 +25,8 @@ import type {
 } from "../integrations/github/types.ts";
 
 import { managedProjectWorktree } from "./project_worktrees.ts";
-import { codingNamePattern } from "../core/coding_config.ts";
+import { codingNamePattern, isCodingPath } from "../core/coding_config.ts";
+import { redactCredentialText } from "../core/logger/redactor.ts";
 
 interface GitHubConnection {
   readonly client:
@@ -41,6 +44,18 @@ interface GitHubConnection {
   readonly token: string;
 }
 
+interface CheckoutBinding {
+  readonly volume: number | null;
+  readonly directory: number | null;
+  readonly gitDirectory: number | null;
+}
+
+interface LocalGitHubPolicy {
+  readonly enabled: boolean;
+  readonly apiBase?: string;
+  readonly classificationConfig?: GitHubClassificationConfig;
+}
+
 interface CodeWorkspace {
   readonly project: string;
   readonly worktree: "main";
@@ -48,6 +63,7 @@ interface CodeWorkspace {
   readonly classification: ClassificationLevel;
   readonly repositoryId: number;
   readonly visibility?: RepoVisibility;
+  readonly checkout?: CheckoutBinding;
   readonly origin: string;
   readonly branch?: string;
 }
@@ -65,9 +81,14 @@ interface CodeFork {
   readonly ready?: boolean;
 }
 
-class RepositoryUnavailable extends Error {
-  constructor(readonly status: number) {
-    super("GitHub repository access is unavailable.");
+export class CodeRepositoryConnectionError extends Error {}
+export class CodeRepositoryRateLimitError extends CodeRepositoryConnectionError {
+  constructor(message: string, readonly retryAt: number) { super(message); }
+}
+const log = createLogger("code-repositories");
+class RepositoryUnavailable extends CodeRepositoryConnectionError {
+  constructor(readonly status: number, stage = "read this repository") {
+    super(status ? `GitHub could not ${stage} (HTTP ${status}).` : `GitHub could not ${stage}. Check the network connection.`);
   }
 }
 
@@ -88,10 +109,24 @@ const visibilityRank: Record<RepoVisibility, number> = {
   private: 2,
 };
 
-/** An owner-facing connection diagnostic without upstream response details. */
-export class CodeRepositoryConnectionError extends Error {}
 
-function checkAuthentication(error: GitHubError): void {
+function checkAuthentication(error: GitHubError, operation = "verify repository access"): void {
+  log.warn("GitHub Code request failed", {
+    operation, status: error.status, remaining: error.rateLimitRemaining, reset: error.rateLimitReset,
+  });
+  if (error.status === 429 || error.status === 403 &&
+    (error.rateLimitRemaining === 0 || /rate limit/i.test(error.message))) {
+    const reset = Number(error.rateLimitReset) * 1000;
+    const retryAt = error.retryAfter !== undefined && error.retryAfter > 0
+      ? Date.now() + error.retryAfter * 1000
+      : error.rateLimitRemaining === 0 && Number.isFinite(new Date(reset).getTime())
+      ? reset
+      : Date.now() + 60_000;
+    throw new CodeRepositoryRateLimitError(
+      `GitHub rate-limited the request to ${operation}. Retry after ${new Date(retryAt).toISOString()}.`,
+      retryAt,
+    );
+  }
   if (error.status === 401) {
     throw new CodeRepositoryConnectionError(
       "GitHub rejected the configured credential. Run `triggerfish connect github` to reconnect.",
@@ -149,12 +184,12 @@ function trustedCloneUrl(
   return url.href;
 }
 
-/** Git reads its authentication header only from the subprocess environment. */
-async function cloneCheckout(
+/** Git receives the credential only in its isolated HTTPS transport environment. */
+async function githubGit(
   origin: string,
   token: string,
-  target: string,
-  defaultBranch: string,
+  cwd: string,
+  args: string[],
   signal?: AbortSignal,
 ) {
   const env = Object.fromEntries(
@@ -176,33 +211,21 @@ async function cloneCheckout(
         ? resolveAndCheck(hostname)
         : Promise.resolve({
           ok: false,
-          error: "Unapproved GitHub clone destination.",
+          error: "Unapproved GitHub transport destination.",
         }),
     authorized,
   );
-  if (!proxy.ok) throw new Error("GitHub checkout transport is unavailable.");
+  if (!proxy.ok) throw new CodeRepositoryConnectionError("GitHub checkout transport is unavailable.");
   try {
-    const result = await new Deno.Command("git", {
-      cwd: dirname(target),
+    return await new Deno.Command("git", {
+      cwd,
       args: [
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "credential.helper=",
-        "-c",
-        "http.followRedirects=false",
-        "-c",
-        "http.proxy=" + proxy.value.url,
-        "clone",
-        "--single-branch",
-        "--no-tags",
-        "--branch",
-        defaultBranch,
-        "--",
-        origin,
-        target,
+        "-c", "core.hooksPath=/dev/null",
+        "-c", "core.fsmonitor=false",
+        "-c", "credential.helper=",
+        "-c", "http.followRedirects=false",
+        "-c", "http.proxy=" + proxy.value.url,
+        ...args,
       ],
       clearEnv: true,
       env: {
@@ -216,32 +239,91 @@ async function cloneCheckout(
         GIT_CONFIG_VALUE_0: "Authorization: Basic " +
           btoa("x-access-token:" + token),
       },
-      stdout: "null",
-      stderr: "null",
-      signal,
-    }).output();
-    if (!result.success) throw new Error("GitHub checkout failed.");
-    const head = await Deno.readTextFile(join(target, ".git", "HEAD"));
-    if (head.trimEnd() !== "ref: refs/heads/" + defaultBranch) {
-      throw new Error(
-        "GitHub checkout did not resolve to the requested branch.",
-      );
-    }
-    const commit = await new Deno.Command("git", {
-      cwd: target,
-      args: ["rev-parse", "--verify", "HEAD"],
-      env,
-      clearEnv: true,
       stdout: "piped",
-      stderr: "null",
+      stderr: "piped",
       signal,
     }).output();
-    if (!commit.success) {
-      throw new Error("GitHub checkout commit is unavailable.");
-    }
-    return new TextDecoder().decode(commit.stdout).trim();
   } finally {
     await proxy.value.close();
+  }
+}
+
+async function cloneCheckout(
+  origin: string,
+  token: string,
+  target: string,
+  defaultBranch: string,
+  signal?: AbortSignal,
+) {
+  const result = await githubGit(origin, token, dirname(target), [
+    "clone", "--single-branch", "--no-tags", "--branch", defaultBranch, "--", origin, target,
+  ], signal);
+  if (!result.success) {
+    log.warn("GitHub clone failed", {operation: "cloneCheckout", exitCode: result.code});
+    throw new CodeRepositoryConnectionError("Git could not clone the selected GitHub branch.");
+  }
+  const head = await Deno.readTextFile(join(target, ".git", "HEAD"));
+  if (head.trimEnd() !== "ref: refs/heads/" + defaultBranch) {
+    throw new CodeRepositoryConnectionError(
+      "GitHub checkout did not resolve to the requested branch.",
+    );
+  }
+  const commit = await new Deno.Command("git", {
+    cwd: target,
+    args: ["rev-parse", "--verify", "HEAD"],
+    clearEnv: true,
+    env: { PATH: Deno.env.get("PATH") ?? "", GIT_CONFIG_NOSYSTEM: "1" },
+    stdout: "piped",
+    stderr: "null",
+    signal,
+  }).output();
+  if (!commit.success) {
+    throw new CodeRepositoryConnectionError("GitHub checkout commit is unavailable.");
+  }
+  return new TextDecoder().decode(commit.stdout).trim();
+}
+
+const gitCommitId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+type CheckoutGit = (args: string[], cwd: string, signal?: AbortSignal, limit?: number) => Promise<string>;
+type GitPush = typeof githubGit;
+
+/** Publish a fixed commit through a repository without local remotes, config, or hooks. */
+async function pushCheckout(
+  transport: GitPush,
+  origin: string,
+  token: string,
+  objects: string,
+  commit: string,
+  ref: string,
+  git: CheckoutGit,
+  access: Access,
+) {
+  if (await Deno.realPath(objects) !== objects || /[\r\n]/.test(objects)) {
+    throw new CodeRepositoryConnectionError("The Code checkout objects are unavailable.");
+  }
+  const directory = await Deno.makeTempDir({ prefix: "triggerfish-code-push-" });
+  try {
+    await git([
+      "init", "--bare", "--template=",
+      ...(commit.length === 64 ? ["--object-format=sha256"] : []),
+    ], directory, access.signal);
+    await Deno.writeTextFile(join(directory, "objects", "info", "alternates"), objects + "\n");
+    access.checked();
+    const result = await transport(origin, token, directory, [
+      "push", "--porcelain", "--no-verify", "--no-follow-tags", "--recurse-submodules=no",
+      "--", origin, commit + ":" + ref,
+    ], access.signal);
+    if (result.success) return;
+    const detail = new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr);
+    if (/non-fast-forward|fetch first/i.test(detail)) {
+      throw new CodeRepositoryConnectionError("The destination branch has newer or different commits. Choose another branch or reconcile it before pushing.");
+    }
+    if (/protected branch|repository rule|GH006|GH013/i.test(detail)) {
+      throw new CodeRepositoryConnectionError("GitHub blocked a direct push to this branch. Choose another branch.");
+    }
+    throw new CodeRepositoryConnectionError("GitHub rejected the push. Check the connection’s write access and the destination branch.");
+  } finally {
+    await Deno.remove(directory, { recursive: true });
   }
 }
 
@@ -281,6 +363,9 @@ export function createCodeRepositories(
     branch: string,
     signal?: AbortSignal,
   ) => Promise<string | void> = cloneCheckout,
+  localPolicy: () => LocalGitHubPolicy = () => ({ enabled: true }),
+  localCredential?: () => Promise<string | undefined>,
+  pushTransport: GitPush = githubGit,
 ) {
   async function connection(access: Access) {
     access.checked();
@@ -295,6 +380,37 @@ export function createCodeRepositories(
     return result;
   }
 
+  type CatalogEntry = {
+    id: number; name: string; visibility: RepoVisibility; classification: ClassificationLevel; defaultBranch?: string;
+  };
+  type Catalog = { identity: string; entries: CatalogEntry[]; revision?: string };
+  const catalogKey = "coding-github-repository-catalog";
+  async function catalogIdentity(token: string, base?: string) {
+    const scope = JSON.stringify([apiLocation(base).href, token]);
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(scope));
+    return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, "0")).join("");
+  }
+  const summary = ({name, classification, defaultBranch}: CatalogEntry) => ({
+    name, classification, ...(defaultBranch && { defaultBranch }),
+  });
+  async function amendCatalog(conn: GitHubConnection, retain: (entry: CatalogEntry) => boolean, deny: boolean) {
+    const identity = await catalogIdentity(conn.token, conn.apiBase);
+    await navigator.locks.request(catalogKey, async () => {
+      const raw = await storage.get(catalogKey);
+      const catalog: Catalog = raw ? JSON.parse(raw) : { identity, entries: [] };
+      if (catalog.identity !== identity) return;
+      const entries = catalog.entries.filter(retain);
+      if (!deny && entries.length === catalog.entries.length) return;
+      // Record a denial even for an empty catalog to fence racing refreshes.
+      await storage.set(catalogKey, JSON.stringify({ identity, entries, revision: crypto.randomUUID() }));
+    });
+  }
+  async function forgetDeniedCatalog(conn: GitHubConnection, error: GitHubError, slug?: string) {
+    if (error.status !== 401 && error.status !== 404 &&
+      !(error.status === 403 && error.rateLimitRemaining !== 0 && !/rate limit/i.test(error.message))) return;
+    await amendCatalog(conn, entry => error.status !== 401 && !!slug && entry.name.toLowerCase() !== slug.toLowerCase(), true);
+  }
+
   async function readRepository(
     conn: GitHubConnection,
     repository: string,
@@ -304,11 +420,16 @@ export function createCodeRepositories(
     const result = await conn.client.getRepo(owner, name);
     access.checked();
     if (!result.ok) {
-      checkAuthentication(result.error);
-      throw new RepositoryUnavailable(result.error.status);
+      await forgetDeniedCatalog(conn, result.error, repository);
+      checkAuthentication(result.error, "read repository metadata");
+      throw new RepositoryUnavailable(result.error.status, "read repository metadata");
     }
     const repo = result.value;
     const classification = classificationOf(repo);
+    // A confirmed transfer, replacement or visibility change immediately withdraws
+    // the prior name until the next complete inventory; it never adds a new grant.
+    await amendCatalog(conn, entry => entry.name.toLowerCase() !== repository.toLowerCase() && entry.id !== repo.id ||
+      entry.name === repo.fullName && entry.id === repo.id && entry.visibility === repo.visibility, false);
     if (repo.fullName.toLowerCase() !== repository.toLowerCase()) {
       throw new Error("GitHub repository identity changed.");
     }
@@ -341,7 +462,7 @@ export function createCodeRepositories(
       const [owner, name] = repo.fullName.split("/");
       const current = await conn.client.getRepo(owner, name);
       access.checked();
-      if (!current.ok) checkAuthentication(current.error);
+      if (!current.ok) checkAuthentication(current.error, "verify repository metadata after listing branches");
       if (
         contents.repositoryId !== undefined || !current.ok ||
         current.value.id !== repo.id ||
@@ -371,8 +492,9 @@ export function createCodeRepositories(
     });
     access.checked();
     if (!contents.ok) {
-      checkAuthentication(contents.error);
-      throw new RepositoryUnavailable(contents.error.status);
+      await forgetDeniedCatalog(conn, contents.error, repository);
+      checkAuthentication(contents.error, "list repository branches");
+      throw new RepositoryUnavailable(contents.error.status, "list repository branches");
     }
     await verifyBranchPage(conn, current.repo, contents.value, access);
     return {
@@ -381,17 +503,18 @@ export function createCodeRepositories(
     };
   }
 
-  const forkStoragePrefix = (conn: GitHubConnection) =>
+  type GitHubLocation = Pick<GitHubConnection, "apiBase">;
+  const forkStoragePrefix = (conn: GitHubLocation) =>
     forkKey + apiLocation(conn.apiBase).href.replace(/\/+$/, "") + ":";
-  const forkStorageKey = (conn: GitHubConnection, repository: string) =>
+  const forkStorageKey = (conn: GitHubLocation, repository: string) =>
     forkStoragePrefix(conn) + repository.toLowerCase();
 
-  async function readFork(conn: GitHubConnection, repository: string) {
+  async function readFork(conn: GitHubLocation, repository: string) {
     const raw = await storage.get(forkStorageKey(conn, repository));
     return raw ? JSON.parse(raw) as CodeFork : undefined;
   }
 
-  async function readForksById(conn: GitHubConnection) {
+  async function readForksById(conn: GitHubLocation) {
     const byId = new Map<number, CodeFork>();
     for (const key of await storage.list(forkStoragePrefix(conn))) {
       const raw = await storage.get(key);
@@ -403,8 +526,8 @@ export function createCodeRepositories(
   }
 
   async function readRepositoryFork(
-    conn: GitHubConnection,
-    repo: GitHubRepo,
+    conn: GitHubLocation,
+    repo: Pick<GitHubRepo, "id" | "fullName">,
     byId?: ReadonlyMap<number, CodeFork>,
   ) {
     return await readFork(conn, repo.fullName) ??
@@ -418,7 +541,8 @@ export function createCodeRepositories(
     const result = await conn.client.getAuthenticatedUser();
     access.checked();
     if (!result.ok) {
-      checkAuthentication(result.error);
+      if (result.error.status === 401) await forgetDeniedCatalog(conn, result.error);
+      checkAuthentication(result.error, "verify the connected account");
       throw new CodeRepositoryConnectionError(
         "The connected GitHub account could not be verified.",
       );
@@ -509,8 +633,9 @@ export function createCodeRepositories(
     const result = await conn.client.getBranch(owner, name, branch);
     access.checked();
     if (!result.ok) {
-      checkAuthentication(result.error);
-      throw new RepositoryUnavailable(result.error.status);
+      if (result.error.status !== 404) await forgetDeniedCatalog(conn, result.error, repository.repo.fullName);
+      checkAuthentication(result.error, "verify the selected branch");
+      throw new RepositoryUnavailable(result.error.status, "verify the selected branch");
     }
     if (
       result.value.repositoryId !== repository.repo.id ||
@@ -550,10 +675,9 @@ export function createCodeRepositories(
     });
     access.checked();
     if (!result.ok) {
-      checkAuthentication(result.error);
-      throw new CodeRepositoryConnectionError(
-        "GitHub branches could not be loaded.",
-      );
+      await forgetDeniedCatalog(conn, result.error, repository);
+      checkAuthentication(result.error, "list repository branches");
+      throw new RepositoryUnavailable(result.error.status, "list repository branches");
     }
     await verifyBranchPage(conn, current.repo, result.value, access);
     const matches = (name: string) =>
@@ -707,10 +831,63 @@ export function createCodeRepositories(
     return saved;
   }
 
+  async function checkoutBinding(main: string): Promise<CheckoutBinding | undefined> {
+    if (!await managedProjectWorktree(main, main)) return;
+    const directory = await Deno.stat(main);
+    const gitDirectory = await Deno.stat(join(main, ".git"));
+    return { volume: directory.dev, directory: directory.ino, gitDirectory: gitDirectory.ino };
+  }
+
+  async function localRepositoryFloor(policy: LocalGitHubPolicy, name: string, id: number,
+    visibility: RepoVisibility, forks: ReadonlyMap<number, CodeFork>) {
+    let floor = visibilityToClassification(visibility, name, policy.classificationConfig);
+    let repo = { fullName: name, id };
+    const ancestors = new Set<number>();
+    for (;;) {
+      const fork = await readRepositoryFork(policy, repo, forks);
+      if (!fork) break;
+      if (ancestors.size >= 8 || ancestors.has(repo.id) ||
+        fork.repositoryId !== undefined && fork.repositoryId !== repo.id ||
+        !parseClassification(fork.classification).ok || !repositorySlug(fork.source) ||
+        !Number.isSafeInteger(fork.sourceId) || fork.sourceId <= 0 ||
+        !Object.hasOwn(visibilityRank, fork.sourceVisibility)) return;
+      ancestors.add(repo.id);
+      const source = visibilityToClassification(fork.sourceVisibility, fork.source, policy.classificationConfig);
+      floor = maxClassification(floor, maxClassification(source, fork.classification));
+      repo = { fullName: fork.source, id: fork.sourceId };
+    }
+    return floor;
+  }
+
   async function authorizeRepository(project: string, access: Access) {
+    access.checked();
+    const policy = localPolicy();
+    if (!policy.enabled) return;
     const saved = await read(project);
-    if (!saved) return;
-    await verify(saved, await connection(access), access);
+    if (!saved || !Number.isSafeInteger(saved.repositoryId) || saved.repositoryId <= 0 ||
+      saved.branch !== undefined && !codeBranchName(saved.branch) ||
+      saved.visibility !== undefined && !Object.hasOwn(visibilityRank, saved.visibility)) return;
+    trustedCloneUrl(policy.apiBase, saved.repository, saved.origin);
+    // A legacy binding may have retained a higher connection floor. Its saved
+    // partition remains authoritative and may never fall below today's local policy.
+    const floor = await localRepositoryFloor(policy, saved.repository, saved.repositoryId, saved.visibility ?? "public", await readForksById(policy));
+    if (!floor || (saved.visibility === undefined ? !canFlowTo(floor, saved.classification) : floor !== saved.classification)) return;
+    const root = await codingWorkspaceBase(baseDir);
+    const main = join(root, project, "main", saved.classification.toLowerCase(), "repo");
+    const binding = await checkoutBinding(main);
+    if (!binding || saved.checkout && (saved.checkout.volume !== binding.volume ||
+      saved.checkout.directory !== binding.directory || saved.checkout.gitDirectory !== binding.gitDirectory)) return;
+    const file = join(main, ".git", "config");
+    if (await Deno.realPath(file).catch(() => undefined) !== file || !(await Deno.lstat(file)).isFile) return;
+    // Read only the primary checkout’s origin configuration, with includes, URL rewrites
+    // and global Git configuration disabled. This command has no network operation.
+    const origin = await new Deno.Command("git", {
+      args: ["config", "--no-includes", "--file", file, "--get-all", "remote.origin.url"],
+      cwd: main, clearEnv: true, env: { PATH: Deno.env.get("PATH") ?? "", GIT_CONFIG_NOSYSTEM: "1" },
+      stdout: "piped", stderr: "null", signal: access.signal,
+    }).output();
+    if (!origin.success || new TextDecoder().decode(origin.stdout).trimEnd() !== saved.origin) return;
+    access.checked();
     return saved;
   }
 
@@ -727,8 +904,110 @@ export function createCodeRepositories(
     return saved;
   }
 
+  async function cachedInventory(access: Access) {
+    access.checked();
+    const policy = localPolicy();
+    const policyStamp = JSON.stringify(policy);
+    if (!policy.enabled) return [];
+    const token = localCredential ? await localCredential() : (await resolveConnection(access.signal))?.token;
+    if (!token) return [];
+    const identity = await catalogIdentity(token, policy.apiBase);
+    const raw = await storage.get(catalogKey);
+    if (!raw) return [];
+    const catalog = JSON.parse(raw) as Catalog;
+    if (catalog.identity !== identity || !Array.isArray(catalog.entries)) return [];
+    const forks = await readForksById(policy);
+    const visible = [];
+    for (const entry of catalog.entries) {
+      if (!repositorySlug(entry.name) || !Number.isSafeInteger(entry.id) || entry.id <= 0 ||
+        !Object.hasOwn(visibilityRank, entry.visibility) || !parseClassification(entry.classification).ok ||
+        entry.defaultBranch !== undefined && !codeBranchName(entry.defaultBranch)) continue;
+      const floor = await localRepositoryFloor(policy, entry.name, entry.id, entry.visibility, forks);
+      if (floor === entry.classification) visible.push(summary(entry));
+    }
+    if (await storage.get(catalogKey) !== raw || JSON.stringify(localPolicy()) !== policyStamp ||
+      localCredential && await localCredential() !== token) return [];
+    access.checked();
+    return visible;
+  }
+
+  async function preparePush(project: string, tree: string, access: Access, git: CheckoutGit) {
+    const saved = await authorizeRepository(project, access);
+    if (!saved || !await authorizeCheckout(saved, tree, access)) {
+      throw new CodeRepositoryConnectionError("The GitHub checkout is unavailable.");
+    }
+    const root = join(await codingWorkspaceBase(baseDir), project);
+    const checkout = (worktree: string) => join(root, worktree, saved.classification.toLowerCase(), "repo");
+    const repo = checkout(tree);
+    const main = checkout("main");
+    const source = async (args: string[], cwd = repo) => (await git(["--no-replace-objects", ...args], cwd, access.signal)).trim();
+    const commit = await source(["rev-parse", "--verify", "HEAD^{commit}"]);
+    const branch = await source(["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "");
+    const upstream = await source(["rev-parse", "--symbolic-full-name", "@{upstream}"], main).catch(() => "");
+    if (!gitCommitId.test(commit) || !upstream.startsWith("refs/remotes/origin/") ||
+      !codeBranchName(upstream.slice("refs/remotes/origin/".length))) {
+      throw new CodeRepositoryConnectionError("The checkout has no verified GitHub branch to publish.");
+    }
+    return { saved, repo, main, commit, branch: codeBranchName(branch) ? branch : upstream.slice("refs/remotes/origin/".length), upstream };
+  }
+
   return {
-    /** Share fresh repository evidence across linked checkouts in one catalog request. */
+    async push(
+      project: string,
+      tree: string,
+      requestedBranch: unknown,
+      access: Access,
+      git: CheckoutGit,
+      authorizePath: (path: string) => Promise<boolean>,
+      sessionClassification: ClassificationLevel,
+    ) {
+      const checkout = await preparePush(project, tree, access, git);
+      const branch = requestedBranch === undefined ? checkout.branch : requestedBranch;
+      if (!codeBranchName(branch) || redactCredentialText(branch) !== branch) {
+        throw new CodeRepositoryConnectionError("Choose a valid GitHub branch.");
+      }
+      const conn = await connection(access);
+      const remote = await verify(checkout.saved, conn, access);
+      const destination = visibilityToClassification(remote.repo.visibility, remote.repo.fullName);
+      if (!canFlowTo(checkout.saved.classification, destination) ||
+        !canFlowTo(sessionClassification, destination) ||
+        !canFlowTo(remote.workspace.classification, destination)) {
+        throw new CodeRepositoryConnectionError("The repository cannot receive changes at this Code classification.");
+      }
+      const baseline = (await git(["--no-replace-objects", "rev-parse", "--verify", checkout.upstream + "^{commit}"], checkout.repo, access.signal)).trim();
+      if (!gitCommitId.test(baseline)) throw new CodeRepositoryConnectionError("The GitHub source branch is unavailable.");
+      const paths = new Set((await git([
+        "--no-replace-objects", "log", "--format=", "--name-only", "-z", "--no-renames",
+        "--diff-merges=separate", checkout.commit, "--not", baseline, "--",
+      ], checkout.repo, access.signal, Infinity)).split("\0").filter(Boolean));
+      // Only trust the repository's recorded remote history as a publication baseline.
+      if (!await git(["--no-replace-objects", "merge-base", "--is-ancestor", baseline, checkout.commit], checkout.repo, access.signal).then(() => true, () => false)) {
+        throw new CodeRepositoryConnectionError("The local branch does not include the synced GitHub history. Reconcile it before pushing.");
+      }
+      for (const path of paths) {
+        if (!isCodingPath(path) || !await authorizePath(path)) {
+          throw new CodeRepositoryConnectionError("A commit contains a path outside this Code session’s access.");
+        }
+      }
+      const latest = await preparePush(project, tree, access, git);
+      if (latest.commit !== checkout.commit || latest.repo !== checkout.repo ||
+        JSON.stringify(latest.saved) !== JSON.stringify(checkout.saved) ||
+        localCredential && await localCredential() !== conn.token) {
+        throw new CodeRepositoryConnectionError("The Code checkout or GitHub connection changed. Reopen Push.");
+      }
+      const ref = "refs/remotes/origin/" + branch;
+      const previous = (await git(["rev-parse", "--verify", "--quiet", ref], checkout.main, access.signal).catch(() => "")).trim();
+      const timeout = AbortSignal.timeout(60_000);
+      await pushCheckout(pushTransport, checkout.saved.origin, conn.token, join(checkout.main, ".git", "objects"),
+        checkout.commit, "refs/heads/" + branch, git, { ...access, signal: access.signal ? AbortSignal.any([access.signal, timeout]) : timeout });
+      try {
+        await git(["update-ref", "--create-reflog", "-m", "update by push", ref, checkout.commit, previous || "0".repeat(checkout.commit.length)], checkout.main);
+        return { branch, commit: checkout.commit, ref };
+      } catch {
+        return { branch, commit: checkout.commit, ref: undefined };
+      }
+    },
+    /** Share verified local checkout evidence across linked worktrees in one catalog request. */
     catalogAuthorization(access: Access) {
       const verified = new Map<string, ReturnType<typeof authorizeRepository>>();
       return async (project: string, tree: string) => {
@@ -743,24 +1022,21 @@ export function createCodeRepositories(
         return saved ? await authorizeCheckout(saved, tree, access) : undefined;
       };
     },
-    async repositories(access: Access) {
+    async repositories(access: Access, cached = false) {
+      if (cached) return await cachedInventory(access);
       const conn = await connection(access);
+      const identity = await catalogIdentity(conn.token, conn.apiBase);
+      const before = await storage.get(catalogKey);
       const forksById = await readForksById(conn);
-      const repositories = new Map<
-        string,
-        {
-          name: string;
-          classification: ClassificationLevel;
-          defaultBranch?: string;
-        }
-      >();
+      const repositories = new Map<string, CatalogEntry>();
       const perPage = 100;
       for (let page = 1;; page++) {
         const result = await conn.client.listRepos({ page, perPage });
         access.checked();
         if (!result.ok) {
-          checkAuthentication(result.error);
-          throw new Error("GitHub repository list is unavailable.");
+          await forgetDeniedCatalog(conn, result.error);
+          checkAuthentication(result.error, "list repositories");
+          throw new RepositoryUnavailable(result.error.status, "list repositories");
         }
         let added = false;
         for (const repo of result.value) {
@@ -772,7 +1048,7 @@ export function createCodeRepositories(
           const lookup = repo.fullName.toLowerCase();
           added ||= !repositories.has(lookup);
           repositories.set(lookup, {
-            name: repo.fullName,
+            id: repo.id, visibility: repo.visibility, name: repo.fullName,
             classification,
             ...(codeBranchName(repo.defaultBranch) &&
               { defaultBranch: repo.defaultBranch }),
@@ -780,7 +1056,21 @@ export function createCodeRepositories(
         }
         if (result.value.length < perPage || !added) break;
       }
-      return [...repositories.values()];
+      const entries = [...repositories.values()];
+      if (localCredential && (await localCredential() !== conn.token || !localPolicy().enabled ||
+        apiLocation(localPolicy().apiBase).href !== apiLocation(conn.apiBase).href)) {
+        throw new CodeRepositoryConnectionError("The GitHub connection changed during refresh.");
+      }
+      access.checked();
+      const published = await navigator.locks.request(catalogKey, async () => {
+        access.checked();
+        // A newer listing or confirmed denial wins over this in-flight refresh.
+        if (await storage.get(catalogKey) !== before) return false;
+        await storage.set(catalogKey, JSON.stringify({identity, entries}));
+        return true;
+      });
+      access.checked();
+      return published ? entries.map(summary) : await cachedInventory(access);
     },
     async search(query: unknown, access: Access) {
       if (typeof query !== "string" || query.length > 144) {
@@ -812,6 +1102,7 @@ export function createCodeRepositories(
       );
       access.checked();
       if (!found.ok) {
+        if (found.error.status === 401) await forgetDeniedCatalog(conn, found.error);
         checkAuthentication(found.error);
         throw new CodeRepositoryConnectionError(
           "GitHub repository search is unavailable.",
@@ -889,10 +1180,9 @@ export function createCodeRepositories(
         });
         access.checked();
         if (!result.ok) {
-          checkAuthentication(result.error);
-          throw new CodeRepositoryConnectionError(
-            "GitHub branches could not be loaded.",
-          );
+          await forgetDeniedCatalog(conn, result.error, repository);
+          checkAuthentication(result.error, "list repository branches");
+          throw new RepositoryUnavailable(result.error.status, "list repository branches");
         }
         if (
           (result.value.repositoryId !== undefined &&
@@ -1150,6 +1440,7 @@ export function createCodeRepositories(
           project,
           worktree,
           ...details,
+          checkout: await checkoutBinding(checkout),
           ...(selectedBranch !== undefined && { branch }),
         };
         const latestConnection = await connection(access);
@@ -1187,29 +1478,13 @@ export function createCodeRepositories(
       const keys = await storage.list(workspaceKey);
       access.checked();
       if (!keys.length) return workspaces;
-      const conn = await connection(access);
-      const root = await codingWorkspaceBase(baseDir);
       for (const key of keys) {
         const project = key.slice(workspaceKey.length);
         if (!workspaceId.test(project)) continue;
         try {
-          const workspace = await read(project);
-          if (!workspace) continue;
-          await verify(workspace, conn, access);
-          const path = join(
-            root,
-            project,
-            workspace.worktree,
-            workspace.classification.toLowerCase(),
-            "repo",
-          );
-          if (await Deno.realPath(path) === path) {
-            workspaces.push(workspaceSummary(workspace));
-          }
-        } catch (error) {
-          access.checked();
-          if (error instanceof CodeRepositoryConnectionError) throw error;
-        }
+          const saved = await authorizeRepository(project, access);
+          if (saved) workspaces.push(workspaceSummary(saved));
+        } catch { access.checked(); }
       }
       return workspaces;
     },

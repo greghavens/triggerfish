@@ -489,6 +489,9 @@ export async function handleProjectTranscript(
   onDeleted?: DeleteProjectSession,
   allowRestrictedHistory = false,
   ownerDelete?: {
+    readonly forkThrough?: string;
+    readonly forkFiles?: (session: string, runtime: string, prefix: readonly ConversationRecord[]) => Promise<void>;
+    readonly discardForkFiles?: (session: string) => Promise<void>;
     readonly expectedPointer?: string;
     readonly checkout?: StorageCompareAndSet;
   },
@@ -844,7 +847,11 @@ export async function handleProjectTranscript(
         "The selected transcript message was not found.",
       );
     }
-    const retained = boundary
+    const through = ownerDelete?.forkThrough && records.find(row => row.message_id === ownerDelete.forkThrough);
+    if (ownerDelete?.forkThrough && !through) throw new ProjectTranscriptError("The file cursor changed.");
+    const retained = through
+      ? records.filter(row => row.sequence <= through.sequence)
+      : boundary
       ? records.filter(({ sequence }) => sequence < boundary.sequence)
       : records;
     const checkpoint = retained.findLast(({ role, compaction, compacted }) =>
@@ -956,6 +963,7 @@ export async function handleProjectTranscript(
           pointer.slice("session-id:".length),
         );
       }
+      if (prefix) await ownerDelete?.forkFiles?.(session, id, prefix);
       authorize();
       await storage.set(
         pointer,
@@ -974,6 +982,7 @@ export async function handleProjectTranscript(
         }
       }
     } catch (error) {
+      await ownerDelete?.discardForkFiles?.(session);
       await retryStorageCleanup(() =>
         purgeMarkedTranscript(storage, messages, marker, stagingPrefix)
       );

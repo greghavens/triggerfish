@@ -9,7 +9,9 @@
 
 import { reviewedDraftText } from "../core/types/chat_event.ts";
 import { recordedFileChange } from "../core/conversation/file_change.ts";
-import { canFlowTo, maxClassification, type ClassificationLevel } from "../core/types/classification.ts";
+import { authorizedCompactionRecords, visibleChatHistoryMessage } from "../core/conversation/history_visibility.ts";
+export { visibleChatHistoryMessage } from "../core/conversation/history_visibility.ts";
+import { maxClassification, type ClassificationLevel } from "../core/types/classification.ts";
 import { publicTranscriptText } from "../core/conversation/transcript_transfer.ts";
 import { previewableDocument } from "../core/image/document_processing.ts";
 import { createLogger } from "../core/logger/mod.ts";
@@ -22,29 +24,15 @@ import type { ChatHistoryEntry } from "./chat_session_interface.ts";
 
 const log = createLogger("chat-history");
 
-export function visibleChatHistoryMessage(record: ConversationRecord): boolean {
-  return record.role === "user" ||
-    (record.role === "assistant" && (!record.tool_calls?.length ||
-      (record.toolProgress === true && !!record.content.trim())));
-}
-
 /** Project checkpoint text only when its saved provenance fits the reader's scope. */
 export function visibleCompactionCheckpoints(
   records: readonly ConversationRecord[],
   classification: ClassificationLevel,
 ) {
-  const available = new Set<string>();
   const checkpoints = new Map<string, string>();
-  for (const record of records) {
-    if (!canFlowTo(record.classification, classification)) continue;
-    if (record.role === "compaction_summary") {
-      const sources = record.compaction?.sourceMessageIds;
-      if (!sources?.length || !sources.every((id) => available.has(id))) continue;
-      const text = publicTranscriptText(record.role, record.content);
-      if (!text.trim()) continue;
-      checkpoints.set(record.message_id, text);
-    }
-    available.add(record.message_id);
+  for (const record of authorizedCompactionRecords(records, classification)) {
+    const text = publicTranscriptText(record.role, record.content);
+    if (text.trim()) checkpoints.set(record.message_id, text);
   }
   return checkpoints;
 }

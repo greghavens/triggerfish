@@ -70,22 +70,40 @@
   let opener = $state<HTMLButtonElement>();
   $effect(() => {
     if (!action) return;
+    const choosingModel = action.view === "models";
     const previous = document.activeElement;
     function dismiss(event: KeyboardEvent) {
       if (event.key === "Escape" && picker?.getClientRects().length && !document.querySelector('[aria-modal="true"], :popover-open')) {
         setAction();
-        if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+        if (choosingModel) opener?.focus();
+        else if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
       }
     }
+    function dismissOutside(event: PointerEvent) {
+      const target = event.target;
+      if (picker?.getClientRects().length && target instanceof Node &&
+        !picker.contains(target) && !opener?.contains(target)) setAction();
+    }
+    if (choosingModel) {
+      document.addEventListener("pointerdown", dismissOutside);
+      void tick().then(() => {
+        if (action?.view === "models" && picker?.getClientRects().length) {
+          picker.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+        }
+      });
+    }
     window.addEventListener("keydown", dismiss);
-    return () => window.removeEventListener("keydown", dismiss);
+    return () => {
+      window.removeEventListener("keydown", dismiss);
+      if (choosingModel) document.removeEventListener("pointerdown", dismissOutside);
+    };
   });
 
   /** Opens the model panel (or provider connection when none is set) and focuses its opener. */
   export function openModels() {
     if (!ready || (hasModelPicker && code?.disabled)) return;
     setAction({ view: hasModelPicker ? "models" : "connect" });
-    void tick().then(() => opener?.focus());
+    if (!hasModelPicker) void tick().then(() => opener?.focus());
   }
 
   function codeAllows(reference: string) {
@@ -105,6 +123,15 @@
     if (chatId) selectThreadModel(chatId, reference);
     else sendMessage("/model " + reference);
   }
+
+  function selectListedModel(reference: string) {
+    useModel(reference);
+    opener?.focus();
+  }
+  const activeReference = $derived(provider
+    ? model && !(provider === "triggerfish" && model === "auto") ? provider + "/" + model : provider
+    : undefined);
+  const chooseDisabled = $derived(!ready || (code ? code.disabled : chatId ? !!(thread?.running || thread?.pending) : getThinking()));
 
   const mcpColor: StatusColor = $derived(
     getMcpConfigured() === 0
@@ -193,18 +220,21 @@
       {#key action.value}
         <ConnectionWizard initialProvider={action.value} close={() => setAction()} {useModel} allowed={code?.models} />
       {/key}
-    {:else if action.view === "models" || (!code && action.view === "agents")}
+    {:else if action.view === "models"}
+      <ModelAdmin choose={selectListedModel} allowed={code?.models} {activeReference} {chooseDisabled} />
+      <div class="model-connect">
+        <button type="button" onclick={() => setAction({ view: "connect" })}>Connect a provider</button>
+      </div>
+    {:else if !code && action.view === "agents"}
       <div class="management-actions">
         <button type="button" onclick={() => setAction({ view: "connect" })}>Connect a provider</button>
         <button type="button" onclick={() => setAction()}>Close</button>
       </div>
-      <ModelAdmin agentsOnly={action.view === "agents"} chooseAgent={code || chatId ? undefined : (profile) => {
+      <ModelAdmin agentsOnly chooseAgent={chatId ? undefined : (profile) => {
         if (getThinking()) return;
         showChatAction();
         sendMessage("/agent-profile " + profile);
-      }} choose={useModel} allowed={code?.models}
-        activeReference={code ? provider && model ? provider + "/" + model : provider : undefined}
-        chooseDisabled={!!code && (code.disabled || !ready)} />
+      }} />
     {:else if code}
       <!-- Code only exposes model and connection views. -->
     {:else if action.view === "owner"}
@@ -331,6 +361,7 @@
     background: var(--bg2);
   }
   .connection-picker { max-width: 37rem; background: var(--bg2); }
+  .model-connect { margin-block-start: var(--space-2); }
   .model-picker :global(.management-actions) { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
   .model-picker :global(article) { border-bottom: 1px solid var(--border); padding: .4rem 0; }
   .model-picker :global(button:disabled) { opacity: .55; cursor: default; }

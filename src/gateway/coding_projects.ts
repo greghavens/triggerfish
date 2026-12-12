@@ -6,6 +6,7 @@ import {
   parsePromptSkillReferences,
 } from "../core/conversation/skill_activation.ts";
 import { codePromptText, type CodeQueuedDraft } from "../core/conversation/code_prompt_text.ts";
+import { savedUserPromptIndex } from "../core/conversation/history_visibility.ts";
 
 import {
   clearPromptQueueEntries,
@@ -84,8 +85,10 @@ import {
   recoverProjectSnapshots,
   recoverProjectTurnSnapshot,
   restoreProjectSnapshot,
+  type SnapshotChange,
 } from "./project_snapshots.ts";
-import { readFileVersion } from "./project_file_versions.ts";
+import { codeFileCheckpoints } from "./code_file_checkpoints.ts";
+import { readFileVersion, sameFileVersion } from "./project_file_versions.ts";
 import { isAbsolute, join } from "@std/path";
 import {
   codingNamePattern,
@@ -103,6 +106,7 @@ import {
   codeBranchName,
   type CodeRepositories,
   CodeRepositoryConnectionError,
+  CodeRepositoryRateLimitError,
   codingWorkspaceBase,
 } from "./code_repositories.ts";
 import { isChatProgressEvent } from "../core/types/chat_event.ts";
@@ -231,6 +235,11 @@ import {
 } from "./code_usage.ts";
 
 import { codeWorktreeCatalogKey, CodeWorktreeError, createProjectWorktreeActions, managedProjectWorktree } from "./project_worktrees.ts";
+import {
+  codeFileRewindEnabled, codeFileRewindKey, codeFileView, fileRewindOwner, fileRewindStatus,
+  type RewindCheckpoint, hiddenEdits, moveCodeFileCursor, purgeCodeFileView, releaseForkedFileView, retainedFileCheckpoints,
+} from "./code_file_rewind.ts";
+import { createCodeSessionResults, codeSessionResultsKey } from "./code_session_results.ts";
 import { createCodeWorkspaceCleanup } from "./code_workspace_cleanup.ts";
 
 interface ProjectRequest extends Readonly<Record<string, unknown>> {
@@ -332,7 +341,7 @@ interface TurnReceipt {
   readonly originalSnapshot?: string;
 }
 
-async function runGit(args: string[], cwd: string, signal?: AbortSignal) {
+async function runGit(args: string[], cwd: string, signal?: AbortSignal, maxChars = 131_072) {
   const result = await new Deno.Command("git", {
     args: [
       "--no-pager",
@@ -364,7 +373,7 @@ async function runGit(args: string[], cwd: string, signal?: AbortSignal) {
   if (!result.success && !(args.includes("--no-index") && result.code === 1)) {
     throw new Error("Git could not complete the project operation.");
   }
-  return new TextDecoder().decode(result.stdout).slice(0, 131_072);
+  return new TextDecoder().decode(result.stdout).slice(0, maxChars);
 }
 
 /**
@@ -483,8 +492,19 @@ export function createCodingProjects(
   };
 
   const reverts = createCodeTurnReverts(storage, messages);
+  const results = createCodeSessionResults(storage);
   const purgeCodeHistory = async (channel: string, preserveRevisions = false) => {
     if (!channel.startsWith("coding:")) return;
+    await navigator.locks.request(codeSessionResultsKey(channel), () => storage.delete(codeSessionResultsKey(channel)));
+    const [, project, tree, level, session] = channel.split(":");
+    if (name(project) && name(tree) && parseClassification(level).ok && uuid.test(session)) {
+      await codeFileCheckpoints(join(await Deno.realPath(baseDir), "coding-snapshots", project, tree, level.toLowerCase()), session).clear();
+    }
+    const previousView = await codeFileView(storage, channel);
+    await purgeCodeFileView(storage, channel);
+    if (!previousView.enabled && await storage.get("session-id:" + channel)) {
+      await storage.set(codeFileRewindKey(channel), JSON.stringify({ enabled: false, fileCursor: null }));
+    }
     environments.purge(channel);
     await storage.delete(codeReplKey(channel));
     const sessionIndex = channel.lastIndexOf(":");
@@ -681,9 +701,10 @@ export function createCodingProjects(
         let result;
         switch (request.action) {
           case "code_repositories":
+            if (request.cached === true && (!endpoint || request.query !== undefined)) return;
             result = {
               repositories: request.query === undefined
-                ? await repositories.repositories(access)
+                ? await repositories.repositories(access, request.cached === true)
                 : await repositories.search(request.query, access),
             };
             break;
@@ -739,6 +760,7 @@ export function createCodingProjects(
         if (current() && !signal?.aborted) {
           send({
             type: "error",
+            ...(error instanceof CodeRepositoryRateLimitError && {retryAt: error.retryAt}),
             message: error instanceof CodeRepositoryConnectionError
               ? error.message
               : "The Code operation could not be completed. Check the GitHub connection and repository access.",
@@ -790,6 +812,7 @@ export function createCodingProjects(
     if (!classification) {
       send({
         type: "error",
+        ...(connectionFailure instanceof CodeRepositoryRateLimitError && {retryAt: connectionFailure.retryAt}),
         message: connectionFailure?.message ??
           "The coding workspace is unavailable.",
       });
@@ -1092,6 +1115,10 @@ export function createCodingProjects(
       };
       const authorizeMove = async (idle: boolean) => {
         await authorizeAuthority();
+        if (await fileRewindOwner(storage,channelPrefix) || await fileRewindOwner(storage,target.channelPrefix) ||
+          (await codeFileView(storage,channel)).fileCursor) {
+          throw new CodeSessionMoveError("Fast forward the Code conversation before moving its checkout.");
+        }
         if (
           (idle && lifecycle.active(channel)) ||
           [...background.values()].some(({ key, status }) => keys.includes(key) && status === "running")
@@ -2371,7 +2398,7 @@ export function createCodingProjects(
     }
     const lock = queueRequest
       ? request.operation === "take" && !admittedQueueHead
-      : !imageInputRequest && !checkoutMentionRequest && !fileTabPreview && !followingLog && request.action !== "history" && request.action !== "session.revert.status" &&
+      : !imageInputRequest && !checkoutMentionRequest && !fileTabPreview && !followingLog && request.action !== "history" && request.action !== "session.results" && request.action !== "session.revert.status" &&
         (!terminalRequest || request.action === "terminal_open");
     if (lock && active.has(key)) {
       send({ type: "error", message: "The project worktree is busy." });
@@ -2565,6 +2592,153 @@ export function createCodingProjects(
         throw new Error("The project checkout is invalid.");
       }
       const snapshotDir = await snapshotPath();
+      const createReader = async () => {
+        const workspace = await createWorkspace({ basePath: join(canonicalBase, project), agentId: tree });
+        const runtime = await factory.create(channelPrefix + "review", {
+          workspace, ceiling: classification,
+          codingTurn: { repository: repo, classification, registry, mode: "plan",
+            isCurrent: () => current() && !signal?.aborted && !removing.has(key) },
+        });
+        if (!runtime.authorizeCodingRead) throw new CheckoutReferenceError("Checkout review authorization is unavailable.");
+        return runtime;
+      };
+      let reader: ReturnType<typeof createReader> | undefined;
+      const oldResultSnapshots = async (channel: string, runtime: string, rows: readonly ConversationRecord[]) => {
+        const snapshots = [];
+        for (const old of await reverts.sessionResultSnapshots(channel, runtime, rows)) {
+          try {
+            snapshots.push({ ...old, changes: await readProjectSnapshotChanges(snapshotDir, old.id) });
+          } catch (error) {
+            if (!(error instanceof Deno.errors.NotFound)) throw error;
+          }
+        }
+        return snapshots;
+      };
+      const resultHead = () => runGit(["rev-parse", "--verify", "HEAD"], repo, signal).then(head => head.trim(), () => undefined);
+      const recordFileChanges = async (
+        channel: string, runtime: string, id: string, changes: readonly SnapshotChange[],
+      ) => {
+        if (!changes.length) return;
+        if (await codeFileRewindEnabled(storage, channel)) {
+          const anchor = (await messages.loadSession(runtime)).findLast(visibleChatHistoryMessage)?.message_id;
+          if (anchor) await codeFileCheckpoints(snapshotDir, channel.slice(channelPrefix.length)).record(id, anchor, changes);
+        }
+        await results.record(channel, id, changes, await resultHead(), Date.now(),
+          async () => oldResultSnapshots(channel, runtime, await messages.loadSession(runtime)));
+      };
+      const rewindScope = async (session: string) => {
+        const channel = channelPrefix + session;
+        const pointer = "session-id:" + channel;
+        const binding = await publishedProjectSession(storage, pointer);
+        const saved = binding && JSON.parse(binding);
+        if (!saved || saved.archived) throw new ProjectTranscriptError("Open a current Code conversation.");
+        const rows = await messages.loadSession(saved.id);
+        if (!rows.every(row => canFlowTo(row.classification, classification))) {
+          throw new ProjectTranscriptError("The Code conversation is unavailable.");
+        }
+        const ids = rows.filter(visibleChatHistoryMessage).map(row => row.message_id);
+        const journal = codeFileCheckpoints(snapshotDir, session);
+        const checkpoints = async (): Promise<RewindCheckpoint[]> => {
+          const omitted = new Set((await codeFileView(storage,channel)).omitted);
+          const native = await journal.list();
+          const covered = new Set(native.map(row => row.turnId));
+          const legacy: RewindCheckpoint[] = [];
+          for (const old of await reverts.sessionResultSnapshots(channel,saved.id,rows)) {
+            if (covered.has(old.id)) continue;
+            try {
+              legacy.push({...old,turnId:old.id,changes:await readProjectSnapshotChanges(snapshotDir,old.id)});
+            } catch (error) {
+              if (!(error instanceof Deno.errors.NotFound)) throw error;
+              legacy.push({...old,turnId:old.id,changes:[],unavailable:true});
+            }
+          }
+          return [...native, ...legacy].filter(row => !omitted.has(row.id) && ids.includes(row.anchorMessageId))
+            .sort((a,b) => ids.indexOf(a.anchorMessageId) - ids.indexOf(b.anchorMessageId));
+        };
+        const verify = async () => {
+          await reauthorize();
+          const now = await messages.loadSession(saved.id);
+          if (await publishedProjectSession(storage,pointer) !== binding || await Deno.realPath(repo) !== repo ||
+            now.at(-1)?.message_id !== rows.at(-1)?.message_id ||
+            !now.every(row => canFlowTo(row.classification, classification))) {
+            throw new ProjectTranscriptError("The Code conversation changed.");
+          }
+          checked();
+        };
+        return {channel,scope:channelPrefix,runtime:saved.id as string,repository:repo,rows,ids,checkpoints,verify,checked,
+          authorize:async (path:string) => {
+            const runtime = await (reader ??= createReader());
+            return await runtime.authorizeCodingRead?.(path,signal) === true &&
+              await runtime.authorizeCodingRestore?.(path,signal) === true;
+          }};
+      };
+      if (request.action === "session.fileRewind") {
+        if (endpoint && typeof request.session === "string" && uuid.test(request.session) && request.headId === null &&
+          request.messageId === null && request.cursor === null && typeof request.enabled === "boolean") {
+          const context = await rewindScope(request.session);
+          if (context.ids.length || await fileRewindOwner(storage,channelPrefix)) throw new ProjectTranscriptError("The Code conversation changed.");
+          const view = {enabled: request.enabled,fileCursor:null};
+          await context.verify();
+          await storage.set(codeFileRewindKey(context.channel),JSON.stringify(view));
+          send({type:"coding_result",project,session:request.session,text:JSON.stringify({...view,headId:null})});
+          return;
+        }
+        if (!endpoint || typeof request.session !== "string" || !uuid.test(request.session) ||
+          typeof request.headId !== "string" || !uuid.test(request.headId) ||
+          typeof request.messageId !== "string" || !uuid.test(request.messageId) ||
+          request.cursor !== null && (typeof request.cursor !== "string" || !uuid.test(request.cursor)) ||
+          request.enabled !== undefined && typeof request.enabled !== "boolean") {
+          throw new ProjectTranscriptError("Choose a saved Code message.");
+        }
+        const context = await rewindScope(request.session);
+        if (lifecycle.active(context.channel) || await reverts.pending(channelPrefix) || await reverts.hasReview(channelPrefix)) {
+          throw new ProjectTranscriptError("Finish the active Code work before moving through file history.");
+        }
+        const view = await moveCodeFileCursor(storage, {...context,headId:request.headId,cursor:request.cursor,
+          messageId:request.messageId,enabled:request.enabled});
+        send({type:"coding_result",project,session:request.session,text:JSON.stringify(view)});
+        return;
+      }
+      if (["run","resume","command","patch","undo","redo","revert_turn","redo_turn","session.revert.stage","session.revert.clear",
+        "session.revert.commit","remove","prepare","delete_session","archive_session","session.clear"].includes(request.action ?? "")) {
+        const owner = await fileRewindOwner(storage,channelPrefix);
+        const ownView = request.session && uuid.test(request.session) && await codeFileView(storage,channelPrefix+request.session);
+        const resumeAtCursor = request.action === "resume" && ownView && ownView.fileCursor && ownView.fileCursor === request.messageId &&
+          (!owner || owner === channelPrefix + request.session);
+        if (!resumeAtCursor && (owner || ownView && ownView.fileCursor)) throw new ProjectTranscriptError("Fast forward the Code conversation before changing this checkout.");
+      }
+      if (request.action === "session.results") {
+        const { session, path } = request;
+        if (!endpoint || typeof session !== "string" || !uuid.test(session) ||
+          path !== undefined && !isCodingPath(path)) {
+          throw new CheckoutReferenceError("Choose an open Code conversation.");
+        }
+        const channel = channelPrefix + session;
+        const pointer = "session-id:" + channel;
+        const binding = await publishedProjectSession(storage, pointer);
+        if (!binding) throw new CheckoutReferenceError("The Code conversation is unavailable.");
+        const saved = JSON.parse(binding);
+        const rows = await messages.loadSession(saved.id);
+        const permitted = (rows: readonly ConversationRecord[]) =>
+          rows.every((row) => canFlowTo(row.classification, classification));
+        if (!permitted(rows)) throw new CheckoutReferenceError("The Code conversation is unavailable.");
+        const verify = async () => {
+          await reauthorize();
+          if (await publishedProjectSession(storage, pointer) !== binding || await Deno.realPath(repo) !== repo ||
+            !permitted(await messages.loadSession(saved.id))) {
+            throw new CheckoutReferenceError("The Code conversation changed.");
+          }
+          checked();
+        };
+        const report = await results.read({
+          channel, path, hidden: (await codeFileView(storage,channel)).hidden, git: (args, cwd = repo) => runGit(args, cwd, signal, Infinity),
+          authorize: async (path) => (await (reader ??= createReader())).authorizeCodingRead!(path, signal), verify,
+          legacy: () => oldResultSnapshots(channel, saved.id, rows),
+        });
+        await verify();
+        send({ type: "coding_result", project, session, text: JSON.stringify(report) });
+        return;
+      }
       const revertScope = {
         channelPrefix,
         classification,
@@ -2572,6 +2746,7 @@ export function createCodingProjects(
         snapshotDirectory: snapshotDir,
         checked,
         reauthorize,
+        recordFileChanges,
         invalidateCellCheckpoint: (channel: string) => storage.delete(codeReplKey(channel)),
       };
       if (request.action === "abandon_turn_transition") {
@@ -3043,6 +3218,12 @@ export function createCodingProjects(
         });
         return;
       }
+      const patchSession = async () => {
+        if (typeof request.session !== "string" || !uuid.test(request.session)) return;
+        const channel = channelPrefix + request.session;
+        const binding = await publishedProjectSession(storage, "session-id:" + channel);
+        if (binding) return { channel, runtime: JSON.parse(binding).id as string };
+      };
       if (request.action === "patch") {
         const result = await applyProjectEdits(
           repo,
@@ -3052,6 +3233,11 @@ export function createCodingProjects(
           checked,
           request.patchText,
         );
+        if (result.applied && "snapshot" in result && typeof result.snapshot === "string") {
+          const session = await patchSession();
+          if (session) await recordFileChanges(session.channel, session.runtime, result.snapshot,
+            await readProjectSnapshotChanges(snapshotDir, result.snapshot));
+        }
         send({
           type: "coding_result",
           project,
@@ -3073,6 +3259,16 @@ export function createCodingProjects(
           request.apply === true,
           checked,
         );
+        if (result.applied) {
+          const session = await patchSession();
+          if (session) {
+            const changed = new Set(result.files.filter(file => file.action !== "unchanged").map(file => file.path));
+            const changes = (await readProjectSnapshotChanges(snapshotDir, request.snapshot))
+              .filter(change => changed.has(change.path)).map(({ path, before, after }) =>
+                request.action === "undo" ? { path, before: after, after: before } : { path, before, after });
+            await recordFileChanges(session.channel, session.runtime, crypto.randomUUID(), changes);
+          }
+        }
         send({
           type: "coding_result",
           project,
@@ -3164,6 +3360,48 @@ export function createCodingProjects(
         // Timeline reads were admitted against this checkout above. Recheck
         // the live GitHub grant after assembling the page, before delivery.
         if (historyView !== "timeline") await reauthorize();
+        const forking = request.action === "fork" && typeof request.session === "string" && uuid.test(request.session)
+          ? await rewindScope(request.session) : undefined;
+        const parentView = forking && await codeFileView(storage,forking.channel);
+        const resumeView = resumed && typeof request.session === "string" && await codeFileView(storage,channelPrefix+request.session);
+        let omitted: string[] = [];
+        if (resumeView && resumeView.fileCursor && typeof request.session === "string") {
+          const context = await rewindScope(request.session);
+          const all = await context.checkpoints();
+          const kept = retainedFileCheckpoints(all,context.ids,resumeView.fileCursor);
+          omitted = all.slice(kept.length).map(row => row.id);
+        }
+        const forkFiles = forking && parentView ? {
+          forkThrough: request.beforeMessage === undefined && parentView.fileCursor || undefined,
+          async forkFiles(child: string, runtime: string, prefix: readonly ConversationRecord[]) {
+            const childChannel = channelPrefix + child;
+            const copied = await messages.loadSession(runtime);
+            const map = new Map(prefix.map((row,i) => [row.message_id,copied[i].message_id]));
+            const last = prefix.findLast(visibleChatHistoryMessage)?.message_id;
+            const full = prefix.length === forking.rows.length;
+            const history = await forking.checkpoints();
+            const kept = full ? history : last ? retainedFileCheckpoints(history,forking.ids,last) : [];
+            const target = last ?? forking.ids[0];
+            const head = forking.ids.at(-1);
+            if (parentView.enabled && head && target) {
+              await moveCodeFileCursor(storage,{...forking,headId:head,cursor:parentView.fileCursor,messageId:target});
+            }
+            const dest = codeFileCheckpoints(snapshotDir,child);
+            for (const cp of kept) {
+              if (cp.unavailable) throw new ProjectTranscriptError("The file history for this fork is unavailable.");
+              const anchor = map.get(cp.anchorMessageId);
+              if (anchor) await dest.record(cp.turnId,anchor,cp.changes);
+            }
+            await results.fork(forking.channel,childChannel,new Set(kept.map(cp => cp.turnId)),
+              hiddenEdits(history,kept.length),full,() => oldResultSnapshots(forking.channel,forking.runtime,forking.rows));
+            await storage.set(codeFileRewindKey(childChannel),JSON.stringify({enabled:parentView.enabled,fileCursor:null}));
+          },
+          async discardForkFiles(child:string) {
+            await codeFileCheckpoints(snapshotDir,child).clear();
+            await purgeCodeFileView(storage,channelPrefix+child);
+            await storage.delete(codeSessionResultsKey(channelPrefix+child));
+          },
+        } : undefined;
         const editTranscript = () =>
           handleProjectTranscript(
             request,
@@ -3174,6 +3412,7 @@ export function createCodingProjects(
             checked,
             purgeCodeHistory,
             !!endpoint,
+            forkFiles,
           );
         const changesQueueScope = resumed ||
           request.action === "archive_session" ||
@@ -3198,6 +3437,14 @@ export function createCodingProjects(
               },
             )
             : await editTranscript();
+        if (forking) await releaseForkedFileView(storage,forking.channel,channelPrefix);
+        if (resumeView && resumeView.fileCursor && typeof request.session === "string") {
+          const channel = channelPrefix+request.session;
+          await results.keepCursor(channel,resumeView.hidden ?? []);
+          await storage.set(codeFileRewindKey(channel),JSON.stringify({enabled:resumeView.enabled,fileCursor:null,
+            omitted:[...resumeView.omitted ?? [],...omitted]}));
+          await releaseForkedFileView(storage,channel,channelPrefix);
+        }
         if (resumed) {
           const channel = channelPrefix + request.session;
           await retryStorageCleanup(async () => {
@@ -3245,6 +3492,7 @@ export function createCodingProjects(
             text: serializeCodeChange({
               ...result,
               staged,
+              ...(!restrictedHistory && { fileRewind: fileRewindStatus(await codeFileView(storage,channel)) }),
               selection,
               lastTurn: resolvedTurn && {
                 outcome: resolvedTurn.outcome,
@@ -3850,7 +4098,7 @@ export function createCodingProjects(
         checked();
       }
       let prompt = request.prompt;
-      let continued: { messageId: string; contextId: string; pointer: string; binding: string } | undefined;
+      let continued: { messageId: string; headId: string; contextId: string; pointer: string; binding: string; progress?: string } | undefined;
       if (request.continueMessageId !== undefined) {
         if (!endpoint || !requestId || queuedRun || resuming || request.action !== "run" ||
           typeof request.session !== "string" || typeof request.continueMessageId !== "string" ||
@@ -3865,13 +4113,25 @@ export function createCodingProjects(
           throw new CodeTurnRecoveryError("The saved Code conversation is unavailable.");
         }
         const rows = await messages.loadSession(record.id);
-        const last = rows.at(-1);
-        if (!isSavedCodePrompt(last, request.continueMessageId) ||
+        const headId = rows.at(-1)?.message_id;
+        const promptIndex = savedUserPromptIndex(rows, request.continueMessageId, headId);
+        const last = rows[promptIndex];
+        if (!headId || !isSavedCodePrompt(last, request.continueMessageId) ||
           rows.some(row => !canFlowTo(row.classification, classification))) {
           throw new CodeTurnRecoveryError("The selected message is no longer the final available Code prompt.");
         }
         prompt = last.content;
-        continued = { messageId: last.message_id, contextId: record.id, pointer, binding };
+        const trace = rows.slice(promptIndex + 1);
+        // Trace payloads can require fresh source authorization. Only counts cross into this turn.
+        const requests = trace.reduce((count, row) =>
+          count + (row.role === "assistant" && Array.isArray(row.tool_calls) ? row.tool_calls.length : 0), 0);
+        const results = trace.filter(row => row.role === "tool_call").length;
+        const progress = trace.length
+          ? `The saved prompt already has ${requests} tool requests and ${results} recorded tool results. ` +
+            "Earlier actions may have taken effect even when a result is missing. Inspect the current checkout " +
+            "and any relevant external state before repeating an action. Continue the unfinished work."
+          : undefined;
+        continued = { messageId: last.message_id, headId, contextId: record.id, pointer, binding, progress };
       }
       if (request.action === "command") {
         const commands = config.commands ?? {};
@@ -4363,6 +4623,32 @@ export function createCodingProjects(
       const journal = mode === "plan"
         ? undefined
         : projectChangeJournal(repo, snapshotDir);
+      // File Rewind: one ordered checkpoint per applied main-checkout edit,
+      // anchored at the last visible transcript message before that edit. The
+      // snapshot ID links these commits to the same turn in Session results.
+      let fileEditTail = Promise.resolve();
+      const captured = new Map<string, SnapshotChange>();
+      const beginFileEditCapture = journal && (async () => {
+        const turn = journal.id;
+        const runtimeId = turnAuthority.sessionId;
+        if (!turn || !runtimeId || !await codeFileRewindEnabled(storage, channel)) return;
+        // Constructed per edit: an invalid session disables capture, not the turn.
+        const fileCheckpoints = codeFileCheckpoints(snapshotDir, session);
+        const anchor = (await messages.loadSession(runtimeId))
+          .sort((left, right) => left.sequence - right.sequence)
+          .findLast(visibleChatHistoryMessage)?.message_id;
+        if (!anchor) return;
+        return (changes: readonly SnapshotChange[]) => {
+          const recorded = fileEditTail.then(async () => {
+            await fileCheckpoints.record(turn, anchor, changes);
+            for (const change of changes) captured.set(change.path, change);
+          });
+          fileEditTail = recorded.then(() => {}, () => {});
+          return recorded.then(() => {});
+        };
+      });
+      const resultsStarted = Date.now();
+      const resultsHead = journal ? await resultHead() : undefined;
       const completedTool = resuming?.state.completedRead;
       recoverySnapshot = completedTool?.write?.journal ?? journal?.id;
       const recoveredPath = completedTool && String(completedTool.call.args.path).slice(5);
@@ -4504,7 +4790,6 @@ export function createCodingProjects(
         persistent: true,
         workspace,
         ceiling: config.classification,
-        maxIterations: remote ? undefined : 16,
         codingTurn: {
           repository: repo,
           ...(executionScope && { authorizeExecution }),
@@ -4599,6 +4884,25 @@ export function createCodingProjects(
           classification: config.classification,
           registry: projectRegistry,
           mode,
+          ...(mode === "build" && remote && repositories && executionScope && {
+            async githubPush(branch, authorizePath, pushSignal) {
+              if (!await authorizeExecution()) return "The GitHub checkout is no longer authorized.";
+              try {
+                const result = await repositories.push(project, tree, branch, {
+                  signal: pushSignal ?? signal,
+                  checked() {
+                    checked();
+                    pushSignal?.throwIfAborted();
+                    if (removing.has(key) || !agentCurrent()) throw Error("The Code session changed.");
+                  },
+                }, runGit, async path => await authorizeExecution() && await authorizePath(path),
+                turnAuthority.readSessionTaint?.() ?? classification);
+                return JSON.stringify({ repository: remote.repository, branch: result.branch, commit: result.commit });
+              } catch (error) {
+                return error instanceof CodeRepositoryConnectionError ? error.message : "The GitHub push could not be completed.";
+              }
+            },
+          }),
           ...(skillActivation && { activeSkill: skillActivation.skill }),
           ...(mode === "build" && endpoint && {
             executeTerminal: (terminal, authority) =>
@@ -4618,6 +4922,7 @@ export function createCodingProjects(
             }
             await journal.record(path);
           }),
+          ...(beginFileEditCapture && { beginFileEditCapture }),
           snapshotDirectory: mode === "build" ? snapshotDir : undefined,
           // Exact-session read. The caller re-runs the scope's repository and
           // classification authorization (`reauthorize`) around each use, so
@@ -4665,6 +4970,7 @@ export function createCodingProjects(
           }. Tool paths are relative to the classification workspace.`,
           ...instructions,
           ...renderInstructionEntries(announcedEntries, config.classification),
+          ...(continued?.progress ? [continued.progress] : []),
           ...(mode === "plan"
             ? ["Inspect the repository and describe a plan."]
             : []),
@@ -4830,6 +5136,7 @@ export function createCodingProjects(
         classification,
         continued?.messageId ?? resuming?.state.messageId,
         completedTool !== undefined,
+        continued?.headId,
       );
       checked();
       if ((resuming || continued) && !beforeTurn) {
@@ -4918,15 +5225,20 @@ export function createCodingProjects(
       };
       const started = performance.now();
       let dispatched = false;
+      let iterationLimitMessage: string | undefined;
       const executeTurn = () => {
         executionInvoked = true;
         return runtime.orchestrator.executeAgentTurn({
           session: runtime.session,
           message: turnMessage,
+          onIterationLimit(limit) {
+            iterationLimitMessage = `The Code turn reached its ${limit}-round limit`;
+          },
           ...(request.session === undefined && canCheckpoint && {
             authorizeUnroutedOpening: authorizeExecution,
           }),
           ...(savedUserMessageId && { savedUserMessageId }),
+          ...(continued && { savedUserMessageHeadId: continued.headId }),
           ...(completedTool && {
             resume: completedTool.checkpoint,
             resumeMessageIndex: completedTool.ownerIndex,
@@ -5102,6 +5414,15 @@ export function createCodingProjects(
         await turnRecovery.seal(channelPrefix, requestId, checkpoint);
         checkpoint = undefined;
       }
+      const checkOutputClassification = () => {
+        const taint = runtime.getSessionTaint();
+        if (accessCurrent && agentCurrent() && !canFlowTo(taint, config.classification)) {
+          outputFailure = new ProjectTranscriptError(
+            `Output blocked by policy because the Code session classification (${taint}) exceeds the repository ceiling (${config.classification})`,
+          );
+          throw outputFailure;
+        }
+      };
       const result = await (questionTurn ? questionTurn.run(executeTurn) : executeTurn()).finally(async () => {
         if (queuedRun && requestId) {
           await retryStorageCleanup(() =>
@@ -5116,6 +5437,31 @@ export function createCodingProjects(
         } catch {
           snapshotFailed = true;
         }
+        if (snapshot) {
+          const changes = await readProjectSnapshotChanges(snapshotDir, snapshot);
+          if (await codeFileRewindEnabled(storage,channel)) {
+            const checkpoints = codeFileCheckpoints(snapshotDir,session);
+            await fileEditTail;
+            const turnRows = await messages.loadSession(runtime.session.id);
+            // A fallback delta occurred between the last published progress and the final answer.
+            const ownerIndex = turnRows.findLastIndex(row => row.role === "user");
+            const anchor = turnRows.slice(ownerIndex).filter(visibleChatHistoryMessage).filter(row =>
+              row.role === "user" || row.toolProgress).at(-1)?.message_id;
+            if (anchor) {
+              const missing = changes.flatMap(change => {
+                const prior = captured.get(change.path);
+                if (!prior) return [change];
+                return sameFileVersion(prior.after,change.after) ? [] : [{...change,before:prior.after}];
+              });
+              if (missing.length) await checkpoints.record(snapshot,anchor,missing);
+            }
+          }
+          await results.record(channel, snapshot, changes, resultsHead, resultsStarted);
+        }
+      }).catch(async (error) => {
+        await reauthorize();
+        checkOutputClassification();
+        throw error;
       });
       await reauthorize();
       if (
@@ -5123,8 +5469,9 @@ export function createCodingProjects(
         !snapshot && !snapshotFailed &&
         !await codeQueuedPromptDelivered(storage, messages, channel, requestId)
       ) retryableQueuedFailure = true;
-      if (accessCurrent && agentCurrent() && !canFlowTo(runtime.getSessionTaint(), config.classification)) {
-        outputFailure = new ProjectTranscriptError("Output blocked by policy");
+      checkOutputClassification();
+      if (accessCurrent && agentCurrent() && !result.ok && iterationLimitMessage) {
+        outputFailure = new ProjectTranscriptError(iterationLimitMessage);
         throw outputFailure;
       }
       if (!accessCurrent || !agentCurrent() || !result.ok) {
@@ -5139,6 +5486,7 @@ export function createCodingProjects(
       }
       const elapsedMs = Math.round(performance.now() - started);
       const turnUsage = result.value.tokenUsage;
+      const outcome = iterationLimitMessage ? "failed" : "completed";
       // The wire event keeps its turn totals; per-call evidence stays in storage.
       const { calls: _calls, ...usage } = turnUsage;
       const recordTurnUndo = () => beforeTurn && !snapshotFailed
@@ -5159,8 +5507,8 @@ export function createCodingProjects(
         ).catch(() => [])
         : [];
       if (!completedTool && !delegateReports.length) {
-        await saveReceipt("completed");
-        await finishLogTurn("completed", publishedMessages);
+        await saveReceipt(outcome);
+        await finishLogTurn(outcome, publishedMessages);
       }
       try {
         await recordCodeUsage(
@@ -5190,19 +5538,19 @@ export function createCodingProjects(
         checked();
         await recordTurnUndo();
         checked();
-        await saveReceipt("completed");
-        await finishLogTurn("completed", publishedMessages);
+        await saveReceipt(outcome);
+        await finishLogTurn(outcome, publishedMessages);
       }
       if (delegateReports.length) {
         for (const report of delegateReports) {
           if (!await report.authorize()) throw Error("The coding assignment report is unavailable.");
         }
         checked();
-        await saveReceipt("completed");
-        await finishLogTurn("completed", publishedMessages);
+        await saveReceipt(outcome);
+        await finishLogTurn(outcome, publishedMessages);
       }
       checked();
-      turnCompleted = true;
+      turnCompleted = outcome === "completed";
       send({
         type: "coding_result",
         project,
@@ -5211,10 +5559,14 @@ export function createCodingProjects(
         snapshot,
         usage,
         elapsedMs,
-        text: snapshotFailed
-          ? redactCredentialText(result.value.response) +
-            "\n\nThe turn completed, but its undo snapshot could not be saved. Applied edits remain in the checkout."
-          : redactCredentialText(result.value.response),
+        ...(iterationLimitMessage && { outcome: "failed" }),
+        text: [
+          ...(iterationLimitMessage ? [iterationLimitMessage + "."] : []),
+          redactCredentialText(result.value.response),
+          ...(snapshotFailed ? [iterationLimitMessage
+            ? "The undo snapshot could not be saved. Applied edits remain in the checkout."
+            : "The turn completed, but its undo snapshot could not be saved. Applied edits remain in the checkout."] : []),
+        ].join("\n\n"),
       });
       const titleHooks = repositoryOptions?.hookRunner;
       const titleTaint = runtime.getSessionTaint();
@@ -5327,6 +5679,7 @@ export function createCodingProjects(
           ...(error instanceof CodeTurnTransitionConflict && {
             codeTransitionConflict: true,
           }),
+          ...(connectionFailure instanceof CodeRepositoryRateLimitError && {retryAt: connectionFailure.retryAt}),
           message: connectionFailure?.message ??
             (error instanceof CodeTurnRevertError ||
                 error instanceof CodeTurnRecoveryError ||

@@ -109,6 +109,7 @@ export interface AgentLoopOptions {
   readonly targetClassification: ClassificationLevel;
   readonly signal: AbortSignal | undefined;
   readonly onReplyChunk?: ProcessMessageOptions["onReplyChunk"];
+  readonly onIterationLimit?: ProcessMessageOptions["onIterationLimit"];
   readonly authorizeToolProgress?: ProcessMessageOptions["authorizeToolProgress"];
   readonly resume?: AgentTurnCheckpoint;
   readonly resumedPendingToolCall?:
@@ -368,6 +369,7 @@ function resolveMaxIterations(state: OrchestratorState): number {
 async function forceTextOnlyResponse(
   ctx: AgentLoopContext,
   deadline = false,
+  onReport?: () => void,
 ): Promise<Result<ProcessMessageResult, string>> {
   if (ctx.signal?.aborted) return stoppedWorker;
   const timeout = deadline
@@ -505,8 +507,10 @@ async function forceTextOnlyResponse(
       persistResponse,
       signal,
     );
+    if (delivered?.ok) onReport?.();
     return delivered ?? { ok: false, error: "No response generated" };
   }
+  onReport?.();
   return {
     ok: false,
     error: "Agent loop exceeded maximum tool call iterations",
@@ -575,9 +579,9 @@ export async function orchestrateAgentLoop(
     }
     return step.result;
   }
-  return opts.signal?.aborted
-    ? { ok: false, error: "Operation cancelled by user" }
-    : forceTextOnlyResponse(ctx, deadlineReached());
+  if (opts.signal?.aborted) return { ok: false, error: "Operation cancelled by user" };
+  if (deadlineReached()) return forceTextOnlyResponse(ctx, true);
+  return forceTextOnlyResponse(ctx, false, () => opts.onIterationLimit?.(limit));
 }
 
 /** @deprecated Use orchestrateAgentLoop instead */

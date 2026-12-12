@@ -21,6 +21,7 @@ import {
 } from "../code_repositories.ts";
 import { createGitHubClient, resolveGitHubToken } from "../../integrations/github/mod.ts";
 import { buildGitHubClientConfig } from "./services/browser_init.ts";
+import { revalidateCodeRepositoryMetadata } from "../code_github_http.ts";
 import { createSsrfCheckedFetch } from "../../core/security/mod.ts";
 import { sourceSettings } from "../../core/security/intake_settings.ts";
 import { getEgressUpstream } from "../../core/security/egress_upstream.ts";
@@ -212,7 +213,7 @@ export function buildMainChatSession(
   if (goalWorkflowMonitor) {
     goalWorkflowMonitor.stop = workflows.startGoalEnrollmentMonitor().stop;
   }
-  const fetchGitHub = createSsrfCheckedFetch();
+  const fetchGitHub = revalidateCodeRepositoryMetadata(createSsrfCheckedFetch());
   const codeRepositories = createCodeRepositories(
     bootstrap.baseDir,
     coreInfra.storage,
@@ -248,6 +249,16 @@ export function buildMainChatSession(
           },
         }),
       };
+    },
+    undefined,
+    () => ({
+      enabled: !!bootstrap.config.github && bootstrap.config.github.enabled !== false,
+      apiBase: bootstrap.config.github?.base_url,
+      classificationConfig: buildGitHubClientConfig(bootstrap.config, "").classificationConfig,
+    }),
+    async () => {
+      const token = await resolveGitHubToken({secretStore: toolInfra.mainKeychain});
+      return token.ok ? token.value : undefined;
     },
   );
   liveConfig.track(

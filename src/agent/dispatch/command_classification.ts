@@ -22,9 +22,26 @@ import type { ShellCommandSegment } from "../../core/security/command_path_extra
 import { DEFAULT_PATH_CLASSIFICATION } from "../../core/security/mod.ts";
 import type { ParsedToolCall } from "../orchestrator/orchestrator_types.ts";
 import { createLogger } from "../../core/logger/mod.ts";
-import type { SecurityContextConfig } from "./security_context.ts";
+import type { CheckoutCommandDirectory, SecurityContextConfig } from "./security_context.ts";
 
 const log = createLogger("command-classification");
+
+// Only positional filenames, optionally after "--". Shell expansions, redirects,
+// option arguments and commands with other interpretations keep the opaque floor.
+function literalCheckoutReads(segment: string): string[] | undefined {
+  const source = segment.trim();
+  if (!/^[A-Za-z0-9_./'" \t-]+$/.test(source)) return;
+  const words = extractSegmentArgumentWords(source);
+  if (!["cat", "head", "tail"].includes(words[0])) return;
+  const files = words.slice(words[1] === "--" ? 2 : 1);
+  return files.length && files.every(word => /^[A-Za-z0-9_.][A-Za-z0-9_./ -]*$/.test(word))
+    ? files : undefined;
+}
+
+/** These simple read/echo stages preserve the shell's directory and command bindings. */
+function preservesCheckoutDirectory(segment: string): boolean {
+  return /^[ \t]*(?:grep|cat|head|tail|ls|pwd|echo)(?:[ \t]+[A-Za-z0-9_./'":=,+@%?* \t-]*)?[ \t]*$/.test(segment);
+}
 
 /** No-classification sentinel result. */
 const NO_RESOURCE_CLASSIFICATION = {
@@ -540,6 +557,7 @@ function classifyCommandSegment(
   stage: ShellCommandSegment,
   config: SecurityContextConfig,
   workspacePath: string,
+  checkout?: CheckoutCommandDirectory,
 ): ClassificationLevel {
   const segment = stage.text;
   const executable = extractSegmentExecutable(segment);
@@ -592,6 +610,7 @@ function classifyCommandSegment(
     executable,
     config,
     workspacePath,
+    checkout,
   });
 }
 
@@ -607,10 +626,12 @@ function classifySegmentFilesystem(
     readonly executable: string | null;
     readonly config: SecurityContextConfig;
     readonly workspacePath: string;
+    readonly checkout?: CheckoutCommandDirectory;
   },
 ): ClassificationLevel {
   const segment = stage.text;
-  const paths = extractCommandResourcePaths(segment);
+  const literals = opts.checkout && literalCheckoutReads(segment);
+  const paths = literals ?? extractCommandResourcePaths(segment);
   const pathLevel = paths.length === 0 ? "PUBLIC" : classifyCommandPaths({
     paths,
     classifier: opts.config.pathClassifier!,
@@ -618,10 +639,11 @@ function classifySegmentFilesystem(
   }).classification;
   const stdinOnlyStage = paths.length === 0 &&
     isStdinOnlyPipeStage(stage, opts.executable);
+  const unverifiedFile = literals?.some(file => !opts.checkout?.hasFile(file));
   const level = applyOpaqueResourceFloor({
     segment,
     executable: opts.executable,
-    pathLevel,
+    pathLevel: unverifiedFile ? maxClassification(pathLevel, DEFAULT_PATH_CLASSIFICATION) : pathLevel,
     dataReadingFloorApplies: (paths.length === 0 && !stdinOnlyStage) ||
       (opts.executable === "dd" && !isRecognisedDdInvocation(segment)),
   });
@@ -718,13 +740,19 @@ export function classifyShellCommandResource(
   if (call.name !== "run_command") return NO_RESOURCE_CLASSIFICATION;
   const command = call.args.command as string | undefined;
   if (!command || !config.pathClassifier) return NO_RESOURCE_CLASSIFICATION;
-  const workspacePath = config.getWorkspacePath?.() ?? null;
+  const checkout = config.getCheckoutCommandDirectory?.(call.args);
+  if (checkout === null) return { classification: "RESTRICTED", operation: "write", param: command };
+  const workspacePath = checkout?.path ?? config.getWorkspacePath?.() ?? null;
   if (!workspacePath) return NO_RESOURCE_CLASSIFICATION;
 
   const segments = splitShellCommandSegments(command);
+  // Only refine an opaque filename when the whole command preserves the
+  // modeled context. An opaque suffix must retain the command's original floor.
+  const literalDirectory = checkout && segments.every(stage => preservesCheckoutDirectory(stage.text))
+    ? checkout : undefined;
   let highest: ClassificationLevel = "PUBLIC";
   for (const segment of segments) {
-    const level = classifyCommandSegment(segment, config, workspacePath);
+    const level = classifyCommandSegment(segment, config, workspacePath, literalDirectory);
     const escalated = maxClassification(highest, level);
     if (escalated !== highest) {
       log.debug(

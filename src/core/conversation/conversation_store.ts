@@ -165,6 +165,46 @@ export function createMessageStore(storage: StorageProvider): MessageStore {
       return record;
     },
 
+    async appendWithCheckpointSlot(input, previousSequence) {
+      if (input.role !== "user" || !storage.compareAndSetBatch) return;
+      const indexKey = convSessionIndexKey(input.session_id);
+      const index = await storage.get(indexKey);
+      if (!index || JSON.parse(index).lastSequence !== previousSequence) return;
+      const sequence = previousSequence + 2;
+      const prompt = buildRecord(input, sequence);
+      const key = convRecordKey(input.session_id, sequence);
+      const encoded = serialiseConvRecord(prompt);
+      const saved = await storage.compareAndSetBatch([
+        { key: indexKey, expected: index, value: JSON.stringify({ lastSequence: sequence }) },
+        { key, expected: null, value: encoded },
+      ]).catch(async error => {
+        if (await storage.get(key).catch(() => null) === encoded) return true;
+        throw error;
+      });
+      return saved ? prompt : undefined;
+    },
+
+    async commitCheckpointBefore(prompt, sources, summary, throughSequence, current) {
+      if (!storage.compareAndSetBatch || !sources.length || !current()) return false;
+      const sequence = prompt.sequence - 1;
+      if (throughSequence >= sequence || sources.some(row =>
+        row.session_id !== prompt.session_id || row.sequence >= sequence
+      )) return false;
+      const checkpoint = buildRecord({
+        session_id: prompt.session_id, role: "compaction_summary", classification: prompt.classification,
+        content: summary, compaction: { sourceMessageIds: sources.map(row => row.message_id), throughSequence },
+      }, sequence);
+      const index = JSON.stringify({ lastSequence: prompt.sequence });
+      return await storage.compareAndSetBatch([
+        { key: convSessionIndexKey(prompt.session_id), expected: index, value: index },
+        ...[...sources, prompt].map(row => {
+          const raw = serialiseConvRecord(row);
+          return { key: convRecordKey(row.session_id, row.sequence), expected: raw, value: raw };
+        }),
+        { key: convRecordKey(prompt.session_id, sequence), expected: null, value: serialiseConvRecord(checkpoint) },
+      ]);
+    },
+
     async appendWithMutations(input, mutations, current) {
       if (!storage.compareAndSetBatch) return;
       const indexKey = convSessionIndexKey(input.session_id);

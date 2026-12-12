@@ -29,6 +29,58 @@ import { TIDEPOOL_PROJECTS_PATH } from "../project_protocol.ts";
 const log = createLogger("tidepool-server");
 const listRequestId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
+/** One Code operation's turn controller, owner questions and endpoint identity. */
+interface CodeRouteScope {
+  readonly ref: AbortControllerRef;
+  readonly questions?: ReturnType<typeof createOwnerQuestionSocket>;
+  readonly endpoint: object;
+}
+
+/**
+ * Per-operation Code scopes on one owner socket, keyed by `codeRouteId`.
+ * Code tabs share the socket, so each operation owns its own turn, questions
+ * and endpoint; an idle scope is released so finished routes do not accumulate.
+ */
+function createCodeRouteScopes({ authenticated }: { readonly authenticated: boolean }) {
+  const scopes = new Map<string, CodeRouteScope>();
+  const releaseIdle = (route: string, scope: CodeRouteScope) => {
+    if (scope.ref.current || scopes.get(route) !== scope) return;
+    scopes.delete(route);
+    scope.questions?.close();
+  };
+  return {
+    /** The scope whose turn is running for exactly this route. */
+    active(route: string): CodeRouteScope | undefined {
+      const scope = scopes.get(route);
+      return scope?.ref.current && scope.ref.codeRouteId === route ? scope : undefined;
+    },
+    open(route: string): CodeRouteScope {
+      for (const [id, scope] of scopes) releaseIdle(id, scope);
+      let scope = scopes.get(route);
+      if (!scope) {
+        scope = {
+          ref: { current: null },
+          questions: authenticated ? createOwnerQuestionSocket() : undefined,
+          endpoint: {},
+        };
+        scopes.set(route, scope);
+      }
+      return scope;
+    },
+    release(route: string): void {
+      const scope = scopes.get(route);
+      if (scope) releaseIdle(route, scope);
+    },
+    close(): void {
+      for (const scope of scopes.values()) {
+        scope.ref.current?.abort("client_disconnected");
+        scope.questions?.close();
+      }
+      scopes.clear();
+    },
+  };
+}
+
 /** Upgrade a WebSocket request: wire lifecycle listeners and return the upgrade response. */
 export function upgradeWebSocketClient(
   request: Request,
@@ -78,20 +130,16 @@ function wireMessageListener(
   const upgradeKey = state.sessionKey;
   const socketCurrent = () =>
     socket.readyState === WebSocket.OPEN && state.sessionKey === upgradeKey;
-  const repositoryRef: AbortControllerRef = { current: null };
-  const repositoryEndpoint = {};
-  const repositoryQuestions = upgradeKey ? createOwnerQuestionSocket() : undefined;
-  const closeRepository = () => {
-    repositoryRef.current?.abort("client_disconnected");
-    repositoryQuestions?.close();
-  };
-  socket.addEventListener("close", closeRepository, { once: true });
-  socket.addEventListener("error", closeRepository, { once: true });
+  const codeRoutes = createCodeRouteScopes({ authenticated: Boolean(upgradeKey) });
+  socket.addEventListener("close", codeRoutes.close, { once: true });
+  socket.addEventListener("error", codeRoutes.close, { once: true });
   let catalog: AbortController | undefined;
-  let codeHistory: AbortController | undefined;
+  // Each Code tab opens its own session history; one open must not cancel another.
+  const codeHistory = new Map<string, AbortController>();
   socket.addEventListener("close", () => {
     catalog?.abort();
-    codeHistory?.abort();
+    for (const controller of codeHistory.values()) controller.abort();
+    codeHistory.clear();
   }, { once: true });
   const sentinelMode = chatSession
     ? createSentinelSocketMode(
@@ -156,27 +204,34 @@ function wireMessageListener(
         if (chatContext) {
           const route = parsed.codeRouteId;
           let context = chatContext;
+          let endpoint: object = socket;
           if (route !== undefined) {
             if (typeof route !== "string" || !listRequestId.test(route) || !socketCurrent()) return;
             if (parsed.type === "cancel") {
-              if (repositoryRef.codeRouteId === route) repositoryRef.current?.abort();
+              codeRoutes.active(route)?.ref.current?.abort();
               return;
             }
-            if (parsed.type === "owner_question_reply" && repositoryRef.codeRouteId !== route) return;
+            if (parsed.type === "owner_question_reply" && !codeRoutes.active(route)) return;
             if (parsed.type !== "coding" && parsed.type !== "owner_question_reply") return;
+            const scope = codeRoutes.open(route);
+            endpoint = scope.endpoint;
             context = {
-              ...chatContext, ref: repositoryRef, questions: repositoryQuestions,
+              ...chatContext, ref: scope.ref, questions: scope.questions,
               sentinelMode: undefined, codeRouteId: route,
             };
           }
-          withChatSocket(
-            context.chatSession,
-            Boolean(upgradeKey),
-            socketCurrent,
-            () => dispatchClientChatMessage(event.data, context),
-            route === undefined ? socket : repositoryEndpoint,
-            true,
-          );
+          try {
+            withChatSocket(
+              context.chatSession,
+              Boolean(upgradeKey),
+              socketCurrent,
+              () => dispatchClientChatMessage(event.data, context),
+              endpoint,
+              true,
+            );
+          } finally {
+            if (typeof route === "string") codeRoutes.release(route);
+          }
         }
         return;
       }
@@ -238,9 +293,9 @@ function wireMessageListener(
           typeof project !== "string" || typeof worktree !== "string" ||
           typeof session !== "string" || !listRequestId.test(session) ||
           (classification !== undefined && typeof classification !== "string")) return;
-        codeHistory?.abort();
+        codeHistory.get(requestId)?.abort();
         const controller = new AbortController();
-        codeHistory = controller;
+        codeHistory.set(requestId, controller);
         const respond = (result: Record<string, unknown>) => {
           if (socketCurrent() && !controller.signal.aborted) {
             trySendSocketPayload(socket, JSON.stringify({
@@ -261,7 +316,7 @@ function wireMessageListener(
           respond(opened && !error ? { type: "opened", history: opened }
             : { type: "error", message: error ?? "The Code session could not be opened." });
         }, socket).catch(() => respond({ type: "error", message: "The Code session could not be opened." })).finally(() => {
-          if (codeHistory === controller) codeHistory = undefined;
+          if (codeHistory.get(requestId) === controller) codeHistory.delete(requestId);
         });
         return;
       }

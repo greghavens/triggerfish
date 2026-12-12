@@ -8,7 +8,9 @@
  * system prompt to pick up exactly where it left off. No arbitrary
  * "keep last N turns" — the summary IS the context.
  *
- * - Auto-compact (fires at 70% budget): keyword-based placeholder summary
+ * - Auto-compact (fires at 70% budget): keyword-based placeholder summary,
+ *   or for Code a local continuation handoff that `autoCompactHistory`
+ *   replaces with the authorized model handoff when a route is eligible
  * - /compact (explicit): LLM generates a real summary of the full history
  *
  * Both produce a single summary message. The system prompt (SPINE.md,

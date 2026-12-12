@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import { preferredCodeBranch } from "../../../../src/core/coding_git_ref.ts";
-  import { tick, untrack } from "svelte";
+  import { onDestroy, tick } from "svelte";
   import ChatIconButton from "../../lib/components/ChatIconButton.svelte";
   import Modal from "../../lib/components/Modal.svelte";
   import { type CodeBranchModelStatus, listCodeBranches, searchCodeRepositories } from "../../lib/stores/code_sessions.svelte.js";
@@ -17,6 +17,7 @@
     active,
     form,
     onmodels,
+    onbrowse,
   }: {
     repositories: readonly { name: string }[];
     selection?: CodeRepositorySelection;
@@ -25,6 +26,7 @@
     active: boolean;
     /** The form whose validation includes the Repo and Branch menus when they render outside it. */
     form?: string;
+    onbrowse?: () => void;
     /** Receives the model references the selected repository may use; undefined drops a stale inventory. */
     onmodels?: (inventory: {
       repository: string;
@@ -39,13 +41,20 @@
   let searchResults = $state<HTMLUListElement>();
   let searching = $state(false);
   let query = $state("");
-  let suggestions = $state<{ name: string }[]>([]);
+  let remoteSuggestions = $state<{ name: string }[]>([]);
+  const suggestions = $derived.by(() => {
+    const term = query.trim().toLowerCase();
+    if (!searching || !connected || term.length < 3) return [];
+    const local = repositories.filter(entry => entry.name.toLowerCase().includes(term));
+    const known = new Set(local.map(entry => entry.name.toLowerCase()));
+    return [...local, ...remoteSuggestions.filter(entry => !known.has(entry.name.toLowerCase()))];
+  });
   let searchPending = $state(false);
   let searchProblem = $state("");
   let branches = $state<string[]>([]);
   let branchPending = $state(false);
   let branchProblem = $state("");
-  let branchRevision = $state(0);
+  let branchRequest: AbortController | undefined;
   const repository = $derived(selection?.repository ?? "");
 
   function chooseRepository(name: string) {
@@ -53,7 +62,8 @@
       selection = name ? { repository: name, branch: "", mode: "clone" } : undefined;
       branches = [];
       onmodels?.(undefined);
-    } else if (branchProblem) branchRevision++;
+      void loadBranches();
+    } else if (branchProblem) void loadBranches();
   }
 
   function chooseRepoOption(event: Event & { currentTarget: HTMLSelectElement }) {
@@ -74,11 +84,7 @@
 
   $effect(() => {
     const term = query.trim();
-    const lower = term.toLowerCase();
-    const local = searching && connected && term.length >= 3
-      ? repositories.filter(entry => entry.name.toLowerCase().includes(lower))
-      : [];
-    suggestions = local;
+    remoteSuggestions = [];
     searchProblem = "";
     const canSearch = searching && connected && term.length >= 3 && !term.endsWith("/");
     searchPending = canSearch;
@@ -87,8 +93,7 @@
     const timer = setTimeout(() => {
       void searchCodeRepositories(term, controller.signal).then((results) => {
         if (controller.signal.aborted) return;
-        const names = new Set(local.map(entry => entry.name.toLowerCase()));
-        suggestions = [...local, ...results.filter(entry => !names.has(entry.name.toLowerCase()))];
+        remoteSuggestions = results;
       }).catch(error => {
         if (!controller.signal.aborted) searchProblem = error instanceof Error ? error.message : "Repository search failed.";
       }).finally(() => {
@@ -101,30 +106,26 @@
     };
   });
 
-  $effect(() => {
-    branchRevision;
-    const name = repository;
-    branchProblem = "";
-    const canLoadBranches = Boolean(connected && active && name);
-    const previous = untrack(() => branches);
-    branchPending = canLoadBranches && !previous.length;
-    if (!canLoadBranches) return;
+  async function loadBranches() {
+    branchRequest?.abort();
+    const name = selection?.repository;
+    if (!name || !connected || !active) return;
     const controller = new AbortController();
-    const receiveModels = untrack(() => onmodels);
-    async function loadBranches() {
+    branchRequest = controller;
+    branchPending = !branches.length;
+    branchProblem = "";
+    try {
       let page: number | undefined = 1;
       const names = new Set<string>();
       while (page !== undefined) {
-        const result = await listCodeBranches(name, page, controller.signal, { includeModels: !!receiveModels });
+        const result = await listCodeBranches(name, page, controller.signal, { includeModels: !!onmodels });
         if (controller.signal.aborted || selection?.repository !== name) return;
-        if (result.models) receiveModels?.({
-          repository: name,
-          models: result.models,
-          modelStatus: result.modelStatus,
+        if (result.models) onmodels?.({
+          repository: name, models: result.models, modelStatus: result.modelStatus,
         });
         for (const branch of result.branches) names.add(branch);
         const complete = result.nextPage === undefined;
-        branches = complete ? [...names] : [...new Set([...previous, ...names, ...(selection.branch ? [selection.branch] : [])])];
+        branches = complete ? [...names] : [...new Set([...branches, ...names, ...(selection.branch ? [selection.branch] : [])])];
         if (!selection.branch || (complete && !names.has(selection.branch))) {
           const branch = preferredCodeBranch(names, result.defaultBranch);
           selection = { ...selection, branch };
@@ -133,15 +134,25 @@
         branchPending = false;
         page = result.nextPage;
       }
-    }
-    void loadBranches().catch(error => {
-      if (!controller.signal.aborted) {
+    } catch (error) {
+      if (!controller.signal.aborted) branchProblem = error instanceof Error ? error.message : "Could not load repository branches.";
+    } finally {
+      if (branchRequest === controller) {
         branchPending = false;
-        branchProblem = error instanceof Error ? error.message : "Could not load repository branches.";
+        branchRequest = undefined;
       }
-    });
-    return () => controller.abort();
+    }
+  }
+
+  $effect(() => {
+    if (!connected) {
+      branchRequest?.abort();
+      branches = [];
+      branchProblem = "";
+      branchPending = false;
+    }
   });
+  onDestroy(() => branchRequest?.abort());
 
   $effect(() => {
     if (!active) searching = false;
@@ -166,7 +177,9 @@
 <div class="repository-controls">
   <label class="repo-label" for="code-repository">Repo
     <select id="code-repository" bind:this={repoControl} value={repository} {form}
-      required disabled={!connected || disabled} onchange={chooseRepoOption}>
+      required disabled={!connected || disabled} onpointerdown={onbrowse} onkeydown={event => {
+        if (!["Tab", "Escape", "Shift", "Control", "Meta", "Alt"].includes(event.key)) onbrowse?.();
+      }} onchange={chooseRepoOption}>
       <option value="" disabled hidden>Select…</option>
       <option value={searchOption}>search...</option>
       {#each repositories as entry (entry.name)}
@@ -197,7 +210,7 @@
 
 {#if branchProblem}
   <div class="branch-error"><p role="alert">{branchProblem}</p>
-  <button class="btn" type="button" disabled={!connected || disabled || branchPending} onclick={() => branchRevision++}>Retry</button></div>
+  <button class="btn" type="button" disabled={!connected || disabled || branchPending} onclick={() => void loadBranches()}>Retry</button></div>
 {/if}
 
 {#if searching}

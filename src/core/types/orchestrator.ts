@@ -116,6 +116,8 @@ export interface ProcessMessageOptions {
   readonly authorizeUnroutedOpening?: () => Promise<boolean>;
   /** Answer this already committed user message at the head of a named chat. */
   readonly savedUserMessageId?: string;
+  /** Exact transcript head when a Code prompt is followed by hidden tool records. */
+  readonly savedUserMessageHeadId?: string;
   /** Observe the committed new user message after context preparation and before model execution. */
   readonly onPreparedUserMessage?: (
     record: import("../conversation/conversation_types.ts").ConversationRecord,
@@ -134,6 +136,8 @@ export interface ProcessMessageOptions {
   readonly signal?: AbortSignal;
   /** A trusted destination for policy-authorized, incremental reply text. */
   readonly onReplyChunk?: (text: string) => void;
+  /** Report a tool-round cap when the forced final report was delivered or empty. */
+  readonly onIterationLimit?: (limit: number) => void;
   /** Reauthorize a scoped conversation before publishing tool-batch progress. */
   readonly authorizeToolProgress?: () => Promise<boolean>;
   /** Validated internal checkpoint for resuming an interrupted turn. */

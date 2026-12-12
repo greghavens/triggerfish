@@ -95,6 +95,7 @@ Deno.test({
         }), async (url, token, target, selected) => {
           assertEquals([url, token, selected], [remote.cloneUrl, "fixture-token", branch]);
           await git(dirname(target), "clone", "--quiet", "--no-local", "--single-branch", "--branch", branch, "--", origin, target);
+          await git(target, "remote", "set-url", "origin", url);
           return await git(target, "rev-parse", "HEAD");
         });
         const factory = createOrchestratorFactory({

@@ -26,6 +26,7 @@ import {
 import type { OrchestratorConfig } from "../../../agent/orchestrator/orchestrator_config.ts";
 import { WRITE_PROTECTED_BASENAMES } from "../../../core/security/constants.ts";
 import { isCodingPath } from "../../../core/coding_config.ts";
+import { createGitHubToolExecutor } from "../../../integrations/github/tools.ts";
 import { canFlowTo } from "../../../core/types/classification.ts";
 import type { SessionState } from "../../../core/types/session.ts";
 import type {
@@ -72,6 +73,7 @@ import {
   prepareProjectPatch,
   ProjectSnapshotLimitError,
   restoreSnapshotChanges,
+  type SnapshotChange,
 } from "../../project_snapshots.ts";
 import {
   checkoutPatchPaths,
@@ -210,8 +212,18 @@ function toolsForProject(
     resolveToolsForProfile(["exec_command"]).find(({ name }) =>
       name === "run_command"
     );
+  const github = build && !project.delegated && project.githubPush &&
+    resolveToolsForProfile(["github"]).find(({ name }) => name === "github_repos");
   return [
     ...base,
+    ...(github ? [{
+      ...github,
+      description: "Push the checked-out commit through the configured GitHub connection. Use this tool first to publish Code changes.",
+      parameters: {
+        action: { type: "string", required: true, enum: ["push"], description: "Publish the checked-out commit." },
+        branch: github.parameters.branch,
+      },
+    }] : []),
     ...(!project.delegated && project.authorizeExecution && Deno.build.os === "linux"
       ? [project.evaluateReplCell ? executeWithCells : executeTool] : []),
     codeLspTool,
@@ -289,6 +301,7 @@ export function configureCodingRuntime(options: {
 }): {
   readonly config: OrchestratorConfig;
   readonly close: (preserveBackground?: boolean) => Promise<void>;
+  readonly authorizeRestore: (path: string, signal?: AbortSignal) => Promise<boolean>;
   readonly authorizeRead: (
     path: string,
     signal?: AbortSignal,
@@ -317,9 +330,16 @@ export function configureCodingRuntime(options: {
     !context?.signal?.aborted && context?.isDispatchCurrent?.() !== false &&
     project.isCurrent?.() !== false && project.readProfile?.() !== null &&
     taintCanFlow();
-  function checkoutDirectory() {
+  const githubExecutor = createGitHubToolExecutor(undefined, async (input, context) => {
+    if (!project.githubPush || !active(context) || Object.keys(input).some(key => key !== "action" && key !== "branch") ||
+      context?.scopedApprovalCurrent && !await context.scopedApprovalCurrent(input)) {
+      return "Push is unavailable for this checkout.";
+    }
+    return project.githubPush(input.branch, path => authorizePath(path, context), context?.signal);
+  });
+  function checkoutDirectory(command = false) {
     try {
-      const relative = workingDirectory() ?? project.scope;
+      const relative = workingDirectory() ?? (command ? undefined : project.scope);
       if ((relative !== undefined && !isCodingPath(relative)) ||
         !pathInScope(relative, project.scope)) return;
       const physical = relative ? join(project.repository, relative) : project.repository;
@@ -621,6 +641,7 @@ export function configureCodingRuntime(options: {
       if (context?.scopedApprovalCurrent && !await context.scopedApprovalCurrent(input)) {
         return denyExpiredApproval(context);
       }
+      const capture = await beginFileEditCapture(project);
       const result = await restoreSnapshotChanges(
         project.repository,
         plan.changes,
@@ -629,6 +650,10 @@ export function configureCodingRuntime(options: {
         check,
         true,
       );
+      // A rolled-back or rejected patch records nothing.
+      if (result.applied) {
+        await capture?.(appliedSnapshotChanges(plan.changes, result.files));
+      }
       check();
       if (!result.applied) {
         return "patch rejected: a checkout file changed after the patch was verified; no file was written.\n" +
@@ -861,19 +886,44 @@ export function configureCodingRuntime(options: {
     spinePath: undefined,
     tools,
     toolPresentation: codingSubagentPresentation,
+    getCheckoutCommandDirectory(input) {
+      try {
+        const relative = input.cwd === undefined || input.cwd === "." ? workingDirectory() : repositoryPath(input.cwd);
+        const scope = input.scope === undefined ? project.scope : repositoryPath(input.scope);
+        if (!active() || relative === null || scope === null ||
+          relative !== undefined && !isCodingPath(relative) ||
+          !pathInScope(relative, scope) || !pathInScope(scope, project.scope)) return null;
+        const path = relative ? join(project.repository, relative) : project.repository;
+        if (Deno.realPathSync(path) !== path || !Deno.lstatSync(path).isDirectory) return null;
+        return { path, hasFile(operand) {
+          if (!isCodingPath(operand) || checkConfigManaged(operand)) return false;
+          const target = join(path, operand);
+          try {
+            if (Deno.realPathSync(target) !== target) return false;
+            const entry = Deno.lstatSync(target);
+            return entry.isFile && (entry.nlink ?? 1) === 1;
+          } catch {
+            return false;
+          }
+        } };
+      } catch {
+        return null;
+      }
+    },
     configureToolCall(name, args) {
       const configured = config.configureToolCall?.(name, args);
       const proposed = configured?.args ?? args;
-      if (!usesDefaultCheckoutDirectory(name, proposed)) return configured;
-      const directory = checkoutDirectory();
+      const command = name === "run_command" && (proposed.cwd === undefined || proposed.cwd === ".");
+      if (!command && !usesDefaultCheckoutDirectory(name, proposed)) return configured;
+      const directory = checkoutDirectory(command);
       // Freeze the logical checkout path before the shared classifier and
       // dispatcher inspect the request. Never let an unavailable alias
       // reach the generic workspace classifier or filesystem executor.
       return {
-        args: directory ? { ...proposed, path: directory.path } : { ...proposed },
+        args: directory ? { ...proposed, [command ? "cwd" : "path"]: directory.path } : { ...proposed },
         isCurrent() {
           if (!directory || !active() || configured?.isCurrent() === false) return false;
-          const latest = checkoutDirectory();
+          const latest = checkoutDirectory(command);
           return latest?.path === directory.path && latest.device === directory.device &&
             latest.inode === directory.inode;
         },
@@ -1161,6 +1211,7 @@ export function configureCodingRuntime(options: {
       if (name === "todo_read" || name === "todo_write") {
         return toolExecutor(name, input, context);
       }
+      if (name === "github_repos") return await githubExecutor(name, input, context) ?? "Tool unavailable.";
       if (name === "web_fetch" || name === "web_search") {
         const enhanced = name === "web_fetch" && Object.hasOwn(input, "documentation_question");
         if (name === "web_fetch" &&
@@ -1266,6 +1317,7 @@ export function configureCodingRuntime(options: {
               check();
               await project.beforeFileEdit?.(path);
             }
+            const capture = await beginFileEditCapture(project);
             const result = await restoreSnapshotChanges(
               project.repository,
               patch,
@@ -1274,6 +1326,9 @@ export function configureCodingRuntime(options: {
               check,
               true,
             );
+            if (result.applied) {
+              await capture?.(appliedSnapshotChanges(patch, result.files));
+            }
             check();
             return JSON.stringify(result);
           }
@@ -1489,6 +1544,9 @@ export function configureCodingRuntime(options: {
             if (context?.scopedApprovalCurrent && !await context.scopedApprovalCurrent(input)) {
               return denyExpiredApproval(context);
             }
+            const capture = project.beforeFileEdit
+              ? await beginFileEditCapture(project)
+              : undefined;
             const publication = await applyProjectCommandOutputs(
               project.repository,
               project.snapshotDirectory,
@@ -1505,6 +1563,15 @@ export function configureCodingRuntime(options: {
               },
               project.beforeFileEdit,
             );
+            if (capture && publication.applied) {
+              // The checked transaction wrote exactly these declared outputs.
+              const published = response.outputs;
+              await capture(outputs.flatMap((path) => {
+                const first = before.get(path) ?? null;
+                const last = published.get(path) ?? null;
+                return sameFileVersion(first, last) ? [] : [{ path, before: first, after: last }];
+              }));
+            }
             const notice = publication.conflict
               ? "Command outputs were discarded because a selected checkout file changed."
               : publication.applied
@@ -1654,11 +1721,34 @@ export function configureCodingRuntime(options: {
       });
       return active(execution) && !review.blocked && review.resultText === result;
     },
+    authorizeRestore: (path, signal) => isCodingPath(path)
+      ? authorizePath(path, { signal }, true) : Promise.resolve(false),
     authorizeRead: (path, signal) =>
       isCodingPath(path)
         ? authorizePath(path, { signal })
         : Promise.resolve(false),
   };
+}
+
+/**
+ * Start File Rewind capture for one checkout write. Capture failures never
+ * change the edit's own outcome; an entry that cannot be recorded is omitted.
+ */
+async function beginFileEditCapture(project: CodingTurnScope) {
+  const record = await project.beginFileEditCapture?.().catch(() => undefined);
+  return record &&
+    ((changes: readonly SnapshotChange[]) =>
+      changes.length ? record(changes).catch(() => {}) : Promise.resolve());
+}
+
+/** The entries a successful restoreSnapshotChanges call actually wrote. */
+function appliedSnapshotChanges(
+  changes: readonly SnapshotChange[],
+  files: readonly { path: string; action: string }[],
+) {
+  return changes.filter(({ path }, index) =>
+    files[index]?.path === path && files[index].action !== "unchanged"
+  );
 }
 
 function denyExpiredApproval(context?: ToolExecutionContext) {
@@ -1754,6 +1844,14 @@ async function executeFileTool(
   };
   const authorize = context?.authorizeRecursiveSearchFile;
   const classify = context?.classifyWorkspaceRead;
+  // File Rewind: the exact on-disk before/after of this one write, including
+  // formatter output. An unreadable version omits the entry.
+  const capture = relative && writing ? await beginFileEditCapture(project) : undefined;
+  const captured = capture &&
+    await readFileVersion(project.repository, relative!).then(
+      (before) => ({ before }),
+      () => undefined,
+    );
   const result = await executor(name, prepared, {
     ...context,
     ...(authorize && {
@@ -1770,6 +1868,12 @@ async function executeFileTool(
   // Journal the known effect before returning to POST publication or
   // honoring a disconnect. This callback publishes no tool output.
   await attestMutation?.(result).catch(() => {});
+  if (capture && captured) {
+    const after = await readFileVersion(project.repository, relative!).catch(() => undefined);
+    if (after !== undefined && !sameFileVersion(captured.before, after)) {
+      await capture([{ path: relative!, before: captured.before, after }]);
+    }
+  }
   if (!writing) {
     if (!current(context)) return "The coding assignment is unavailable.";
     try {

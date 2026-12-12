@@ -18,6 +18,8 @@
   } = $props();
 
   let strip = $state<HTMLDivElement>();
+  // With no selected tab (Code's intro), the first tab keeps the strip keyboard-reachable.
+  const focusable = $derived(selected !== undefined && ids.includes(selected) ? selected : ids[0]);
 
   async function closeTab(id: string) {
     const focused = document.activeElement?.closest<HTMLElement>("[data-tab]")?.dataset.tab === id;
@@ -55,7 +57,7 @@
       <div class="chat-tab" class:active={id === selected} data-tab={id}>
         <button type="button" role="tab" id={prefix + id} data-chat={id}
           aria-controls={panel} aria-selected={id === selected}
-          tabindex={id === selected ? 0 : -1} onclick={() => select(id)}
+          tabindex={id === focusable ? 0 : -1} onclick={() => select(id)}
           onkeydown={(event) => navigate(event, id)}>
           {#if running?.(id)}<span class="running" aria-label="Running"></span>{/if}
           <span class="tab-name" title={name(id)}>{name(id)}</span>

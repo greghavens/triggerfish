@@ -16,6 +16,7 @@ import {
   maySendGenerationPrompt,
 } from "../dispatch/image_generation.ts";
 import { projectCanvasHistory } from "./loop_types.ts";
+import { isContinuationCheckpoint } from "../compactor/continuation_handoff.ts";
 import { autoCompactHistory } from "../compactor/history_compaction.ts";
 import {inspectCanvasMesh, readCanvasOutput} from "../../core/conversation/chat_results.ts";
 import {readAttachmentTool} from "../../core/image/attachment_inspection.ts";
@@ -56,12 +57,14 @@ import {
   authorizeSavedToolResponses,
 } from "../dispatch/security_pipeline.ts";
 import type { ConversationRecord } from "../../core/conversation/mod.ts";
+import { authorizedCompactionRecords, savedUserPromptIndex } from "../../core/conversation/history_visibility.ts";
 import {
   isStoredSkillActivation,
   projectStoredSkillActivation,
 } from "../../core/conversation/skill_activation.ts";
 
 const log = createLogger("agent-turn");
+const restoredSources = new WeakMap<HistoryEntry, ConversationRecord>();
 
 /** Fire PRE_CONTEXT_INJECTION hook. */
 async function firePreContextHook(
@@ -110,10 +113,7 @@ function workerEvidence(id: string, report: MessageContent): HistoryEntry {
 /**
  * Convert a ConversationRecord to a HistoryEntry for session restoration.
  *
- * Returns null for `tool_call` records — those cannot be safely restored
- * because tool results live in the lineage store, not the message store,
- * so the original assistant→tool pairing cannot be reconstructed. The
- * caller filters out nulls.
+ * Tool requests and their historical results stay in the stored transcript.
  */
 function recordToHistoryEntry(
   record: ConversationRecord,
@@ -132,10 +132,7 @@ function recordToHistoryEntry(
         ...(record.image_model_route && { imageModelRoute: record.image_model_route }),
       };
     case "assistant":
-      // Assistant turns that requested tools are persisted for trace export
-      // only. Their paired tool results are dropped on restore (see below),
-      // so replaying the call would leave the model holding an unanswered
-      // tool_calls block — which providers reject.
+      // A request without its paired result cannot be sent to the provider.
       if (record.reviewRedirected || (record.tool_calls && record.tool_calls.length > 0)) return null;
       return { role: "assistant", content: record.content };
     case "compaction_summary":
@@ -161,6 +158,7 @@ export async function restoreSessionHistoryIfEmpty(
   savedUserMessageId?: string,
   workerResultId?: string,
   signal?: AbortSignal,
+  savedUserMessageHeadId?: string,
 ): Promise<void> {
   if (!config.messageStore) {
     if (savedUserMessageId) throw Error("Saved conversation unavailable.");
@@ -172,22 +170,23 @@ export async function restoreSessionHistoryIfEmpty(
   const records = (await config.messageStore.loadActive(sessionKey, { resumeWindowDays: config.resumeWindowDays }))
     .sort((left, right) => left.sequence - right.sequence);
   if (savedUserMessageId) {
-    const head = records.pop();
+    const index = savedUserMessageHeadId
+      ? savedUserPromptIndex(records, savedUserMessageId, savedUserMessageHeadId)
+      : records.length - 1;
+    const head = records[index];
     if (!head || (workerResultId ? head.workerResultId !== workerResultId : head.role !== "user") ||
       head.message_id !== savedUserMessageId ||
-      !canFlowTo(head.classification, sessionTaint)) {
+      records.slice(index).some((row) => !canFlowTo(row.classification, sessionTaint))) {
       throw Error("The selected message is no longer the end of the chat.");
     }
     if (workerResultId && existing?.length) return;
     // The turn supplies this saved prompt as its active input exactly once.
+    records.length = index;
     histories.delete(sessionKey);
   }
   if (records.length === 0) return;
 
-  const summary = records.findLast((record) =>
-    record.role === "compaction_summary" && record.compaction &&
-    canFlowTo(record.classification, sessionTaint)
-  );
+  const summary = authorizedCompactionRecords(records, sessionTaint).at(-1);
   const throughSequence = summary?.compaction?.throughSequence;
   const toRestore = summary && throughSequence !== undefined
     ? [
@@ -220,7 +219,11 @@ export async function restoreSessionHistoryIfEmpty(
       const prepared = await prepareChatFiles(entry.content, signal);
       if (typeof prepared !== "string") await config.messageStore.savePreparedContent?.(record, prepared);
       entries.push({...entry, content: prepared});
-    } else if (entry) entries.push(entry);
+    } else if (entry) {
+      entries.push(entry);
+      if (config.compactorConfig?.continuationHandoff && typeof entry.content === "string" &&
+        !record.generatedImage && !record.multimodal_content) restoredSources.set(entry, record);
+    }
   }
 
   if (entries.length > 0) {
@@ -288,12 +291,13 @@ async function persistUserMessage(
   imageRoute?: string,
   triggerSource?: string,
   queuedPromptId?: string,
+  checkpoint?: { previousSequence: number; reserve: (prompt: ConversationRecord) => void },
 ): Promise<ConversationRecord | undefined> {
   if (!config.messageStore) return;
   const text = extractText(message);
-  return await config.messageStore.append({
+  const input = {
     session_id: sessionKey,
-    role: "user",
+    role: "user" as const,
     content: text,
     ...(triggerSource && { triggerSource }),
     ...(queuedPromptId && { queuedPromptId }),
@@ -303,7 +307,12 @@ async function persistUserMessage(
     }),
     classification: sessionTaint,
     token_count: countContentTokens(message),
-  });
+  };
+  if (checkpoint) {
+    const prompt = await config.messageStore.appendWithCheckpointSlot?.(input, checkpoint.previousSequence);
+    if (prompt) { checkpoint.reserve(prompt); return prompt; }
+  }
+  return await config.messageStore.append(input);
 }
 
 /** Create a lineage record for a user message. */
@@ -346,6 +355,7 @@ async function prepareAgentTurnContext(
   savedUserMessageId?: string,
   workerResultId?: string,
   queuedPromptId?: string,
+  savedUserMessageHeadId?: string,
 ): Promise<
   {
     systemPrompt: string;
@@ -370,6 +380,7 @@ async function prepareAgentTurnContext(
     savedUserMessageId,
     workerResultId,
     signal,
+    savedUserMessageHeadId,
   );
 
   let systemPrompt = await buildFullSystemPrompt(state, sessionKey);
@@ -399,6 +410,16 @@ async function prepareAgentTurnContext(
   };
   history.push(activeUser);
 
+  // Capture only a prefix restored from this session. In-flight tool exchanges,
+  // protected evidence and attachments must never become an ordinary saved summary.
+  alignCompactorBudgetToSession(state);
+  const before = typeof message === "string" && !protectPrompt && !savedUserMessageId && !workerResultId &&
+    !triggerInput && state.compactor.continuationHandoff && state.config.messageStore?.commitCheckpointBefore &&
+    state.compactor.compact(history, countTokens(systemPrompt) + resultTokens) !== history
+    ? history.slice(0, -1).map(entry => restoredSources.get(entry)) : [];
+  const sources = before.length && before.every((row): row is ConversationRecord => !!row)
+    ? before : undefined;
+  let reserved: ConversationRecord | undefined;
   let saved: ConversationRecord | undefined;
   if (!protectPrompt && !savedUserMessageId) {
     saved = await persistUserMessage(
@@ -409,6 +430,10 @@ async function prepareAgentTurnContext(
       state.visionProvider ? undefined : imageRoute,
       triggerInput?.source,
       queuedPromptId,
+      sources ? {
+        previousSequence: sources.reduce((latest, row) => Math.max(latest, row.sequence), -1),
+        reserve: prompt => { reserved = prompt; },
+      } : undefined,
     );
     if (saved && !triggerInput && state.config.isOwnerSession?.()) state.emit({ type: "chat_message_saved", role: "user", messageId: saved.message_id });
     triggerInput?.onAccepted({
@@ -434,8 +459,28 @@ async function prepareAgentTurnContext(
   }
   systemPrompt += visionAddendum;
 
-  alignCompactorBudgetToSession(state);
+  const matchesSources = reserved && sources && history.length === sources.length + 1 &&
+    history.at(-1) === activeUser && sources.every((row, index) => restoredSources.get(history[index]) === row);
   await autoCompactHistory(history, state.compactor, state.config, countTokens(systemPrompt)+resultTokens, session, signal);
+  if (matchesSources && reserved && sources && history.length === 2 && history[1] === activeUser &&
+    typeof history[0].content === "string" && history[0].content.length <= 8000 &&
+    isContinuationCheckpoint(history[0])) {
+    const current = () => !signal?.aborted && (state.config.isToolSessionCurrent?.(session.id) ?? true) &&
+      (state.config.getSessionTaint?.() ?? session.taint) === sessionTaint;
+    try {
+      if (current() && await state.config.reauthorizeContextOverflow?.(signal)) {
+        const allowed = await state.config.hookRunner.evaluateHook("PRE_CONTEXT_INJECTION", {
+          session, input: { source_type: "NON_OWNER", operation: "compact_code_history" },
+        });
+        if (allowed.allowed && current()) {
+          await state.config.messageStore?.commitCheckpointBefore?.(reserved, sources, history[0].content,
+            sources.at(-1)!.sequence, current);
+        }
+      }
+    } catch {
+      log.warn("Could not commit automatic Code checkpoint", { operation: "commitCheckpointBefore", sessionId: session.id });
+    }
+  }
   return { systemPrompt, history, activeUser, savedUser: saved };
 }
 
@@ -750,6 +795,7 @@ export async function orchestrateAgentTurn(
       options.savedUserMessageId,
       options.workerResultId,
       options.queuedPromptId,
+      options.savedUserMessageHeadId,
     );
     if (ctx.savedUser) await options.onPreparedUserMessage?.(ctx.savedUser);
   } catch (error) {
@@ -815,6 +861,7 @@ export async function orchestrateAgentTurn(
     targetClassification,
     signal,
     onReplyChunk: !protectContext ? options.onReplyChunk : undefined,
+    onIterationLimit: options.onIterationLimit,
     authorizeToolProgress: !protectContext ? options.authorizeToolProgress : undefined,
     resume,
     resumedPendingToolCall,

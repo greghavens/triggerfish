@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import ApprovalRequest from "../../lib/components/ApprovalRequest.svelte";
   import { listCodePermissions, replyCodePermission, type CodePermission, type CodeSessionIdentity } from "../../lib/stores/code_sessions.svelte.js";
 
-  let { scope, current, restoreFocus }: {
+  let { scope, current, restoreFocus, running }: {
     scope: CodeSessionIdentity;
+    running: boolean;
     current: (scope: CodeSessionIdentity) => boolean;
     restoreFocus: () => void;
   } = $props();
@@ -39,7 +40,7 @@
     } finally {
       if (listing === controller) {
         listing = undefined;
-        if (isCurrent() && !replying) refresh = setTimeout(poll, 1000);
+        if (isCurrent() && !replying && running && !document.hidden) refresh = setTimeout(poll, 5000);
       }
     }
   }
@@ -65,9 +66,22 @@
     }
   }
 
+  function refreshVisible() {
+    clearTimeout(refresh);
+    if (!document.hidden) void poll();
+  }
+
+  $effect(() => {
+    running;
+    untrack(refreshVisible);
+  });
+
   onMount(() => {
-    void poll();
+    document.addEventListener("visibilitychange", refreshVisible);
+    window.addEventListener("focus", refreshVisible);
     return () => {
+      document.removeEventListener("visibilitychange", refreshVisible);
+      window.removeEventListener("focus", refreshVisible);
       lifetime.abort();
       clearTimeout(refresh);
       listing?.abort();

@@ -103,15 +103,34 @@ export async function fetchRepoClassificationIdentity(
   owner: string,
   repo: string,
 ) {
+  const result = await readRepoClassificationIdentity(
+    apiRequest,
+    classifyRepo,
+    owner,
+    repo,
+  );
+  return result.ok ? result.value : undefined;
+}
+
+/** Resolve repository identity while preserving upstream authorization errors. */
+export async function readRepoClassificationIdentity(
+  apiRequest: ApiRequestFn,
+  classifyRepo: ClassifyRepoFn,
+  owner: string,
+  repo: string,
+) {
   const repoResult = await apiRequest<RawRepo>(buildRepoPath(owner, repo));
-  if (!repoResult.ok) return undefined;
+  if (!repoResult.ok) return repoResult;
   const raw = repoResult.value.data;
   const classification = classifyRepo(
     raw.visibility ?? (raw.private ? "private" : "public"),
     raw.full_name,
   );
   repoClassificationCache.set(raw.full_name, classification);
-  return { classification, repositoryId: raw.id, fullName: raw.full_name };
+  return {
+    ok: true as const,
+    value: { classification, repositoryId: raw.id, fullName: raw.full_name },
+  };
 }
 
 // ─── API request infrastructure ──────────────────────────────────────────────
@@ -162,6 +181,8 @@ async function parseGitHubErrorResponse(
     message,
     rateLimitRemaining,
     rateLimitReset,
+    ...(response.headers.has("retry-after") && /^\d{1,9}$/.test(response.headers.get("retry-after")!) &&
+      { retryAfter: Number(response.headers.get("retry-after")) }),
   };
 }
 

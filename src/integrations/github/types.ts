@@ -227,6 +227,7 @@ export interface GitHubError {
   readonly message: string;
   readonly rateLimitRemaining?: number;
   readonly rateLimitReset?: number;
+  readonly retryAfter?: number;
 }
 
 /** Per-repo classification override. */

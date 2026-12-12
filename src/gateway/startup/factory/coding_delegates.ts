@@ -194,7 +194,7 @@ export function createCodingDelegates(
   const store = project.jobScope && !project.delegated
     ? createCodingJobStore(project.jobScope)
     : undefined;
-  const spawn = buildSubagentFactory(factory, { workspace, maxIterations: 10 });
+  const spawn = buildSubagentFactory(factory, { workspace });
   // Nested workers are synchronous, unpersisted children of a delegated
   // worker. They share the root's budget and depth limit, never extend them.
   const nested = project.delegated === true;
@@ -596,7 +596,6 @@ export function createCodingDelegates(
             const worker = checkout
               ? buildSubagentFactory(factory, {
                 workspace: checkout.workspace,
-                maxIterations: 10,
               })
               : spawn;
             report = await worker(task, undefined, {
@@ -664,6 +663,11 @@ export function createCodingDelegates(
                   beforeFileEdit: undefined,
                   snapshotDirectory: undefined,
                 }),
+                // File Rewind records only direct main-checkout edits; an
+                // isolated build is recorded when its patch is applied.
+                beginFileEditCapture: role === "build" && !checkout
+                  ? project.beginFileEditCapture
+                  : undefined,
                 ...(checkout && {
                   repository: checkout.repository,
                   snapshotDirectory: checkout.snapshotDirectory,

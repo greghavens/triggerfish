@@ -173,6 +173,7 @@ export interface OrchestratorConfig {
   readonly requestedSearchLocations?: readonly string[];
   readonly getWorkingDirectory?: () => string;
   readonly getWorkspacePath?: () => string | null;
+  readonly getCheckoutCommandDirectory?: import("../dispatch/security_context.ts").SecurityContextConfig["getCheckoutCommandDirectory"];
   /** Domain classifier for URL-based tool security checks. Uses same infrastructure as pathClassifier. */
   readonly domainClassifier?: DomainClassifier;
   /** Tool floor registry for minimum classification enforcement. */

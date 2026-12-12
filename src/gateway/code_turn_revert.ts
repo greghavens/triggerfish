@@ -16,6 +16,7 @@ import {
   type ClassificationLevel,
 } from "../core/types/classification.ts";
 import { visibleChatHistoryMessage } from "./chat_history.ts";
+import { savedUserPromptIndex } from "../core/conversation/history_visibility.ts";
 import { isRetiredCodeContext, publishedProjectSession } from "./project_transcripts.ts";
 import { projectDiffPreview } from "./project_diff_preview.ts";
 import { readFileVersion, sameFileVersion } from "./project_file_versions.ts";
@@ -68,6 +69,7 @@ interface Review {
 interface ReviewState {
   readonly current?: Review;
   readonly pending?: {
+    readonly changeId?: string;
     readonly review: Review;
     readonly next?: Review;
     readonly changes: readonly SnapshotChange[];
@@ -81,6 +83,9 @@ interface Scope {
   readonly snapshotDirectory: string;
   readonly checked: () => void;
   readonly reauthorize: () => Promise<void>;
+  readonly recordFileChanges?: (
+    channel: string, runtime: string, id: string, changes: readonly SnapshotChange[],
+  ) => Promise<void>;
   readonly invalidateCellCheckpoint?: (channel: string) => Promise<void>;
 }
 
@@ -210,6 +215,12 @@ export function createCodeTurnReverts(
       );
     }
     await scope.reauthorize();
+    if (reverted.changes.length) {
+      const changes = direction === "undo"
+        ? reverted.changes.map(({ path, before, after }) => ({ path, before: after, after: before }))
+        : reverted.changes;
+      await scope.recordFileChanges?.(channel, reverted.original, direction + ":" + reverted.prefix, changes);
+    }
     if (seen === from) await scope.invalidateCellCheckpoint?.(channel);
     if (seen === from && !await storage.compareAndSet(pointer, seen, to)) {
       seen = await publishedProjectSession(storage, pointer);
@@ -358,6 +369,11 @@ export function createCodeTurnReverts(
       );
     }
     await scope.reauthorize();
+    if (changes.length) {
+      // The durable intent ID makes a retry after the file writes idempotent.
+      const id = state.pending.changeId ?? createHash("sha256").update(JSON.stringify(state.pending)).digest("hex");
+      await scope.recordFileChanges?.(review.channel, review.runtime, id, changes);
+    }
     const reviewKey = key("review", scope.channelPrefix);
     const completed = JSON.stringify({ current: next });
     if (
@@ -500,7 +516,7 @@ export function createCodeTurnReverts(
     await scope.reauthorize();
     const state: ReviewState = {
       current: previous,
-      pending: { review, next, changes },
+      pending: { changeId: crypto.randomUUID(), review, next, changes },
     };
     await storage.set(
       key("review", scope.channelPrefix),
@@ -516,6 +532,7 @@ export function createCodeTurnReverts(
       classification: ClassificationLevel,
       savedUserMessageId?: string,
       savedToolPair = false,
+      savedUserMessageHeadId?: string,
     ) {
       if (!storage.compareAndSet) return;
       await storage.delete(key("head", channel));
@@ -524,7 +541,8 @@ export function createCodeTurnReverts(
         return;
       }
       if (savedUserMessageId) {
-        const ownerIndex = rows.length - (savedToolPair ? 3 : 1);
+        const ownerIndex = savedToolPair ? rows.length - 3 :
+          savedUserPromptIndex(rows, savedUserMessageId, savedUserMessageHeadId);
         const saved = rows[ownerIndex];
         if (saved?.role !== "user" || saved.message_id !== savedUserMessageId ||
           savedToolPair && (!rows[ownerIndex + 1]?.tool_calls?.length ||
@@ -552,6 +570,20 @@ export function createCodeTurnReverts(
       const encoded = JSON.stringify(turn);
       await storage.set(key("history", channel + ":" + after.digest), encoded);
       await storage.set(key("head", channel), encoded);
+    },
+
+    async sessionResultSnapshots(channel: string, runtime: string, rows: readonly ConversationRecord[]) {
+      const snapshots = [];
+      for (const entry of await storage.list(key("history", channel + ":"))) {
+        const raw = await storage.get(entry);
+        const turn: Turn | null = raw ? JSON.parse(raw) : null;
+        if (!turn || turn.runtime !== runtime || !turn.snapshot ||
+          !sameHead(turn.after, codeTranscriptCheckpoint(rows.slice(0, turn.after.count)))) continue;
+        const at = Date.parse(rows[turn.before.count]?.timestamp);
+        const anchor = rows.slice(turn.before.count, turn.after.count).find(visibleChatHistoryMessage);
+        if (Number.isFinite(at) && anchor) snapshots.push({ id: turn.snapshot, at, anchorMessageId: anchor.message_id });
+      }
+      return snapshots.sort((a, b) => a.at - b.at);
     },
 
     async discardEditedHistory(channel: string, deleted = false) {
@@ -754,7 +786,7 @@ export function createCodeTurnReverts(
       await scope.reauthorize();
       const clearing: ReviewState = {
         current: state.current,
-        pending: { review: existing, changes },
+        pending: { changeId: crypto.randomUUID(), review: existing, changes },
       };
       if (
         !await storage.compareAndSet?.(reviewKey, raw, JSON.stringify(clearing))
