@@ -62,6 +62,8 @@ if len(sys.argv) > 1 and sys.argv[1] == "project":
         sys.exit(1)
     environment = dict(os.environ)
     environment.update(extra)
+    if os.path.isfile("/etc/ssl/certs/ca-certificates.crt"):
+        environment.setdefault("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")
     def bounded_read(pipe, output):
         while chunk := pipe.read(32768):
             remaining = 262144 - len(output)
@@ -176,7 +178,7 @@ export function jailCommandArgs(
   const { deno, go, esbuild, rust } = project?.toolchains ?? {};
   return [
     "/usr/bin/bwrap",
-    ...jailProcessIsolationArgs(!!project),
+    ...jailProcessIsolationArgs(false),
     "--ro-bind",
     "/usr",
     "/usr",
@@ -201,9 +203,13 @@ export function jailCommandArgs(
     "--ro-bind-try",
     "/etc/ssl/certs",
     "/etc/ssl/certs",
-    // Fedora's /usr/bin/ld resolves through this system-managed entry.
     ...(project
-      ? ["--ro-bind-try", "/etc/alternatives/ld", "/etc/alternatives/ld"]
+      ? [
+        // Fedora's linker and TLS certificate paths resolve through these mounts.
+        "--ro-bind-try", "/etc/alternatives/ld", "/etc/alternatives/ld",
+        "--ro-bind-try", "/etc/pki", "/etc/pki",
+        "--ro-bind-try", "/etc/ca-certificates", "/etc/ca-certificates",
+      ]
       : []),
     "--dev",
     "/dev",
@@ -266,15 +272,6 @@ export function jailCommandArgs(
         "--setenv",
         "GOCACHE",
         "/tmp/go-build",
-        "--setenv",
-        "GOPROXY",
-        "off",
-        "--setenv",
-        "GOSUMDB",
-        "off",
-        "--setenv",
-        "GOVCS",
-        "*:off",
       ]
       : []),
     ...(rust
@@ -292,9 +289,6 @@ export function jailCommandArgs(
         "--setenv",
         "CARGO_HOME",
         "/tmp/cargo",
-        "--setenv",
-        "CARGO_NET_OFFLINE",
-        "true",
       ]
       : []),
     "--remount-ro",

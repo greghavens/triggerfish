@@ -237,7 +237,7 @@ function toolsForProject(
       ? [{
         ...command,
         description:
-          "Run a build or verification command in an offline copy of the checkout. On success, selected output files can be saved as an undoable snapshot.",
+          "Run a shell command in an isolated copy of the checkout. On success, selected output files can be saved as an undoable snapshot.",
         parameters: {
           ...command.parameters,
           cwd: {

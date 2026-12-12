@@ -83,7 +83,13 @@ dir_mounts = []
 if network:
     for dest in ("/etc/resolv.conf","/etc/hosts","/etc/nsswitch.conf","/etc/gai.conf"):
         try:
-            add(dest, dest, ("/etc",))
+            real = os.path.realpath(dest)
+            if project and dest == "/etc/resolv.conf" and real in (
+                "/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf",
+            ) and os.path.isfile(real):
+                mounts[dest] = real
+            else:
+                add(dest, dest, ("/etc",))
         except (OSError,ValueError):
             pass
     for dest in ("/etc/ssl","/etc/ca-certificates","/etc/pki","/etc/crypto-policies"):
@@ -263,8 +269,6 @@ if size > 8192:
     sys.exit(125)
 command = exact(size).decode("utf-8")
 if "project" in sys.argv[4:]:
-    if "network" in sys.argv[4:]:
-        sys.exit(125)
     def project_entry():
         length, size, mode = struct.unpack(">HIH",exact(8))
         if length > 4096 or mode > 0o777:

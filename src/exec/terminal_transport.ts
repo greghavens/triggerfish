@@ -133,8 +133,10 @@ export async function startTerminal(
   ) throw unavailable();
   const bytes = new TextEncoder().encode(command);
   if (bytes.length > 8192 || !current()) throw unavailable();
-  const network = options.network === true;
-  const proxy = network && options.proxy ? options.proxy : "";
+  const network = options.project !== undefined || options.network === true;
+  const proxy = network
+    ? (options.project ? getToolEgressProxyUrl() : options.proxy) ?? ""
+    : "";
   // Seal only when this terminal's proxy is exactly the published Tor egress
   // proxy and the gateway can create veth pairs. Direct mode never seals.
   const sealed = network && proxy !== "" && proxy === getToolEgressProxyUrl() &&

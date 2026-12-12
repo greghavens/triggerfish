@@ -1,7 +1,14 @@
-/** Build and test commands in a private, offline copy of the checkout. @module */
+/** Build and test commands in a private copy of the checkout. @module */
 
 import { join } from "@std/path";
+import { getToolEgressProxyUrl } from "../core/security/tool_egress_proxy.ts";
+import {
+  attachNetnsSeal,
+  buildSealedCommand,
+  toolProxyEnv,
+} from "../exec/command.ts";
 import { jailCommandArgs, writeJailInput } from "../exec/jail_command.ts";
+import { deleteNetnsSeal } from "../exec/netns_seal.ts";
 import { discoverProjectToolchains } from "../exec/project_toolchains.ts";
 import type { JailSnapshot } from "../exec/memory_jail.ts";
 import { type FileVersion, isFileVersion } from "./project_file_versions.ts";
@@ -40,22 +47,37 @@ export async function runProjectCommand(options: {
   const timeout = AbortSignal.timeout(timeoutMs);
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
-    const [executable, ...args] = jailCommandArgs(
+    const argv = jailCommandArgs(
       privateRoot,
       commandDiskBudget,
       { toolchains: await discoverProjectToolchains(stop) },
     );
+    const [executable, ...args] = argv;
     stop.throwIfAborted();
-    const child = new Deno.Command(executable, {
-      args,
+    const proxy = getToolEgressProxyUrl();
+    const spawn: Deno.CommandOptions = {
       cwd: "/",
       clearEnv: true,
-      env: { PATH: "/tools:/tools/goroot/bin:/usr/bin:/bin", LANG: "C.UTF-8" },
+      env: {
+        PATH: "/tools:/tools/goroot/bin:/usr/bin:/bin",
+        LANG: "C.UTF-8",
+        ...(proxy && toolProxyEnv(proxy)),
+      },
       stdin: "piped",
       stdout: "piped",
       stderr: "null",
       signal: stop,
-    }).spawn();
+    };
+    const sealed = await buildSealedCommand(command, spawn, argv);
+    const process = sealed?.command ??
+      new Deno.Command(executable, { ...spawn, args });
+    let child: Deno.ChildProcess;
+    try {
+      child = process.spawn();
+    } catch (error) {
+      if (sealed) await deleteNetnsSeal(sealed.seal.host);
+      throw error;
+    }
     const [result, inputError] = await Promise.all([
       child.output(),
       writeJailInput(
@@ -68,6 +90,7 @@ export async function runProjectCommand(options: {
         outputs,
         environment,
       ).then(() => null, (error) => error),
+      attachNetnsSeal(child, sealed, "runProjectCommand"),
     ]);
     stop.throwIfAborted();
     if (!result.success || inputError) {

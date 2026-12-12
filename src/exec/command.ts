@@ -31,7 +31,7 @@ const cwdHint =
   'Use cwd "." for the active workspace root or a workspace-relative subdirectory.';
 
 /** Proxy exports forcing proxy-aware tools through the tool egress path. */
-function toolProxyEnv(url: string): Record<string, string> {
+export function toolProxyEnv(url: string): Record<string, string> {
   return {
     "HTTP_PROXY": url,
     "HTTPS_PROXY": url,
