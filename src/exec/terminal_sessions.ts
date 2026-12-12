@@ -8,7 +8,7 @@ import {
   startTerminal,
   terminalLifetime as lifetime,
   terminalOutputLimit as totalOutputLimit,
-  type TerminalProjectSnapshot,
+  type TerminalProject,
 } from "./terminal_transport.ts";
 import { TerminalOutput } from "./terminal_output.ts";
 import {
@@ -34,10 +34,10 @@ export type TerminalNotice = {
 };
 type StopReason = "idle" | "lifetime" | "output";
 type Notify = (notice: TerminalNotice) => void;
-export interface TerminalProjectOpening extends TerminalProjectSnapshot {
+export type TerminalProjectOpening = TerminalProject & {
   /** Retained authority is independent of the request socket's lifetime. */
   readonly retained: () => boolean;
-}
+};
 const unavailable = "Terminal session unavailable.";
 const perScope = 4;
 const slots = 16;
@@ -105,7 +105,7 @@ class Session {
     readonly authority: () => boolean,
     readonly notify: Notify | undefined,
     readonly retire: () => void,
-    private project?: TerminalProjectSnapshot,
+    private project?: TerminalProject,
   ) {
     this.buffer = new TerminalOutput(
       options.rows,

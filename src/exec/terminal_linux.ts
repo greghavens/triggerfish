@@ -15,6 +15,8 @@ proxy = sys.argv[sys.argv.index("proxy")+1] if "proxy" in sys.argv else ""
 modules = {m.__file__ for m in sys.modules.values() if getattr(m, "__file__", None)}
 import ctypes, errno, re, stat, subprocess
 import urllib.request, json, ssl, http.client, socket
+checkout = next((json.loads(arg[9:]) for arg in sys.argv[4:]
+                 if arg.startswith("checkout=")), None)
 
 def system_file(path, roots):
     real = os.path.realpath(path)
@@ -50,7 +52,7 @@ for name in ("python3","sh","cat","ls","stty","tty","sleep","env","id","head","t
 # Editors and pagers use distro executables and individual terminal definitions.
 # Each installation may supply a different subset of these optional commands.
 optional = {}
-for name in ("bash","vi","vim","less","sqlite3","awk"):
+for name in ("bash","vi","vim","less","sqlite3","awk",*(("git",) if checkout else ())):
     dest = "/usr/bin/" + name
     try:
         real = system_file(dest,bin_roots)
@@ -101,6 +103,8 @@ if network:
     for dest in ("/usr/lib64","/usr/lib"):
         if os.path.isdir(dest):
             dir_mounts.append(dest)
+if checkout and os.path.isdir("/usr/libexec/git-core"):
+    dir_mounts.append("/usr/libexec/git-core")
 
 # ldd inspects only root-owned system executables and extension modules above.
 # Preserve the SONAME path used by the loader without sharing library directories.
@@ -216,11 +220,16 @@ os.sched_setaffinity(0,{min(os.sched_getaffinity(0))})
 # Sealed terminals (Tor egress) get a fresh netns the gateway attaches a
 # veth to; plain network terminals share the host netns as before, and
 # offline terminals keep the loopback-only namespace.
+# A live checkout retains the gateway's filesystem ownership in the new
+# user namespace. Snapshot terminals continue to use the synthetic identity.
+uid, gid = (os.getuid(), os.getgid()) if checkout else (65534,65534)
 args = [bwrap,"--unshare-cgroup-try","--unshare-user","--unshare-pid",*("" if network and not sealed else ["--unshare-net"]),"--unshare-ipc","--unshare-uts",
-        "--disable-userns","--assert-userns-disabled","--uid","65534","--gid","65534",
+        "--disable-userns","--assert-userns-disabled","--uid",str(uid),"--gid",str(gid),
         "--cap-drop","ALL","--new-session","--die-with-parent","--as-pid-1",
         "--clearenv","--hostname","terminal","--symlink","usr/bin","/bin",
         "--symlink","usr/lib","/lib","--symlink","usr/lib64","/lib64"]
+if checkout:
+    args.extend(("--setenv","TF_TERMINAL_UID",str(uid),"--setenv","TF_TERMINAL_GID",str(gid)))
 for dst, src in sorted(mounts.items()):
     args.extend(("--ro-bind",src,dst))
 for dst in dir_mounts:
@@ -230,7 +239,12 @@ if proxy:
         args.extend(("--setenv",key,proxy))
     args.extend(("--setenv","NO_PROXY","127.0.0.1,localhost"))
 args.extend(("--dev","/dev","--size","4194304","--tmpfs","/dev/shm",
-             "--remount-ro","/dev","--size","50331648" if project else "16777216","--tmpfs","/tmp","--chdir","/tmp","--remount-ro","/",
+             "--remount-ro","/dev","--size","50331648" if project else "16777216","--tmpfs","/tmp"))
+if checkout:
+    for path in (checkout["repository"],checkout.get("commonGitDirectory")):
+        if path:
+            args.extend(("--bind",path,path))
+args.extend(("--chdir",checkout["cwd"] if checkout else "/tmp","--remount-ro","/",
              "--seccomp",str(fd),"--","/usr/bin/python3","-I","-S","-B","-c",*sys.argv[1:]))
 os.execve(bwrap,args,{})
 `;
@@ -244,7 +258,9 @@ def limit(which, value):
     resource.setrlimit(which, (value,value))
 
 # PID 1 exiting tears down every descendant, including detached sessions.
-if os.getpid() != 1 or os.getuid() != 65534:
+if (os.getpid() != 1 or os.getuid() != int(os.environ.get("TF_TERMINAL_UID","65534"))
+        or ("TF_TERMINAL_GID" in os.environ
+            and os.getgid() != int(os.environ["TF_TERMINAL_GID"]))):
     sys.exit(125)
 limit(resource.RLIMIT_CORE,0)
 limit(resource.RLIMIT_FSIZE,(32 if "project" in sys.argv[4:] else 8)*1024*1024)
@@ -268,7 +284,7 @@ size = int.from_bytes(exact(4),"big")
 if size > 8192:
     sys.exit(125)
 command = exact(size).decode("utf-8")
-if "project" in sys.argv[4:]:
+if "project" in sys.argv[4:] and not any(arg.startswith("checkout=") for arg in sys.argv[4:]):
     def project_entry():
         length, size, mode = struct.unpack(">HIH",exact(8))
         if length > 4096 or mode > 0o777:

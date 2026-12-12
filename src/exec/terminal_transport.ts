@@ -1,9 +1,11 @@
 /**
- * A disposable Linux PTY with kernel-enforced isolation and bounded I/O.
+ * A Linux PTY with kernel-enforced isolation and bounded I/O.
  * @module
  */
 
+import { isAbsolute, join } from "@std/path";
 import { isCodingPath } from "../core/coding_config.ts";
+import type { CommandCheckout } from "./jail_command.ts";
 import type { JailSnapshot } from "./memory_jail.ts";
 import { createLogger } from "../core/logger/mod.ts";
 import { getToolEgressProxyUrl, toolIsolationRequired } from "../core/security/tool_egress_proxy.ts";
@@ -33,6 +35,28 @@ const maximumProjectBytes = 32 * 1024 * 1024;
 export interface TerminalProjectSnapshot {
   readonly snapshot: JailSnapshot;
   readonly directory?: string;
+}
+
+export type TerminalProject =
+  | TerminalProjectSnapshot
+  | {
+    readonly checkout: CommandCheckout;
+    readonly directory?: string;
+  };
+
+async function checkoutBootstrap(project: Extract<TerminalProject, { checkout: CommandCheckout }>) {
+  const { checkout: { repository, commonGitDirectory }, directory } = project;
+  if (directory !== undefined && !isCodingPath(directory)) throw unavailable();
+  for (const source of [repository, commonGitDirectory]) {
+    if (source === undefined) continue;
+    if (!isAbsolute(source) || source === "/" || await Deno.realPath(source) !== source ||
+        !(await Deno.lstat(source)).isDirectory) throw unavailable();
+  }
+  const cwd = directory ? join(repository, directory) : repository;
+  if (await Deno.realPath(cwd) !== cwd || !(await Deno.lstat(cwd)).isDirectory) {
+    throw unavailable();
+  }
+  return "checkout=" + JSON.stringify({ repository, commonGitDirectory, cwd });
 }
 
 async function sendProjectSnapshot(
@@ -118,7 +142,7 @@ export async function startTerminal(
   options: {
     readonly network?: boolean;
     readonly proxy?: string;
-    readonly project?: TerminalProjectSnapshot;
+    readonly project?: TerminalProject;
   } = {},
 ): Promise<TerminalTransport> {
   if (
@@ -133,7 +157,9 @@ export async function startTerminal(
   ) throw unavailable();
   const bytes = new TextEncoder().encode(command);
   if (bytes.length > 8192 || !current()) throw unavailable();
-  const network = options.project !== undefined || options.network === true;
+  const project = options.project;
+  const checkout = project && "checkout" in project ? await checkoutBootstrap(project) : undefined;
+  const network = project !== undefined || options.network === true;
   const proxy = network
     ? (options.project ? getToolEgressProxyUrl() : options.proxy) ?? ""
     : "";
@@ -143,8 +169,8 @@ export async function startTerminal(
     await netnsSealAvailable();
   if (network && toolIsolationRequired() && !sealed) throw unavailable();
 
-  // Only fixed programs and dimensions are visible to the host bootstrap.
-  // User input is released over a pipe after PID 1 proves sandbox startup.
+  // The host bootstrap accepts an authorized checkout mount. Shell input is
+  // released over a pipe after PID 1 proves sandbox startup.
   const launcher = new Deno.Command("/usr/bin/python3", {
     args: [
       "-I",
@@ -157,7 +183,8 @@ export async function startTerminal(
       String(cols),
       String(terminalOutputLimit),
       ...(network ? ["network"] : []),
-      ...(options.project ? ["project"] : []),
+      ...(project ? ["project"] : []),
+      ...(checkout ? [checkout] : []),
       ...(proxy ? ["proxy", proxy] : []),
       ...(sealed ? ["seal"] : []),
     ],
@@ -269,7 +296,7 @@ export async function startTerminal(
     new DataView(launch.buffer).setUint32(0, bytes.length);
     launch.set(bytes, 4);
     await input.write(launch);
-    if (options.project) await sendProjectSnapshot(input, options.project, startupCurrent);
+    if (project && "snapshot" in project) await sendProjectSnapshot(input, project, startupCurrent);
     await marker(67);
     stage = "authority";
     if (!startupCurrent()) throw unavailable();

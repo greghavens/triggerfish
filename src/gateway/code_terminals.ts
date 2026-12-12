@@ -1,8 +1,8 @@
-/** Owner-requested PTYs backed by a disposable classified checkout snapshot. @module */
+/** Owner-requested PTYs for classified coding checkouts. @module */
 
 import type { ToolDefinition } from "../core/types/tool.ts";
 import { createTerminalSessions } from "../exec/terminal_sessions.ts";
-import type { TerminalProjectSnapshot } from "../exec/terminal_transport.ts";
+import type { TerminalProject } from "../exec/terminal_transport.ts";
 
 const actions = [
   "terminal_open",
@@ -142,7 +142,7 @@ export function createCodeTerminals(
         readonly scope: string;
         readonly current: () => boolean;
         readonly signal?: AbortSignal;
-        readonly open?: TerminalProjectSnapshot;
+        readonly open?: TerminalProject;
         readonly maxOutputBytes?: number;
         readonly readOnOpen?: boolean;
         /**

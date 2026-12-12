@@ -44,6 +44,7 @@ export async function runProjectCommand(options: {
 > {
   const { command, cwd, timeoutMs, signal } = options;
   const checkout = "checkout" in options ? options.checkout : undefined;
+  const root = checkout?.commonGitDirectory ? checkout.repository : privateRoot;
   const outputs = "outputs" in options ? options.outputs : [];
   const snapshot = "snapshot" in options
     ? options.snapshot
@@ -58,7 +59,7 @@ export async function runProjectCommand(options: {
   const stop = signal ? AbortSignal.any([signal, timeout]) : timeout;
   try {
     const argv = jailCommandArgs(
-      privateRoot,
+      root,
       commandDiskBudget,
       { toolchains: await discoverProjectToolchains(stop), checkout },
     );
@@ -93,8 +94,8 @@ export async function runProjectCommand(options: {
       writeJailInput(
         child,
         command,
-        privateRoot,
-        join(privateRoot, cwd ?? ""),
+        root,
+        join(root, cwd ?? ""),
         snapshot,
         commandDiskBudget,
         outputs,

@@ -2475,6 +2475,9 @@ export function createCodingProjects(
         classificationDir,
         "repo",
       );
+      const commandCheckout = remote
+        ? { repository: repo, ...(repo !== main && { commonGitDirectory: join(main, ".git") }) }
+        : undefined;
       if (imageInputRequest) {
         const id = request.session;
         if (typeof id !== "string" || !uuid.test(id)) {
@@ -3095,15 +3098,18 @@ export function createCodingProjects(
           if (directory !== undefined && !isCodingPath(directory)) {
             throw Error("Choose a valid Code terminal directory.");
           }
-          open = {
-            snapshot: await projectSnapshot({
+          if (commandCheckout && directory && (
+            !(await Deno.lstat(await projectPath(repo, directory))).isDirectory ||
+            !await authority.authorizeRead(directory)
+          )) throw Error("Choose a valid Code terminal directory.");
+          open = commandCheckout
+            ? { checkout: commandCheckout, directory }
+            : { snapshot: await projectSnapshot({
               repository: repo,
               directory,
               authorize: authority.authorizeRead,
               signal: authority.signal,
-            }),
-            directory,
-          };
+            }), directory };
           await reauthorize();
         }
         return await terminals.execute(terminal, {
@@ -3149,7 +3155,7 @@ export function createCodingProjects(
         const terminalCurrent = () => current() && !signal?.aborted;
         let authorizeRead: (path: string) => Promise<boolean> = () =>
           Promise.resolve(false);
-        if (request.action === "terminal_open") {
+        if (request.action === "terminal_open" && (!commandCheckout || request.directory)) {
           if (
             request.directory !== undefined && !isCodingPath(request.directory)
           ) {
@@ -4792,12 +4798,7 @@ export function createCodingProjects(
         ceiling: config.classification,
         codingTurn: {
           repository: repo,
-          ...(mode === "build" && remote && executionScope && {
-            commandCheckout: {
-              repository: repo,
-              ...(repo !== main && { commonGitDirectory: join(main, ".git") }),
-            },
-          }),
+          ...(mode === "build" && commandCheckout && executionScope && { commandCheckout }),
           ...(executionScope && { authorizeExecution }),
           ...(allowRepl && {
             evaluateReplCell: (mode, run, current, review, signal) =>
