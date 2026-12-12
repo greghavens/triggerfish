@@ -122,7 +122,6 @@
                   : unanswered ? () => scoped?.continueMessage?.(msg) : undefined
                   : rewound ? () => trim("resume", msg.messageId)
                   : unanswered ? () => continueThreadMessage(chatId!, msg.messageId!) : undefined}
-                resumeLabel={scoped && !unanswered ? "Revert" : undefined}
                 remove={!scoped && !historical && msg === head && msg.role === "assistant" && !msg.toolProgress
                   ? () => trim("delete_response", msg.messageId) : undefined}
                 rewind={!msg.compaction && !scoped?.navigationDisabled && i < visibleCount - 1 ? () => seek(i, true) : undefined}>

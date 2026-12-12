@@ -415,8 +415,6 @@
   let searchRequest: AbortController | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let stagedRevert = $state<StagedRevert>();
-  let stageBoundary = $state<Entry>();
-  let stageFiles = $state(true);
   let focusAfterRevert = false;
   let sessionActivity = $state<SessionActivity>();
   let stopping = $state(false);
@@ -1360,7 +1358,6 @@
     timelineCursor = undefined;
     historyHead = undefined;
     stagedRevert = undefined;
-    stageBoundary = undefined;
     sessionActivity = undefined;
     followTranscript = true;
     sessionsOpen = false;
@@ -1741,8 +1738,7 @@
   function resumeAt(entry: Entry) {
     if (resumeDisabled || !reviewingHistory || !entry.messageId || timelineCursor !== entry.messageId ||
       entry.compaction || entry.toolProgress || entry.reviewRedirected) return;
-    stageBoundary = entry;
-    stageFiles = stagedRevert?.files ?? true;
+    request("resume", { messageId: entry.messageId, headId: historyHead });
   }
 
   function displayStagedRevert(value: StagedRevert | undefined) {
@@ -1903,7 +1899,6 @@
     timelineCursor = undefined;
     historyHead = undefined;
     stagedRevert = undefined;
-    stageBoundary = undefined;
     sessionActivity = undefined;
     followTranscript = true;
   }
@@ -3095,7 +3090,6 @@
           continuation = baseRequest("history");
           break;
         }
-        case "session.revert.stage":
         case "session.revert.clear":
         case "session.revert.commit": {
           if (current.project !== project || current.worktree !== worktree || current.session !== session) break;
@@ -3116,11 +3110,15 @@
           historyHead = saved.headId ?? entries.at(-1)?.messageId;
           olderHistory = saved.older;
           timelineCursor = undefined;
+          if (fileRewind) fileRewind = { ...fileRewind, fileCursor: null };
+          cacheTimeline({ ...saved, headId: historyHead, fileRewind });
+          resultRevision++;
           response = "";
           editReceipt = undefined;
           recoveredTurn = false;
           followTranscript = true;
           scrollTranscript();
+          focusComposer();
           break;
         }
         case "undo":
@@ -4139,21 +4137,6 @@
           <button type="submit" disabled={!connected || !!pending || !titleDraft.trim()}>Save</button>
         </form>
         {#if problem}<p role="alert">{problem}</p>{/if}
-      </Modal>
-    {/if}
-    {#if stageBoundary}
-      <Modal title="Revert" onclose={() => stageBoundary = undefined}>
-        <p>Stage a revert at the selected message.</p>
-        <label><input type="checkbox" bind:checked={stageFiles} /> Files</label>
-        <div class="management-actions session-actions">
-          <button type="button" onclick={() => stageBoundary = undefined}>Cancel</button>
-          <button type="button" disabled={resumeDisabled} onclick={() => {
-            const messageId = stageBoundary?.messageId;
-            if (!messageId) return;
-            stageBoundary = undefined;
-            request("session.revert.stage", { messageId, headId: historyHead, files: stageFiles });
-          }}>Stage</button>
-        </div>
       </Modal>
     {/if}
     {#if transitionPreview}
