@@ -1,4 +1,4 @@
-/** Build and test commands in a private copy of the checkout. @module */
+/** Confined shell commands for Code checkouts and scoped project operations. @module */
 
 import { join } from "@std/path";
 import { getToolEgressProxyUrl } from "../core/security/tool_egress_proxy.ts";
@@ -7,7 +7,11 @@ import {
   buildSealedCommand,
   toolProxyEnv,
 } from "../exec/command.ts";
-import { jailCommandArgs, writeJailInput } from "../exec/jail_command.ts";
+import {
+  type CommandCheckout,
+  jailCommandArgs,
+  writeJailInput,
+} from "../exec/jail_command.ts";
 import { deleteNetnsSeal } from "../exec/netns_seal.ts";
 import { discoverProjectToolchains } from "../exec/project_toolchains.ts";
 import type { JailSnapshot } from "../exec/memory_jail.ts";
@@ -24,20 +28,26 @@ const outputLimit = 16_000;
 export async function runProjectCommand(options: {
   readonly command: string;
   readonly cwd?: string;
-  readonly snapshot: JailSnapshot;
-  readonly outputs: readonly string[];
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   /** Vetted session variables added to the fixed sandbox environment. */
   readonly environment?: CodeSessionEnvironment;
-}): Promise<
+} & (
+  | { readonly snapshot: JailSnapshot; readonly outputs: readonly string[] }
+  | { readonly checkout: CommandCheckout }
+)): Promise<
   {
     readonly text: string;
     readonly code?: number;
     readonly outputs?: ReadonlyMap<string, FileVersion>;
   }
 > {
-  const { command, cwd, snapshot, outputs, timeoutMs, signal } = options;
+  const { command, cwd, timeoutMs, signal } = options;
+  const checkout = "checkout" in options ? options.checkout : undefined;
+  const outputs = "outputs" in options ? options.outputs : [];
+  const snapshot = "snapshot" in options
+    ? options.snapshot
+    : { revision: 0, files: [], directories: [] };
   let environment: CodeSessionEnvironment;
   try {
     environment = parseCodeSessionEnvironment(options.environment ?? {});
@@ -50,7 +60,7 @@ export async function runProjectCommand(options: {
     const argv = jailCommandArgs(
       privateRoot,
       commandDiskBudget,
-      { toolchains: await discoverProjectToolchains(stop) },
+      { toolchains: await discoverProjectToolchains(stop), checkout },
     );
     const [executable, ...args] = argv;
     stop.throwIfAborted();

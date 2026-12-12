@@ -391,6 +391,7 @@ export interface CodingDelegation {
 
 /** Trusted runtime scope for a coding turn and any delegates it creates. */
 export interface CodingTurnScope {
+  readonly commandCheckout?: import("../exec/jail_command.ts").CommandCheckout;
   readonly githubPush?: {
     readonly repository: string;
     readonly classification: ClassificationLevel;

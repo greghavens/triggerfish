@@ -236,8 +236,9 @@ function toolsForProject(
     ...(command
       ? [{
         ...command,
-        description:
-          "Run a shell command in an isolated copy of the checkout. On success, selected output files can be saved as an undoable snapshot.",
+        description: project.commandCheckout
+          ? "Run a shell command in the repository checkout, including Git history. Use scope or outputs for an isolated command."
+          : "Run a shell command in an isolated copy of the checkout. On success, selected output files can be saved as an undoable snapshot.",
         parameters: {
           ...command.parameters,
           cwd: {
@@ -1441,7 +1442,11 @@ export function configureCodingRuntime(options: {
           ) {
             return "Select a sandbox directory that contains the working directory and output paths.";
           }
-          const snapshot = await projectSnapshot({
+          const checkout = command && !scope && outputs.length === 0 &&
+              !project.delegated && !context?.scopedApprovalCurrent
+            ? project.commandCheckout
+            : undefined;
+          const snapshot = checkout ? undefined : await projectSnapshot({
             repository: project.repository,
             directory: scope,
             include: command ? [...outputs] : relative ? [relative] : [],
@@ -1450,7 +1455,7 @@ export function configureCodingRuntime(options: {
           });
           if (!active(context)) return "The coding assignment is unavailable.";
           if (name === codeLspTool.name) {
-            if (!snapshot.files.some(({ path }) => path === relative)) {
+            if (!snapshot?.files.some(({ path }) => path === relative)) {
               return "The file is unavailable to language tooling.";
             }
             const response = await runCodeLsp(
@@ -1463,7 +1468,7 @@ export function configureCodingRuntime(options: {
               ? response
               : "The coding assignment is unavailable.";
           }
-          if (relative && !snapshot.directories.includes(relative)) {
+          if (snapshot && relative && !snapshot.directories.includes(relative)) {
             return "That command directory is unavailable.";
           }
           const before = new Map<string, FileVersion>();
@@ -1493,7 +1498,7 @@ export function configureCodingRuntime(options: {
               );
             }
             const original = await readFileVersion(project.repository, path);
-            const entry = snapshot.files.find((entry) => entry.path === path);
+            const entry = snapshot?.files.find((entry) => entry.path === path);
             const captured = entry
               ? {
                 content: entry.data.toBase64(),
@@ -1526,11 +1531,13 @@ export function configureCodingRuntime(options: {
             (Object.keys(environment ?? {}).length || !await context.scopedApprovalCurrent(input))) {
             return denyExpiredApproval(context);
           }
+          if (!snapshot && (!checkout || !await project.authorizeExecution?.() || !active(context))) {
+            return "The Code checkout is unavailable.";
+          }
           const response = await runProjectCommand({
             command: input.command as string,
             cwd: relative,
-            snapshot,
-            outputs,
+            ...(snapshot ? { snapshot, outputs } : { checkout: checkout! }),
             timeoutMs: timeout as number,
             signal: context?.signal,
             environment,

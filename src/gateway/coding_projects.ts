@@ -4792,6 +4792,12 @@ export function createCodingProjects(
         ceiling: config.classification,
         codingTurn: {
           repository: repo,
+          ...(mode === "build" && remote && executionScope && {
+            commandCheckout: {
+              repository: repo,
+              ...(repo !== main && { commonGitDirectory: join(main, ".git") }),
+            },
+          }),
           ...(executionScope && { authorizeExecution }),
           ...(allowRepl && {
             evaluateReplCell: (mode, run, current, review, signal) =>

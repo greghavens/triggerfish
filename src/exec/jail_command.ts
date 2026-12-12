@@ -164,11 +164,19 @@ export function jailProcessIsolationArgs(offline: boolean): string[] {
   ];
 }
 
-/** Expose a read-only system runtime and private, volatile writable mounts. */
+export interface CommandCheckout {
+  readonly repository: string;
+  readonly commonGitDirectory?: string;
+}
+
+/** Expose a read-only system runtime and the authorized working directory. */
 export function jailCommandArgs(
   home: string,
   maxBytes: number,
-  project?: { readonly toolchains?: ProjectToolchains },
+  project?: {
+    readonly toolchains?: ProjectToolchains;
+    readonly checkout?: CommandCheckout;
+  },
 ): string[] {
   if (Deno.build.os !== "linux" || !home.startsWith("/") || home === "/") {
     throw new Error(
@@ -218,10 +226,14 @@ export function jailCommandArgs(
     String(64 * 1024 * 1024),
     "--tmpfs",
     "/tmp",
-    "--size",
-    String(Math.max(maxBytes, 4096)),
-    "--tmpfs",
-    home,
+    ...(project?.checkout
+      ? [
+        "--bind", project.checkout.repository, home,
+        ...(project.checkout.commonGitDirectory
+          ? ["--bind", project.checkout.commonGitDirectory, project.checkout.commonGitDirectory]
+          : []),
+      ]
+      : ["--size", String(Math.max(maxBytes, 4096)), "--tmpfs", home]),
     ...(esbuild ? ["--ro-bind", esbuild, "/tools/esbuild"] : []),
     ...(deno
       ? [
