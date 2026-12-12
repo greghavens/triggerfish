@@ -183,7 +183,6 @@ import {
   readProjectText,
 } from "./project_instructions.ts";
 import { projectSnapshot } from "./project_snapshot.ts";
-import { runProjectCommand } from "./project_command.ts";
 import {
   codeTerminalModelOutputBytes,
   type CodeTerminalRequest,
@@ -309,7 +308,6 @@ const transitionInspection = new Set([
   "export",
   "usage",
   "commands",
-  "checks",
   "terminal_read",
   "terminal_resize",
   "terminal_close",
@@ -3887,68 +3885,6 @@ export function createCodingProjects(
           type: "coding_result",
           project,
           text: JSON.stringify(Object.keys(config.commands ?? {})),
-        });
-        return;
-      }
-      if (request.action === "checks" || request.action === "check") {
-        const checks = config.checks ?? {};
-        if (request.action === "checks") {
-          send({
-            type: "coding_result",
-            project,
-            text: JSON.stringify(Object.keys(checks)),
-          });
-          return;
-        }
-        const kind = request.check;
-        if (
-          (kind !== "format" && kind !== "lint" && kind !== "types") ||
-          !Object.hasOwn(checks, kind)
-        ) {
-          throw new Error("Choose a configured project check.");
-        }
-        const files = checks[kind] ?? [];
-        const allowed = new Set<string>();
-        for (const path of files) {
-          if (!(await Deno.lstat(await projectPath(repo, path))).isFile) {
-            throw new Error("Check path is unavailable.");
-          }
-          const parts = path.split("/");
-          for (let count = 1; count <= parts.length; count++) {
-            allowed.add(parts.slice(0, count).join("/"));
-          }
-        }
-        const options = kind === "format"
-          ? ["fmt", "--check"]
-          : kind === "lint"
-          ? ["lint"]
-          : ["check", "--cached-only", "--no-lock", "--no-npm"];
-        const snapshot = await projectSnapshot({
-          repository: repo,
-          authorize: (path) => Promise.resolve(allowed.has(path)),
-          signal,
-        });
-        const command = [
-          "deno",
-          ...options,
-          "--no-config",
-          "--",
-          ...files.map((path) => "./" + path),
-        ].map((arg) => "'" + arg.replaceAll("'", "'\\''") + "'").join(" ");
-        checked();
-        const result = await runProjectCommand({
-          command,
-          snapshot,
-          outputs: [],
-          timeoutMs: 30_000,
-          signal,
-        });
-        checked();
-        send({
-          type: "coding_result",
-          project,
-          code: result.code,
-          text: redactCredentialText(result.text),
         });
         return;
       }

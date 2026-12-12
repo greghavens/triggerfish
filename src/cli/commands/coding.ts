@@ -24,8 +24,6 @@ const actions = new Set([
   "command",
   "files",
   "preview",
-  "checks",
-  "check",
   "patch",
   "usage",
   "jobs",
@@ -97,7 +95,6 @@ export async function runCodingCommand(
       background: flags.background === true,
       job: flags.job,
       timeout,
-      check: flags.check,
       arguments: typeof flags.args === "string"
         ? JSON.parse(flags.args)
         : undefined,

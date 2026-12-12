@@ -9,8 +9,6 @@ import { validModelId } from "./model_connection_config.ts";
 import { isCodingPath } from "./coding_path.ts";
 export { isCodingPath } from "./coding_path.ts";
 
-type CodingCheck = "format" | "lint" | "types";
-
 export interface CodingSessionDefaults {
   /** Maximum generations of Code workers. An unset depth permits one generation. */
   readonly subagent_depth?: number;
@@ -24,7 +22,6 @@ export interface CodingProjectConfig extends CodingSessionDefaults {
   readonly instructions?: readonly string[];
   readonly model?: string;
   readonly mode?: "build" | "plan";
-  readonly checks?: Readonly<Partial<Record<CodingCheck, readonly string[]>>>;
   readonly commands?: Readonly<Record<string, string>>;
 }
 
@@ -71,14 +68,5 @@ export function isCodingProject(value: unknown): value is CodingProjectConfig {
         Object.entries(entry.commands).every(([id, path]) =>
           codingNamePattern.test(id) && isCodingPath(path) &&
           /\.(?:md|json)$/.test(path)
-        ))) &&
-    (entry.checks === undefined ||
-      (!!entry.checks && typeof entry.checks === "object" &&
-        !Array.isArray(entry.checks) &&
-        Object.entries(entry.checks).every(([id, paths]) =>
-          ["format", "lint", "types"].includes(id) && Array.isArray(paths) &&
-          paths.length >= 1 && paths.length <= 64 && paths.every((path) =>
-            isCodingPath(path) && /\.(?:[cm]?[jt]sx?|jsonc?|md)$/.test(path)
-          )
         )));
 }

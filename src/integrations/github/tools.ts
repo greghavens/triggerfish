@@ -69,12 +69,6 @@ type ToolHandler = (
   input: Record<string, unknown>,
 ) => Promise<string>;
 
-/** The connected repository tool delegates publication to the authorized local checkout. */
-export type GitHubCheckoutPush = (
-  input: Record<string, unknown>,
-  execution?: ToolExecutionContext,
-) => Promise<string>;
-
 /** Repos domain: action → handler. */
 const REPOS_ACTIONS: Readonly<Record<string, ToolHandler>> = {
   list: listGitHubRepositories,
@@ -205,7 +199,6 @@ export function createGitHubToolExecutor(
     | GitHubToolContext
     | (() => Promise<GitHubToolContext | undefined>)
     | undefined,
-  pushCheckout?: GitHubCheckoutPush,
 ): (
   name: string,
   input: Record<string, unknown>,
@@ -217,12 +210,6 @@ export function createGitHubToolExecutor(
     execution?: ToolExecutionContext,
   ): Promise<string | null> => {
     if (!Object.hasOwn(TOOL_ACTION_MAPS, name)) return null;
-    if (name === "github_repos" && input.action === "push") {
-      if (execution?.signal?.aborted || execution?.isDispatchCurrent?.() === false) {
-        return "GitHub tool authority changed before execution.";
-      }
-      return pushCheckout?.(input, execution) ?? "Push requires a connected GitHub checkout.";
-    }
     const actionMap = TOOL_ACTION_MAPS[name];
 
     const ctx = typeof context === "function" ? await context() : context;

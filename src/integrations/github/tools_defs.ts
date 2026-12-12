@@ -40,7 +40,7 @@ Repository visibility determines classification: public→PUBLIC, private→CONF
 Accessing private repos escalates session taint. Never narrate intent — just call the tools directly.
 
 Available tools:
-- \`github_repos\`: action = list | get | read_file | list_commits | list_branches | list_releases | create_branch | delete_branch | clone | pull | push (connected Code checkout)
+- \`github_repos\`: action = list | get | read_file | list_commits | list_branches | list_releases | create_branch | delete_branch | clone | pull
 - \`github_pulls\`: action = list | get | create | update | list_files | review | merge
 - \`github_issues\`: action = list | get | create | update | list_comments | add_comment
 - \`github_actions\`: action = list_runs | get_run | cancel_run | trigger_workflow | search_code | search_issues

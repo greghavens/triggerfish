@@ -11,7 +11,7 @@ export function buildGitHubReposDef(): ToolDefinition {
   return {
     name: "github_repos",
     description:
-      "Repository operations. Actions: list, get, read_file, list_commits, list_branches, list_releases, create_branch, delete_branch, clone, pull, push.\n" +
+      "Repository operations. Actions: list, get, read_file, list_commits, list_branches, list_releases, create_branch, delete_branch, clone, pull.\n" +
       "- list: list user repos. Params: page?, per_page?\n" +
       "- get: get repo details. Params: repo (required)\n" +
       "- read_file: read file contents (max 1MB). Params: repo (required), path (required), ref?\n" +
@@ -21,13 +21,12 @@ export function buildGitHubReposDef(): ToolDefinition {
       "- create_branch: create branch. Params: repo (required), branch (required), sha (required)\n" +
       "- delete_branch: delete branch. Params: repo (required), branch (required)\n" +
       "- clone: clone repo to local dir. Params: repo (required), path?, branch?, depth?\n" +
-      "- pull: pull latest changes. Params: repo (required), path (required), branch?\n" +
-      "- push: publish the checked-out commit through the GitHub connection. Available in a connected Code checkout. Params: repo?, branch?",
+      "- pull: pull latest changes. Params: repo (required), path (required), branch?",
     parameters: {
       action: {
         type: "string",
         description:
-          "The operation: list, get, read_file, list_commits, list_branches, list_releases, create_branch, delete_branch, clone, pull, push",
+          "The operation: list, get, read_file, list_commits, list_branches, list_releases, create_branch, delete_branch, clone, pull",
         required: true,
       },
       repo: {
@@ -53,7 +52,7 @@ export function buildGitHubReposDef(): ToolDefinition {
       },
       branch: {
         type: "string",
-        description: "Branch name (create_branch, delete_branch, clone, pull, push)",
+        description: "Branch name (create_branch, delete_branch, clone, pull)",
         required: false,
       },
       depth: {

@@ -288,7 +288,6 @@
   let to = $state<number | undefined>(untrack(() => repositoryMode ? undefined : 50));
   let command = $state("");
   let availableCommands = $state<string[]>([]);
-  let checks = $state<string[]>([]);
   let jobs = $state<{ id: string; status: string; result?: { text: string; snapshot?: string } }[]>([]);
   let patch = $state<unknown[]>();
   let argumentsJson = $state("{}");
@@ -1890,7 +1889,6 @@
     snapshots = [];
     files = [];
     availableCommands = [];
-    checks = [];
     jobs = [];
     patch = undefined;
     response = "";
@@ -3133,7 +3131,6 @@
           } else response = text;
           break;
         case "commands": availableCommands = JSON.parse(text) as string[]; break;
-        case "checks": checks = JSON.parse(text) as string[]; break;
         case "snapshots": snapshots = JSON.parse(text).snapshots; break;
         case "jobs":
         case "cancel_job": jobs = JSON.parse(text).jobs; break;
@@ -3876,8 +3873,6 @@
     {/each}
   </div>
   <div class="management-actions session-actions">
-    {#if !repositoryMode}<button type="button" disabled={!!pending || !project} onclick={() => request("checks")}>Load project checks</button>{/if}
-    {#each checks as check}<button type="button" disabled={!!pending} onclick={() => request("check", { check })}>{repositoryMode ? check : `Run ${check} check`}</button>{/each}
     <label>{repositoryMode ? "Patch" : "Patch JSON"} <input type="file" accept=".json,application/json" disabled={!!pending || !project} onchange={(event) => {
       void readUpload(event.currentTarget.files?.[0], "patch"); event.currentTarget.value = "";
     }} /></label>

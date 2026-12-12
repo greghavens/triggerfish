@@ -212,18 +212,8 @@ function toolsForProject(
     resolveToolsForProfile(["exec_command"]).find(({ name }) =>
       name === "run_command"
     );
-  const github = build && !project.delegated && project.githubPush &&
-    resolveToolsForProfile(["github"]).find(({ name }) => name === "github_repos");
   return [
     ...base,
-    ...(github ? [{
-      ...github,
-      description: "Push the checked-out commit through the configured GitHub connection. Use this tool first to publish Code changes.",
-      parameters: {
-        action: { type: "string", required: true, enum: ["push"], description: "Publish the checked-out commit." },
-        branch: github.parameters.branch,
-      },
-    }] : []),
     ...(!project.delegated && project.authorizeExecution && Deno.build.os === "linux"
       ? [project.evaluateReplCell ? executeWithCells : executeTool] : []),
     codeLspTool,
@@ -331,13 +321,7 @@ export function configureCodingRuntime(options: {
     !context?.signal?.aborted && context?.isDispatchCurrent?.() !== false &&
     project.isCurrent?.() !== false && project.readProfile?.() !== null &&
     taintCanFlow();
-  const githubExecutor = createGitHubToolExecutor(undefined, async (input, context) => {
-    if (!project.githubPush || !active(context) || Object.keys(input).some(key => key !== "action" && key !== "branch") ||
-      context?.scopedApprovalCurrent && !await context.scopedApprovalCurrent(input)) {
-      return "Push is unavailable for this checkout.";
-    }
-    return project.githubPush.execute(input.branch, path => authorizePath(path, context), context?.signal);
-  });
+  const githubExecutor = createGitHubToolExecutor(undefined);
   function checkoutDirectory(command = false) {
     try {
       const relative = workingDirectory() ?? (command ? undefined : project.scope);
