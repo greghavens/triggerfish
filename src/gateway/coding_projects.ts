@@ -88,7 +88,8 @@ import {
   type SnapshotChange,
 } from "./project_snapshots.ts";
 import { codeFileCheckpoints } from "./code_file_checkpoints.ts";
-import { readFileVersion, sameFileVersion } from "./project_file_versions.ts";
+import { type FileVersion, readFileVersion, sameFileVersion } from "./project_file_versions.ts";
+import { createLogger } from "../core/logger/mod.ts";
 import { isAbsolute, join } from "@std/path";
 import {
   codingNamePattern,
@@ -275,6 +276,7 @@ function name(value: unknown): value is string {
   return typeof value === "string" && codingNamePattern.test(value);
 }
 
+const log = createLogger("coding-projects");
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const receiptPrefix = "coding-last-turn:";
 /** An owner's plain follow-up: text, or the inline continuation, with no attachment, skill or override. */
@@ -339,7 +341,7 @@ interface TurnReceipt {
   readonly originalSnapshot?: string;
 }
 
-async function runGit(args: string[], cwd: string, signal?: AbortSignal, maxChars = 131_072) {
+async function runGitBytes(args: string[], cwd: string, signal?: AbortSignal) {
   const result = await new Deno.Command("git", {
     args: [
       "--no-pager",
@@ -371,7 +373,88 @@ async function runGit(args: string[], cwd: string, signal?: AbortSignal, maxChar
   if (!result.success && !(args.includes("--no-index") && result.code === 1)) {
     throw new Error("Git could not complete the project operation.");
   }
-  return new TextDecoder().decode(result.stdout).slice(0, maxChars);
+  return result.stdout;
+}
+
+async function runGit(args: string[], cwd: string, signal?: AbortSignal, maxChars = 131_072) {
+  return new TextDecoder().decode(await runGitBytes(args, cwd, signal)).slice(0, maxChars);
+}
+
+/** Checkout paths that differ from HEAD or are untracked; ignored files are excluded. */
+async function readCheckoutStatusPaths(repo: string, signal?: AbortSignal) {
+  const raw = await runGit(
+    ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"],
+    repo, signal, Infinity,
+  );
+  return new Set(raw.split("\0").filter(Boolean).map((entry) => entry.slice(3)).filter(isCodingPath));
+}
+
+/** A regular file's committed version, null when absent, undefined when not a regular file. */
+async function readCommittedFileVersion(
+  repo: string,
+  path: string,
+  options: { readonly head?: string; readonly signal?: AbortSignal },
+): Promise<FileVersion | null | undefined> {
+  if (!options.head) return null;
+  const entry = await runGit(["ls-tree", "-z", options.head, "--", path], repo, options.signal);
+  if (!entry) return null;
+  const mode = /^(100644|100755) blob [0-9a-f]+\t/.exec(entry)?.[1];
+  if (!mode) return undefined;
+  const bytes = await runGitBytes(["cat-file", "blob", `${options.head}:${path}`], repo, options.signal);
+  return { content: bytes.toBase64(), executable: mode === "100755" };
+}
+
+/** Journal one changed checkout file; a file that cannot be journaled is logged and left out. */
+async function journalCommandChange(
+  repo: string,
+  journal: { recordCommandChange(path: string, before: FileVersion | null): Promise<void> },
+  change: { readonly path: string; readonly before: () => Promise<FileVersion | null | undefined> },
+) {
+  try {
+    const before = await change.before();
+    const after = before === undefined ? undefined : await readJournalableVersion(repo, change.path);
+    if (before === undefined || after === undefined || sameFileVersion(before, after)) return;
+    await journal.recordCommandChange(change.path, before);
+  } catch (err) {
+    log.warn("Code command file capture could not journal a checkout file", {
+      operation: "journalCommandChange", path: change.path, err,
+    });
+  }
+}
+
+/** Journal the checkout files one live-checkout command adds, changes, or deletes. */
+export async function beginCheckoutCommandJournal(
+  repo: string,
+  journal: { recordCommandChange(path: string, before: FileVersion | null): Promise<void> },
+  signal?: AbortSignal,
+) {
+  const head = await runGit(["rev-parse", "--verify", "HEAD"], repo, signal).then((value) => value.trim(), (err) => {
+    log.info("Code command file capture found no HEAD commit", { operation: "beginCheckoutCommandJournal", err });
+    return undefined;
+  });
+  const dirty = await readCheckoutStatusPaths(repo, signal);
+  const versions = new Map<string, FileVersion | null | undefined>();
+  for (const path of dirty) versions.set(path, await readJournalableVersion(repo, path));
+  return async () => {
+    for (const path of new Set([...dirty, ...await readCheckoutStatusPaths(repo, signal)])) {
+      await journalCommandChange(repo, journal, {
+        path,
+        before: async () => dirty.has(path) ? versions.get(path) : await readCommittedFileVersion(repo, path, { head, signal }),
+      });
+    }
+  };
+}
+
+/** Read a checkout file version, or undefined (logged) when it cannot be journaled. */
+async function readJournalableVersion(repo: string, path: string) {
+  try {
+    return await readFileVersion(repo, path);
+  } catch (err) {
+    log.warn("Code command file capture skipped an unreadable checkout file", {
+      operation: "readJournalableVersion", path, err,
+    });
+    return undefined;
+  }
 }
 
 /**
@@ -4870,6 +4953,9 @@ export function createCodingProjects(
             await journal.record(path);
           }),
           ...(beginFileEditCapture && { beginFileEditCapture }),
+          ...(journal && {
+            beginCheckoutCommandCapture: () => beginCheckoutCommandJournal(repo, journal, signal),
+          }),
           snapshotDirectory: mode === "build" ? snapshotDir : undefined,
           // Exact-session read. The caller re-runs the scope's repository and
           // classification authorization (`reauthorize`) around each use, so
@@ -4906,8 +4992,7 @@ export function createCodingProjects(
               )
             ) return;
             if (!isChatProgressEvent(event)) return;
-            if (event.type === "tool_call") send({ ...event, args: {} });
-            else if (event.type === "tool_result") send({ ...event, result: "" });
+            if (event.type === "tool_result") send({ ...event, result: "" });
             else send(event);
           },
         },

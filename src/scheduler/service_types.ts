@@ -475,6 +475,12 @@ export interface CodingTurnScope {
     ) => Promise<void>)
     | undefined
   >;
+  /**
+   * Called before a command runs in the live checkout. The returned function,
+   * called after the command, journals each file the command added, changed,
+   * or deleted so it reaches the turn's session results.
+   */
+  readonly beginCheckoutCommandCapture?: () => Promise<() => Promise<void>>;
   readonly prepareRecoveredFileMutation?: (
     path: string,
     name: "write_file" | "edit_file",

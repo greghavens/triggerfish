@@ -2881,7 +2881,7 @@
           role: "assistant", content: row.text, messageId: row.messageId,
           toolProgress: row.toolProgress, reviewRedirected: row.reviewRedirected, toolCalls: row.toolCalls,
         });
-      }, { toolDetails: false, stream: false, toolLimit: 24 });
+      }, { stream: false, toolLimit: 24 });
       if (handled) {
         scrollTranscript();
         return;

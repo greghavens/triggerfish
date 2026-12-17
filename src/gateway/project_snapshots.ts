@@ -173,6 +173,7 @@ export function projectChangeJournal(repo: string, storage: string) {
   function record(
     path: string,
     original?: { before: FileVersion | null; current: FileVersion },
+    prior?: { before: FileVersion | null },
   ) {
     const inflight = reading.get(path);
     if (inflight) return inflight;
@@ -191,7 +192,7 @@ export function projectChangeJournal(repo: string, storage: string) {
       ) {
         throw Error("The recovered file version changed before journaling.");
       }
-      const first = original ? original.before : version;
+      const first = original ? original.before : prior ? prior.before : version;
       const next = bytes + (first?.content.length ?? 0);
       if (paths.size >= maxTurnFiles || next > MAX_SNAPSHOT_BYTES) {
         throw new ProjectSnapshotLimitError(
@@ -223,6 +224,10 @@ export function projectChangeJournal(repo: string, storage: string) {
   return {
     id,
     record,
+    /** Journal a file a live-checkout command already changed, from its pre-command version. */
+    recordCommandChange(path: string, before: FileVersion | null) {
+      return record(path, undefined, { before });
+    },
     async seedFileMutation(
       path: string,
       original: FileVersion | null,

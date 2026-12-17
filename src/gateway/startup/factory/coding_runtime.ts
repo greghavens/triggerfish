@@ -91,6 +91,9 @@ import {
   createCodingDelegates,
   nestedCodingDelegateTool,
 } from "./coding_delegates.ts";
+import { createLogger } from "../../../core/logger/mod.ts";
+
+const log = createLogger("coding-runtime");
 
 // This name remains the permission identity for the enhanced fetch. Old
 // history and reviewed profiles keep their original names.
@@ -1526,6 +1529,9 @@ export function configureCodingRuntime(options: {
           if (checkout && (!await project.authorizeExecution?.() || !active(context))) {
             return "The Code checkout is unavailable.";
           }
+          const finishCheckoutCapture = checkout && !snapshot
+            ? await beginCheckoutCommandCapture(project)
+            : undefined;
           const response = await runProjectCommand({
             command: input.command as string,
             cwd: relative,
@@ -1536,6 +1542,7 @@ export function configureCodingRuntime(options: {
             signal: context?.signal,
             environment,
           });
+          await finishCheckoutCapture?.();
           if (context?.scopedApprovalCurrent && !await context.scopedApprovalCurrent(input)) {
             return denyExpiredApproval(context);
           }
@@ -1737,6 +1744,26 @@ export function configureCodingRuntime(options: {
         ? authorizePath(path, { signal })
         : Promise.resolve(false),
   };
+}
+
+/**
+ * Start session-results capture for one live-checkout command. Capture
+ * failures are logged and never change the command's own outcome.
+ */
+async function beginCheckoutCommandCapture(project: CodingTurnScope) {
+  try {
+    const finish = await project.beginCheckoutCommandCapture?.();
+    return finish && (() =>
+      finish().catch((err) => {
+        log.warn("Code command file capture could not read the checkout after the command", {
+          operation: "beginCheckoutCommandCapture", err,
+        });
+      }));
+  } catch (err) {
+    log.warn("Code command file capture could not read the checkout before the command", {
+      operation: "beginCheckoutCommandCapture", err,
+    });
+  }
 }
 
 /**
